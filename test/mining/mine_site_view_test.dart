@@ -55,12 +55,20 @@ SiteProgress progress({
   bool commissioned = false,
   double storedAmount = 0,
   List<MiningRigPlacement> rigs = const [],
+  List<MineProgress>? mines,
 }) => SiteProgress(
   unlocked: unlocked,
   commissioned: commissioned,
   storedAmount: storedAmount,
   rigPlacements: rigs,
+  mines: mines,
 );
+
+/// A mine list whose authored deposit [index] is the only non-pristine mine.
+List<MineProgress> minesWith(int index, MineProgress mine) => [
+  for (var i = 0; i < MiningContentRegistry.minesPerSite; i++)
+    i == index ? mine : const MineProgress(),
+];
 
 MiningSave stateWith({
   SiteProgress? landing,
@@ -81,14 +89,22 @@ MiningSave stateWith({
 void main() {
   final content = MiningContentRegistry.stellarMining();
 
+  final rigDepositIndex = _landingSite.deposits.indexOf(_landingRigTarget);
+  final finiteContent = MiningContentRegistry.stellarMining(
+    maxMineHp: {
+      MiningSiteId.landingBasin: {rigDepositIndex: 20},
+    },
+  );
+
   MineSiteView viewFor(
     MiningSave state, {
     MiningSiteId siteId = MiningSiteId.landingBasin,
     DockBayId? selectedBayId,
     bool isBusy = false,
+    MiningContentRegistry? registry,
   }) => MineSiteView.from(
     state: state,
-    content: content,
+    content: registry ?? content,
     siteId: siteId,
     selectedBayId: selectedBayId,
     isBusy: isBusy,
@@ -568,6 +584,124 @@ void main() {
       view.gridTapOutcome(_landingRigCell).action,
       MineSiteGridTapAction.upgrade,
     );
+  });
+
+  group('mine HP and activity', () {
+    final anchor = DateTime.utc(2026, 8, 26);
+    final rig = [MiningRigPlacement(tier: RigTier.t1, cell: _landingRigCell)];
+
+    test('projects a working finite mine HP and true drain', () {
+      final view = viewFor(
+        stateWith(
+          landing: progress(
+            commissioned: true,
+            storedAmount: 10,
+            rigs: rig,
+            mines: minesWith(
+              rigDepositIndex,
+              const MineProgress(remainingHp: 12, everExhausted: true),
+            ),
+          ),
+        ),
+        registry: finiteContent,
+      );
+
+      final deposit = view.deposits.singleWhere(
+        (deposit) => deposit.definition == _landingRigTarget,
+      );
+      expect(deposit.maxHp, 20);
+      expect(deposit.remainingHp, 12);
+      expect(deposit.isExhausted, isFalse);
+      expect(deposit.refillAtUtc, isNull);
+      expect(deposit.refillsIn, isNull);
+      expect(deposit.minerCount, 1);
+      expect(deposit.slotCount, _landingRigTarget.capacity);
+
+      final rigView = view.rigAt(_landingRigCell)!;
+      expect(rigView.isIdle, isFalse);
+      expect(rigView.drainPerSecond, 10);
+      expect(view.rate, 0.5);
+      expect(view.capacity, 3600);
+    });
+
+    test('projects a dry mine deadline, idle rig and zero drain', () {
+      final view = viewFor(
+        stateWith(
+          landing: progress(
+            commissioned: true,
+            storedAmount: 10,
+            rigs: rig,
+            mines: minesWith(
+              rigDepositIndex,
+              MineProgress(
+                remainingHp: 0,
+                refillAtUtc: anchor.add(const Duration(minutes: 30)),
+                everExhausted: true,
+              ),
+            ),
+          ),
+        ),
+        registry: finiteContent,
+      );
+
+      final deposit = view.deposits.singleWhere(
+        (deposit) => deposit.definition == _landingRigTarget,
+      );
+      expect(deposit.maxHp, 20);
+      expect(deposit.remainingHp, 0);
+      expect(deposit.isExhausted, isTrue);
+      expect(deposit.refillsIn, const Duration(minutes: 30));
+
+      final rigView = view.rigAt(_landingRigCell)!;
+      expect(rigView.isIdle, isTrue);
+      expect(rigView.drainPerSecond, 0);
+      expect(view.rate, 0);
+      expect(view.capacity, 3600);
+      expect(view.canSell, isTrue);
+    });
+
+    test('clamps a due refill countdown at zero', () {
+      final view = viewFor(
+        stateWith(
+          landing: progress(
+            commissioned: true,
+            rigs: rig,
+            mines: minesWith(
+              rigDepositIndex,
+              MineProgress(
+                remainingHp: 0,
+                refillAtUtc: anchor.subtract(const Duration(minutes: 5)),
+                everExhausted: true,
+              ),
+            ),
+          ),
+        ),
+        registry: finiteContent,
+      );
+
+      final deposit = view.deposits.singleWhere(
+        (deposit) => deposit.definition == _landingRigTarget,
+      );
+      expect(deposit.refillsIn, Duration.zero);
+      expect(deposit.isExhausted, isTrue);
+    });
+
+    test('projects unlimited mines without fake HP or drain', () {
+      final view = viewFor(
+        stateWith(landing: progress(commissioned: true, rigs: rig)),
+      );
+
+      final deposit = view.deposits.singleWhere(
+        (deposit) => deposit.definition == _landingRigTarget,
+      );
+      expect(deposit.maxHp, isNull);
+      expect(deposit.remainingHp, isNull);
+      expect(deposit.isExhausted, isFalse);
+      expect(deposit.refillsIn, isNull);
+      expect(view.rigAt(_landingRigCell)!.isIdle, isFalse);
+      expect(view.rigAt(_landingRigCell)!.drainPerSecond, isNull);
+      expect(view.rate, 0.5);
+    });
   });
 
   test('an occupied cell without a dock selection still recalls', () {
