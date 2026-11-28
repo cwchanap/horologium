@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:horologium/mining/mining_amount.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/mining_state.dart';
@@ -281,10 +282,11 @@ class MiningSaveRepository {
         'storedAmount',
         'rigPlacements',
         'mines',
+        'accrualRemainders',
       })) {
         throw FormatException(
           'site ${id.name} keys must be exactly unlocked, commissioned, '
-          'storedAmount, rigPlacements, mines',
+          'storedAmount, rigPlacements, mines, accrualRemainders',
         );
       }
       final unlocked = siteRaw['unlocked'];
@@ -305,10 +307,15 @@ class MiningSaveRepository {
       final planetUnlocked = unlockedPlanetIds.contains(
         content.planetForSite(id),
       );
+      final remainders = _decodeRemainders(siteRaw['accrualRemainders']);
+      if (remainders != null && (!unlocked || !planetUnlocked)) {
+        throw FormatException('locked site ${id.name} cannot have remainders');
+      }
       final mines = _decodeMines(
         siteRaw['mines'],
         definition,
         mustBePristine: !unlocked || !planetUnlocked,
+        hpRemainders: remainders?.hp,
       );
       final rigPlacements = _decodeRigPlacements(
         siteRaw['rigPlacements'],
@@ -332,21 +339,64 @@ class MiningSaveRepository {
         logistics,
       );
       final normalizedStored = math.min(storedAmount.toDouble(), capacity);
+      final cargoRemainder = remainders?.cargo;
+      if (cargoRemainder != null) {
+        final projected = storedAmount.toDouble();
+        final exact = MiningAmount.decimal(projected) + cargoRemainder;
+        if (!exact.isPositive ||
+            !(exact < MiningAmount.decimal(capacity)) ||
+            exact.projectBelow(capacity) != projected) {
+          throw FormatException(
+            'site ${id.name} has an invalid cargo remainder',
+          );
+        }
+      }
       sites[id] = SiteProgress(
         unlocked: unlocked,
         commissioned: commissioned,
         storedAmount: normalizedStored,
         rigPlacements: rigPlacements,
         mines: mines,
+        cargoRemainder: cargoRemainder,
       );
     }
     return sites;
+  }
+
+  ({MiningAmount? cargo, Map<int, MiningAmount> hp})? _decodeRemainders(
+    Object? raw,
+  ) {
+    if (raw == null) return null;
+    if (raw is! Map<String, Object?> ||
+        !hasExactKeys(raw, const {'cargo', 'hp'}) ||
+        raw['hp'] is! Map<String, Object?>) {
+      throw const FormatException('invalid accrual remainders object');
+    }
+    final cargo = raw['cargo'] == null
+        ? null
+        : MiningAmount.readRemainder(raw['cargo']);
+    final hp = <int, MiningAmount>{};
+    for (final entry in (raw['hp']! as Map<String, Object?>).entries) {
+      final index = int.tryParse(entry.key);
+      if (index == null ||
+          index < 0 ||
+          index >= MiningContentRegistry.minesPerSite ||
+          '$index' != entry.key) {
+        throw const FormatException('invalid HP remainder index');
+      }
+      hp[index] = MiningAmount.readRemainder(entry.value);
+    }
+    if (cargo == null && hp.isEmpty) {
+      throw const FormatException('empty accrual remainders must be null');
+    }
+    return (cargo: cargo, hp: hp);
   }
 
   List<MineProgress> _decodeMines(
     Object? raw,
     MiningSiteDefinition definition, {
     required bool mustBePristine,
+    Map<int, MiningAmount>? hpRemainders,
   }) {
     if (raw is! List<Object?>) {
       throw FormatException('site ${definition.id.name} mines must be a list');
@@ -360,7 +410,11 @@ class MiningSaveRepository {
 
     final decoded = <MineProgress>[];
     for (var index = 0; index < raw.length; index++) {
-      final mine = _decodeMine(raw[index], definition, index);
+      final mine = _decodeMine(
+        raw[index],
+        definition,
+        index,
+      ).copyWith(hpRemainder: hpRemainders?[index]);
       if (mustBePristine && !mine.isPristine) {
         throw FormatException(
           'site ${definition.id.name} mine $index must be pristine while '
@@ -486,6 +540,19 @@ class MiningSaveRepository {
     }
 
     final remainingHp = mine.remainingHp;
+    final remainder = mine.hpRemainder;
+    if (remainder != null) {
+      if (remainingHp == null || remainingHp == 0 || mine.refillAtUtc != null) {
+        throw FormatException('$label cannot have an HP remainder');
+      }
+      final exact = MiningAmount.decimal(remainingHp) + remainder;
+      if (!exact.isPositive ||
+          !(exact < MiningAmount.decimal(maxHp)) ||
+          exact.projectBelow(maxHp) != remainingHp) {
+        throw FormatException('$label has an invalid HP remainder');
+      }
+      return mine;
+    }
     if (remainingHp == null) {
       if (mine.refillAtUtc != null) {
         throw FormatException('$label full mine must have no refill deadline');

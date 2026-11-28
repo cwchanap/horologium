@@ -1,3 +1,4 @@
+import 'package:horologium/mining/mining_amount.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_grid.dart';
 
@@ -92,6 +93,7 @@ class MineProgress {
     this.remainingHp,
     this.refillAtUtc,
     this.everExhausted = false,
+    this.hpRemainder,
   });
 
   /// One shared full-or-unlimited value per authored deposit.
@@ -104,14 +106,19 @@ class MineProgress {
   final double? remainingHp;
   final DateTime? refillAtUtc;
   final bool everExhausted;
+  final MiningAmount? hpRemainder;
 
   bool get isPristine =>
-      remainingHp == null && refillAtUtc == null && !everExhausted;
+      remainingHp == null &&
+      refillAtUtc == null &&
+      !everExhausted &&
+      hpRemainder == null;
 
   MineProgress copyWith({
     Object? remainingHp = _unsetMineProgressField,
     Object? refillAtUtc = _unsetMineProgressField,
     bool? everExhausted,
+    MiningAmount? hpRemainder,
   }) => MineProgress(
     remainingHp: identical(remainingHp, _unsetMineProgressField)
         ? this.remainingHp
@@ -120,6 +127,11 @@ class MineProgress {
         ? this.refillAtUtc
         : refillAtUtc as DateTime?,
     everExhausted: everExhausted ?? this.everExhausted,
+    hpRemainder:
+        hpRemainder ??
+        (identical(remainingHp, _unsetMineProgressField)
+            ? this.hpRemainder
+            : null),
   );
 
   Map<String, Object?> toJson() => {
@@ -133,10 +145,12 @@ class MineProgress {
       other is MineProgress &&
       remainingHp == other.remainingHp &&
       refillAtUtc == other.refillAtUtc &&
-      everExhausted == other.everExhausted;
+      everExhausted == other.everExhausted &&
+      hpRemainder == other.hpRemainder;
 
   @override
-  int get hashCode => Object.hash(remainingHp, refillAtUtc, everExhausted);
+  int get hashCode =>
+      Object.hash(remainingHp, refillAtUtc, everExhausted, hpRemainder);
 }
 
 class SiteProgress {
@@ -146,12 +160,14 @@ class SiteProgress {
     required double storedAmount,
     required List<MiningRigPlacement> rigPlacements,
     List<MineProgress>? mines,
+    MiningAmount? cargoRemainder,
   }) => SiteProgress._(
     unlocked: unlocked,
     commissioned: commissioned,
     storedAmount: storedAmount,
     rigPlacements: rigPlacements,
     mines: _snapshotMines(mines),
+    cargoRemainder: cargoRemainder,
   );
 
   SiteProgress._({
@@ -160,6 +176,7 @@ class SiteProgress {
     required this.storedAmount,
     required List<MiningRigPlacement> rigPlacements,
     required this.mines,
+    required this.cargoRemainder,
   }) : rigPlacements = List<MiningRigPlacement>.unmodifiable(rigPlacements);
 
   /// Reuses the shared pristine list, freezes newly supplied lists after
@@ -183,6 +200,28 @@ class SiteProgress {
   final double storedAmount;
   final List<MiningRigPlacement> rigPlacements;
   final List<MineProgress> mines;
+  final MiningAmount? cargoRemainder;
+
+  MiningAmount get exactStoredAmount {
+    final value = MiningAmount.decimal(storedAmount);
+    final remainder = cargoRemainder;
+    return remainder == null ? value : value + remainder;
+  }
+
+  bool cargoExceeds(double capacity) => cargoRemainder == null
+      ? storedAmount > capacity
+      : MiningAmount.decimal(capacity) < exactStoredAmount;
+
+  SiteProgress withAccruedCargo(MiningAmount exact, double capacity) {
+    final projected = exact == MiningAmount.decimal(capacity)
+        ? capacity
+        : exact.projectBelow(capacity);
+    final remainder = exact - MiningAmount.decimal(projected);
+    return copyWith(
+      storedAmount: projected,
+      cargoRemainder: remainder.isZero ? null : remainder,
+    );
+  }
 
   SiteProgress copyWith({
     bool? unlocked,
@@ -190,13 +229,29 @@ class SiteProgress {
     double? storedAmount,
     List<MiningRigPlacement>? rigPlacements,
     List<MineProgress>? mines,
+    MiningAmount? cargoRemainder,
   }) => SiteProgress._(
     unlocked: unlocked ?? this.unlocked,
     commissioned: commissioned ?? this.commissioned,
     storedAmount: storedAmount ?? this.storedAmount,
     rigPlacements: rigPlacements ?? this.rigPlacements,
     mines: mines == null ? this.mines : _snapshotMines(mines),
+    cargoRemainder:
+        cargoRemainder ?? (storedAmount == null ? this.cargoRemainder : null),
   );
+
+  Map<String, Object?>? _remaindersJson() {
+    if (cargoRemainder == null && identical(mines, MineProgress.pristineList)) {
+      return null;
+    }
+    final hp = <String, String>{
+      for (var i = 0; i < mines.length; i++)
+        if (mines[i].hpRemainder case final remainder?)
+          '$i': remainder.toString(),
+    };
+    if (cargoRemainder == null && hp.isEmpty) return null;
+    return {'cargo': cargoRemainder?.toString(), 'hp': hp};
+  }
 
   Map<String, Object?> toJson() => {
     'unlocked': unlocked,
@@ -206,6 +261,7 @@ class SiteProgress {
         .map((placement) => placement.toJson())
         .toList(),
     'mines': mines.map((mine) => mine.toJson()).toList(),
+    'accrualRemainders': _remaindersJson(),
   };
 
   @override
@@ -214,6 +270,7 @@ class SiteProgress {
       unlocked == other.unlocked &&
       commissioned == other.commissioned &&
       storedAmount == other.storedAmount &&
+      cargoRemainder == other.cargoRemainder &&
       _listsEqual(rigPlacements, other.rigPlacements) &&
       _listsEqual(mines, other.mines);
 
@@ -222,6 +279,7 @@ class SiteProgress {
     unlocked,
     commissioned,
     storedAmount,
+    cargoRemainder,
     Object.hashAll(rigPlacements),
     Object.hashAll(mines),
   );
@@ -428,6 +486,7 @@ Map<MiningSiteId, SiteProgress> _copySites(
       storedAmount: entry.value.storedAmount,
       rigPlacements: entry.value.rigPlacements,
       mines: entry.value.mines,
+      cargoRemainder: entry.value.cargoRemainder,
     ),
 });
 

@@ -26,8 +26,10 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
   in memory for the foreground timer; it does not persist per second.
 - `MiningSimulation` is deterministic economy logic. It accrues one supplied
   UTC window over every unlocked planet, applies technology and rig effects,
-  fills site cargo to capacity, and reports per-planet production plus flat
-  full-site IDs without reading Flutter or device state.
+  advances between depletion, refill, and cargo-full boundaries, and reports
+  per-planet production plus flat full-site IDs without reading Flutter or
+  device state. The kernel interprets existing rate/limit doubles using their
+  shortest decimal text and integrates exact elapsed time, HP, and cargo.
 - `MiningSaveRepository` exclusively owns the mining-save SharedPreferences
   key, strict decoding, current-save validation, and missing/invalid
   recovery.
@@ -39,15 +41,18 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
 - A non-null `MiningVisuals.depositFramesFor` result identifies an approved animated mining site; other sites use the static layer. An animated site's transient shell-owned `impactSequence` presents passive one-second deterministic production; animation is not an economy clock.
 - `MiningController`, `MiningSimulation`, `MineSiteView`, and `_displayState` remain authoritative. User-initiated mutations may publish their accrued state immediately and do not fabricate mining impacts.
 - Animated-site robot/deposit animation never calls the controller or persists animation/variant state. Cold-load/resume production is never replayed as historical strikes.
-- Animated-site resource HP and strike-damage labels are transient visual-layer state driven by the existing valid-contact latch; they never feed persistence or production.
+- Real HP comes from the simulation and save. The old animated-site cosmetic
+  HP stays presentation-only until the visual task removes it; animation never
+  mutates or persists real HP.
 - Add an animated site only with an approved frame family and a new `depositFramesFor` case; there is no visual registry.
 
 Mine Site is a native vertical scroll over a deterministic 8×22 grid.
 Each site derives ten 1×1/2×2/3×3/4×4 deposits in four Surveying-gated bands
-from its site ID; resources are not persisted. Rigs occupy one cell and mine
-their unique orthogonally adjacent resource. Free unique perimeter cells are the
-only resource-level placement capacity, sites remain capped at four rigs, static
-perimeter geometry is cached with content, placement legality stays centralized
+from its site ID; geometry is not persisted. Rigs occupy one cell and mine
+their unique orthogonally adjacent resource. Placement needs a free unique
+perimeter cell and a free slot (capacity is the deposit width). Sites remain
+capped at four rigs. Static perimeter geometry is cached with content,
+placement legality stays centralized
 in mining_grid.dart, and production remains aggregate/deterministic in
 MiningSimulation. Animated sites share one visual layer and only mined resources
 participate in its per-frame animation builder. An invalid persisted placement
@@ -77,8 +82,10 @@ cash, lastAccruedAtUtc, technology, unlockedPlanetIds, activePlanetId, docks, si
 `technology` has exactly `extraction`, `logistics`, and `surveying`. `sites` is
 one flat map containing all fifteen authored `MiningSiteId` values. `docks` is
 a separate map from each of the five authored `MiningPlanetId` values to four
-`DockBayId` slots. Each site tracks unlock/commission state, grid rig
-placements, and stored cargo; each dock stores a `RigTier` or null.
+`DockBayId` slots. Each site has exactly `unlocked`, `commissioned`,
+`storedAmount`, `rigPlacements`, `mines`, and `accrualRemainders`. `mines` is
+in authored deposit order; null HP is full or unlimited. Each dock stores a
+`RigTier` or null.
 
 - Missing data creates and persists a fresh initial state.
 - Malformed, incompatible, and pre-release mining data clean-reset to a fresh
@@ -86,7 +93,14 @@ placements, and stored cargo; each dock stores a `RigTier` or null.
   compatibility reader.
 - Relaunch replaces the save with a fresh initial state and keeps only
   `relaunchCount`.
-- Valid saves clamp decoded cargo to capacity after applying saved Logistics.
+- `accrualRemainders` is null or a validated cargo remainder and sparse HP
+  remainders, stored as reduced rational strings alongside the public
+  doubles. No other owner, save key, or migration. Keep remainders on copies
+  and checkpoints; sale clears cargo only, refill clears that mine's HP.
+  Reproject cargo against capacity after deploy, recall, upgrade or Logistics
+  without changing the exact amount. Recall tests the exact cargo.
+- Canonical exact cargo round-trips untouched. Without a remainder, the reader
+  still clamps over-capacity cargo after applying saved Logistics.
 - Legacy preference keys are ignored and never interpreted as mining state.
 - Gameplay and lifecycle persistence goes through `MiningController` and
   `MiningSaveRepository` only.

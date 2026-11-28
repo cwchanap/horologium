@@ -164,7 +164,7 @@ AccrualResult accrueEvent(
 /// Serializes through the real repository with the same fixture content and
 /// asserts exact canonical equality without recovery. This is the only
 /// round-trip helper used by these cases.
-Future<void> expectRepositoryRoundTrip(
+Future<MiningSave> expectRepositoryRoundTrip(
   MiningSave state, {
   MiningContentRegistry? content,
 }) async {
@@ -176,6 +176,7 @@ Future<void> expectRepositoryRoundTrip(
   expect(loaded.recoveredFromInvalidSave, isFalse);
   expect(loaded.state, state);
   expect(loaded.state.toJson(), state.toJson());
+  return loaded.state;
 }
 
 /// Canonical mine invariants: finite full is null with no deadline, zero HP
@@ -1082,6 +1083,62 @@ void main() {
   });
 
   group('kernel boundary regressions', () {
+    test(
+      'checkpoint continuation retains both exact HP trajectories',
+      () async {
+        const x = 18014398509481984.0; // 2^54; adjacent spacing below x is 2.
+        final content = MiningContentRegistry.stellarMining(
+          maxMineHp: const {
+            MiningSiteId.landingBasin: {0: 36028797018963968.0},
+          },
+        );
+        final kernel = MiningSimulation(content);
+        const tail = Duration(milliseconds: 350);
+        final end = start.add(tail);
+        final checkpoints = <MiningSave>[];
+        final directHp = <double?>[];
+        for (final (elapsed, cargo) in [
+          (const Duration(milliseconds: 250), 1000.1),
+          (const Duration(milliseconds: 450), 1000.0),
+        ]) {
+          final initial = eventState(
+            now: start.subtract(elapsed),
+            storedAmount: cargo,
+            rigs: [eventRig(0, RigTier.t1)],
+            mines: const {0: MineProgress(remainingHp: x + 4)},
+          );
+          await expectRepositoryRoundTrip(initial, content: content);
+          final direct = kernel.accrue(initial, end).state;
+          await expectRepositoryRoundTrip(direct, content: content);
+          directHp.add(eventMine(direct, 0).remainingHp);
+
+          final checkpoint = kernel.accrue(initial, start).state;
+          expect(eventMine(checkpoint, 0).remainingHp, x);
+          expect(eventSite(checkpoint).storedAmount, 1000.225);
+          checkpoints.add(
+            await expectRepositoryRoundTrip(checkpoint, content: content),
+          );
+        }
+        expect(
+          eventMine(checkpoints[0], 0).toJson(),
+          eventMine(checkpoints[1], 0).toJson(),
+        );
+        expect(
+          eventSite(checkpoints[0]).storedAmount,
+          eventSite(checkpoints[1]).storedAmount,
+        );
+        expect(checkpoints[0], isNot(checkpoints[1]));
+        expect(directHp, [x - 2, x - 4]);
+
+        final resumedHp = [
+          for (final checkpoint in checkpoints)
+            eventMine(kernel.accrue(checkpoint, end).state, 0).remainingHp,
+        ];
+        // Both direct results are exactly representable, two units apart.
+        expect(resumedHp[0], closeTo(directHp[0]!, 1e-6));
+        expect(resumedHp[1], closeTo(directHp[1]!, 1e-6));
+      },
+    );
     test('a staggered refill restores only the mine that is due', () async {
       final firstDeadline = start.add(const Duration(hours: 1));
       final secondDeadline = start.add(const Duration(hours: 2));
@@ -1290,7 +1347,7 @@ void main() {
     });
 
     test(
-      'decimal quantization keeps a 10h tie and a 0.5 us order stable',
+      'exact persisted work keeps a 10h tie and a 0.5 us event order stable',
       () async {
         // T2 at Extraction 1 on 594,000 HP and Logistics 3 cargo fill together
         // at 10 h. A dry T5 only adds capacity.
@@ -1398,8 +1455,29 @@ void main() {
             const Duration(seconds: 10),
             const Duration(milliseconds: 50),
           );
+          var irregular = saveWith(base, initial, start);
+          var i = 0;
+          while (irregular.lastAccruedAtUtc.isBefore(end)) {
+            final next = irregular.lastAccruedAtUtc.add(
+              Duration(microseconds: 100001 + (i * 8011) % 4576937),
+            );
+            irregular = kernel
+                .accrue(irregular, next.isAfter(end) ? end : next)
+                .state;
+            if (++i % 5000 == 0) {
+              irregular = await expectRepositoryRoundTrip(
+                irregular,
+                content: content,
+              );
+            }
+          }
 
-          for (final outcome in [direct, oneSecond, fiftyMillis]) {
+          for (final outcome in [
+            direct,
+            oneSecond,
+            fiftyMillis,
+            eventSite(irregular),
+          ]) {
             expect(outcome.storedAmount, capacity);
             final mine = outcome.mines[0];
             expect(mine.everExhausted, extraHp == 0);
@@ -1725,6 +1803,163 @@ void main() {
       expectCanonicalMines(filled, _eventContent);
       await expectRepositoryRoundTrip(filled);
     });
+  });
+
+  group('round four arithmetic', () {
+    test('fill at 1 us does not pull depletion at 1.005 us forward', () async {
+      final state = eventState(
+        now: start,
+        storedAmount: 3599.9999995,
+        rigs: [eventRig(0, RigTier.t1)],
+        mines: const {0: MineProgress(remainingHp: 0.00001005)},
+      );
+      final direct = accrueEvent(state, const Duration(microseconds: 2));
+      final split = accrueEvent(state, const Duration(microseconds: 1));
+      final reloaded = await expectRepositoryRoundTrip(split.state);
+      final resumed = accrueEvent(reloaded, const Duration(microseconds: 1));
+      expect(resumed.state, direct.state);
+      expect(eventSite(direct.state).storedAmount, 3600);
+      expect(eventMine(direct.state, 0).everExhausted, isFalse);
+      expect(eventMine(direct.state, 0).remainingHp, closeTo(5e-8, 1e-15));
+      await expectRepositoryRoundTrip(direct.state);
+    });
+
+    test(
+      'tiny positive HP only depletes while staffed with free storage',
+      () async {
+        for (final (staffed, cargo) in [
+          (false, 0.0),
+          (true, 3600.0),
+          (true, 0.0),
+        ]) {
+          const hp = MineProgress(remainingHp: 9e-10);
+          final state = eventState(
+            now: start,
+            storedAmount: cargo,
+            rigs: staffed ? [eventRig(0, RigTier.t1)] : [],
+            mines: const {0: hp},
+          );
+          final result = accrueEvent(state, const Duration(seconds: 1));
+          final mine = eventMine(result.state, 0);
+          if (staffed && cargo == 0) {
+            expect(mine.remainingHp, 0);
+            expect(
+              mine.refillAtUtc,
+              start.add(const Duration(hours: 2, microseconds: 1)),
+            );
+            expect(result.summary.totalProduced, closeTo(4.5e-11, 1e-24));
+          } else {
+            expect(mine, hp);
+          }
+          await expectRepositoryRoundTrip(result.state);
+        }
+      },
+    );
+
+    test(
+      'subnanosecond fill after the 24h refill stays outside the window',
+      () async {
+        final day = start.add(const Duration(hours: 24));
+        final state = eventState(
+          now: start,
+          storedAmount: 3599.9999999998,
+          rigs: [eventRig(0, RigTier.t1)],
+          mines: {
+            0: MineProgress(
+              remainingHp: 0,
+              everExhausted: true,
+              refillAtUtc: day,
+            ),
+          },
+        );
+        final kernel = MiningSimulation(_eventContent);
+        final capped = kernel.accrue(
+          state,
+          day.add(const Duration(seconds: 1)),
+        );
+        expect(capped.summary.fullSites, isEmpty);
+        expect(eventSite(capped.state).storedAmount, 3599.9999999998);
+        expect(eventMine(capped.state, 0).remainingHp, isNull);
+        await expectRepositoryRoundTrip(capped.state);
+
+        final refill = await expectRepositoryRoundTrip(
+          kernel.accrue(state, day).state,
+        );
+        final after = kernel.advanceSite(
+          site: _eventSite,
+          progress: eventSite(refill),
+          technology: refill.technology,
+          fromUtc: day,
+          toUtc: day.add(const Duration(microseconds: 1)),
+        );
+        expect(after.site.storedAmount, 3600);
+        expect(after.firstFullAtUtc, day.add(const Duration(microseconds: 1)));
+        final full = kernel.accrue(refill, after.firstFullAtUtc!).state;
+        expect(eventSite(full), after.site);
+        await expectRepositoryRoundTrip(full);
+      },
+    );
+
+    test('idle full cargo keeps the actual authored double capacity', () async {
+      final state = stateWithLandingRigs(
+        now: start,
+        logistics: 1,
+        rigs: [eventRig(0, RigTier.t2)],
+        storedAmount: 6209.999999999999,
+      );
+      final idle = simulation.accrue(
+        state,
+        start.add(const Duration(seconds: 1)),
+      );
+      expect(eventSite(idle.state), eventSite(state));
+      expect(idle.summary.totalProduced, 0);
+      await expectRepositoryRoundTrip(idle.state, content: content);
+    });
+
+    test(
+      'irregular partitions and on-disk checkpoints preserve exact work',
+      () async {
+        final finite = MiningContentRegistry.stellarMining(
+          maxMineHp: const {
+            MiningSiteId.landingBasin: {0: 1e8},
+          },
+        );
+        for (final (registry, extraction, tier) in [
+          (content, 2, RigTier.t3),
+          (finite, 0, RigTier.t1),
+        ]) {
+          final state = eventState(
+            now: start,
+            extraction: extraction,
+            rigs: [eventRig(0, tier)],
+          );
+          final kernel = MiningSimulation(registry);
+          final end = start.add(const Duration(minutes: 30));
+          final direct = kernel.accrue(state, end).state;
+          var split = state;
+          var i = 0;
+          while (split.lastAccruedAtUtc.isBefore(end)) {
+            final step = Duration(microseconds: i.isEven ? 100001 : 100009);
+            final next = split.lastAccruedAtUtc.add(step);
+            split = kernel.accrue(split, next.isAfter(end) ? end : next).state;
+            if (++i % 6000 == 0) {
+              split = await expectRepositoryRoundTrip(split, content: registry);
+            }
+          }
+          expect(
+            eventSite(direct).storedAmount,
+            extraction == 2 ? 2531.25 : 900,
+          );
+          if (extraction == 0) {
+            expect(eventMine(direct, 0).remainingHp, 99982000);
+          }
+          expectEquivalentAdvance(split, direct);
+          expect(split, direct);
+          await expectRepositoryRoundTrip(direct, content: registry);
+          await expectRepositoryRoundTrip(split, content: registry);
+        }
+      },
+    );
   });
 
   group('accrual equivalence and caps', () {

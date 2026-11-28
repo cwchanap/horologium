@@ -1033,6 +1033,58 @@ void main() {
       },
     );
 
+    test(
+      'recall compares exact cargo and reprojects it at the new capacity',
+      () async {
+        const id = MiningSiteId.landingBasin;
+        for (final above in [true, false]) {
+          final raw = landingWithTwoT1RigsAndCargo(
+            clock.now,
+            storedAmount: 3600,
+          ).toJson();
+          final sites = raw['sites']! as Map<String, Object?>;
+          final landing = sites[id.name]! as Map<String, Object?>;
+          landing['accrualRemainders'] = {
+            'cargo': '${above ? '' : '-'}1/1000000000000000000',
+            'hp': <String, String>{},
+          };
+          SharedPreferences.setMockInitialValues({
+            MiningSaveRepository.saveKey: jsonEncode(raw),
+          });
+          final repo = MiningSaveRepository();
+          final controller = MiningController(
+            content: _content,
+            repository: repo,
+            nowUtc: clock.call,
+          );
+          await controller.initialize();
+          expect(controller.state.sites[id]!.storedAmount, 3600);
+          final recalled = await controller.recallRig(id, n2Cell);
+          expect(recalled.isSuccess, !above);
+          if (!above) {
+            expect(controller.state.sites[id]!.storedAmount, lessThan(3600));
+            final loaded = await repo.load(nowUtc: clock.now);
+            expect(loaded.recoveredFromInvalidSave, isFalse);
+            expect(loaded.state, controller.state);
+            expect(
+              (await controller.deployRig(DockBayId.b1, id, n2Cell)).isSuccess,
+              isTrue,
+            );
+            expect(controller.state.sites[id]!.storedAmount, 3600);
+            expect(
+              (await repo.load(nowUtc: clock.now)).state,
+              controller.state,
+            );
+          }
+          expect((await controller.sellAllCargo()).isSuccess, isTrue);
+          expect(
+            controller.state.sites[id]!.toJson()['accrualRemainders'],
+            isNull,
+          );
+        }
+      },
+    );
+
     test('recall uses an empty bay and rejects a full dock', () async {
       final full = await controllerOver(
         MiningSaveRepository(),

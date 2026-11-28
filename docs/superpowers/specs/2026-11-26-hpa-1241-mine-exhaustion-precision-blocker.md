@@ -1,5 +1,8 @@
 # HPA-1241 — Task 2 precision blocker
 
+The per-site `accrualRemainders` option below was approved. The active
+contract is in [the design specification](2026-11-26-hpa-1241-mine-exhaustion-design.md).
+
 Section 4 requires partition-equivalent accrual and exact checkpoint round
 trips. Under §3, a checkpoint records each working mine's remaining HP and
 the site's cargo as single binary64 values, without a work origin or residual.
@@ -39,8 +42,8 @@ An injected-clock Flutter test reproduced this on `f96405d`: the real
 repository accepted and round-tripped both initial saves, both direct
 results, and both matching checkpoints exactly, without recovery. Continuing
 from the loaded checkpoint returned `18014398509481980.0` for both histories,
-instead of `18014398509481982.0` for A. The reproduction is not in the default
-test suite because the contract change is not approved.
+instead of `18014398509481982.0` for A. Task 2 now exercises this case as a
+regression through the real repository.
 
 ## Smallest change to request
 
@@ -54,9 +57,8 @@ strictly validates and round-trips the authoritative value. Retain null HP
 for exact full or unlimited, zero only for dry, and the existing UTC
 deadline/ceiling policy. An alternative, if the numeric field types can
 change, is to replace the two numeric representations with exact values and
-add no keys. Neither option was implemented.
+add no keys. The approved approach keeps the numeric fields and adds one
+nullable site field.
 
 This failure uses a max HP expressly permitted by the current finite-content
-contract. All shipped sites remain unlimited. The shipped cargo rounding,
-near-event ordering, tiny-HP, horizon, and capacity round-trip findings are
-still open; this proof does not claim any of them are fixed.
+contract. All shipped sites remain unlimited.

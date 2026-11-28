@@ -134,6 +134,91 @@ List<Map<String, Object?>> _pristineMineJsonList() => [
 ];
 
 void main() {
+  test('validates and preserves supplied exact accrual remainders', () async {
+    final now = DateTime.utc(2026, 8, 27);
+    final raw = _rawWithMine(_rawDocument(state: _progressedState(now)), {
+      'remainingHp': 62.5,
+      'refillAtUtc': null,
+      'everExhausted': true,
+    });
+    final sites = raw['sites']! as Map<String, Object?>;
+    final landing = sites['landingBasin']! as Map<String, Object?>;
+    final repo = MiningSaveRepository(content: finiteMineContent);
+    final valid = {
+      'cargo': '1/1000000000000000000',
+      'hp': {'0': '-1/1000000000000000000'},
+    };
+    for (final (remainder, recover) in <(Object?, bool)>[
+      (valid, false),
+      ({'cargo': '-100/1', 'hp': {}}, true),
+      ({'cargo': '2/4', 'hp': {}}, true),
+      ({'cargo': '0/1', 'hp': {}}, true),
+      ({'cargo': '1/0', 'hp': {}}, true),
+      ({'cargo': null, 'hp': {}}, true),
+      (
+        {
+          'cargo': null,
+          'hp': {'00': '-1/2'},
+        },
+        true,
+      ),
+      (
+        {
+          'cargo': null,
+          'hp': {'9': '1/1000000000000000000'},
+        },
+        true,
+      ),
+      ({'cargo': '1/1', 'hp': {}}, true),
+      (
+        {
+          'cargo': null,
+          'hp': {'0': '-125/2'},
+        },
+        true,
+      ),
+      (
+        {
+          'cargo': null,
+          'hp': {'0': '100/1'},
+        },
+        true,
+      ),
+    ]) {
+      landing['accrualRemainders'] = remainder;
+      SharedPreferences.setMockInitialValues({
+        MiningSaveRepository.saveKey: jsonEncode(raw),
+      });
+      final result = await repo.load(nowUtc: now);
+      expect(result.recoveredFromInvalidSave, recover, reason: '$remainder');
+      if (!recover) {
+        await repo.save(result.state);
+        expect((await repo.load(nowUtc: now)).state.toJson(), raw);
+      }
+    }
+  });
+  test('requires a null precision field even on pristine sites', () async {
+    final now = DateTime.utc(2026, 8, 27);
+    final raw = _rawDocument(nowUtc: now);
+    final sites = raw['sites']! as Map<String, Object?>;
+    final locked =
+        sites[MiningSiteId.carbonRidge.name]! as Map<String, Object?>;
+    final repo = MiningSaveRepository();
+    for (final Object? value in [
+      {'cargo': '1/1000000000000000000', 'hp': {}},
+      null,
+    ]) {
+      if (value == null) {
+        locked.remove('accrualRemainders');
+      } else {
+        locked['accrualRemainders'] = value;
+      }
+      SharedPreferences.setMockInitialValues({
+        MiningSaveRepository.saveKey: jsonEncode(raw),
+      });
+      expect((await repo.load(nowUtc: now)).recoveredFromInvalidSave, isTrue);
+    }
+  });
   final now = DateTime.utc(2026, 8, 27, 12);
 
   setUp(() => SharedPreferences.setMockInitialValues({}));

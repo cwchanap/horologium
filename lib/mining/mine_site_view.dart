@@ -243,7 +243,7 @@ class MineSiteView {
                 .map((other) => other.tier),
             state.technology.logistics,
           );
-          final cargoBlocked = progress.storedAmount > recallCapacity;
+          final cargoBlocked = progress.cargoExceeds(recallCapacity);
           final canRecall =
               !isBusy && active && hasEmptyDockBay && !cargoBlocked;
           final String? disabledReason = isBusy

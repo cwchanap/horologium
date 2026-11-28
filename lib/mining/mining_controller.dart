@@ -303,13 +303,14 @@ class MiningController {
     };
     docks[planetId]![sourceBay] = null;
     final sites = <MiningSiteId, SiteProgress>{...candidate.state.sites};
-    sites[siteId] = progress.copyWith(
+    final deployed = progress.copyWith(
       commissioned: true,
       rigPlacements: [
         ...progress.rigPlacements,
         MiningRigPlacement(tier: sourceTier, cell: cell),
       ],
     );
+    sites[siteId] = _projectCargo(siteId, deployed, candidate.state.technology);
     final wasMastered = content.isPlanetMastered(
       planetId,
       _commissionedSiteIds(candidate.state),
@@ -382,7 +383,7 @@ class MiningController {
       remainingRigs,
       candidate.state.technology.logistics,
     );
-    if (progress.storedAmount > postRecallCapacity) {
+    if (progress.cargoExceeds(postRecallCapacity)) {
       return const MiningActionResult.failure(
         'Sell cargo before recalling this rig.',
       );
@@ -394,12 +395,18 @@ class MiningController {
     };
     docks[planetId]![emptyBay] = tier;
     final sites = <MiningSiteId, SiteProgress>{...candidate.state.sites};
-    sites[siteId] = progress.copyWith(
+    final recalled = progress.copyWith(
       rigPlacements: [
         for (var i = 0; i < progress.rigPlacements.length; i++)
           if (i != placementIndex) progress.rigPlacements[i],
       ],
     );
+    sites[siteId] = progress.cargoRemainder == null
+        ? recalled
+        : recalled.withAccruedCargo(
+            progress.exactStoredAmount,
+            postRecallCapacity,
+          );
     final next = candidate.state.copyWith(docks: docks, sites: sites);
     await repository.save(next);
     _state = next;
@@ -443,7 +450,7 @@ class MiningController {
     };
     docks[planetId]![sourceBay] = null;
     final sites = <MiningSiteId, SiteProgress>{...candidate.state.sites};
-    sites[siteId] = progress.copyWith(
+    final upgraded = progress.copyWith(
       rigPlacements: [
         for (var i = 0; i < progress.rigPlacements.length; i++)
           if (i == placementIndex)
@@ -455,6 +462,7 @@ class MiningController {
             progress.rigPlacements[i],
       ],
     );
+    sites[siteId] = _projectCargo(siteId, upgraded, candidate.state.technology);
     final next = candidate.state.copyWith(docks: docks, sites: sites);
     await repository.save(next);
     _state = next;
@@ -481,14 +489,39 @@ class MiningController {
       return const MiningActionResult.failure('Not enough cash.');
     }
 
+    final technology = candidate.state.technology.withLevel(
+      track,
+      currentLevel + 1,
+    );
     final next = candidate.state.copyWith(
       cash: candidate.state.cash - cost,
-      technology: candidate.state.technology.withLevel(track, currentLevel + 1),
+      technology: technology,
+      sites: track != TechnologyTrack.logistics
+          ? null
+          : {
+              for (final entry in candidate.state.sites.entries)
+                entry.key: _projectCargo(entry.key, entry.value, technology),
+            },
     );
     await repository.save(next);
     _state = next;
     return const MiningActionResult.success();
   });
+
+  SiteProgress _projectCargo(
+    MiningSiteId id,
+    SiteProgress progress,
+    TechnologyLevels technology,
+  ) => progress.cargoRemainder == null
+      ? progress
+      : progress.withAccruedCargo(
+          progress.exactStoredAmount,
+          content.effectiveSiteCapacity(
+            id,
+            progress.rigPlacements.map((placement) => placement.tier),
+            technology.logistics,
+          ),
+        );
 
   Future<MiningActionResult> unlockPlanet(MiningPlanetId id) =>
       _enqueueMutation(() async {
