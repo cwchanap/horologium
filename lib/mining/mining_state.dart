@@ -140,16 +140,43 @@ class MineProgress {
 }
 
 class SiteProgress {
-  SiteProgress({
+  factory SiteProgress({
+    required bool unlocked,
+    required bool commissioned,
+    required double storedAmount,
+    required List<MiningRigPlacement> rigPlacements,
+    List<MineProgress>? mines,
+  }) => SiteProgress._(
+    unlocked: unlocked,
+    commissioned: commissioned,
+    storedAmount: storedAmount,
+    rigPlacements: rigPlacements,
+    mines: _snapshotMines(mines),
+  );
+
+  SiteProgress._({
     required this.unlocked,
     required this.commissioned,
     required this.storedAmount,
     required List<MiningRigPlacement> rigPlacements,
-    List<MineProgress>? mines,
-  }) : rigPlacements = List<MiningRigPlacement>.unmodifiable(rigPlacements),
-       mines = List<MineProgress>.unmodifiable(
-         mines ?? MineProgress.pristineList,
-       );
+    required this.mines,
+  }) : rigPlacements = List<MiningRigPlacement>.unmodifiable(rigPlacements);
+
+  /// Reuses the shared pristine list, freezes newly supplied lists after
+  /// enforcing the authored count, and never re-copies an owned list.
+  static List<MineProgress> _snapshotMines(List<MineProgress>? mines) {
+    if (mines == null || identical(mines, MineProgress.pristineList)) {
+      return MineProgress.pristineList;
+    }
+    if (mines.length != MiningContentRegistry.minesPerSite) {
+      throw ArgumentError.value(
+        mines.length,
+        'mines.length',
+        'must be ${MiningContentRegistry.minesPerSite}',
+      );
+    }
+    return List<MineProgress>.unmodifiable(mines);
+  }
 
   final bool unlocked;
   final bool commissioned;
@@ -163,12 +190,12 @@ class SiteProgress {
     double? storedAmount,
     List<MiningRigPlacement>? rigPlacements,
     List<MineProgress>? mines,
-  }) => SiteProgress(
+  }) => SiteProgress._(
     unlocked: unlocked ?? this.unlocked,
     commissioned: commissioned ?? this.commissioned,
     storedAmount: storedAmount ?? this.storedAmount,
     rigPlacements: rigPlacements ?? this.rigPlacements,
-    mines: mines ?? this.mines,
+    mines: mines == null ? this.mines : _snapshotMines(mines),
   );
 
   Map<String, Object?> toJson() => {
@@ -395,7 +422,7 @@ Map<MiningSiteId, SiteProgress> _copySites(
   Map<MiningSiteId, SiteProgress> source,
 ) => Map<MiningSiteId, SiteProgress>.unmodifiable({
   for (final entry in source.entries)
-    entry.key: SiteProgress(
+    entry.key: SiteProgress._(
       unlocked: entry.value.unlocked,
       commissioned: entry.value.commissioned,
       storedAmount: entry.value.storedAmount,

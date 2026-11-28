@@ -28,6 +28,10 @@ bool hasExactKeys(Map<String, Object?> map, Set<String> expected) =>
 
 class MiningSaveRepository {
   static const saveKey = 'horologium.mergeMining.save';
+  static final RegExp _utcDeadlinePattern = RegExp(
+    r'^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})'
+    r'(?:\.(\d{1,6}))?(Z|[+-]\d{2}:\d{2})$',
+  );
 
   MiningSaveRepository({MiningContentRegistry? content})
     : content = content ?? MiningContentRegistry.stellarMining();
@@ -404,8 +408,8 @@ class MiningSaveRepository {
       if (refillRaw is! String) {
         throw FormatException('$label refillAtUtc must be null or a string');
       }
-      final parsed = DateTime.tryParse(refillRaw);
-      if (parsed == null || !parsed.isUtc) {
+      final parsed = _parseUtcDeadline(refillRaw);
+      if (parsed == null) {
         throw FormatException('$label refillAtUtc must be a UTC timestamp');
       }
       refillAtUtc = parsed;
@@ -421,6 +425,51 @@ class MiningSaveRepository {
       refillAtUtc: refillAtUtc,
       everExhausted: everExhausted,
     );
+  }
+
+  /// Parses an ISO-8601 UTC timestamp without accepting calendar rollover.
+  /// DateTime.tryParse normalizes e.g. November 31 to December 1, which would
+  /// silently turn an invalid save into a valid one.
+  DateTime? _parseUtcDeadline(String raw) {
+    final match = _utcDeadlinePattern.firstMatch(raw);
+    if (match == null) return null;
+
+    final year = int.parse(match.group(1)!);
+    final month = int.parse(match.group(2)!);
+    final day = int.parse(match.group(3)!);
+    final hour = int.parse(match.group(4)!);
+    final minute = int.parse(match.group(5)!);
+    final second = int.parse(match.group(6)!);
+    if (month < 1 || month > 12) return null;
+    if (day < 1 || day > DateTime.utc(year, month + 1, 0).day) return null;
+    if (hour > 23 || minute > 59 || second > 59) return null;
+
+    final fraction = match.group(7);
+    final microseconds = fraction == null
+        ? 0
+        : int.parse(fraction.padRight(6, '0'));
+    var parsed = DateTime.utc(
+      year,
+      month,
+      day,
+      hour,
+      minute,
+      second,
+      microseconds ~/ 1000,
+      microseconds % 1000,
+    );
+
+    final zone = match.group(8)!;
+    if (zone != 'Z') {
+      final offsetHours = int.parse(zone.substring(1, 3));
+      final offsetMinutes = int.parse(zone.substring(4, 6));
+      if (offsetHours > 23 || offsetMinutes > 59) return null;
+      final sign = zone.startsWith('+') ? 1 : -1;
+      parsed = parsed.subtract(
+        Duration(minutes: sign * (offsetHours * 60 + offsetMinutes)),
+      );
+    }
+    return parsed;
   }
 
   MineProgress _normalizeMine(
