@@ -52,23 +52,46 @@ class SiteAdvanceResult {
   final DateTime? firstFullAtUtc;
 }
 
-/// Floating-point guard for deciding whether a physical event belongs to the
-/// current window and whether a refill deadline has arrived. This is far below
-/// one microsecond: event order and drain duration come from physical times,
-/// not from the microsecond ceiling used for reported timestamps.
-const double _eventToleranceSeconds = 1e-12;
+/// Physical-time tolerance for window inclusion and refill arrival. One
+/// microsecond has 1e6 nanoseconds; this is 1e-12 s.
+const double _eventToleranceMicros = 1e-6;
 
-/// Grouping tolerance for physically simultaneous events. Cargo and HP are
-/// updated separately, so long partitioned runs accumulate enough rounding to
-/// separate mathematically tied fill/depletion boundaries. This scales with
-/// the event time while staying far below the 0.5 us distinction the ordered
-/// event tests require.
-double _simultaneousToleranceSeconds(double duration) =>
-    1e-8 + 1e-12 * duration;
+/// Sub-microsecond timeline remainder below this is treated as an exact
+/// microsecond boundary. One nanosecond is far below the one-microsecond
+/// timestamps the save stores.
+const double _fractionToleranceMicros = 1e-3;
 
-/// Absorbs accumulated floating-point addition error when a physical event
-/// time is converted to the microsecond ceiling written to the save.
-const double _timestampToleranceMicros = 1e-6;
+/// Grouping tolerance for physically simultaneous continuous events (fill and
+/// depletion) in microseconds. Long partitioned runs accumulate rounding in
+/// cargo and HP separately, so this scales with the event time while staying
+/// far below the 0.5 us distinction the ordered event tests require.
+double _simultaneousToleranceMicros(double durationMicros) =>
+    1e-2 + 1e-12 * durationMicros;
+
+/// Persisted cargo and HP are quantized to this decimal unit so partitioned
+/// updates of decimal-authored rates do not accumulate binary representation
+/// bias. Above [_maxQuantizedMagnitude] a double's own precision is finer than
+/// this grid, so the value is left untouched.
+const double _stateQuantum = 1e-9;
+const double _maxQuantizedMagnitude = 9e6;
+
+double _quantizeState(double value) {
+  if (!value.isFinite || value.abs() > _maxQuantizedMagnitude) return value;
+  return (value * 1e9).roundToDouble() / 1e9;
+}
+
+double _quantizeHp(double value) {
+  if (value <= 0) return 0;
+  final quantized = _quantizeState(value);
+  return quantized <= 0 ? _stateQuantum : quantized;
+}
+
+double _quantizeStored(double value, double capacity) {
+  if (value >= capacity) return capacity;
+  if (value <= 0) return 0;
+  final quantized = _quantizeState(value);
+  return quantized >= capacity ? capacity : quantized;
+}
 
 class MiningSimulation {
   const MiningSimulation(this.content);
@@ -134,33 +157,52 @@ class MiningSimulation {
       rigs.map((placement) => placement.tier),
       technology.logistics,
     );
-    var stored = progress.storedAmount;
-    var produced = 0.0;
+    final windowMicros = to.difference(from).inMicroseconds;
+    var stored = _quantizeState(progress.storedAmount);
+    final startStored = stored;
     DateTime? firstFullAtUtc;
-    // Reported timestamps are anchored at the window origin or the most recent
-    // refill deadline (an exact integer microsecond), and only the local event
-    // offset is ceiled. This keeps late fill/depletion timestamps exact across
-    // partitioning instead of accumulating error from a large elapsed value.
-    var anchor = from;
-    var elapsedSeconds = 0.0;
+    // The timeline is an exact integer-microsecond cursor plus a sub-microsecond
+    // remainder. All boundary comparisons subtract from an integer, so no
+    // large seconds-to-microseconds conversion can push a timestamp past its
+    // own window or projection horizon.
+    var elapsedMicros = 0;
+    var fractionMicros = 0.0;
     var changed = false;
 
+    DateTime timestampNow() => from.add(
+      Duration(
+        microseconds:
+            elapsedMicros + (fractionMicros > _fractionToleranceMicros ? 1 : 0),
+      ),
+    );
+
+    void advanceTimeline(double deltaMicros) {
+      final whole = deltaMicros.floor();
+      final nextFraction = fractionMicros + (deltaMicros - whole);
+      if (nextFraction >= 1 - _fractionToleranceMicros) {
+        elapsedMicros += whole + 1;
+        fractionMicros = 0;
+      } else if (nextFraction <= _fractionToleranceMicros) {
+        elapsedMicros += whole;
+        fractionMicros = 0;
+      } else {
+        elapsedMicros += whole;
+        fractionMicros = nextFraction;
+      }
+    }
+
     while (true) {
-      // Resolve every refill whose physical deadline has arrived, and update
-      // effective HP only for those restored indexes. Other finite mines keep
-      // their working HP and their future deadlines.
-      DateTime? latestRestored;
-      final restored = _restoreDueMines(mines, (deadline) {
-        final relative =
-            deadline.difference(anchor).inMicroseconds /
-            Duration.microsecondsPerSecond;
-        final due = relative <= elapsedSeconds + _eventToleranceSeconds;
-        if (due &&
-            (latestRestored == null || deadline.isAfter(latestRestored!))) {
-          latestRestored = deadline;
-        }
-        return due;
-      });
+      // Resolve every refill whose exact microsecond deadline has arrived, and
+      // update effective HP only for those restored indexes. Other finite mines
+      // keep their working HP and their future deadlines.
+      final restored = _restoreDueMines(
+        mines,
+        (deadline) =>
+            deadline.difference(from).inMicroseconds -
+                elapsedMicros -
+                fractionMicros <=
+            _eventToleranceMicros,
+      );
       if (restored != null) {
         mines = restored.mines;
         for (final index in restored.restored) {
@@ -169,18 +211,29 @@ class MiningSimulation {
         }
         changed = true;
       }
-      if (latestRestored != null && !latestRestored!.isBefore(anchor)) {
-        final relative =
-            latestRestored!.difference(anchor).inMicroseconds /
-            Duration.microsecondsPerSecond;
-        elapsedSeconds = math.max(0.0, elapsedSeconds - relative);
-        anchor = latestRestored!;
+      final remainingMicros = windowMicros - elapsedMicros - fractionMicros;
+      if (remainingMicros <= _eventToleranceMicros) break;
+
+      // A positive HP below one persisted quantum depletes before any
+      // representable production. Consume it now, so a separate fill boundary
+      // cannot credit cargo at the same zero elapsed time.
+      var exhaustedBeforeProduction = false;
+      for (var index = 0; index < deposits.length; index++) {
+        final authored = maxHp[index];
+        final hp = effectiveHp[index];
+        if (authored == null || hp == null || hp <= 0) continue;
+        if (hp >= _stateQuantum) continue;
+        effectiveHp[index] = 0;
+        mines[index] = mines[index].copyWith(
+          refillAtUtc: timestampNow().add(
+            MiningContentRegistry.mineRefillDuration,
+          ),
+          everExhausted: true,
+        );
+        changed = true;
+        exhaustedBeforeProduction = true;
       }
-      final remainingSeconds =
-          to.difference(anchor).inMicroseconds /
-              Duration.microsecondsPerSecond -
-          elapsedSeconds;
-      if (remainingSeconds <= _eventToleranceSeconds) break;
+      if (exhaustedBeforeProduction) continue;
 
       final free = capacity > stored ? capacity - stored : 0.0;
       final workingTiers = <RigTier>[];
@@ -208,66 +261,80 @@ class MiningSimulation {
           ? 0.0
           : content.effectiveSiteRate(site.id, workingTiers, extraction);
 
-      // Event order comes from physical durations; the microsecond ceiling is
-      // only used for the timestamps written to the save.
-      final eventLimit = remainingSeconds + _eventToleranceSeconds;
-      var nextDuration = double.infinity;
-      void consider(double duration) {
-        // A positive HP can still divide to zero (subnormal); consuming that
-        // zero-duration depletion before production guarantees progress.
-        if (duration >= 0 &&
-            duration <= eventLimit &&
-            duration < nextDuration) {
-          nextDuration = duration;
+      final eventLimitMicros = remainingMicros + _eventToleranceMicros;
+      var nextDurationMicros = double.infinity;
+      var earliestRefillMicros = double.infinity;
+      void consider(double durationMicros) {
+        if (durationMicros > 0 &&
+            durationMicros <= eventLimitMicros &&
+            durationMicros < nextDurationMicros) {
+          nextDurationMicros = durationMicros;
         }
       }
 
       for (final mine in mines) {
         final deadline = mine.refillAtUtc;
         if (deadline == null) continue;
-        final deadlineSeconds =
-            deadline.difference(anchor).inMicroseconds /
-            Duration.microsecondsPerSecond;
-        consider(deadlineSeconds - elapsedSeconds);
+        final durationMicros =
+            deadline.difference(from).inMicroseconds -
+            elapsedMicros -
+            fractionMicros;
+        if (durationMicros > 0 && durationMicros < earliestRefillMicros) {
+          earliestRefillMicros = durationMicros;
+        }
+        consider(durationMicros);
       }
       final depletionDurations = <int, double>{};
       for (final entry in drainByMine.entries) {
-        final duration = effectiveHp[entry.key]! / entry.value;
-        depletionDurations[entry.key] = duration;
-        consider(duration);
+        final durationMicros =
+            effectiveHp[entry.key]! /
+            entry.value *
+            Duration.microsecondsPerSecond;
+        depletionDurations[entry.key] = durationMicros;
+        consider(durationMicros);
       }
-      double? fillDuration;
+      double? fillDurationMicros;
       if (totalRate > 0) {
-        fillDuration = free / totalRate;
-        consider(fillDuration);
+        fillDurationMicros = free / totalRate * Duration.microsecondsPerSecond;
+        consider(fillDurationMicros);
       }
 
-      final hasEvent = nextDuration.isFinite;
-      final dt = hasEvent && nextDuration <= remainingSeconds
-          ? nextDuration
-          : remainingSeconds;
-      final eventElapsed = elapsedSeconds + dt;
-      final simultaneousLimit = hasEvent
-          ? nextDuration + _simultaneousToleranceSeconds(nextDuration)
+      final hasEvent = nextDurationMicros.isFinite;
+      final dtMicros = hasEvent
+          ? math.min(nextDurationMicros, remainingMicros)
+          : remainingMicros;
+      // A refill or the window end is a hard boundary: simultaneous grouping
+      // must not pull a fill (or a later depletion) across it.
+      final hardLimitMicros = math.min(remainingMicros, earliestRefillMicros);
+      final simultaneousLimitMicros = hasEvent
+          ? math.min(
+              nextDurationMicros +
+                  _simultaneousToleranceMicros(nextDurationMicros),
+              hardLimitMicros + _eventToleranceMicros,
+            )
           : double.infinity;
       final fillEvent =
-          hasEvent && fillDuration != null && fillDuration <= simultaneousLimit;
+          hasEvent &&
+          fillDurationMicros != null &&
+          fillDurationMicros <= simultaneousLimitMicros;
       final exhaustedMines = <int>{
         if (hasEvent)
           for (final entry in depletionDurations.entries)
-            if (entry.value <= simultaneousLimit) entry.key,
+            if (entry.value <= simultaneousLimitMicros) entry.key,
       };
 
+      advanceTimeline(dtMicros);
+      final eventTimestamp = timestampNow();
+      final dtSeconds = dtMicros / Duration.microsecondsPerSecond;
       if (totalRate > 0) {
-        final delta = fillEvent ? free : math.min(totalRate * dt, free);
+        final delta = fillEvent ? free : math.min(totalRate * dtSeconds, free);
         if (delta > 0) {
-          stored += delta;
-          if (stored > capacity) stored = capacity;
-          produced += delta;
+          stored = _quantizeStored(stored + delta, capacity);
         }
         for (final entry in drainByMine.entries) {
-          final remaining = effectiveHp[entry.key]! - entry.value * dt;
-          effectiveHp[entry.key] = remaining > 0 ? remaining : 0;
+          effectiveHp[entry.key] = _quantizeHp(
+            effectiveHp[entry.key]! - entry.value * dtSeconds,
+          );
         }
         // HP reaching zero and the exhaustion transition are one decision, so
         // no output can carry zero HP without a deadline and history.
@@ -278,26 +345,25 @@ class MiningSimulation {
           }
           effectiveHp[entry.key] = 0;
           mines[entry.key] = mines[entry.key].copyWith(
-            refillAtUtc: _timestampAt(
-              anchor,
-              eventElapsed,
-            ).add(MiningContentRegistry.mineRefillDuration),
+            refillAtUtc: eventTimestamp.add(
+              MiningContentRegistry.mineRefillDuration,
+            ),
             everExhausted: true,
           );
           changed = true;
         }
         if (stored >= capacity) {
           stored = capacity;
-          firstFullAtUtc ??= _timestampAt(anchor, eventElapsed);
+          firstFullAtUtc ??= eventTimestamp;
         }
         changed = true;
       }
-      elapsedSeconds = eventElapsed;
     }
 
     if (!changed && stored == progress.storedAmount) {
       return SiteAdvanceResult(site: progress, produced: 0);
     }
+    final produced = stored > startStored ? stored - startStored : 0.0;
     return SiteAdvanceResult(
       site: progress.copyWith(
         storedAmount: stored,
@@ -430,18 +496,6 @@ class MiningSimulation {
   if (restoredMines == null) return null;
   return (mines: restoredMines, restored: restoredIndexes);
 }
-
-/// Microsecond ceiling of [elapsedSeconds] from [origin], with a tiny guard so
-/// a mathematically integral event time is not pushed to the next microsecond
-/// by accumulated floating-point addition.
-DateTime _timestampAt(DateTime origin, double elapsedSeconds) => origin.add(
-  Duration(
-    microseconds:
-        (elapsedSeconds * Duration.microsecondsPerSecond -
-                _timestampToleranceMicros)
-            .ceil(),
-  ),
-);
 
 /// Full finite HP is canonicalized to null; partial and dry HP are stored
 /// numerically so serialization never loses a partly worked mine.
