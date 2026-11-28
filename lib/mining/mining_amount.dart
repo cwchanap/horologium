@@ -40,7 +40,6 @@ final class MiningAmount implements Comparable<MiningAmount> {
   static final _one = BigInt.one;
   static final _ten = BigInt.from(10);
   static final zero = MiningAmount._(BigInt.zero, _one);
-  static final halfMinimumDouble = MiningAmount._(_one, _one << 1075);
   static final _remainderPattern = RegExp(r'^-?[1-9][0-9]*/[1-9][0-9]*$');
   final BigInt _n;
   final BigInt _d;
