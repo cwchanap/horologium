@@ -181,6 +181,30 @@ class SiteMetrics {
   return next;
 }
 
+/// Instantaneous active-planet HUD totals: cargo, capacity and floored sale
+/// value. Surfaces that show no Site Deck cards use this instead of building
+/// [SiteDeckView], so they never run a forward time-to-full projection.
+({double cargo, double capacity, int projectedValue}) activePlanetTotals(
+  MiningContentRegistry content,
+  MiningSave state,
+) {
+  var capacity = 0.0;
+  for (final definition in content.planet(state.activePlanetId).sites) {
+    final progress = state.sites[definition.id]!;
+    capacity += SiteMetrics.of(
+      content: content,
+      site: definition,
+      progress: progress,
+      technology: state.technology,
+    ).capacity;
+  }
+  return (
+    cargo: state.storedCargo(content, state.activePlanetId),
+    capacity: capacity,
+    projectedValue: state.saleValue(content, state.activePlanetId),
+  );
+}
+
 class MiningSaleAffordance {
   const MiningSaleAffordance._({
     required this.canSell,
