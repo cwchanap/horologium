@@ -10,6 +10,8 @@ import 'package:horologium/mining/mining_save_repository.dart';
 import 'package:horologium/mining/mining_state.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../support/mining_content_fixtures.dart';
+
 final _content = MiningContentRegistry.stellarMining();
 final _landingSite = _content.site(MiningSiteId.landingBasin);
 
@@ -95,10 +97,12 @@ Map<DockBayId, RigTier?> dock({
   RigTier? b4,
 }) => {DockBayId.b1: b1, DockBayId.b2: b2, DockBayId.b3: b3, DockBayId.b4: b4};
 
-// Homeworld first-resource perimeter cells (n1/n2), derived from the cached
-// first-resource perimeter, not literals — the authored layout owns geometry.
+// Homeworld first-pocket and second-pocket perimeter cells, derived from the
+// cached per-deposit perimeters, not literals — the authored layout owns
+// geometry and each one-cell pocket caps at one rig.
 final n1Cell = _firstResourceCells[0];
-final n2Cell = _firstResourceCells[1];
+final n2Cell =
+    _landingSite.perimeterCellsByDeposit[_landingSite.deposits[1]]!.first;
 // First-deposit deploy cells for sites outside Homeworld, likewise derived
 // from each site's cached first-resource perimeter.
 MiningGridCell firstPerimeterCell(MiningSiteId id) => _content
@@ -287,12 +291,13 @@ void main() {
   Future<MiningController> controllerOver(
     MiningSaveRepository repository, {
     MiningSave? seed,
+    MiningContentRegistry? content,
   }) async {
     await MiningSaveRepository().save(
       seed ?? MiningSave.initial(nowUtc: clock.now),
     );
     final controller = MiningController(
-      content: MiningContentRegistry.stellarMining(),
+      content: content ?? MiningContentRegistry.stellarMining(),
       repository: repository,
       nowUtc: clock.call,
     );
@@ -842,56 +847,70 @@ void main() {
       },
     );
 
-    test('two dock rigs deploy onto one resource and persist', () async {
-      final landingDefinition = _content.site(MiningSiteId.landingBasin);
-      final target = landingDefinition.deposits.first;
-      final cells = landingDefinition.perimeterCellsByDeposit[target]!.toList();
-      expect(cells.length, greaterThanOrEqualTo(2));
+    test(
+      'a capped pocket rejects while another pocket deploys and persists',
+      () async {
+        final landingDefinition = _content.site(MiningSiteId.landingBasin);
+        final target = landingDefinition.deposits.first;
+        final cells = landingDefinition.perimeterCellsByDeposit[target]!
+            .toList();
+        final secondPocketCell = landingDefinition
+            .perimeterCellsByDeposit[landingDefinition.deposits[1]]!
+            .first;
+        expect(cells.length, greaterThanOrEqualTo(2));
 
-      final controller = await controllerOver(
-        MiningSaveRepository(),
-        seed: seededSave(
-          clock.now,
-          docks: docksFor(
-            homeworld: dock(b1: RigTier.t1, b2: RigTier.t1),
+        final controller = await controllerOver(
+          MiningSaveRepository(),
+          seed: seededSave(
+            clock.now,
+            docks: docksFor(
+              homeworld: dock(b1: RigTier.t1, b2: RigTier.t1),
+            ),
+            sites: sitesFor(landing: site(unlocked: true)),
           ),
-          sites: sitesFor(landing: site(unlocked: true)),
-        ),
-      );
+        );
 
-      final first = await controller.deployRig(
-        DockBayId.b1,
-        MiningSiteId.landingBasin,
-        cells[0],
-      );
-      final second = await controller.deployRig(
-        DockBayId.b2,
-        MiningSiteId.landingBasin,
-        cells[1],
-      );
+        final first = await controller.deployRig(
+          DockBayId.b1,
+          MiningSiteId.landingBasin,
+          cells[0],
+        );
+        final capped = await controller.deployRig(
+          DockBayId.b2,
+          MiningSiteId.landingBasin,
+          cells[1],
+        );
+        final second = await controller.deployRig(
+          DockBayId.b2,
+          MiningSiteId.landingBasin,
+          secondPocketCell,
+        );
 
-      expect(first.isSuccess, isTrue);
-      expect(second.isSuccess, isTrue);
-      final expectedPlacements = [
-        MiningRigPlacement(tier: RigTier.t1, cell: cells[0]),
-        MiningRigPlacement(tier: RigTier.t1, cell: cells[1]),
-      ];
-      expect(
-        controller.state.sites[MiningSiteId.landingBasin]!.rigPlacements,
-        expectedPlacements,
-      );
+        expect(first.isSuccess, isTrue);
+        expect(capped.isSuccess, isFalse);
+        expect(capped.message, 'This resource already has its maximum rigs.');
+        expect(second.isSuccess, isTrue);
+        final expectedPlacements = [
+          MiningRigPlacement(tier: RigTier.t1, cell: cells[0]),
+          MiningRigPlacement(tier: RigTier.t1, cell: secondPocketCell),
+        ];
+        expect(
+          controller.state.sites[MiningSiteId.landingBasin]!.rigPlacements,
+          expectedPlacements,
+        );
 
-      final reloaded = MiningController(
-        content: _content,
-        repository: MiningSaveRepository(),
-        nowUtc: clock.call,
-      );
-      await reloaded.initialize();
-      expect(
-        reloaded.state.sites[MiningSiteId.landingBasin]!.rigPlacements,
-        expectedPlacements,
-      );
-    });
+        final reloaded = MiningController(
+          content: _content,
+          repository: MiningSaveRepository(),
+          nowUtc: clock.call,
+        );
+        await reloaded.initialize();
+        expect(
+          reloaded.state.sites[MiningSiteId.landingBasin]!.rigPlacements,
+          expectedPlacements,
+        );
+      },
+    );
 
     test(
       'deploy rejects inactive sites, occupied nodes, and unavailable nodes',
@@ -2143,5 +2162,122 @@ void main() {
         );
       },
     );
+  });
+
+  group('mine progress preservation', () {
+    test(
+      'sale, recall, upgrade and reload keep mine list order and values',
+      () async {
+        final deadline = clock.now.add(const Duration(hours: 1));
+        final mines = [...MineProgress.pristineList];
+        mines[0] = const MineProgress(remainingHp: 60, everExhausted: true);
+        mines[1] = MineProgress(
+          remainingHp: 0,
+          refillAtUtc: deadline,
+          everExhausted: true,
+        );
+        final repository = MiningSaveRepository(content: finiteMineContent);
+        final controller = await controllerOver(
+          repository,
+          content: finiteMineContent,
+          seed: seededSave(
+            clock.now,
+            docks: docksFor(
+              homeworld: dock(b1: RigTier.t1, b2: RigTier.t1),
+            ),
+            sites: sitesFor(
+              landing: SiteProgress(
+                unlocked: true,
+                commissioned: true,
+                storedAmount: 50,
+                rigPlacements: [
+                  MiningRigPlacement(tier: RigTier.t1, cell: n1Cell),
+                ],
+                mines: mines,
+              ),
+            ),
+          ),
+        );
+
+        expect(controller.state.sites[MiningSiteId.landingBasin]!.mines, mines);
+
+        final deploy = await controller.deployRig(
+          DockBayId.b2,
+          MiningSiteId.landingBasin,
+          n2Cell,
+        );
+        expect(deploy.isSuccess, isTrue);
+        expect(controller.state.sites[MiningSiteId.landingBasin]!.mines, mines);
+
+        final sale = await controller.sellAllCargo();
+        expect(sale.isSuccess, isTrue);
+        expect(controller.state.sites[MiningSiteId.landingBasin]!.mines, mines);
+
+        final recall = await controller.recallRig(
+          MiningSiteId.landingBasin,
+          n2Cell,
+        );
+        expect(recall.isSuccess, isTrue);
+        expect(controller.state.sites[MiningSiteId.landingBasin]!.mines, mines);
+
+        final upgrade = await controller.upgradePlacedRig(
+          DockBayId.b2,
+          MiningSiteId.landingBasin,
+          n1Cell,
+        );
+        expect(upgrade.isSuccess, isTrue);
+        expect(controller.state.sites[MiningSiteId.landingBasin]!.mines, mines);
+
+        await controller.checkpoint();
+        final reloaded = MiningController(
+          content: finiteMineContent,
+          repository: repository,
+          nowUtc: clock.call,
+        );
+        await reloaded.initialize();
+
+        expect(reloaded.recoveredFromInvalidSave, isFalse);
+        expect(reloaded.state.sites[MiningSiteId.landingBasin]!.mines, mines);
+      },
+    );
+
+    test('relaunch resets every mine to the pristine list', () async {
+      final mines = [...MineProgress.pristineList];
+      mines[0] = const MineProgress(remainingHp: 60, everExhausted: true);
+      final mastery = seededSave(
+        clock.now,
+        technology: const TechnologyLevels(surveying: 5),
+        unlockedPlanets: MiningPlanetId.values.toSet(),
+        activePlanet: MiningPlanetId.values.last,
+        sites: {
+          for (final planetId in MiningPlanetId.values)
+            for (final definition in _content.planet(planetId).sites)
+              definition.id: site(unlocked: true, commissioned: true),
+        },
+      );
+      final seed = mastery.copyWith(
+        sites: {
+          ...mastery.sites,
+          MiningSiteId.landingBasin: mastery.sites[MiningSiteId.landingBasin]!
+              .copyWith(mines: mines),
+        },
+      );
+      final controller = await controllerOver(
+        MiningSaveRepository(content: finiteMineContent),
+        content: finiteMineContent,
+        seed: seed,
+      );
+      expect(
+        controller.state.sites[MiningSiteId.landingBasin]!.mines[0],
+        const MineProgress(remainingHp: 60, everExhausted: true),
+      );
+
+      final relaunch = await controller.relaunch();
+
+      expect(relaunch.isSuccess, isTrue);
+      for (final progress in controller.state.sites.values) {
+        expect(progress.mines, MineProgress.pristineList);
+      }
+    });
   });
 }
