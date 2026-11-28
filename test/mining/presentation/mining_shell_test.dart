@@ -82,6 +82,16 @@ final landingRigCell = firstPlayableCell(
   MiningContentRegistry.stellarMining().site(MiningSiteId.landingBasin),
 );
 
+/// Authored deposit index mined from [landingRigCell].
+final landingRigDepositIndex = () {
+  final deposits = MiningContentRegistry.stellarMining()
+      .site(MiningSiteId.landingBasin)
+      .deposits;
+  return deposits.indexOf(
+    uniqueAdjacentDeposit(deposits: deposits, cell: landingRigCell)!,
+  );
+}();
+
 MiningSave deployedLandingBasin(DateTime now) {
   final base = MiningSave.initial(nowUtc: now);
   final landing = base.sites[MiningSiteId.landingBasin]!;
@@ -110,6 +120,42 @@ MiningSave deployedLandingState(DateTime now, {double cargo = 0}) {
         ...base.docks[MiningPlanetId.homeworld]!,
         DockBayId.b1: null,
       },
+    },
+  );
+}
+
+/// Landing Basin staffed by one T1 rig, with the mine under that rig dry
+/// until [refillIn] under the finite [content].
+MiningSave dryRefillingLandingState(
+  DateTime now, {
+  required MiningContentRegistry content,
+  required Duration refillIn,
+  double cargo = 0,
+}) {
+  final base = MiningSave.initial(nowUtc: now);
+  final landing = base.sites[MiningSiteId.landingBasin]!;
+  final deposits = content.site(MiningSiteId.landingBasin).deposits;
+  final target = uniqueAdjacentDeposit(
+    deposits: deposits,
+    cell: landingRigCell,
+  )!;
+  final mines = [...landing.mines];
+  mines[deposits.indexOf(target)] = MineProgress(
+    remainingHp: 0,
+    refillAtUtc: now.add(refillIn),
+    everExhausted: true,
+  );
+  return base.copyWith(
+    sites: {
+      ...base.sites,
+      MiningSiteId.landingBasin: landing.copyWith(
+        commissioned: true,
+        storedAmount: cargo,
+        rigPlacements: [
+          MiningRigPlacement(tier: RigTier.t1, cell: landingRigCell),
+        ],
+        mines: mines,
+      ),
     },
   );
 }
@@ -4596,6 +4642,84 @@ void main() {
         await tester.pump();
       },
     );
+
+    testWidgets('pausing arms the fill projected after a dry mine refills', (
+      tester,
+    ) async {
+      final content = MiningContentRegistry.stellarMining(
+        maxMineHp: {
+          MiningSiteId.landingBasin: {landingRigDepositIndex: 1e9},
+        },
+      );
+      final repository = CountingMiningSaveRepository(content: content);
+      await repository.save(
+        dryRefillingLandingState(
+          _start,
+          content: content,
+          refillIn: const Duration(hours: 1),
+        ),
+      );
+      final platform = FakeStorageAlertPlatform();
+      await pumpShell(
+        tester,
+        content: content,
+        repository: repository,
+        storageAlerts: StorageAlerts(platform: platform),
+      );
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+      await tester.pump();
+
+      // The mine is dry for one hour, then a T1 fills the 3600-unit
+      // capacity in 7200 s: 10800 s after the saved checkpoint anchor.
+      expect(platform.scheduleCount, 1);
+      expect(platform.scheduledTitle, 'Landing Basin on Homeworld is full');
+      expect(
+        platform.scheduledAtUtc,
+        _start.add(const Duration(hours: 1, seconds: 7200)),
+      );
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+    });
+
+    testWidgets('pausing with no fill inside the horizon cancels the alert', (
+      tester,
+    ) async {
+      final content = MiningContentRegistry.stellarMining(
+        maxMineHp: {
+          MiningSiteId.landingBasin: {landingRigDepositIndex: 20},
+        },
+      );
+      final repository = CountingMiningSaveRepository(content: content);
+      await repository.save(
+        dryRefillingLandingState(
+          _start,
+          content: content,
+          refillIn: const Duration(hours: 1),
+        ),
+      );
+      final platform = FakeStorageAlertPlatform();
+      await pumpShell(
+        tester,
+        content: content,
+        repository: repository,
+        storageAlerts: StorageAlerts(platform: platform),
+      );
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+      await tester.pump();
+
+      // A 20 HP mine with a T1 drains in 2 s, produces 1 unit per two-hour
+      // cycle, and cannot fill 3600 units inside the 24h horizon.
+      expect(platform.scheduleCount, 0);
+      expect(platform.cancelAllCount, 2);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+    });
 
     testWidgets('resuming cancels the scheduled alert', (tester) async {
       final repository = CountingMiningSaveRepository();
