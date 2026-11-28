@@ -2029,6 +2029,201 @@ void main() {
     );
   });
 
+  group('projectTimeToFull', () {
+    final start = DateTime.utc(2026, 8, 26, 12);
+
+    Duration? project(
+      MiningSave state, {
+      MiningContentRegistry? content,
+      DateTime? anchor,
+    }) {
+      final projectionContent = content ?? _eventContent;
+      return MiningSimulation(projectionContent).projectTimeToFull(
+        site: projectionContent.site(MiningSiteId.landingBasin),
+        progress: eventSite(state),
+        technology: state.technology,
+        anchorUtc: anchor ?? state.lastAccruedAtUtc,
+      );
+    }
+
+    double capacityOf(MiningSave state, {MiningContentRegistry? content}) {
+      final projectionContent = content ?? _eventContent;
+      return projectionContent.effectiveSiteCapacity(
+        MiningSiteId.landingBasin,
+        eventSite(state).rigPlacements.map((placement) => placement.tier),
+        state.technology.logistics,
+      );
+    }
+
+    /// Accrues the same snapshot to [projected] and one microsecond earlier:
+    /// the first instant is full, the second has not filled yet.
+    void expectProjectedFill(
+      MiningSave state,
+      Duration projected, {
+      MiningContentRegistry? content,
+    }) {
+      final projectionContent = content ?? _eventContent;
+      final capacity = capacityOf(state, content: content);
+      final filled = MiningSimulation(
+        projectionContent,
+      ).accrue(state, state.lastAccruedAtUtc.add(projected)).state;
+      expect(eventSite(filled).storedAmount, capacity);
+      final justBefore = MiningSimulation(projectionContent)
+          .accrue(
+            state,
+            state.lastAccruedAtUtc.add(
+              projected - const Duration(microseconds: 1),
+            ),
+          )
+          .state;
+      expect(eventSite(justBefore).storedAmount, lessThan(capacity));
+    }
+
+    test('keeps unlimited legacy straight-line timing', () {
+      final state = eventState(now: start, rigs: [eventRig(3, RigTier.t1)]);
+
+      final projected = project(state);
+
+      expect(projected, const Duration(seconds: 7200));
+      expectProjectedFill(state, projected!);
+    });
+
+    test('waits for a depletion before the would-be fill', () {
+      final state = eventState(
+        now: start,
+        rigs: [eventRig(0, RigTier.t1)],
+        storedAmount: 3598,
+      );
+
+      final projected = project(state);
+
+      expect(projected, const Duration(hours: 2, seconds: 4));
+      expectProjectedFill(state, projected!);
+    });
+
+    test('adds a stored refill deadline to the projected wait', () {
+      final state = eventState(
+        now: start,
+        rigs: [eventRig(0, RigTier.t1)],
+        storedAmount: 3599,
+        mines: {
+          0: MineProgress(
+            remainingHp: 0,
+            refillAtUtc: start.add(const Duration(hours: 1)),
+            everExhausted: true,
+          ),
+        },
+      );
+
+      final projected = project(state);
+
+      expect(projected, const Duration(hours: 1, seconds: 2));
+      expectProjectedFill(state, projected!);
+    });
+
+    test('projects a currently dry site from its next refill', () {
+      final state = eventState(
+        now: start,
+        rigs: [eventRig(0, RigTier.t1)],
+        storedAmount: 3599,
+        mines: {
+          0: MineProgress(
+            remainingHp: 0,
+            refillAtUtc: start.add(const Duration(minutes: 30)),
+            everExhausted: true,
+          ),
+        },
+      );
+
+      final projected = project(state);
+
+      expect(projected, const Duration(minutes: 30, seconds: 2));
+      expectProjectedFill(state, projected!);
+    });
+
+    test('returns null without an actual fill inside the 24h horizon', () {
+      final state = eventState(now: start, rigs: [eventRig(0, RigTier.t1)]);
+
+      expect(project(state), isNull);
+      final held = MiningSimulation(_eventContent)
+          .advanceSite(
+            site: _eventSite,
+            progress: eventSite(state),
+            technology: state.technology,
+            fromUtc: start,
+            toUtc: start.add(MiningContentRegistry.offlineAccrualCap),
+          )
+          .site;
+      expect(held.storedAmount, lessThan(capacityOf(state)));
+      expect(held.storedAmount, greaterThan(0));
+    });
+
+    test('returns null for full storage, locked sites and no rigs', () {
+      final staffed = eventState(now: start, rigs: [eventRig(3, RigTier.t1)]);
+      expect(
+        project(
+          eventState(
+            now: start,
+            rigs: [eventRig(3, RigTier.t1)],
+            storedAmount: 3600,
+          ),
+        ),
+        isNull,
+      );
+      expect(
+        project(
+          staffed.copyWith(
+            sites: {
+              ...staffed.sites,
+              MiningSiteId.landingBasin: eventSite(
+                staffed,
+              ).copyWith(unlocked: false),
+            },
+          ),
+        ),
+        isNull,
+      );
+      expect(project(eventState(now: start)), isNull);
+    });
+
+    test('projects from the supplied anchor without mutating the snapshot', () {
+      final state = eventState(now: start, rigs: [eventRig(3, RigTier.t1)]);
+      final before = state.toJson();
+      final laterAnchor = start.add(const Duration(minutes: 10));
+
+      expect(
+        project(state, anchor: laterAnchor),
+        const Duration(seconds: 7200),
+      );
+      expect(state.toJson(), before);
+    });
+
+    test('an all-dry staffed site still has a future fill', () {
+      final state = eventState(
+        now: start,
+        rigs: [eventRig(0, RigTier.t1), eventRig(1, RigTier.t1)],
+        storedAmount: 7199,
+        mines: {
+          0: MineProgress(
+            remainingHp: 0,
+            refillAtUtc: start.add(const Duration(minutes: 5)),
+            everExhausted: true,
+          ),
+          1: MineProgress(
+            remainingHp: 0,
+            refillAtUtc: start.add(const Duration(hours: 1)),
+            everExhausted: true,
+          ),
+        },
+      );
+
+      final projected = project(state);
+
+      expect(projected, const Duration(minutes: 5, seconds: 2));
+      expectProjectedFill(state, projected!);
+    });
+  });
+
   group('accrual equivalence and caps', () {
     test('long accrual matches short and irregular partitions', () async {
       final state = eventState(

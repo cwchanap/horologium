@@ -1,16 +1,26 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:horologium/mining/mining_content.dart';
+import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/mining_progression_views.dart';
 import 'package:horologium/mining/mining_state.dart';
 import 'package:horologium/mining/site_deck_view.dart';
 
-SiteProgress progress({bool unlocked = false, bool commissioned = false}) =>
-    SiteProgress(
-      unlocked: unlocked,
-      commissioned: commissioned,
-      storedAmount: 0,
-      rigPlacements: const [],
-    );
+import '../support/mining_content_fixtures.dart';
+import '../support/mining_grid_fixtures.dart';
+
+SiteProgress progress({
+  bool unlocked = false,
+  bool commissioned = false,
+  double storedAmount = 0,
+  List<MiningRigPlacement> rigs = const [],
+  List<MineProgress>? mines,
+}) => SiteProgress(
+  unlocked: unlocked,
+  commissioned: commissioned,
+  storedAmount: storedAmount,
+  rigPlacements: rigs,
+  mines: mines,
+);
 
 MiningSave stateWith({
   required DateTime now,
@@ -627,6 +637,48 @@ void main() {
         throwsUnsupportedError,
       );
       expect(() => view.planets.add(homeworld), throwsUnsupportedError);
+    });
+
+    test('reports a dry staffed site at zero rate with full capacity', () {
+      final content = eventMineContent;
+      final site = content.site(MiningSiteId.landingBasin);
+      final cell = firstPlayableCell(site);
+      final depositIndex = site.deposits.indexOf(
+        uniqueAdjacentDeposit(deposits: site.deposits, cell: cell)!,
+      );
+      final view = StellarMapView.from(
+        state: stateWith(
+          now: now,
+          sites: {
+            MiningSiteId.landingBasin: progress(
+              unlocked: true,
+              commissioned: true,
+              storedAmount: 10,
+              rigs: [MiningRigPlacement(tier: RigTier.t1, cell: cell)],
+              mines: [
+                for (var i = 0; i < MiningContentRegistry.minesPerSite; i++)
+                  i == depositIndex
+                      ? MineProgress(
+                          remainingHp: 0,
+                          refillAtUtc: now.add(const Duration(hours: 1)),
+                          everExhausted: true,
+                        )
+                      : const MineProgress(),
+              ],
+            ),
+          },
+        ),
+        content: content,
+      );
+
+      final homeworld = view.planet(MiningPlanetId.homeworld);
+      final indicator = homeworld.siteIndicator(MiningSiteId.landingBasin);
+      expect(indicator.state, MiningSiteCardState.operational);
+      expect(indicator.rate, 0);
+      expect(indicator.capacity, 3600);
+      expect(indicator.cargo, 10);
+      expect(homeworld.rate, 0);
+      expect(homeworld.capacity, 3600);
     });
 
     test(

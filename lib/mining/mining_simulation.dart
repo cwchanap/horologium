@@ -1,8 +1,8 @@
 import 'package:horologium/game/resources/resource_type.dart';
 import 'package:horologium/mining/mining_amount.dart';
 import 'package:horologium/mining/mining_content.dart';
-import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/mining_state.dart';
+import 'package:horologium/mining/site_mining_layout.dart';
 
 class OfflineProductionSummary {
   const OfflineProductionSummary({
@@ -107,30 +107,23 @@ class MiningSimulation {
         produced: 0,
       );
     }
-    final deposits = site.deposits;
+    final layout = SiteMiningLayout.of(
+      content: content,
+      site: site,
+      progress: progress,
+    );
     final extraction = technology.extraction;
-    final maxHp = [
-      for (var i = 0; i < deposits.length; i++) content.maxMineHp(site.id, i),
-    ];
+    final maxHp = layout.maxHp;
     final mines = [...progress.mines];
     final hp = [
-      for (var i = 0; i < deposits.length; i++)
+      for (var i = 0; i < maxHp.length; i++)
         if (maxHp[i] case final max?)
           _exact(mines[i].remainingHp ?? max, mines[i].hpRemainder)
         else
           null,
     ];
     final dirtyHp = <int>{};
-    final rigMineIndex = [
-      for (final placement in rigs)
-        switch (uniqueAdjacentDeposit(
-          deposits: deposits,
-          cell: placement.cell,
-        )) {
-          final deposit? => deposits.indexOf(deposit),
-          null => -1,
-        },
-    ];
+    final rigMineIndex = layout.rigMineIndex;
     final cap = MiningAmount.decimal(capacity);
     final initialStored = progress.exactStoredAmount;
     var stored = initialStored;
@@ -245,6 +238,36 @@ class MiningSimulation {
       produced: (stored - initialStored).toDouble(),
       firstFullAtUtc: firstFullAtUtc,
     );
+  }
+
+  /// Earliest wait from [anchorUtc] until [progress] reaches its current
+  /// capacity, or null when no fill lands inside the shared 24h offline
+  /// horizon. Projects the complete immutable snapshot (exact remainders
+  /// included) through [advanceSite], so depletion, refill and cargo bounds
+  /// match real accrual; nothing is accrued, mutated or persisted. Locked
+  /// sites, no rigs, zero capacity and already-full storage return null.
+  Duration? projectTimeToFull({
+    required MiningSiteDefinition site,
+    required SiteProgress progress,
+    required TechnologyLevels technology,
+    required DateTime anchorUtc,
+  }) {
+    if (!progress.unlocked || progress.rigPlacements.isEmpty) return null;
+    final capacity = content.effectiveSiteCapacity(
+      site.id,
+      progress.rigPlacements.map((placement) => placement.tier),
+      technology.logistics,
+    );
+    if (capacity <= 0 || progress.storedAmount >= capacity) return null;
+    final anchor = anchorUtc.toUtc();
+    final firstFullAtUtc = advanceSite(
+      site: site,
+      progress: progress,
+      technology: technology,
+      fromUtc: anchor,
+      toUtc: anchor.add(MiningContentRegistry.offlineAccrualCap),
+    ).firstFullAtUtc;
+    return firstFullAtUtc?.difference(anchor);
   }
 
   AccrualResult accrue(MiningSave state, DateTime nowUtc) {

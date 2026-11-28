@@ -316,6 +316,8 @@ MineSiteRigView _rig(
   disabledReason: null,
   canUpgradeWithSelection: false,
   upgradeFailure: null,
+  isIdle: false,
+  drainPerSecond: null,
 );
 
 MiningGridCell _firstAdjacentCell(MiningDepositDefinition deposit) =>

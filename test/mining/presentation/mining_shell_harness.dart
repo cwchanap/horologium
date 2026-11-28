@@ -16,6 +16,8 @@ import '../../support/fake_storage_alert_platform.dart';
 import '../../support/mining_grid_fixtures.dart';
 
 class CountingMiningSaveRepository extends MiningSaveRepository {
+  CountingMiningSaveRepository({super.content});
+
   var saveCount = 0;
 
   @override
@@ -269,6 +271,7 @@ Future<void> openFinalMasteryAt(
 Future<void> pumpShell(
   WidgetTester tester, {
   MiningSaveRepository? repository,
+  MiningContentRegistry? content,
   TestClock? clock,
   AudioManager? audioManager,
   StorageAlerts? storageAlerts,
@@ -325,7 +328,7 @@ Future<void> pumpShell(
       storageAlerts ?? StorageAlerts(platform: FakeStorageAlertPlatform());
   final shell = MiningShell(
     key: shellKey,
-    content: MiningContentRegistry.stellarMining(),
+    content: content ?? MiningContentRegistry.stellarMining(),
     repository: repository,
     nowUtc: testClock.call,
     audioManager: audio,

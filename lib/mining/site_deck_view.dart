@@ -1,5 +1,7 @@
 import 'package:horologium/mining/mining_content.dart';
+import 'package:horologium/mining/mining_simulation.dart';
 import 'package:horologium/mining/mining_state.dart';
+import 'package:horologium/mining/site_mining_layout.dart';
 
 enum MiningSiteCardState { locked, available, idle, operational }
 
@@ -17,6 +19,7 @@ class MiningSiteCardView {
     required this.unlockCost,
     required this.unlockDisabledReason,
     required this.isBusy,
+    required this.timeToFull,
   });
 
   final MiningSiteId id;
@@ -32,19 +35,23 @@ class MiningSiteCardView {
   final String? unlockDisabledReason;
   final bool isBusy;
 
+  /// One forward projection per card, computed from the saved anchor. Null
+  /// when the card is not operational, storage is full, or no actual fill
+  /// lands inside the shared 24h horizon.
+  final Duration? timeToFull;
+
   MiningSiteCardState get state => metrics.cardState;
   List<RigTier> get deployedRigs => metrics.deployedRigs;
   double get capacity => metrics.capacity;
   double get rate => metrics.rate;
+  int get dryMineCount => metrics.dryMineCount;
+  int get idleRigCount => metrics.idleRigCount;
 
   String get name => definition.name;
   String get cardAsset => definition.cardAsset;
   bool get isOperational => state == MiningSiteCardState.operational;
   bool get isCargoFull => isOperational && capacity > 0 && cargo >= capacity;
 
-  /// How long until this card's displayed storage fills, or `null` when the
-  /// site is not producing or already full.
-  Duration? get timeToFull => metrics.timeToFull(cargo);
   MiningSiteId? get requiredSite => definition.requiredSite;
   int get requiredSurveyingLevel => definition.requiredSurveyingLevel;
 }
@@ -58,12 +65,24 @@ class SiteMetrics {
     required this.deployedRigs,
     required this.capacity,
     required this.rate,
+    required this.dryMineCount,
+    required this.idleRigCount,
     required this.cardState,
   });
 
+  /// Every deployed rig, in placement order.
   final List<RigTier> deployedRigs;
   final double capacity;
+
+  /// Nominal rate of the rigs whose mine can currently work (unlimited or
+  /// positive HP), in placement order. Full storage keeps this nominal rate.
   final double rate;
+
+  /// Authored finite mines at zero HP, including mines with no rigs.
+  final int dryMineCount;
+
+  /// Deployed rigs parked on a dry mine; full storage is not idleness.
+  final int idleRigCount;
   final MiningSiteCardState cardState;
 
   bool get hasRigs => deployedRigs.isNotEmpty;
@@ -78,6 +97,17 @@ class SiteMetrics {
         .map((placement) => placement.tier)
         .toList();
     final hasRigs = deployedRigs.isNotEmpty;
+    final layout = SiteMiningLayout.of(
+      content: content,
+      site: site,
+      progress: progress,
+    );
+    final workingRigs = <RigTier>[
+      for (var index = 0; index < deployedRigs.length; index++)
+        if (layout.rigMineIndex[index] >= 0 &&
+            layout.isWorking(layout.rigMineIndex[index]))
+          deployedRigs[index],
+    ];
     final capacity = hasRigs
         ? content.effectiveSiteCapacity(
             site.id,
@@ -85,13 +115,13 @@ class SiteMetrics {
             technology.logistics,
           )
         : 0.0;
-    final rate = hasRigs
-        ? content.effectiveSiteRate(
+    final rate = workingRigs.isEmpty
+        ? 0.0
+        : content.effectiveSiteRate(
             site.id,
-            deployedRigs,
+            workingRigs,
             technology.extraction,
-          )
-        : 0.0;
+          );
     final cardState = !progress.unlocked
         ? MiningSiteCardState.locked
         : !progress.commissioned
@@ -103,22 +133,13 @@ class SiteMetrics {
       deployedRigs: deployedRigs,
       capacity: capacity,
       rate: rate,
+      dryMineCount: layout.remainingHp.where((hp) => hp == 0).length,
+      idleRigCount: layout.rigMineIndex
+          .where((index) => index >= 0 && layout.isDry(index))
+          .length,
       cardState: cardState,
     );
   }
-
-  /// How long until storage fills from [cargo] at the current rate, or
-  /// `null` unless the site is operational, producing, and not yet full.
-  Duration? timeToFull(double cargo) =>
-      cardState != MiningSiteCardState.operational ||
-          rate <= 0 ||
-          cargo >= capacity
-      ? null
-      : Duration(
-          microseconds:
-              ((capacity - cargo) / rate * Duration.microsecondsPerSecond)
-                  .ceil(),
-        );
 }
 
 /// Earliest projected storage-full instant across every unlocked planet, or
@@ -131,6 +152,7 @@ class SiteMetrics {
   MiningSave state,
 ) {
   final anchor = state.lastAccruedAtUtc.toUtc();
+  final simulation = MiningSimulation(content);
   ({MiningSiteId site, DateTime atUtc})? next;
   for (final entry in content.planets.entries) {
     if (!state.unlockedPlanetIds.contains(entry.key)) continue;
@@ -142,7 +164,13 @@ class SiteMetrics {
         progress: progress,
         technology: state.technology,
       );
-      final timeToFull = metrics.timeToFull(progress.storedAmount);
+      if (metrics.cardState != MiningSiteCardState.operational) continue;
+      final timeToFull = simulation.projectTimeToFull(
+        site: definition,
+        progress: progress,
+        technology: state.technology,
+        anchorUtc: anchor,
+      );
       if (timeToFull == null) continue;
       final atUtc = anchor.add(timeToFull);
       if (next == null || atUtc.isBefore(next.atUtc)) {
@@ -231,6 +259,8 @@ class SiteDeckView {
     required bool isBusy,
   }) {
     final planet = content.planet(state.activePlanetId);
+    final simulation = MiningSimulation(content);
+    final anchor = state.lastAccruedAtUtc.toUtc();
     final cardList = <MiningSiteCardView>[];
     var commissionedCount = 0;
     var totalCapacity = 0.0;
@@ -244,6 +274,14 @@ class SiteDeckView {
         progress: progress,
         technology: state.technology,
       );
+      final timeToFull = metrics.cardState == MiningSiteCardState.operational
+          ? simulation.projectTimeToFull(
+              site: definition,
+              progress: progress,
+              technology: state.technology,
+              anchorUtc: anchor,
+            )
+          : null;
       final siteProjectedValue = content
           .cargoValue(definition.id, progress.storedAmount, state.relaunchCount)
           .floor();
@@ -273,6 +311,7 @@ class SiteDeckView {
           unlockCost: definition.unlockCost,
           unlockDisabledReason: unlockDisabledReason,
           isBusy: isBusy,
+          timeToFull: timeToFull,
         ),
       );
     }

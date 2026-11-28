@@ -2,6 +2,7 @@ import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/mining_state.dart';
 import 'package:horologium/mining/site_deck_view.dart';
+import 'package:horologium/mining/site_mining_layout.dart';
 
 class MineSiteDepositView {
   const MineSiteDepositView({
@@ -9,6 +10,10 @@ class MineSiteDepositView {
     required this.minerCount,
     required this.slotCount,
     required this.isSurveyed,
+    required this.maxHp,
+    required this.remainingHp,
+    required this.refillAtUtc,
+    required this.refillsIn,
   });
   final MiningDepositDefinition definition;
   final int minerCount;
@@ -16,6 +21,23 @@ class MineSiteDepositView {
   /// Authored rig capacity (the deposit width), never the perimeter length.
   final int slotCount;
   final bool isSurveyed;
+
+  /// Authored finite max HP; null for an unlimited mine.
+  final double? maxHp;
+
+  /// Effective remaining HP: the saved value or the authored max while full;
+  /// null for an unlimited mine.
+  final double? remainingHp;
+
+  /// Refill deadline; null unless [isExhausted].
+  final DateTime? refillAtUtc;
+
+  /// Wait from the saved accrual anchor until [refillAtUtc], clamped at zero;
+  /// null unless [isExhausted]. Derived from the save timestamp, never from a
+  /// forward production projection.
+  final Duration? refillsIn;
+
+  bool get isExhausted => remainingHp == 0;
 }
 
 class MineSiteRigView {
@@ -26,6 +48,8 @@ class MineSiteRigView {
     required this.disabledReason,
     required this.canUpgradeWithSelection,
     required this.upgradeFailure,
+    required this.isIdle,
+    required this.drainPerSecond,
   });
   final MiningRigPlacement placement;
   final MiningDepositDefinition target;
@@ -33,6 +57,13 @@ class MineSiteRigView {
   final String? disabledReason;
   final bool canUpgradeWithSelection;
   final String? upgradeFailure;
+
+  /// True while the rig's finite mine is dry; full storage is not idleness.
+  final bool isIdle;
+
+  /// Actual HP drained per second by this rig: null on an unlimited mine and
+  /// zero while [isIdle].
+  final double? drainPerSecond;
 }
 
 enum MineSiteGridTapAction { deploy, recall, upgrade, blocked }
@@ -206,8 +237,15 @@ class MineSiteView {
       progress: progress,
       technology: state.technology,
     );
+    final layout = SiteMiningLayout.of(
+      content: content,
+      site: definition,
+      progress: progress,
+    );
+    final anchor = state.lastAccruedAtUtc;
 
     final targetByRigCell = <MiningGridCell, MiningDepositDefinition>{};
+    final mineIndexByRigCell = <MiningGridCell, int>{};
     final minerCountByDeposit = <MiningDepositDefinition, int>{};
     for (final placement in progress.rigPlacements) {
       final target = uniqueAdjacentDeposit(
@@ -220,16 +258,23 @@ class MineSiteView {
         );
       }
       targetByRigCell[placement.cell] = target;
+      mineIndexByRigCell[placement.cell] = definition.deposits.indexOf(target);
       minerCountByDeposit[target] = (minerCountByDeposit[target] ?? 0) + 1;
     }
 
     final deposits = List<MineSiteDepositView>.unmodifiable([
-      for (final deposit in definition.deposits)
+      for (var index = 0; index < definition.deposits.length; index++)
         MineSiteDepositView(
-          definition: deposit,
-          minerCount: minerCountByDeposit[deposit] ?? 0,
-          slotCount: deposit.capacity,
-          isSurveyed: surveyingLevel >= deposit.requiredSurveyingLevel,
+          definition: definition.deposits[index],
+          minerCount: minerCountByDeposit[definition.deposits[index]] ?? 0,
+          slotCount: definition.deposits[index].capacity,
+          isSurveyed:
+              surveyingLevel >=
+              definition.deposits[index].requiredSurveyingLevel,
+          maxHp: layout.maxHp[index],
+          remainingHp: layout.remainingHp[index],
+          refillAtUtc: progress.mines[index].refillAtUtc,
+          refillsIn: _refillsIn(progress.mines[index].refillAtUtc, anchor),
         ),
     ]);
 
@@ -267,6 +312,8 @@ class MineSiteView {
               : !active
               ? 'Travel to this planet first.'
               : rigMergeFailure(selectedRig, placement.tier);
+          final mineIndex = mineIndexByRigCell[placement.cell]!;
+          final isIdle = layout.isDry(mineIndex);
           return MineSiteRigView(
             placement: placement,
             target: targetByRigCell[placement.cell]!,
@@ -274,6 +321,15 @@ class MineSiteView {
             disabledReason: disabledReason,
             canUpgradeWithSelection: canUpgradeWithSelection,
             upgradeFailure: upgradeFailure,
+            isIdle: isIdle,
+            drainPerSecond: layout.maxHp[mineIndex] == null
+                ? null
+                : isIdle
+                ? 0.0
+                : content.mineDrainPerSecond(
+                    placement.tier,
+                    state.technology.extraction,
+                  ),
           );
         }(),
     ]);
@@ -338,4 +394,10 @@ class MineSiteView {
       isBusy: isBusy,
     );
   }
+}
+
+Duration? _refillsIn(DateTime? deadline, DateTime anchor) {
+  if (deadline == null) return null;
+  final remaining = deadline.difference(anchor);
+  return remaining.isNegative ? Duration.zero : remaining;
 }

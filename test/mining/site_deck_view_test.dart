@@ -4,16 +4,21 @@ import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/mining_state.dart';
 import 'package:horologium/mining/site_deck_view.dart';
 
+import '../support/mining_content_fixtures.dart';
+import '../support/mining_grid_fixtures.dart';
+
 SiteProgress progress({
   bool unlocked = false,
   bool commissioned = false,
   double storedAmount = 0,
   List<MiningRigPlacement> rigs = const [],
+  List<MineProgress>? mines,
 }) => SiteProgress(
   unlocked: unlocked,
   commissioned: commissioned,
   storedAmount: storedAmount,
   rigPlacements: rigs,
+  mines: mines,
 );
 
 MiningSave stateWith({
@@ -32,6 +37,14 @@ MiningSave stateWith({
 void main() {
   final content = MiningContentRegistry.stellarMining();
   final now = DateTime.utc(2026, 8, 26);
+  final landingSite = content.site(MiningSiteId.landingBasin);
+  final landingCell = firstPlayableCell(landingSite);
+  final landingDepositIndex = landingSite.deposits.indexOf(
+    uniqueAdjacentDeposit(deposits: landingSite.deposits, cell: landingCell)!,
+  );
+  final graniteCell = firstPlayableCell(
+    content.site(MiningSiteId.graniteCrater),
+  );
 
   test('projects active-planet totals and the four card states', () {
     final view = SiteDeckView.from(
@@ -46,12 +59,7 @@ void main() {
             unlocked: true,
             commissioned: true,
             storedAmount: 3,
-            rigs: [
-              MiningRigPlacement(
-                tier: RigTier.t1,
-                cell: const MiningGridCell(2, 4),
-              ),
-            ],
+            rigs: [MiningRigPlacement(tier: RigTier.t1, cell: graniteCell)],
           ),
         },
       ),
@@ -121,12 +129,7 @@ void main() {
               unlocked: true,
               commissioned: true,
               storedAmount: 3600,
-              rigs: const [
-                MiningRigPlacement(
-                  tier: RigTier.t1,
-                  cell: MiningGridCell(3, 2),
-                ),
-              ],
+              rigs: [MiningRigPlacement(tier: RigTier.t1, cell: landingCell)],
             ),
           },
         ),
@@ -149,12 +152,7 @@ void main() {
               unlocked: true,
               commissioned: true,
               storedAmount: 3599,
-              rigs: const [
-                MiningRigPlacement(
-                  tier: RigTier.t1,
-                  cell: MiningGridCell(3, 2),
-                ),
-              ],
+              rigs: [MiningRigPlacement(tier: RigTier.t1, cell: landingCell)],
             ),
           },
         ),
@@ -189,14 +187,32 @@ void main() {
   });
 
   group('timeToFull', () {
-    MiningSiteCardView landingBasin(SiteProgress site) => SiteDeckView.from(
-      state: stateWith(sites: {MiningSiteId.landingBasin: site}),
-      content: content,
+    final rig = [MiningRigPlacement(tier: RigTier.t1, cell: landingCell)];
+    final anchor = DateTime.utc(2026, 8, 26, 12);
+
+    MiningSave saveFor(SiteProgress site, {DateTime? at}) => stateWith(
+      sites: {MiningSiteId.landingBasin: site},
+    ).copyWith(lastAccruedAtUtc: at ?? anchor);
+
+    MiningSiteCardView landingBasin(
+      SiteProgress site, {
+      MiningContentRegistry? registry,
+    }) => SiteDeckView.from(
+      state: saveFor(site),
+      content: registry ?? content,
       isBusy: false,
     ).cards[MiningSiteId.landingBasin]!;
 
-    const rig = [
-      MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(3, 2)),
+    List<MineProgress> dryMines({int index = 0, DateTime? refillAtUtc}) => [
+      for (var i = 0; i < MiningContentRegistry.minesPerSite; i++)
+        if (i == index)
+          MineProgress(
+            remainingHp: 0,
+            refillAtUtc: refillAtUtc,
+            everExhausted: true,
+          )
+        else
+          const MineProgress(),
     ];
 
     test('is exact for a partially filled operational card', () {
@@ -209,13 +225,8 @@ void main() {
         ),
       );
       expect(card.state, MiningSiteCardState.operational);
-      expect(card.rate, greaterThan(0));
-      expect(
-        card.timeToFull,
-        Duration(
-          microseconds: ((card.capacity - 45) / card.rate * 1000000).ceil(),
-        ),
-      );
+      expect(card.rate, 0.5);
+      expect(card.timeToFull, const Duration(seconds: 7110));
     });
 
     test('is null for full, idle, available, and locked cards', () {
@@ -253,35 +264,13 @@ void main() {
       );
     });
 
-    test('is null for an operational card with no rate', () {
-      final producing = landingBasin(
-        progress(
-          unlocked: true,
-          commissioned: true,
-          storedAmount: 45,
-          rigs: rig,
-        ),
+    test('is null when no fill lands inside the 24h horizon', () {
+      final card = landingBasin(
+        progress(unlocked: true, commissioned: true, rigs: rig),
+        registry: eventMineContent,
       );
-      final card = MiningSiteCardView(
-        id: producing.id,
-        definition: producing.definition,
-        metrics: SiteMetrics(
-          deployedRigs: producing.deployedRigs,
-          capacity: producing.capacity,
-          rate: 0,
-          cardState: producing.state,
-        ),
-        isUnlocked: producing.isUnlocked,
-        isCommissioned: producing.isCommissioned,
-        cargo: producing.cargo,
-        projectedValue: producing.projectedValue,
-        canEnter: producing.canEnter,
-        canUnlock: producing.canUnlock,
-        unlockCost: producing.unlockCost,
-        unlockDisabledReason: producing.unlockDisabledReason,
-        isBusy: producing.isBusy,
-      );
-      expect(card.isOperational, isTrue);
+      expect(card.state, MiningSiteCardState.operational);
+      expect(card.rate, 0.5);
       expect(card.timeToFull, isNull);
     });
 
@@ -291,14 +280,147 @@ void main() {
         isNull,
       );
     });
+
+    test('keeps an all-dry staffed card operational at zero rate', () {
+      final state = saveFor(
+        progress(
+          unlocked: true,
+          commissioned: true,
+          storedAmount: 3599,
+          rigs: rig,
+          mines: dryMines(
+            index: landingDepositIndex,
+            refillAtUtc: anchor.add(const Duration(hours: 1)),
+          ),
+        ),
+      );
+      final view = SiteDeckView.from(
+        state: state,
+        content: eventMineContent,
+        isBusy: false,
+      );
+      final card = view.cards[MiningSiteId.landingBasin]!;
+
+      expect(card.state, MiningSiteCardState.operational);
+      expect(card.isOperational, isTrue);
+      expect(card.cargo, 3599);
+      expect(card.capacity, 3600);
+      expect(card.rate, 0);
+      expect(card.dryMineCount, 1);
+      expect(card.idleRigCount, 1);
+      expect(card.isCargoFull, isFalse);
+      expect(view.sale.canSell, isTrue);
+      expect(card.timeToFull, const Duration(hours: 1, seconds: 2));
+      expect(
+        nextStorageFull(eventMineContent, state)?.atUtc,
+        anchor.add(const Duration(hours: 1, seconds: 2)),
+      );
+    });
+
+    test('keeps an all-dry full card full and sellable', () {
+      final state = saveFor(
+        progress(
+          unlocked: true,
+          commissioned: true,
+          storedAmount: 3600,
+          rigs: rig,
+          mines: dryMines(
+            index: landingDepositIndex,
+            refillAtUtc: anchor.add(const Duration(hours: 1)),
+          ),
+        ),
+      );
+      final view = SiteDeckView.from(
+        state: state,
+        content: eventMineContent,
+        isBusy: false,
+      );
+      final card = view.cards[MiningSiteId.landingBasin]!;
+
+      expect(card.state, MiningSiteCardState.operational);
+      expect(card.rate, 0);
+      expect(card.isCargoFull, isTrue);
+      expect(card.timeToFull, isNull);
+      expect(view.sale.canSell, isTrue);
+    });
+
+    test('counts dry mines that have no rig and keeps sale', () {
+      final state = saveFor(
+        progress(
+          unlocked: true,
+          commissioned: true,
+          storedAmount: 5,
+          mines: dryMines(
+            index: 0,
+            refillAtUtc: anchor.add(const Duration(hours: 1)),
+          ),
+        ),
+      );
+      final view = SiteDeckView.from(
+        state: state,
+        content: eventMineContent,
+        isBusy: false,
+      );
+      final card = view.cards[MiningSiteId.landingBasin]!;
+
+      expect(card.state, MiningSiteCardState.idle);
+      expect(card.dryMineCount, 1);
+      expect(card.idleRigCount, 0);
+      expect(card.cargo, 5);
+      expect(card.timeToFull, isNull);
+      expect(view.sale.canSell, isTrue);
+      expect(nextStorageFull(eventMineContent, state), isNull);
+    });
+
+    test('caps the hourly projection at the 24h offline horizon', () {
+      final state = saveFor(
+        progress(
+          unlocked: true,
+          commissioned: true,
+          storedAmount: 3599,
+          rigs: rig,
+          mines: dryMines(
+            index: landingDepositIndex,
+            refillAtUtc: anchor.add(const Duration(hours: 25)),
+          ),
+        ),
+      );
+      final view = SiteDeckView.from(
+        state: state,
+        content: eventMineContent,
+        isBusy: false,
+      );
+
+      expect(view.cards[MiningSiteId.landingBasin]!.timeToFull, isNull);
+      expect(nextStorageFull(eventMineContent, state), isNull);
+    });
+
+    test('does not mutate the save while projecting', () {
+      final state = saveFor(
+        progress(
+          unlocked: true,
+          commissioned: true,
+          storedAmount: 3599,
+          rigs: rig,
+          mines: dryMines(
+            index: landingDepositIndex,
+            refillAtUtc: anchor.add(const Duration(hours: 1)),
+          ),
+        ),
+      );
+      final before = state.toJson();
+
+      SiteDeckView.from(state: state, content: eventMineContent, isBusy: false);
+      nextStorageFull(eventMineContent, state);
+
+      expect(state.toJson(), before);
+    });
   });
 
   group('nextStorageFull', () {
     final anchor = DateTime.utc(2026, 8, 26, 12);
 
-    const t1 = [
-      MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(3, 2)),
-    ];
+    final t1 = [MiningRigPlacement(tier: RigTier.t1, cell: landingCell)];
 
     MiningSave save({
       Set<MiningPlanetId> unlockedPlanets = const {MiningPlanetId.homeworld},
