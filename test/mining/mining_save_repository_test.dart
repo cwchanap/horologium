@@ -538,6 +538,84 @@ void main() {
       }
     });
 
+    test(
+      'round-trips writer extended-year deadlines from an offset boundary',
+      () async {
+        final raw = _rawWithMine(_rawDocument(nowUtc: now), {
+          'remainingHp': 0.0,
+          'refillAtUtc': '9999-12-31T23:30:00-01:00',
+          'everExhausted': true,
+        }, index: 1);
+        final repository = finiteRepository();
+        SharedPreferences.setMockInitialValues({
+          MiningSaveRepository.saveKey: jsonEncode(raw),
+        });
+
+        final first = await repository.load(nowUtc: now);
+        final expected = DateTime.utc(10000, 1, 1, 0, 30);
+        expect(first.recoveredFromInvalidSave, isFalse);
+        expect(
+          first.state.sites[MiningSiteId.landingBasin]!.mines[1].refillAtUtc,
+          expected,
+        );
+
+        await repository.save(first.state);
+        final second = await repository.load(nowUtc: now);
+
+        expect(second.recoveredFromInvalidSave, isFalse);
+        expect(second.state, first.state);
+        expect(
+          second.state.sites[MiningSiteId.landingBasin]!.mines[1].refillAtUtc,
+          expected,
+        );
+      },
+    );
+
+    test('round-trips negative extended-year writer deadlines', () async {
+      final deadline = DateTime.utc(-10000, 1, 1);
+      final initial = MiningSave.initial(nowUtc: now);
+      final mines = [...MineProgress.pristineList];
+      mines[1] = MineProgress(
+        remainingHp: 0,
+        refillAtUtc: deadline,
+        everExhausted: true,
+      );
+      final state = initial.copyWith(
+        sites: {
+          ...initial.sites,
+          MiningSiteId.landingBasin: initial.sites[MiningSiteId.landingBasin]!
+              .copyWith(mines: mines),
+        },
+      );
+      final repository = finiteRepository();
+
+      await repository.save(state);
+      final loaded = await repository.load(nowUtc: now);
+
+      expect(loaded.recoveredFromInvalidSave, isFalse);
+      expect(loaded.state, state);
+      expect(
+        loaded.state.sites[MiningSiteId.landingBasin]!.mines[1].refillAtUtc,
+        deadline,
+      );
+    });
+
+    test('accepts sub-microsecond fractions at Dart precision', () async {
+      final raw = _rawWithMine(_rawDocument(nowUtc: now), {
+        'remainingHp': 0.0,
+        'refillAtUtc': '2026-11-26T20:00:00.1234567Z',
+        'everExhausted': true,
+      }, index: 1);
+
+      final result = await loadRaw(raw);
+
+      expect(result.recoveredFromInvalidSave, isFalse);
+      expect(
+        result.state.sites[MiningSiteId.landingBasin]!.mines[1].refillAtUtc,
+        DateTime.utc(2026, 11, 26, 20, 0, 0, 123, 456),
+      );
+    });
+
     test('accepts an unlocked no-rig dry mine', () async {
       final raw = _rawWithMine(_rawDocument(nowUtc: now), {
         'remainingHp': 0.0,
