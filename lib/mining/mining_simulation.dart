@@ -52,10 +52,15 @@ class SiteAdvanceResult {
   final DateTime? firstFullAtUtc;
 }
 
-/// Events within one microsecond of the window end count as at the end, so a
-/// boundary that floating-point division places a hair past the end still
-/// drains/fills on the final microsecond.
-const double _eventToleranceMicros = 1;
+/// Floating-point guard for deciding whether a physical event belongs to the
+/// current window and whether two events are simultaneous. This is far below
+/// one microsecond: event order and drain duration come from physical times,
+/// not from the microsecond ceiling used for reported timestamps.
+const double _eventToleranceSeconds = 1e-12;
+
+/// Absorbs accumulated floating-point addition error when a physical event
+/// time is converted to the microsecond ceiling written to the save.
+const double _timestampToleranceMicros = 1e-6;
 
 class MiningSimulation {
   const MiningSimulation(this.content);
@@ -122,26 +127,38 @@ class MiningSimulation {
       technology.logistics,
     );
     final windowMicros = to.difference(from).inMicroseconds;
+    final windowSeconds = windowMicros / Duration.microsecondsPerSecond;
     var stored = progress.storedAmount;
     var produced = 0.0;
     DateTime? firstFullAtUtc;
-    var cursor = from;
-    var cursorMicros = 0;
+    var elapsedSeconds = 0.0;
     var changed = false;
 
     while (true) {
-      final restored = _restoreDueMines(mines, cursor);
+      // Resolve every refill whose physical deadline has arrived, and update
+      // effective HP only for those restored indexes. Other finite mines keep
+      // their working HP and their future deadlines.
+      final restored = _restoreDueMines(
+        mines,
+        (deadline) =>
+            deadline.difference(from).inMicroseconds /
+                Duration.microsecondsPerSecond <=
+            elapsedSeconds + _eventToleranceSeconds,
+      );
       if (restored != null) {
-        mines = restored;
-        for (var index = 0; index < deposits.length; index++) {
-          if (maxHp[index] != null) {
-            effectiveHp[index] = maxHp[index];
-          }
+        mines = restored.mines;
+        for (final index in restored.restored) {
+          final authored = maxHp[index];
+          if (authored != null) effectiveHp[index] = authored;
         }
         changed = true;
       }
-      if (cursorMicros >= windowMicros) break;
+      if (windowSeconds - elapsedSeconds <= _eventToleranceSeconds) {
+        elapsedSeconds = windowSeconds;
+        break;
+      }
 
+      final remainingSeconds = windowSeconds - elapsedSeconds;
       final free = capacity > stored ? capacity - stored : 0.0;
       final workingTiers = <RigTier>[];
       final drainByMine = <int, double>{};
@@ -167,66 +184,88 @@ class MiningSimulation {
       final totalRate = workingTiers.isEmpty
           ? 0.0
           : content.effectiveSiteRate(site.id, workingTiers, extraction);
-      final remainingMicros = windowMicros - cursorMicros;
-      var nextOffsetMicros = remainingMicros;
-      for (final mine in mines) {
-        final deadline = mine.refillAtUtc;
-        if (deadline == null) continue;
-        final offset = deadline.difference(cursor).inMicroseconds;
-        if (offset > 0 && offset < nextOffsetMicros) {
-          nextOffsetMicros = offset;
-        }
-      }
-      final depletionMicros = <int, int>{};
-      for (final entry in drainByMine.entries) {
-        final offset = _eventOffsetMicros(
-          effectiveHp[entry.key]! / entry.value,
-          remainingMicros,
-        );
-        if (offset == null) continue;
-        depletionMicros[entry.key] = offset;
-        if (offset < nextOffsetMicros) nextOffsetMicros = offset;
-      }
-      int? fillMicros;
-      if (totalRate > 0) {
-        fillMicros = _eventOffsetMicros(free / totalRate, remainingMicros);
-        if (fillMicros != null && fillMicros < nextOffsetMicros) {
-          nextOffsetMicros = fillMicros;
+
+      // Event order comes from physical durations; the microsecond ceiling is
+      // only used for the timestamps written to the save.
+      final eventLimit = remainingSeconds + _eventToleranceSeconds;
+      var nextDuration = double.infinity;
+      void consider(double duration) {
+        if (duration > 0 && duration <= eventLimit && duration < nextDuration) {
+          nextDuration = duration;
         }
       }
 
-      cursor = cursor.add(Duration(microseconds: nextOffsetMicros));
-      cursorMicros += nextOffsetMicros;
-      final dtSeconds = nextOffsetMicros / Duration.microsecondsPerSecond;
+      for (final mine in mines) {
+        final deadline = mine.refillAtUtc;
+        if (deadline == null) continue;
+        final deadlineSeconds =
+            deadline.difference(from).inMicroseconds /
+            Duration.microsecondsPerSecond;
+        consider(deadlineSeconds - elapsedSeconds);
+      }
+      final depletionDurations = <int, double>{};
+      for (final entry in drainByMine.entries) {
+        final duration = effectiveHp[entry.key]! / entry.value;
+        depletionDurations[entry.key] = duration;
+        consider(duration);
+      }
+      double? fillDuration;
       if (totalRate > 0) {
-        final delta = fillMicros == nextOffsetMicros
-            ? free
-            : math.min(totalRate * dtSeconds, free);
+        fillDuration = free / totalRate;
+        consider(fillDuration);
+      }
+
+      final hasEvent = nextDuration.isFinite;
+      final dt = hasEvent && nextDuration <= remainingSeconds
+          ? nextDuration
+          : remainingSeconds;
+      final eventElapsed = elapsedSeconds + dt;
+      final simultaneousLimit = hasEvent
+          ? nextDuration + _eventToleranceSeconds
+          : double.infinity;
+      final fillEvent =
+          hasEvent && fillDuration != null && fillDuration <= simultaneousLimit;
+      final exhaustedMines = <int>{
+        if (hasEvent)
+          for (final entry in depletionDurations.entries)
+            if (entry.value <= simultaneousLimit) entry.key,
+      };
+
+      if (totalRate > 0) {
+        final delta = fillEvent ? free : math.min(totalRate * dt, free);
         if (delta > 0) {
           stored += delta;
           if (stored > capacity) stored = capacity;
           produced += delta;
-          changed = true;
         }
         for (final entry in drainByMine.entries) {
-          final remaining = effectiveHp[entry.key]! - entry.value * dtSeconds;
+          final remaining = effectiveHp[entry.key]! - entry.value * dt;
           effectiveHp[entry.key] = remaining > 0 ? remaining : 0;
         }
-      }
-      if (fillMicros == nextOffsetMicros) {
-        stored = capacity;
-        firstFullAtUtc ??= cursor;
+        // HP reaching zero and the exhaustion transition are one decision, so
+        // no output can carry zero HP without a deadline and history.
+        for (final entry in drainByMine.entries) {
+          if (effectiveHp[entry.key]! > 0 &&
+              !exhaustedMines.contains(entry.key)) {
+            continue;
+          }
+          effectiveHp[entry.key] = 0;
+          mines[entry.key] = mines[entry.key].copyWith(
+            refillAtUtc: _timestampAt(
+              from,
+              eventElapsed,
+            ).add(MiningContentRegistry.mineRefillDuration),
+            everExhausted: true,
+          );
+          changed = true;
+        }
+        if (stored >= capacity) {
+          stored = capacity;
+          firstFullAtUtc ??= _timestampAt(from, eventElapsed);
+        }
         changed = true;
       }
-      for (final entry in depletionMicros.entries) {
-        if (entry.value != nextOffsetMicros) continue;
-        effectiveHp[entry.key] = 0;
-        mines[entry.key] = mines[entry.key].copyWith(
-          refillAtUtc: cursor.add(MiningContentRegistry.mineRefillDuration),
-          everExhausted: true,
-        );
-        changed = true;
-      }
+      elapsedSeconds = eventElapsed;
     }
 
     if (!changed && stored == progress.storedAmount) {
@@ -289,9 +328,12 @@ class MiningSimulation {
         );
         var siteProgress = advance.site;
         if (rawElapsed > offlineCap) {
-          final restored = _restoreDueMines(siteProgress.mines, now);
+          final restored = _restoreDueMines(
+            siteProgress.mines,
+            (deadline) => !deadline.isAfter(now),
+          );
           if (restored != null) {
-            siteProgress = siteProgress.copyWith(mines: restored);
+            siteProgress = siteProgress.copyWith(mines: restored.mines);
           }
         }
         sites[definition.id] = siteProgress;
@@ -339,31 +381,40 @@ class MiningSimulation {
   }
 }
 
-/// Converts a positive duration in seconds to a microsecond offset no later
-/// than [limitMicros], or null when the event falls clearly past the window.
-int? _eventOffsetMicros(double seconds, int limitMicros) {
-  final micros = seconds * Duration.microsecondsPerSecond;
-  if (micros.isNaN || micros < 0) return null;
-  if (micros > limitMicros + _eventToleranceMicros) return null;
-  final offset = micros.ceil();
-  return offset > limitMicros ? limitMicros : offset;
-}
-
-/// Returns a restored mine list when any refill deadline is due at [atUtc].
-List<MineProgress>? _restoreDueMines(List<MineProgress> mines, DateTime atUtc) {
-  List<MineProgress>? restored;
+/// Returns the restored mine list and the indexes whose deadlines were
+/// cleared when [isDue] matches.
+({List<MineProgress> mines, List<int> restored})? _restoreDueMines(
+  List<MineProgress> mines,
+  bool Function(DateTime deadline) isDue,
+) {
+  List<MineProgress>? restoredMines;
+  final restoredIndexes = <int>[];
   for (var index = 0; index < mines.length; index++) {
     final deadline = mines[index].refillAtUtc;
-    if (deadline != null && !deadline.isAfter(atUtc)) {
-      restored ??= List<MineProgress>.of(mines);
-      restored[index] = restored[index].copyWith(
+    if (deadline != null && isDue(deadline)) {
+      restoredMines ??= List<MineProgress>.of(mines);
+      restoredMines[index] = restoredMines[index].copyWith(
         remainingHp: null,
         refillAtUtc: null,
       );
+      restoredIndexes.add(index);
     }
   }
-  return restored;
+  if (restoredMines == null) return null;
+  return (mines: restoredMines, restored: restoredIndexes);
 }
+
+/// Microsecond ceiling of [elapsedSeconds] from [origin], with a tiny guard so
+/// a mathematically integral event time is not pushed to the next microsecond
+/// by accumulated floating-point addition.
+DateTime _timestampAt(DateTime origin, double elapsedSeconds) => origin.add(
+  Duration(
+    microseconds:
+        (elapsedSeconds * Duration.microsecondsPerSecond -
+                _timestampToleranceMicros)
+            .ceil(),
+  ),
+);
 
 /// Full finite HP is canonicalized to null; partial and dry HP are stored
 /// numerically so serialization never loses a partly worked mine.
@@ -371,9 +422,15 @@ MineProgress _canonicalMine(
   MineProgress mine,
   double effectiveHp,
   double maxHp,
-) => effectiveHp >= maxHp
-    ? MineProgress(
-        refillAtUtc: mine.refillAtUtc,
-        everExhausted: mine.everExhausted,
-      )
-    : mine.copyWith(remainingHp: effectiveHp);
+) {
+  assert(
+    effectiveHp > 0 || (mine.refillAtUtc != null && mine.everExhausted),
+    'zero HP must carry a refill deadline and exhaustion history',
+  );
+  return effectiveHp >= maxHp
+      ? MineProgress(
+          refillAtUtc: mine.refillAtUtc,
+          everExhausted: mine.everExhausted,
+        )
+      : mine.copyWith(remainingHp: effectiveHp);
+}
