@@ -5942,10 +5942,60 @@ void main() {
     Future<void> pumpDeployedShell(
       WidgetTester tester, {
       TestClock? clock,
+      Size viewport = miningShellTestViewport,
     }) async {
       final repository = CountingMiningSaveRepository();
       await repository.save(deployedLandingState(_start));
-      await pumpShell(tester, repository: repository, clock: clock);
+      await pumpShell(
+        tester,
+        repository: repository,
+        clock: clock,
+        viewport: viewport,
+      );
+    }
+
+    MiningSheetScene scene(WidgetTester tester) =>
+        tester.widget<MiningSheetScene>(find.byType(MiningSheetScene));
+
+    /// Opens a scene sheet from the staffed Site Deck, ticks once under it,
+    /// then dismisses and asserts projections resume on the next deck tick.
+    Future<void> expectCoveredDeck(
+      WidgetTester tester,
+      TestClock clock, {
+      required void Function() open,
+      required Finder sheet,
+      required String closeLabel,
+    }) async {
+      MiningSimulation.debugProjectionCount = 0;
+      open();
+      await pumpSheet(tester);
+
+      expect(sheet, findsOneWidget);
+      expect(MiningSimulation.debugProjectionCount, 0);
+      final cargoBefore = scene(tester).cargo;
+
+      await pumpMiningTick(tester, clock);
+      await tester.pump();
+
+      expect(MiningSimulation.debugProjectionCount, 0);
+      expect(
+        shellHandles(
+          tester,
+        ).controller.state.sites[MiningSiteId.landingBasin]!.storedAmount,
+        greaterThan(0),
+      );
+      expect(scene(tester).cargo, greaterThan(cargoBefore));
+
+      await tester.tap(find.bySemanticsLabel(closeLabel));
+      await pumpSheet(tester);
+
+      expect(sheet, findsNothing);
+      expect(find.byKey(const Key('site-deck-scroll')), findsOneWidget);
+
+      MiningSimulation.debugProjectionCount = 0;
+      await pumpMiningTick(tester, clock);
+      await tester.pump();
+      expect(MiningSimulation.debugProjectionCount, greaterThan(0));
     }
 
     Future<void> openMineSite(WidgetTester tester) async {
@@ -6017,6 +6067,120 @@ void main() {
       await tester.pump();
 
       expect(MiningSimulation.debugProjectionCount, 0);
+    });
+
+    testWidgets(
+      'Settings over the deck suppresses projections until dismissal',
+      (tester) async {
+        final clock = TestClock(_start);
+        await pumpDeployedShell(tester, clock: clock);
+
+        await expectCoveredDeck(
+          tester,
+          clock,
+          open: () => shellHandles(tester).openSettings(),
+          sheet: find.byKey(const Key('mining-settings-sheet')),
+          closeLabel: 'Close Settings',
+        );
+      },
+    );
+
+    testWidgets(
+      'Technology over the deck suppresses projections until dismissal',
+      (tester) async {
+        final clock = TestClock(_start);
+        await pumpDeployedShell(tester, clock: clock);
+
+        await expectCoveredDeck(
+          tester,
+          clock,
+          open: () => shellHandles(tester).openTechnology(),
+          sheet: find.byKey(const Key('mining-technology-sheet')),
+          closeLabel: 'Close Technology',
+        );
+      },
+    );
+
+    testWidgets(
+      'a background round trip under the deck sheet keeps it suppressed',
+      (tester) async {
+        final clock = TestClock(_start);
+        await pumpDeployedShell(tester, clock: clock);
+
+        MiningSimulation.debugProjectionCount = 0;
+        shellHandles(tester).openSettings();
+        await pumpSheet(tester);
+        expect(MiningSimulation.debugProjectionCount, 0);
+
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        await tester.pump();
+        await tester.pump();
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pump();
+        await tester.pump();
+        expect(find.byKey(const Key('mining-settings-sheet')), findsOneWidget);
+
+        MiningSimulation.debugProjectionCount = 0;
+        await pumpMiningTick(tester, clock);
+        await tester.pump();
+
+        expect(MiningSimulation.debugProjectionCount, 0);
+
+        await tester.tap(find.bySemanticsLabel('Close Settings'));
+        await pumpSheet(tester);
+        expect(find.byKey(const Key('mining-settings-sheet')), findsNothing);
+
+        MiningSimulation.debugProjectionCount = 0;
+        await pumpMiningTick(tester, clock);
+        await tester.pump();
+        expect(MiningSimulation.debugProjectionCount, greaterThan(0));
+      },
+    );
+
+    testWidgets('switching sheets over the deck keeps projections suppressed', (
+      tester,
+    ) async {
+      final clock = TestClock(_start);
+      await pumpDeployedShell(
+        tester,
+        clock: clock,
+        viewport: const Size(874, 402),
+      );
+
+      MiningSimulation.debugProjectionCount = 0;
+      shellHandles(tester).openSettings();
+      await pumpSheet(tester);
+      expect(find.byKey(const Key('mining-settings-sheet')), findsOneWidget);
+      expect(MiningSimulation.debugProjectionCount, 0);
+
+      // The sheet's own navigation pops Settings and opens Technology while
+      // the first route is still transitioning out.
+      final technologyNav = find.descendant(
+        of: find.byType(MiningSheetScene),
+        matching: find.byKey(const Key('mining-nav-technology')),
+      );
+      await tester.tap(technologyNav);
+      await pumpSheet(tester);
+
+      expect(find.byKey(const Key('mining-settings-sheet')), findsNothing);
+      expect(find.byKey(const Key('mining-technology-sheet')), findsOneWidget);
+      expect(MiningSimulation.debugProjectionCount, 0);
+
+      await pumpMiningTick(tester, clock);
+      await tester.pump();
+      expect(MiningSimulation.debugProjectionCount, 0);
+
+      await tester.tap(find.bySemanticsLabel('Close Technology'));
+      await pumpSheet(tester);
+      expect(find.byKey(const Key('mining-technology-sheet')), findsNothing);
+      expect(find.byKey(const Key('site-deck-scroll')), findsOneWidget);
+
+      MiningSimulation.debugProjectionCount = 0;
+      await pumpMiningTick(tester, clock);
+      await tester.pump();
+      expect(MiningSimulation.debugProjectionCount, greaterThan(0));
     });
   });
 }

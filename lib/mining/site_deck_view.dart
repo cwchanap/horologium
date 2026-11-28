@@ -277,13 +277,17 @@ class SiteDeckView {
 
   MiningSiteCardView card(MiningSiteId id) => cards[id]!;
 
+  /// [projectTimeToFull] is false only while a scene sheet fully covers the
+  /// deck; cards then carry null FULL IN values until the cover closes, so a
+  /// hidden deck never runs a forward projection on every tick.
   static SiteDeckView from({
     required MiningSave state,
     required MiningContentRegistry content,
     required bool isBusy,
+    bool projectTimeToFull = true,
   }) {
     final planet = content.planet(state.activePlanetId);
-    final simulation = MiningSimulation(content);
+    final simulation = projectTimeToFull ? MiningSimulation(content) : null;
     final anchor = state.lastAccruedAtUtc.toUtc();
     final cardList = <MiningSiteCardView>[];
     var commissionedCount = 0;
@@ -298,7 +302,9 @@ class SiteDeckView {
         progress: progress,
         technology: state.technology,
       );
-      final timeToFull = metrics.cardState == MiningSiteCardState.operational
+      final timeToFull =
+          simulation != null &&
+              metrics.cardState == MiningSiteCardState.operational
           ? simulation.projectTimeToFull(
               site: definition,
               progress: progress,
