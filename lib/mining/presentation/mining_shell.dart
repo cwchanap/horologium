@@ -176,6 +176,10 @@ class _MiningShellState extends State<MiningShell>
   DockBayId? _selectedBayId;
   MiningSiteId? _openSiteId;
   int _miningImpactSequence = 0;
+
+  /// Scene sheets currently covering the primary surface. A deck behind any
+  /// of them skips time-to-full projections until the last cover closes.
+  int _sceneSheetDepth = 0;
   MiningNavigationDestination _selectedDestination =
       MiningNavigationDestination.siteDeck;
 
@@ -395,36 +399,42 @@ class _MiningShellState extends State<MiningShell>
           _content.planet(_displayState.activePlanetId).sites.first.id,
     );
 
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      barrierColor: Colors.black26,
-      constraints: const BoxConstraints(maxWidth: double.infinity),
-      sheetAnimationStyle: _reducedMotion ? AnimationStyle.noAnimation : null,
-      builder: (sheetContext) {
-        return ValueListenableBuilder<MiningSave>(
-          valueListenable: _displayNotifier,
-          builder: (context, state, _) {
-            final totals = activePlanetTotals(_content, state);
-            return MiningSheetScene(
-              backgroundAsset: settings ? site.cardAsset : site.cavernAsset,
-              destination: destination,
-              cash: state.cash,
-              cargo: totals.cargo,
-              capacity: totals.capacity,
-              projectedValue: totals.projectedValue,
-              onDestinationSelected: (next) {
-                if (next == destination) return;
-                Navigator.of(sheetContext).pop();
-                _handleNavigation(next);
-              },
-              child: builder(context, state),
-            );
-          },
-        );
-      },
-    );
+    _sceneSheetDepth++;
+    try {
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
+        barrierColor: Colors.black26,
+        constraints: const BoxConstraints(maxWidth: double.infinity),
+        sheetAnimationStyle: _reducedMotion ? AnimationStyle.noAnimation : null,
+        builder: (sheetContext) {
+          return ValueListenableBuilder<MiningSave>(
+            valueListenable: _displayNotifier,
+            builder: (context, state, _) {
+              final totals = activePlanetTotals(_content, state);
+              return MiningSheetScene(
+                backgroundAsset: settings ? site.cardAsset : site.cavernAsset,
+                destination: destination,
+                cash: state.cash,
+                cargo: totals.cargo,
+                capacity: totals.capacity,
+                projectedValue: totals.projectedValue,
+                onDestinationSelected: (next) {
+                  if (next == destination) return;
+                  Navigator.of(sheetContext).pop();
+                  _handleNavigation(next);
+                },
+                child: builder(context, state),
+              );
+            },
+          );
+        },
+      );
+    } finally {
+      _sceneSheetDepth--;
+      if (mounted) setState(() {});
+    }
     if (mounted) unawaited(_audioManager.playSound(GameSound.tap));
   }
 
@@ -1311,6 +1321,7 @@ class _MiningShellState extends State<MiningShell>
           state: _displayState,
           content: _content,
           isBusy: _controller.isBusy,
+          projectTimeToFull: _sceneSheetDepth == 0,
         );
         surface = SiteDeckScreen(
           view: siteDeck,
