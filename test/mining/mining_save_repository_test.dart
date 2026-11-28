@@ -600,6 +600,45 @@ void main() {
       );
     });
 
+    test('round-trips the maximum UTC deadline', () async {
+      final deadline = DateTime.utc(275760, 9, 13);
+      final initial = MiningSave.initial(nowUtc: now);
+      final mines = [...MineProgress.pristineList];
+      mines[1] = MineProgress(
+        remainingHp: 0,
+        refillAtUtc: deadline,
+        everExhausted: true,
+      );
+      final state = initial.copyWith(
+        sites: {
+          ...initial.sites,
+          MiningSiteId.landingBasin: initial.sites[MiningSiteId.landingBasin]!
+              .copyWith(mines: mines),
+        },
+      );
+      final repository = finiteRepository();
+
+      await repository.save(state);
+      final loaded = await repository.load(nowUtc: now);
+
+      expect(loaded.recoveredFromInvalidSave, isFalse);
+      expect(loaded.state, state);
+      expect(
+        loaded.state.sites[MiningSiteId.landingBasin]!.mines[1].refillAtUtc,
+        deadline,
+      );
+    });
+
+    test('rejects a deadline beyond the maximum UTC instant', () async {
+      final raw = _rawWithMine(_rawDocument(nowUtc: now), {
+        'remainingHp': 0.0,
+        'refillAtUtc': '+275760-09-14T00:00:00.000Z',
+        'everExhausted': true,
+      }, index: 1);
+
+      await expectRecovered(raw);
+    });
+
     test('accepts sub-microsecond fractions at Dart precision', () async {
       final raw = _rawWithMine(_rawDocument(nowUtc: now), {
         'remainingHp': 0.0,
