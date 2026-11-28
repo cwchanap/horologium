@@ -1098,7 +1098,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
     final freeSlots = deposit.slotCount - deposit.minerCount;
     return '$resource resource ${definition.size}x${definition.size}, '
         '${deposit.minerCount} miners, '
-        '$freeSlots of ${deposit.slotCount} perimeter slots free.$locked';
+        '$freeSlots of ${deposit.slotCount} slots free.$locked';
   }
 
   String _rigLabel(MineSiteRigView rig) {

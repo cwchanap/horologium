@@ -705,7 +705,7 @@ void main() {
     expect(find.bySemanticsLabel(RegExp(r'Dock bay B1')), findsOneWidget);
     expect(
       find.bySemanticsLabel(
-        RegExp(r'Gold resource 2x2, 1 miners, 3 of 4 perimeter slots free'),
+        RegExp(r'Gold resource 2x2, 1 miners, 1 of 2 slots free'),
       ),
       findsOneWidget,
     );
@@ -1113,7 +1113,7 @@ void main() {
     expect(
       find.bySemanticsLabel(
         RegExp(
-          r'resource \d+x\d+, 0 miners, \d+ of \d+ perimeter slots '
+          r'resource \d+x\d+, 0 miners, \d+ of \d+ slots '
           r'free\. Requires Surveying 1\.',
         ),
       ),
@@ -1124,7 +1124,7 @@ void main() {
     expect(
       find.bySemanticsLabel(
         RegExp(
-          r'resource \d+x\d+, 0 miners, \d+ of \d+ perimeter slots '
+          r'resource \d+x\d+, 0 miners, \d+ of \d+ slots '
           r'free\. Requires Surveying 2\.',
         ),
       ),
