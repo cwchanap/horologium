@@ -72,6 +72,63 @@ void main() {
     );
   });
 
+  test('every authored mine defaults to unlimited HP', () {
+    final content = MiningContentRegistry.stellarMining();
+
+    expect(MiningContentRegistry.minesPerSite, 10);
+    for (final site in content.planets.values.expand(
+      (planet) => planet.sites,
+    )) {
+      expect(
+        site.deposits,
+        hasLength(MiningContentRegistry.minesPerSite),
+        reason: site.name,
+      );
+      for (var index = 0; index < site.deposits.length; index++) {
+        expect(
+          content.maxMineHp(site.id, index),
+          isNull,
+          reason: '${site.name} mine $index',
+        );
+      }
+    }
+  });
+
+  test('factory injects finite mine HP without touching the default', () {
+    final finite = MiningContentRegistry.stellarMining(
+      maxMineHp: const {
+        MiningSiteId.landingBasin: {0: 120.0},
+      },
+    );
+
+    expect(finite.maxMineHp(MiningSiteId.landingBasin, 0), 120.0);
+    expect(finite.maxMineHp(MiningSiteId.landingBasin, 1), isNull);
+    expect(finite.maxMineHp(MiningSiteId.carbonRidge, 0), isNull);
+    expect(
+      MiningContentRegistry.stellarMining().maxMineHp(
+        MiningSiteId.landingBasin,
+        0,
+      ),
+      isNull,
+    );
+  });
+
+  test('mine drain scales authored tier and Extraction values', () {
+    final content = MiningContentRegistry.stellarMining();
+
+    expect(
+      [for (final tier in RigTier.values) content.mineDrainPerSecond(tier, 0)],
+      [10.0, 15.0, 22.5, 32.5, 45.0],
+    );
+    expect(content.mineDrainPerSecond(RigTier.t1, 1), 11.0);
+    expect(content.mineDrainPerSecond(RigTier.t3, 5), 45.0);
+    expect(content.mineDrainPerSecond(RigTier.t5, 5), 90.0);
+  });
+
+  test('authored mines refill after exactly two hours', () {
+    expect(MiningContentRegistry.mineRefillDuration, const Duration(hours: 2));
+  });
+
   test('cargoValue applies the relaunch multiplier unrounded', () {
     final content = MiningContentRegistry.stellarMining();
 
