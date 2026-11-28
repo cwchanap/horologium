@@ -311,6 +311,73 @@ void main() {
     return controller;
   }
 
+  test('repeated normal sales retain a long exact HP remainder', () async {
+    const id = MiningSiteId.landingBasin;
+    final content = MiningContentRegistry.stellarMining(
+      maxMineHp: const {
+        id: {0: 123000, 1: 123000},
+      },
+    );
+    final repository = MiningSaveRepository(content: content);
+    Future<MiningController> loadController() async {
+      final controller = MiningController(
+        content: content,
+        repository: repository,
+        nowUtc: clock.call,
+      );
+      await controller.initialize();
+      expect(controller.recoveredFromInvalidSave, isFalse);
+      return controller;
+    }
+
+    var controller = await loadController();
+    expect(
+      (await controller.deployRig(DockBayId.b1, id, n1Cell)).isSuccess,
+      isTrue,
+    );
+    clock.now = clock.now.add(const Duration(seconds: 7200));
+    expect((await controller.sellAllCargo()).isSuccess, isTrue);
+    clock.now = clock.now.add(const Duration(seconds: 2099));
+    expect((await controller.sellAllCargo()).isSuccess, isTrue);
+    expect(
+      (await controller.deployRig(DockBayId.b2, id, n2Cell)).isSuccess,
+      isTrue,
+    );
+    expect((await controller.spawnRig()).isSuccess, isTrue);
+    expect(
+      (await controller.deployRig(DockBayId.b1, id, n3Cell)).isSuccess,
+      isTrue,
+    );
+
+    // The first mine runs x seconds; then the surviving finite mine and the
+    // unlimited mine fill at t = 10800 - x/2. The first mine refills after
+    // storage fills, leaving the other with 12300 - t = 1500 + x/2 seconds.
+    // From x = 3001, each sale alternates which mine carries 3000 + 2^-n.
+    const cycles = 1200;
+    for (var n = 1; n <= cycles; n++) {
+      clock.now = clock.now.add(const Duration(seconds: 10300));
+      expect((await controller.sellAllCargo()).isSuccess, isTrue);
+      if (n == cycles ~/ 2) controller = await loadController();
+    }
+
+    final checkpoint = controller.state;
+    controller = await loadController();
+    expect(controller.state, checkpoint);
+    final mine = controller.state.sites[id]!.mines[0];
+    expect(mine.remainingHp, 30000);
+    expect(mine.hpRemainder.toString(), '5/${BigInt.one << (cycles - 1)}');
+
+    // Losing that tiny remainder changes the mine's state at this anchor.
+    clock.now = clock.now.add(const Duration(seconds: 10200));
+    await controller.refresh();
+    final dry = controller.state.sites[id]!.mines[0];
+    expect(dry.remainingHp, 0);
+    expect(dry.refillAtUtc, clock.now.add(const Duration(microseconds: 1)));
+    clock.now = clock.now.add(const Duration(microseconds: 1));
+    await controller.refresh();
+    expect(controller.state.sites[id]!.mines[0].remainingHp, isNull);
+  });
+
   group('initialization and refresh', () {
     test('failed initial persistence does not lose a fresh state', () async {
       final repository = AlwaysFailingSaveRepository();

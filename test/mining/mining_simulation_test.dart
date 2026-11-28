@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:horologium/game/resources/resource_type.dart';
+import 'package:horologium/mining/mining_amount.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/mining_save_repository.dart';
@@ -1651,7 +1652,7 @@ void main() {
       await expectRepositoryRoundTrip(accrued.state, content: content);
     });
 
-    test('subnormal HP consumes a zero-duration depletion', () async {
+    test('subnormal HP produces exact cargo before depletion', () async {
       final content = MiningContentRegistry.stellarMining(
         maxMineHp: const {
           MiningSiteId.landingBasin: {0: 20},
@@ -1666,11 +1667,18 @@ void main() {
       final direct = MiningSimulation(
         content,
       ).accrue(state, start.add(const Duration(seconds: 1)));
-      expect(eventSite(direct.state).storedAmount, 0);
+      final exactCargo = MiningAmount.readRemainder(
+        '1/${BigInt.from(4) * BigInt.from(10).pow(324)}',
+      );
+      expect(eventSite(direct.state).exactStoredAmount, exactCargo);
+      expect(eventSite(direct.state).storedAmount, double.minPositive);
       expect(direct.summary.produced[ResourceType.gold], 0);
       final directMine = eventMine(direct.state, 0);
       expect(directMine.remainingHp, 0);
-      expect(directMine.refillAtUtc, start.add(const Duration(hours: 2)));
+      expect(
+        directMine.refillAtUtc,
+        start.add(const Duration(hours: 2, microseconds: 1)),
+      );
       expect(directMine.everExhausted, isTrue);
 
       final firstSplit = MiningSimulation(
@@ -1679,14 +1687,14 @@ void main() {
       final split = MiningSimulation(
         content,
       ).accrue(firstSplit.state, start.add(const Duration(seconds: 1)));
-      expect(eventSite(firstSplit.state).storedAmount, 0);
-      expect(eventSite(split.state).storedAmount, 0);
+      expect(eventSite(firstSplit.state).exactStoredAmount, exactCargo);
+      expect(eventSite(split.state).exactStoredAmount, exactCargo);
       expect(eventMine(split.state, 0), directMine);
       expectCanonicalMines(split.state, content);
       await expectRepositoryRoundTrip(split.state, content: content);
     });
 
-    test('a subnormal depletion never credits cargo at zero elapsed', () async {
+    test('subnormal depletion does not fill nearly full storage', () async {
       final content = MiningContentRegistry.stellarMining(
         maxMineHp: const {
           MiningSiteId.landingBasin: {0: 20},
@@ -1705,11 +1713,20 @@ void main() {
         content: content,
       );
       expect(eventSite(direct.state).storedAmount, 3599.999999999);
+      expect(
+        eventSite(direct.state).cargoRemainder,
+        MiningAmount.readRemainder(
+          '1/${BigInt.from(4) * BigInt.from(10).pow(324)}',
+        ),
+      );
       expect(direct.summary.produced[ResourceType.gold], 0);
       expect(direct.summary.fullSites, isEmpty);
       final directMine = eventMine(direct.state, 0);
       expect(directMine.remainingHp, 0);
-      expect(directMine.refillAtUtc, start.add(const Duration(hours: 2)));
+      expect(
+        directMine.refillAtUtc,
+        start.add(const Duration(hours: 2, microseconds: 1)),
+      );
       expect(directMine.everExhausted, isTrue);
 
       final firstSplit = accrueEvent(
@@ -1727,6 +1744,56 @@ void main() {
       expectCanonicalMines(split.state, content);
       await expectRepositoryRoundTrip(split.state, content: content);
     });
+
+    test(
+      'a reloaded subnormal tail preserves both exhaustion histories',
+      () async {
+        final content = MiningContentRegistry.stellarMining(
+          maxMineHp: const {
+            MiningSiteId.landingBasin: {0: 120, 1: 100000},
+          },
+        );
+        final initial = await expectRepositoryRoundTrip(
+          eventState(
+            now: start,
+            rigs: [eventRig(0, RigTier.t1), eventRig(1, RigTier.t1)],
+            storedAmount: 3599.99999725,
+            mines: {
+              0: MineProgress(
+                remainingHp: 0.00001,
+                hpRemainder: MiningAmount.readRemainder(
+                  '1/${BigInt.from(10).pow(330) + BigInt.one}',
+                ),
+              ),
+              1: const MineProgress(remainingHp: 72000.00003),
+            },
+          ),
+          content: content,
+        );
+        final simulation = MiningSimulation(content);
+        final end = start.add(const Duration(hours: 2, microseconds: 4));
+        final direct = simulation.accrue(initial, end).state;
+        final prefix = await expectRepositoryRoundTrip(
+          simulation
+              .accrue(initial, start.add(const Duration(microseconds: 1)))
+              .state,
+          content: content,
+        );
+        final split = simulation.accrue(prefix, end).state;
+        expect(eventSite(direct).storedAmount, 7200);
+        expect(eventMine(direct, 1).remainingHp, 0);
+        expect(eventMine(direct, 1).everExhausted, isTrue);
+        expect(
+          eventMine(direct, 1).refillAtUtc,
+          start.add(const Duration(hours: 4, microseconds: 3)),
+        );
+        expect(eventMine(split, 1).everExhausted, isTrue);
+        expect(
+          await expectRepositoryRoundTrip(split, content: content),
+          await expectRepositoryRoundTrip(direct, content: content),
+        );
+      },
+    );
 
     test('a 24h refill does not pull a later fill into the horizon', () async {
       // Three dry T5s retain capacity (46,800) while one T1 works an unlimited

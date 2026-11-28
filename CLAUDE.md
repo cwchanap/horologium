@@ -30,6 +30,7 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
   per-planet production plus flat full-site IDs without reading Flutter or
   device state. The kernel interprets existing rate/limit doubles using their
   shortest decimal text and integrates exact elapsed time, HP, and cargo.
+  Positive durations stay exact; only the reported UTC timestamp is ceiled.
 - `MiningSaveRepository` exclusively owns the mining-save SharedPreferences
   key, strict decoding, current-save validation, and missing/invalid
   recovery.
