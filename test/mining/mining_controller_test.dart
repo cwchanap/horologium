@@ -2277,6 +2277,7 @@ void main() {
       expect(relaunch.isSuccess, isTrue);
       for (final progress in controller.state.sites.values) {
         expect(progress.mines, MineProgress.pristineList);
+        expect(identical(progress.mines, MineProgress.pristineList), isTrue);
       }
     });
   });

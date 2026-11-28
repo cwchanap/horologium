@@ -608,8 +608,20 @@ void main() {
           'extra': 1,
         }),
       );
-      await expectRecovered(_rawWithMine(_rawDocument(nowUtc: now), -1.0));
-      await expectRecovered(_rawWithMine(_rawDocument(nowUtc: now), 'twelve'));
+      await expectRecovered(
+        _rawWithMine(_rawDocument(nowUtc: now), {
+          'remainingHp': -1.0,
+          'refillAtUtc': null,
+          'everExhausted': false,
+        }),
+      );
+      await expectRecovered(
+        _rawWithMine(_rawDocument(nowUtc: now), {
+          'remainingHp': 'twelve',
+          'refillAtUtc': null,
+          'everExhausted': false,
+        }),
+      );
       await expectRecovered(
         _rawWithMine(_rawDocument(nowUtc: now), {
           'remainingHp': 12.0,
@@ -699,10 +711,33 @@ void main() {
       for (final entry in cases.entries) {
         await expectRecovered(
           _rawWithMine(_rawDocument(nowUtc: now), entry.value, index: 1),
-          repository: MiningSaveRepository(),
+          repository: finiteRepository(),
         );
       }
     });
+
+    test(
+      'rejects non-calendar refill timestamps on a valid dry mine',
+      () async {
+        for (final timestamp in [
+          '2026-11-31T20:00:00.000Z',
+          '2026-02-30T20:00:00.000Z',
+          '2026-13-01T20:00:00.000Z',
+          '2026-01-01T24:00:00.000Z',
+          '2026-01-01T20:60:00.000Z',
+          '2026-01-01T20:00:60.000Z',
+        ]) {
+          await expectRecovered(
+            _rawWithMine(_rawDocument(nowUtc: now), {
+              'remainingHp': 0.0,
+              'refillAtUtc': timestamp,
+              'everExhausted': true,
+            }, index: 1),
+            repository: finiteRepository(),
+          );
+        }
+      },
+    );
 
     test('rejects finite state on an unlimited authored mine', () async {
       final cases = <Map<String, Object?>>[

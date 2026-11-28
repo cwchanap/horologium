@@ -3,6 +3,12 @@ import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/mining_state.dart';
 
+/// A full authored-length mine list with one entry replaced.
+List<MineProgress> minesWith(MineProgress mine, {int index = 0}) => [
+  for (var i = 0; i < MiningContentRegistry.minesPerSite; i++)
+    i == index ? mine : const MineProgress(),
+];
+
 void main() {
   test('technology levels access and replace one exhaustive track', () {
     const levels = TechnologyLevels(extraction: 1, logistics: 2, surveying: 3);
@@ -114,18 +120,21 @@ void main() {
       storedAmount: 0,
       rigPlacements: const [],
     );
-    expect(defaults.mines, MineProgress.pristineList);
+    expect(identical(defaults.mines, MineProgress.pristineList), isTrue);
     expect(defaults.toJson()['mines'], [
       for (var i = 0; i < MiningContentRegistry.minesPerSite; i++)
         {'remainingHp': null, 'refillAtUtc': null, 'everExhausted': false},
     ]);
 
     final deadline = DateTime.utc(2026, 11, 26, 20);
-    final source = <MineProgress>[
-      const MineProgress(remainingHp: 12.5),
-      MineProgress(remainingHp: 0, refillAtUtc: deadline, everExhausted: true),
-      const MineProgress(remainingHp: 0.5, everExhausted: true),
-    ];
+    final source = [...MineProgress.pristineList];
+    source[0] = const MineProgress(remainingHp: 12.5);
+    source[1] = MineProgress(
+      remainingHp: 0,
+      refillAtUtc: deadline,
+      everExhausted: true,
+    );
+    source[2] = const MineProgress(remainingHp: 0.5, everExhausted: true);
     final progress = SiteProgress(
       unlocked: true,
       commissioned: true,
@@ -135,6 +144,7 @@ void main() {
     );
     source[0] = const MineProgress(remainingHp: 99);
 
+    expect(identical(progress.mines, source), isFalse);
     expect(progress.mines[0], const MineProgress(remainingHp: 12.5));
     expect(progress.mines[1].refillAtUtc, deadline);
     expect(progress.mines[1].everExhausted, isTrue);
@@ -146,12 +156,16 @@ void main() {
       () => progress.mines.add(const MineProgress()),
       throwsUnsupportedError,
     );
-    expect(progress.copyWith().mines, progress.mines);
+    expect(identical(progress.copyWith().mines, progress.mines), isTrue);
+    final replacement = minesWith(const MineProgress(everExhausted: true));
+    expect(progress.copyWith(mines: replacement).mines, replacement);
     expect(
-      progress.copyWith(mines: const [MineProgress(everExhausted: true)]).mines,
-      const [MineProgress(everExhausted: true)],
+      identical(progress.copyWith(mines: replacement).mines, replacement),
+      isFalse,
     );
-    expect(progress.toJson()['mines'], [
+    final jsonMines = progress.toJson()['mines']! as List<Object?>;
+    expect(jsonMines, hasLength(MiningContentRegistry.minesPerSite));
+    expect(jsonMines.take(3), [
       {'remainingHp': 12.5, 'refillAtUtc': null, 'everExhausted': false},
       {
         'remainingHp': 0.0,
@@ -162,6 +176,78 @@ void main() {
     ]);
   });
 
+  test('site progress requires the authored mine count', () {
+    final other = MiningContentRegistry.minesPerSite;
+    for (final length in [0, 1, other - 1, other + 1]) {
+      expect(
+        () => SiteProgress(
+          unlocked: true,
+          commissioned: false,
+          storedAmount: 0,
+          rigPlacements: const [],
+          mines: List<MineProgress>.filled(length, const MineProgress()),
+        ),
+        throwsArgumentError,
+        reason: 'length $length',
+      );
+    }
+    final progress = SiteProgress(
+      unlocked: true,
+      commissioned: false,
+      storedAmount: 0,
+      rigPlacements: const [],
+    );
+    expect(
+      () => progress.copyWith(
+        mines: List<MineProgress>.filled(1, const MineProgress()),
+      ),
+      throwsArgumentError,
+    );
+  });
+
+  test('pristine and unchanged mine lists stay identical through copies', () {
+    final now = DateTime.utc(2026, 8, 26, 12);
+    final initial = MiningSave.initial(nowUtc: now);
+    for (final progress in initial.sites.values) {
+      expect(identical(progress.mines, MineProgress.pristineList), isTrue);
+    }
+
+    final landing = initial.sites[MiningSiteId.landingBasin]!;
+    expect(
+      identical(landing.copyWith().mines, MineProgress.pristineList),
+      isTrue,
+    );
+    expect(
+      identical(
+        initial.copyWith().sites[MiningSiteId.landingBasin]!.mines,
+        MineProgress.pristineList,
+      ),
+      isTrue,
+    );
+
+    final custom = SiteProgress(
+      unlocked: true,
+      commissioned: true,
+      storedAmount: 0,
+      rigPlacements: const [],
+      mines: minesWith(const MineProgress(remainingHp: 7)),
+    );
+    final state = initial.copyWith(
+      sites: {...initial.sites, MiningSiteId.landingBasin: custom},
+    );
+    expect(
+      identical(state.sites[MiningSiteId.landingBasin]!.mines, custom.mines),
+      isTrue,
+    );
+    expect(
+      identical(
+        state.copyWith().sites[MiningSiteId.landingBasin]!.mines,
+        custom.mines,
+      ),
+      isTrue,
+    );
+  });
+
   test('mine progress participates in site and save equality', () {
     final now = DateTime.utc(2026, 8, 26, 12);
     final base = MiningSave.initial(nowUtc: now);
@@ -170,7 +256,7 @@ void main() {
       commissioned: false,
       storedAmount: 0,
       rigPlacements: const [],
-      mines: const [MineProgress(remainingHp: 7)],
+      mines: minesWith(const MineProgress(remainingHp: 7)),
     );
     final state = base.copyWith(
       sites: {...base.sites, MiningSiteId.landingBasin: partial},
@@ -190,7 +276,7 @@ void main() {
           sites: {
             ...base.sites,
             MiningSiteId.landingBasin: partial.copyWith(
-              mines: const [MineProgress(remainingHp: 8)],
+              mines: minesWith(const MineProgress(remainingHp: 8)),
             ),
           },
         ),
@@ -267,7 +353,7 @@ void main() {
         },
     };
     final placements = <MiningRigPlacement>[];
-    final mineValues = <MineProgress>[const MineProgress(remainingHp: 5)];
+    final mineValues = minesWith(const MineProgress(remainingHp: 5));
     final sites = <MiningSiteId, SiteProgress>{
       for (final site in MiningSiteId.values)
         site: SiteProgress(
