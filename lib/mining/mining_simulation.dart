@@ -52,7 +52,6 @@ class SiteAdvanceResult {
 }
 
 final _microsPerSecond = MiningAmount.integer(Duration.microsecondsPerSecond);
-final _underflowMicros = MiningAmount.halfMinimumDouble * _microsPerSecond;
 // Preserve authored ties despite last-place noise in the double inputs/rate.
 // Apply 10 ps only at a reached fill, never to include a future fill/refill
 // or to advance a cursor. This is independent of the caller's partition.
@@ -189,13 +188,9 @@ class MiningSimulation {
       };
       final depletion = <int, MiningAmount>{};
       for (final entry in drainRates.entries) {
-        final duration = hp[entry.key]! / entry.value;
-        depletion[entry.key] = duration <= _underflowMicros
-            ? cursor
-            : cursor + duration;
-        if (depletion[entry.key]! < boundary) {
-          boundary = depletion[entry.key]!;
-        }
+        final dryAt = cursor + hp[entry.key]! / entry.value;
+        depletion[entry.key] = dryAt;
+        if (dryAt < boundary) boundary = dryAt;
       }
       final fill = rate.isPositive ? cursor + free / rate : null;
       if (fill != null && fill < boundary) boundary = fill;
