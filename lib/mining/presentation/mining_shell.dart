@@ -399,6 +399,7 @@ class _MiningShellState extends State<MiningShell>
           _content.planet(_displayState.activePlanetId).sites.first.id,
     );
 
+    ModalRoute<void>? sheetRoute;
     _sceneSheetDepth++;
     try {
       await showModalBottomSheet<void>(
@@ -409,6 +410,7 @@ class _MiningShellState extends State<MiningShell>
         constraints: const BoxConstraints(maxWidth: double.infinity),
         sheetAnimationStyle: _reducedMotion ? AnimationStyle.noAnimation : null,
         builder: (sheetContext) {
+          sheetRoute ??= ModalRoute.of<void>(sheetContext);
           return ValueListenableBuilder<MiningSave>(
             valueListenable: _displayNotifier,
             builder: (context, state, _) {
@@ -431,6 +433,11 @@ class _MiningShellState extends State<MiningShell>
           );
         },
       );
+      // The pushed future resolves when the route is popped, before its exit
+      // animation starts. Keep the cover counted until the transition (and
+      // overlay removal) has finished, so the deck cannot forecast on the
+      // first exit frame while the sheet still covers it.
+      await sheetRoute?.completed;
     } finally {
       _sceneSheetDepth--;
       if (mounted) setState(() {});

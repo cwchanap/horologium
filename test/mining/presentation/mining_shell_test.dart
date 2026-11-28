@@ -5957,6 +5957,31 @@ void main() {
     MiningSheetScene scene(WidgetTester tester) =>
         tester.widget<MiningSheetScene>(find.byType(MiningSheetScene));
 
+    /// Pops a covered sheet, checks a mid-exit frame before settling, and
+    /// returns the deck to view. The deck must not forecast until the route's
+    /// exit animation has actually finished.
+    Future<void> dismissCoveredSheet(
+      WidgetTester tester, {
+      required Finder sheet,
+      required String closeLabel,
+    }) async {
+      MiningSimulation.debugProjectionCount = 0;
+      await tester.tap(find.bySemanticsLabel(closeLabel));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(sheet, findsOneWidget);
+      expect(
+        MiningSimulation.debugProjectionCount,
+        0,
+        reason: 'the covered deck must not forecast during the exit animation',
+      );
+
+      await pumpSheet(tester);
+      expect(sheet, findsNothing);
+      expect(find.byKey(const Key('site-deck-scroll')), findsOneWidget);
+    }
+
     /// Opens a scene sheet from the staffed Site Deck, ticks once under it,
     /// then dismisses and asserts projections resume on the next deck tick.
     Future<void> expectCoveredDeck(
@@ -5986,11 +6011,7 @@ void main() {
       );
       expect(scene(tester).cargo, greaterThan(cargoBefore));
 
-      await tester.tap(find.bySemanticsLabel(closeLabel));
-      await pumpSheet(tester);
-
-      expect(sheet, findsNothing);
-      expect(find.byKey(const Key('site-deck-scroll')), findsOneWidget);
+      await dismissCoveredSheet(tester, sheet: sheet, closeLabel: closeLabel);
 
       MiningSimulation.debugProjectionCount = 0;
       await pumpMiningTick(tester, clock);
@@ -6128,9 +6149,11 @@ void main() {
 
         expect(MiningSimulation.debugProjectionCount, 0);
 
-        await tester.tap(find.bySemanticsLabel('Close Settings'));
-        await pumpSheet(tester);
-        expect(find.byKey(const Key('mining-settings-sheet')), findsNothing);
+        await dismissCoveredSheet(
+          tester,
+          sheet: find.byKey(const Key('mining-settings-sheet')),
+          closeLabel: 'Close Settings',
+        );
 
         MiningSimulation.debugProjectionCount = 0;
         await pumpMiningTick(tester, clock);
@@ -6172,10 +6195,11 @@ void main() {
       await tester.pump();
       expect(MiningSimulation.debugProjectionCount, 0);
 
-      await tester.tap(find.bySemanticsLabel('Close Technology'));
-      await pumpSheet(tester);
-      expect(find.byKey(const Key('mining-technology-sheet')), findsNothing);
-      expect(find.byKey(const Key('site-deck-scroll')), findsOneWidget);
+      await dismissCoveredSheet(
+        tester,
+        sheet: find.byKey(const Key('mining-technology-sheet')),
+        closeLabel: 'Close Technology',
+      );
 
       MiningSimulation.debugProjectionCount = 0;
       await pumpMiningTick(tester, clock);
