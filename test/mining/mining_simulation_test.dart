@@ -2222,6 +2222,82 @@ void main() {
       expect(projected, const Duration(minutes: 5, seconds: 2));
       expectProjectedFill(state, projected!);
     });
+
+    test('stops at the first fill without building a result', () {
+      final state = eventState(
+        now: start,
+        rigs: [eventRig(3, RigTier.t1)],
+        mines: {
+          0: MineProgress(
+            remainingHp: 0,
+            refillAtUtc: start.add(const Duration(hours: 3)),
+            everExhausted: true,
+          ),
+        },
+      );
+      final progress = eventSite(state);
+      final eventSimulation = MiningSimulation(_eventContent);
+      final result = eventSimulation.advanceSite(
+        site: _eventSite,
+        progress: progress,
+        technology: state.technology,
+        fromUtc: start,
+        toUtc: start.add(MiningContentRegistry.offlineAccrualCap),
+        projectionOnly: true,
+      );
+
+      expect(result.firstFullAtUtc, start.add(const Duration(seconds: 7200)));
+      expect(result.site, same(progress));
+      expect(result.produced, 0);
+
+      // Ordinary accrual keeps the end-of-window refill that the projection
+      // stops before: mine 0 is due at +3h, after the +2h fill.
+      final accrued = MiningSimulation(
+        _eventContent,
+      ).accrue(state, start.add(MiningContentRegistry.offlineAccrualCap)).state;
+      expect(eventMine(accrued, 0).remainingHp, isNull);
+      expect(eventMine(accrued, 0).refillAtUtc, isNull);
+    });
+
+    test('skips the discarded snapshot when the horizon has no fill', () {
+      final state = eventState(
+        now: start,
+        rigs: [eventRig(0, RigTier.t1)],
+        mines: {
+          1: MineProgress(
+            remainingHp: 0,
+            refillAtUtc: start.add(const Duration(hours: 1)),
+            everExhausted: true,
+          ),
+        },
+      );
+      final progress = eventSite(state);
+      final eventSimulation = MiningSimulation(_eventContent);
+      final result = eventSimulation.advanceSite(
+        site: _eventSite,
+        progress: progress,
+        technology: state.technology,
+        fromUtc: start,
+        toUtc: start.add(MiningContentRegistry.offlineAccrualCap),
+        projectionOnly: true,
+      );
+
+      expect(result.firstFullAtUtc, isNull);
+      expect(result.site, same(progress));
+      expect(result.produced, 0);
+
+      // The ordinary kernel still restores the due refill and integrates ore.
+      final ordinary = eventSimulation.advanceSite(
+        site: _eventSite,
+        progress: progress,
+        technology: state.technology,
+        fromUtc: start,
+        toUtc: start.add(MiningContentRegistry.offlineAccrualCap),
+      );
+      expect(ordinary.site.mines[1].remainingHp, isNull);
+      expect(ordinary.site.mines[1].refillAtUtc, isNull);
+      expect(ordinary.site.storedAmount, greaterThan(progress.storedAmount));
+    });
   });
 
   group('accrual equivalence and caps', () {

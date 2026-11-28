@@ -45,9 +45,10 @@ class SiteAdvanceResult {
   final double produced;
 
   /// The instant cargo first reaches capacity inside the window, or null when
-  /// the site starts full or does not fill. The returned [site] is still
-  /// advanced to the window end so refill state stays canonical; the instant
-  /// lets callers project time-to-full from this same event routine.
+  /// the site starts full or does not fill. An ordinary advance still returns
+  /// [site] advanced to the window end so refill state stays canonical; a
+  /// projection-only advance returns the unchanged input because only this
+  /// instant is consumed.
   final DateTime? firstFullAtUtc;
 }
 
@@ -61,6 +62,11 @@ class MiningSimulation {
   const MiningSimulation(this.content);
   final MiningContentRegistry content;
 
+  /// Debug-only count of forward projections, so tests can assert that
+  /// surfaces which show no Site Deck cards never run one. Gameplay never
+  /// reads it, and release assertions strip the increment.
+  static int debugProjectionCount = 0;
+
   /// Advances one unlocked site deterministically over `[fromUtc, toUtc]`.
   ///
   /// Rigs are grouped once by their unique adjacent authored deposit. Working
@@ -70,12 +76,20 @@ class MiningSimulation {
   /// advances between actual depletion, refill and cargo-fill boundaries, so
   /// its cost follows events rather than seconds. Refills run even with no rigs
   /// or full storage, and locked sites are the caller's responsibility.
+  ///
+  /// With [projectionOnly], the same event loop stops at the first fill and
+  /// returns the unchanged [progress] (with only [SiteAdvanceResult.firstFullAtUtc]
+  /// meaningful) instead of processing later refills and building a snapshot
+  /// the projection caller would discard. No fill likewise returns [progress]
+  /// rather than the discarded end-of-horizon snapshot. Ordinary accrual keeps
+  /// advancing to the window end, including refills due after a fill.
   SiteAdvanceResult advanceSite({
     required MiningSiteDefinition site,
     required SiteProgress progress,
     required TechnologyLevels technology,
     required DateTime fromUtc,
     required DateTime toUtc,
+    bool projectionOnly = false,
   }) {
     final from = fromUtc.toUtc();
     final to = toUtc.toUtc();
@@ -193,6 +207,13 @@ class MiningSimulation {
       if (filled) {
         stored = cap;
         firstFullAtUtc = timestamp();
+        if (projectionOnly) {
+          return SiteAdvanceResult(
+            site: progress,
+            produced: 0,
+            firstFullAtUtc: firstFullAtUtc,
+          );
+        }
       } else {
         stored += rate * dt;
       }
@@ -216,6 +237,9 @@ class MiningSimulation {
       }
     }
 
+    if (projectionOnly) {
+      return SiteAdvanceResult(site: progress, produced: 0);
+    }
     final cargoChanged = stored != initialStored;
     if (!cargoChanged && dirtyHp.isEmpty) {
       return SiteAdvanceResult(site: progress, produced: 0);
@@ -252,6 +276,10 @@ class MiningSimulation {
     required TechnologyLevels technology,
     required DateTime anchorUtc,
   }) {
+    assert(() {
+      debugProjectionCount++;
+      return true;
+    }());
     if (!progress.unlocked || progress.rigPlacements.isEmpty) return null;
     final capacity = content.effectiveSiteCapacity(
       site.id,
@@ -266,6 +294,7 @@ class MiningSimulation {
       technology: technology,
       fromUtc: anchor,
       toUtc: anchor.add(MiningContentRegistry.offlineAccrualCap),
+      projectionOnly: true,
     ).firstFullAtUtc;
     return firstFullAtUtc?.difference(anchor);
   }
