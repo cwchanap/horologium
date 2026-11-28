@@ -53,10 +53,18 @@ class SiteAdvanceResult {
 }
 
 /// Floating-point guard for deciding whether a physical event belongs to the
-/// current window and whether two events are simultaneous. This is far below
+/// current window and whether a refill deadline has arrived. This is far below
 /// one microsecond: event order and drain duration come from physical times,
 /// not from the microsecond ceiling used for reported timestamps.
 const double _eventToleranceSeconds = 1e-12;
+
+/// Grouping tolerance for physically simultaneous events. Cargo and HP are
+/// updated separately, so long partitioned runs accumulate enough rounding to
+/// separate mathematically tied fill/depletion boundaries. This scales with
+/// the event time while staying far below the 0.5 us distinction the ordered
+/// event tests require.
+double _simultaneousToleranceSeconds(double duration) =>
+    1e-8 + 1e-12 * duration;
 
 /// Absorbs accumulated floating-point addition error when a physical event
 /// time is converted to the microsecond ceiling written to the save.
@@ -126,11 +134,14 @@ class MiningSimulation {
       rigs.map((placement) => placement.tier),
       technology.logistics,
     );
-    final windowMicros = to.difference(from).inMicroseconds;
-    final windowSeconds = windowMicros / Duration.microsecondsPerSecond;
     var stored = progress.storedAmount;
     var produced = 0.0;
     DateTime? firstFullAtUtc;
+    // Reported timestamps are anchored at the window origin or the most recent
+    // refill deadline (an exact integer microsecond), and only the local event
+    // offset is ceiled. This keeps late fill/depletion timestamps exact across
+    // partitioning instead of accumulating error from a large elapsed value.
+    var anchor = from;
     var elapsedSeconds = 0.0;
     var changed = false;
 
@@ -138,13 +149,18 @@ class MiningSimulation {
       // Resolve every refill whose physical deadline has arrived, and update
       // effective HP only for those restored indexes. Other finite mines keep
       // their working HP and their future deadlines.
-      final restored = _restoreDueMines(
-        mines,
-        (deadline) =>
-            deadline.difference(from).inMicroseconds /
-                Duration.microsecondsPerSecond <=
-            elapsedSeconds + _eventToleranceSeconds,
-      );
+      DateTime? latestRestored;
+      final restored = _restoreDueMines(mines, (deadline) {
+        final relative =
+            deadline.difference(anchor).inMicroseconds /
+            Duration.microsecondsPerSecond;
+        final due = relative <= elapsedSeconds + _eventToleranceSeconds;
+        if (due &&
+            (latestRestored == null || deadline.isAfter(latestRestored!))) {
+          latestRestored = deadline;
+        }
+        return due;
+      });
       if (restored != null) {
         mines = restored.mines;
         for (final index in restored.restored) {
@@ -153,12 +169,19 @@ class MiningSimulation {
         }
         changed = true;
       }
-      if (windowSeconds - elapsedSeconds <= _eventToleranceSeconds) {
-        elapsedSeconds = windowSeconds;
-        break;
+      if (latestRestored != null && !latestRestored!.isBefore(anchor)) {
+        final relative =
+            latestRestored!.difference(anchor).inMicroseconds /
+            Duration.microsecondsPerSecond;
+        elapsedSeconds = math.max(0.0, elapsedSeconds - relative);
+        anchor = latestRestored!;
       }
+      final remainingSeconds =
+          to.difference(anchor).inMicroseconds /
+              Duration.microsecondsPerSecond -
+          elapsedSeconds;
+      if (remainingSeconds <= _eventToleranceSeconds) break;
 
-      final remainingSeconds = windowSeconds - elapsedSeconds;
       final free = capacity > stored ? capacity - stored : 0.0;
       final workingTiers = <RigTier>[];
       final drainByMine = <int, double>{};
@@ -190,7 +213,11 @@ class MiningSimulation {
       final eventLimit = remainingSeconds + _eventToleranceSeconds;
       var nextDuration = double.infinity;
       void consider(double duration) {
-        if (duration > 0 && duration <= eventLimit && duration < nextDuration) {
+        // A positive HP can still divide to zero (subnormal); consuming that
+        // zero-duration depletion before production guarantees progress.
+        if (duration >= 0 &&
+            duration <= eventLimit &&
+            duration < nextDuration) {
           nextDuration = duration;
         }
       }
@@ -199,7 +226,7 @@ class MiningSimulation {
         final deadline = mine.refillAtUtc;
         if (deadline == null) continue;
         final deadlineSeconds =
-            deadline.difference(from).inMicroseconds /
+            deadline.difference(anchor).inMicroseconds /
             Duration.microsecondsPerSecond;
         consider(deadlineSeconds - elapsedSeconds);
       }
@@ -221,7 +248,7 @@ class MiningSimulation {
           : remainingSeconds;
       final eventElapsed = elapsedSeconds + dt;
       final simultaneousLimit = hasEvent
-          ? nextDuration + _eventToleranceSeconds
+          ? nextDuration + _simultaneousToleranceSeconds(nextDuration)
           : double.infinity;
       final fillEvent =
           hasEvent && fillDuration != null && fillDuration <= simultaneousLimit;
@@ -252,7 +279,7 @@ class MiningSimulation {
           effectiveHp[entry.key] = 0;
           mines[entry.key] = mines[entry.key].copyWith(
             refillAtUtc: _timestampAt(
-              from,
+              anchor,
               eventElapsed,
             ).add(MiningContentRegistry.mineRefillDuration),
             everExhausted: true,
@@ -261,7 +288,7 @@ class MiningSimulation {
         }
         if (stored >= capacity) {
           stored = capacity;
-          firstFullAtUtc ??= _timestampAt(from, eventElapsed);
+          firstFullAtUtc ??= _timestampAt(anchor, eventElapsed);
         }
         changed = true;
       }
