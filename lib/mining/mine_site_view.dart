@@ -12,6 +12,8 @@ class MineSiteDepositView {
   });
   final MiningDepositDefinition definition;
   final int minerCount;
+
+  /// Authored rig capacity (the deposit width), never the perimeter length.
   final int slotCount;
   final bool isSurveyed;
 }
@@ -226,7 +228,7 @@ class MineSiteView {
         MineSiteDepositView(
           definition: deposit,
           minerCount: minerCountByDeposit[deposit] ?? 0,
-          slotCount: definition.perimeterCellsByDeposit[deposit]!.length,
+          slotCount: deposit.capacity,
           isSurveyed: surveyingLevel >= deposit.requiredSurveyingLevel,
         ),
     ]);

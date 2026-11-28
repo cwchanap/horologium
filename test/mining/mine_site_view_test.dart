@@ -362,23 +362,27 @@ void main() {
     expect(view.gridTapOutcome(_landingRigCell).message, 'Dock is full.');
   });
 
-  test('two rigs on one resource share its target and miner count', () {
+  test('two rigs on one seam share its target and authored slot cap', () {
     final site = content.site(MiningSiteId.landingBasin);
-    final target = site.deposits.first;
+    final target = site.deposits.firstWhere((deposit) => deposit.size == 2);
     final cells = site.perimeterCellsByDeposit[target]!.toList();
     expect(cells.length, greaterThanOrEqualTo(2));
 
-    final view = viewFor(
-      stateWith(
-        landing: progress(
-          commissioned: true,
-          rigs: [
-            MiningRigPlacement(tier: RigTier.t2, cell: cells[0]),
-            MiningRigPlacement(tier: RigTier.t1, cell: cells[1]),
-          ],
-        ),
-      ),
-    );
+    final state =
+        stateWith(
+          landing: progress(
+            commissioned: true,
+            rigs: [
+              MiningRigPlacement(tier: RigTier.t2, cell: cells[0]),
+              MiningRigPlacement(tier: RigTier.t1, cell: cells[1]),
+            ],
+          ),
+        ).copyWith(
+          technology: TechnologyLevels(
+            surveying: target.requiredSurveyingLevel,
+          ),
+        );
+    final view = viewFor(state);
 
     expect(view.rigs[0].target, target);
     expect(view.rigs[1].target, target);
@@ -386,12 +390,21 @@ void main() {
       (deposit) => deposit.definition == target,
     );
     expect(depositView.minerCount, 2);
-    expect(depositView.slotCount, cells.length);
+    expect(depositView.slotCount, target.capacity);
+    expect(depositView.slotCount, 2);
+    expect(depositView.slotCount, lessThan(cells.length));
+    for (final deposit in view.deposits) {
+      expect(
+        deposit.slotCount,
+        deposit.definition.capacity,
+        reason: '${deposit.definition.x},${deposit.definition.y}',
+      );
+    }
     final locked = view.deposits.singleWhere(
-      (deposit) => deposit.definition == _depositAt(site, 1),
+      (deposit) => deposit.definition == _depositAt(site, 2),
     );
     expect(locked.minerCount, 0);
-    expect(locked.slotCount, greaterThan(0));
+    expect(locked.slotCount, locked.definition.capacity);
     expect(locked.isSurveyed, isFalse);
   });
 

@@ -913,11 +913,11 @@ void main() {
       (_) {},
     );
 
-    // The rig at (0,14) mines the 2x2 seam at (0,15): one miner, three of
-    // four perimeter slots free.
+    // The rig at (0,14) mines the 2x2 seam at (0,15): one miner, one of its
+    // two authored slots free.
     expect(
       find.bySemanticsLabel(
-        RegExp(r'Gold resource 2x2, 1 miners, 3 of 4 perimeter slots free\.'),
+        RegExp(r'Gold resource 2x2, 1 miners, 1 of 2 slots free\.'),
       ),
       findsOneWidget,
     );
@@ -928,7 +928,7 @@ void main() {
     expect(
       find.bySemanticsLabel(
         RegExp(
-          r'Gold resource 3x3, 0 miners, \d+ of \d+ perimeter slots '
+          r'Gold resource 3x3, 0 miners, 3 of 3 slots '
           r'free\. Requires Surveying 1\.',
         ),
       ),
@@ -939,7 +939,7 @@ void main() {
     expect(
       find.bySemanticsLabel(
         RegExp(
-          r'Gold resource 4x4, 0 miners, \d+ of \d+ perimeter slots '
+          r'Gold resource 4x4, 0 miners, 4 of 4 slots '
           r'free\. Requires Surveying 2\.',
         ),
       ),
