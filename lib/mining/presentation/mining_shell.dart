@@ -390,12 +390,10 @@ class _MiningShellState extends State<MiningShell>
     required Widget Function(BuildContext context, MiningSave state) builder,
   }) async {
     final settings = destination == MiningNavigationDestination.settings;
-    final deck = SiteDeckView.from(
-      state: _displayState,
-      content: _content,
-      isBusy: _controller.isBusy,
+    final site = _content.site(
+      _openSiteId ??
+          _content.planet(_displayState.activePlanetId).sites.first.id,
     );
-    final site = _content.site(_openSiteId ?? deck.sites.first.id);
 
     await showModalBottomSheet<void>(
       context: context,
@@ -408,18 +406,14 @@ class _MiningShellState extends State<MiningShell>
         return ValueListenableBuilder<MiningSave>(
           valueListenable: _displayNotifier,
           builder: (context, state, _) {
-            final liveDeck = SiteDeckView.from(
-              state: state,
-              content: _content,
-              isBusy: _controller.isBusy,
-            );
+            final totals = activePlanetTotals(_content, state);
             return MiningSheetScene(
               backgroundAsset: settings ? site.cardAsset : site.cavernAsset,
               destination: destination,
               cash: state.cash,
-              cargo: liveDeck.totalCargo,
-              capacity: liveDeck.totalCapacity,
-              projectedValue: liveDeck.projectedValue,
+              cargo: totals.cargo,
+              capacity: totals.capacity,
+              projectedValue: totals.projectedValue,
               onDestinationSelected: (next) {
                 if (next == destination) return;
                 Navigator.of(sheetContext).pop();
@@ -1293,18 +1287,14 @@ class _MiningShellState extends State<MiningShell>
         ),
       );
     } else {
-      final siteDeck = SiteDeckView.from(
-        state: _displayState,
-        content: _content,
-        isBusy: _controller.isBusy,
-      );
       final siteId = _openSiteId;
       if (_selectedDestination == MiningNavigationDestination.stellarMap) {
+        final totals = activePlanetTotals(_content, _displayState);
         surface = StellarMapScreen(
           cash: _displayState.cash,
-          cargo: siteDeck.totalCargo,
-          capacity: siteDeck.totalCapacity,
-          projectedValue: siteDeck.projectedValue,
+          cargo: totals.cargo,
+          capacity: totals.capacity,
+          projectedValue: totals.projectedValue,
           view: StellarMapView.from(
             state: _displayState,
             content: _content,
@@ -1317,6 +1307,11 @@ class _MiningShellState extends State<MiningShell>
           onDestinationSelected: _handleNavigation,
         );
       } else if (siteId == null) {
+        final siteDeck = SiteDeckView.from(
+          state: _displayState,
+          content: _content,
+          isBusy: _controller.isBusy,
+        );
         surface = SiteDeckScreen(
           view: siteDeck,
           cash: _displayState.cash,

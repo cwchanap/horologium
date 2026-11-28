@@ -555,6 +555,39 @@ void main() {
     });
   });
 
+  group('activePlanetTotals', () {
+    test('matches the deck totals without building cards', () {
+      final state = stateWith(
+        sites: {
+          MiningSiteId.landingBasin: progress(
+            unlocked: true,
+            commissioned: true,
+            storedAmount: 10,
+            rigs: [MiningRigPlacement(tier: RigTier.t1, cell: landingCell)],
+          ),
+          MiningSiteId.carbonRidge: progress(
+            unlocked: true,
+            commissioned: true,
+            storedAmount: 5,
+          ),
+        },
+      );
+
+      final totals = activePlanetTotals(content, state);
+      final deck = SiteDeckView.from(
+        state: state,
+        content: content,
+        isBusy: false,
+      );
+
+      expect(totals.cargo, deck.totalCargo);
+      expect(totals.capacity, deck.totalCapacity);
+      expect(totals.projectedValue, deck.projectedValue);
+      expect(totals.capacity, 3600);
+      expect(totals.projectedValue, 55);
+    });
+  });
+
   group('MiningSaleAffordance', () {
     test('disables sale with busy copy while an action is in flight', () {
       final sale = MiningSaleAffordance.from(

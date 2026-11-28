@@ -13,6 +13,7 @@ import 'package:horologium/mining/mining_controller.dart';
 import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/mining_progression_views.dart';
 import 'package:horologium/mining/mining_save_repository.dart';
+import 'package:horologium/mining/mining_simulation.dart';
 import 'package:horologium/mining/mining_state.dart';
 import 'package:horologium/mining/presentation/mining_hex.dart';
 import 'package:horologium/mining/presentation/mining_hud.dart';
@@ -5933,5 +5934,89 @@ void main() {
         );
       },
     );
+  });
+
+  group('site deck projection callsites', () {
+    setUp(() => MiningSimulation.debugProjectionCount = 0);
+
+    Future<void> pumpDeployedShell(
+      WidgetTester tester, {
+      TestClock? clock,
+    }) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(deployedLandingState(_start));
+      await pumpShell(tester, repository: repository, clock: clock);
+    }
+
+    Future<void> openMineSite(WidgetTester tester) async {
+      final enter = find.byKey(const Key('site-card-landingBasin-enter'));
+      await tester.ensureVisible(enter);
+      await tester.pump();
+      MiningSimulation.debugProjectionCount = 0;
+      await tester.tap(enter);
+      await tester.pump();
+    }
+
+    testWidgets('Site Deck cards still project on a foreground refresh', (
+      tester,
+    ) async {
+      final clock = TestClock(_start);
+      await pumpDeployedShell(tester, clock: clock);
+
+      MiningSimulation.debugProjectionCount = 0;
+      await pumpMiningTick(tester, clock);
+      await tester.pump();
+
+      expect(MiningSimulation.debugProjectionCount, greaterThan(0));
+    });
+
+    testWidgets('Mine Site never projects the hidden deck', (tester) async {
+      final clock = TestClock(_start);
+      await pumpDeployedShell(tester, clock: clock);
+      await openMineSite(tester);
+
+      expect(find.byKey(const Key('mine-site-screen')), findsOneWidget);
+      expect(MiningSimulation.debugProjectionCount, 0);
+
+      await pumpMiningTick(tester, clock);
+      await tester.pump();
+
+      expect(MiningSimulation.debugProjectionCount, 0);
+    });
+
+    testWidgets('Stellar Map never projects the hidden deck', (tester) async {
+      final clock = TestClock(_start);
+      await pumpDeployedShell(tester, clock: clock);
+
+      MiningSimulation.debugProjectionCount = 0;
+      await tester.tap(find.byKey(const Key('mining-nav-stellarMap')));
+      await tester.pump();
+
+      expect(find.byKey(const Key('stellar-map-screen')), findsOneWidget);
+      expect(MiningSimulation.debugProjectionCount, 0);
+
+      await pumpMiningTick(tester, clock);
+      await tester.pump();
+
+      expect(MiningSimulation.debugProjectionCount, 0);
+    });
+
+    testWidgets('a sheet opened over Mine Site never projects', (tester) async {
+      final clock = TestClock(_start);
+      await pumpDeployedShell(tester, clock: clock);
+      await openMineSite(tester);
+
+      MiningSimulation.debugProjectionCount = 0;
+      shellHandles(tester).openSettings();
+      await pumpSheet(tester);
+
+      expect(find.byKey(const Key('mining-settings-sheet')), findsOneWidget);
+      expect(MiningSimulation.debugProjectionCount, 0);
+
+      await pumpMiningTick(tester, clock);
+      await tester.pump();
+
+      expect(MiningSimulation.debugProjectionCount, 0);
+    });
   });
 }
