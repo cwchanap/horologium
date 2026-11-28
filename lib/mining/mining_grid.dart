@@ -6,6 +6,7 @@ enum MiningPlacementRejection {
   noAdjacentDeposit,
   ambiguousAdjacentDeposit,
   surveyingLocked,
+  mineAtCapacity,
 }
 
 class MiningGridCell {
@@ -36,6 +37,9 @@ class MiningDepositDefinition {
   final int y;
   final int size;
   final int requiredSurveyingLevel;
+
+  /// Rigs this deposit can host, one per authored width unit.
+  int get capacity => size;
 
   bool contains(MiningGridCell cell) =>
       cell.x >= x && cell.x < x + size && cell.y >= y && cell.y < y + size;
@@ -119,6 +123,8 @@ String miningPlacementRejectionMessage(MiningPlacementResult result) =>
         'Place the rig next to a single resource.',
       MiningPlacementRejection.surveyingLocked =>
         'Requires Surveying ${result.target!.requiredSurveyingLevel}.',
+      MiningPlacementRejection.mineAtCapacity =>
+        'This resource already has its maximum rigs.',
     };
 
 MiningPlacementResult evaluateMiningPlacement({
@@ -178,6 +184,18 @@ MiningPlacementResult evaluateMiningPlacement({
   if (surveyingLevel < target.requiredSurveyingLevel) {
     return MiningPlacementResult.rejected(
       MiningPlacementRejection.surveyingLocked,
+      target: target,
+    );
+  }
+  final mineRigCount = occupied
+      .where(
+        (cell) =>
+            uniqueAdjacentDeposit(deposits: deposits, cell: cell) == target,
+      )
+      .length;
+  if (mineRigCount >= target.capacity) {
+    return MiningPlacementResult.rejected(
+      MiningPlacementRejection.mineAtCapacity,
       target: target,
     );
   }

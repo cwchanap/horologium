@@ -7,16 +7,19 @@ import 'package:horologium/mining/mining_save_repository.dart';
 import 'package:horologium/mining/mining_state.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../support/mining_content_fixtures.dart';
 import '../support/mining_grid_fixtures.dart';
 
 final _content = MiningContentRegistry.stellarMining();
 final _landingSite = _content.site(MiningSiteId.landingBasin);
-final _firstResourceCells = _landingSite
-    .perimeterCellsByDeposit[_landingSite.deposits.first]!
-    .toList();
 
 /// A legal Surveying-0 Landing Basin deploy cell.
 final _landingRigCell = firstPlayableCell(_landingSite);
+
+/// A legal Landing Basin deploy cell on a different pocket than
+/// [_landingRigCell], so both may hold one rig each.
+final _secondPocketRigCell =
+    _landingSite.perimeterCellsByDeposit[_landingSite.deposits[1]]!.first;
 
 /// The Surveying-1 resource, whose perimeter is legal only after research.
 final _surveyLockedDeposit = _landingSite.deposits.firstWhere(
@@ -99,6 +102,36 @@ Map<String, Object?> _rawDocument({MiningSave? state, DateTime? nowUtc}) =>
       (state ?? MiningSave.initial(nowUtc: nowUtc ?? DateTime.utc(2026, 8, 27)))
           .toJson(),
     );
+
+Map<String, Object?> _rawWithMine(
+  Map<String, Object?> raw,
+  Object? mine, {
+  int index = 0,
+  String siteId = 'landingBasin',
+}) {
+  final sites = Map<String, Object?>.from(
+    raw['sites']! as Map<String, Object?>,
+  );
+  final site = Map<String, Object?>.from(
+    sites[siteId]! as Map<String, Object?>,
+  );
+  final mines = List<Object?>.from(site['mines']! as List<Object?>);
+  mines[index] = mine;
+  site['mines'] = mines;
+  sites[siteId] = site;
+  return raw..['sites'] = sites;
+}
+
+const _pristineMineJson = <String, Object?>{
+  'remainingHp': null,
+  'refillAtUtc': null,
+  'everExhausted': false,
+};
+
+List<Map<String, Object?>> _pristineMineJsonList() => [
+  for (var index = 0; index < MiningContentRegistry.minesPerSite; index++)
+    Map<String, Object?>.of(_pristineMineJson),
+];
 
 void main() {
   final now = DateTime.utc(2026, 8, 27, 12);
@@ -377,6 +410,400 @@ void main() {
       expect(
         result.state.sites[MiningSiteId.landingBasin]!.storedAmount,
         14399,
+      );
+    });
+  });
+
+  group('mine progress decoding', () {
+    MiningSaveRepository finiteRepository() =>
+        MiningSaveRepository(content: finiteMineContent);
+
+    Future<MiningLoadResult> loadRaw(
+      Map<String, Object?> raw, {
+      MiningSaveRepository? repository,
+    }) async {
+      SharedPreferences.setMockInitialValues({
+        MiningSaveRepository.saveKey: jsonEncode(raw),
+      });
+      return (repository ?? finiteRepository()).load(nowUtc: now);
+    }
+
+    Future<void> expectRecovered(
+      Map<String, Object?> raw, {
+      MiningSaveRepository? repository,
+    }) async {
+      final result = await loadRaw(raw, repository: repository);
+      expect(result.recoveredFromInvalidSave, isTrue);
+      expect(result.state, MiningSave.initial(nowUtc: now));
+      expect(
+        result.state.sites[MiningSiteId.landingBasin]!.mines,
+        MineProgress.pristineList,
+      );
+    }
+
+    test(
+      'round-trips canonical unlimited, partial, dry and refilled mines',
+      () async {
+        final deadline = now.add(const Duration(hours: 2));
+        final initial = MiningSave.initial(nowUtc: now);
+        final mines = [...MineProgress.pristineList];
+        mines[0] = const MineProgress(remainingHp: 62.5, everExhausted: true);
+        mines[1] = MineProgress(
+          remainingHp: 0,
+          refillAtUtc: deadline,
+          everExhausted: true,
+        );
+        mines[2] = const MineProgress(everExhausted: true);
+        final state = initial.copyWith(
+          sites: {
+            ...initial.sites,
+            MiningSiteId.landingBasin: initial.sites[MiningSiteId.landingBasin]!
+                .copyWith(mines: mines),
+          },
+        );
+        final repository = finiteRepository();
+
+        await repository.save(state);
+        final result = await repository.load(nowUtc: now);
+
+        expect(result.recoveredFromInvalidSave, isFalse);
+        final loaded = result.state.sites[MiningSiteId.landingBasin]!;
+        expect(loaded.mines, mines);
+        expect(loaded.mines, hasLength(MiningContentRegistry.minesPerSite));
+        expect(loaded.mines[3], const MineProgress());
+        expect(
+          result.state.sites[MiningSiteId.carbonRidge]!.mines,
+          everyElement(predicate<MineProgress>((mine) => mine.isPristine)),
+        );
+      },
+    );
+
+    test(
+      'canonicalizes full and over-max HP to null preserving history',
+      () async {
+        final raw = _rawWithMine(
+          _rawWithMine(
+            _rawWithMine(_rawDocument(nowUtc: now), {
+              'remainingHp': 100.0,
+              'refillAtUtc': null,
+              'everExhausted': true,
+            }),
+            {
+              'remainingHp': 1000.0,
+              'refillAtUtc': null,
+              'everExhausted': false,
+            },
+            index: 1,
+          ),
+          {'remainingHp': 12.5, 'refillAtUtc': null, 'everExhausted': true},
+          index: 2,
+        );
+
+        final result = await loadRaw(raw);
+
+        expect(result.recoveredFromInvalidSave, isFalse);
+        final mines = result.state.sites[MiningSiteId.landingBasin]!.mines;
+        expect(mines[0], const MineProgress(everExhausted: true));
+        expect(mines[1], const MineProgress());
+        expect(
+          mines[2],
+          const MineProgress(remainingHp: 12.5, everExhausted: true),
+        );
+      },
+    );
+
+    test('accepts stale and far-future UTC refill deadlines', () async {
+      final stale = now.subtract(const Duration(days: 1));
+      final farFuture = DateTime.utc(2035, 1, 2, 3, 4, 5);
+      for (final deadline in [stale, farFuture]) {
+        final raw = _rawWithMine(_rawDocument(nowUtc: now), {
+          'remainingHp': 0.0,
+          'refillAtUtc': deadline.toIso8601String(),
+          'everExhausted': true,
+        }, index: 1);
+
+        final result = await loadRaw(raw);
+
+        expect(result.recoveredFromInvalidSave, isFalse, reason: '$deadline');
+        expect(
+          result.state.sites[MiningSiteId.landingBasin]!.mines[1],
+          MineProgress(
+            remainingHp: 0,
+            refillAtUtc: deadline,
+            everExhausted: true,
+          ),
+          reason: '$deadline',
+        );
+        expect(result.state.lastAccruedAtUtc, now, reason: '$deadline');
+      }
+    });
+
+    test('accepts an unlocked no-rig dry mine', () async {
+      final raw = _rawWithMine(_rawDocument(nowUtc: now), {
+        'remainingHp': 0.0,
+        'refillAtUtc': now.add(const Duration(hours: 1)).toIso8601String(),
+        'everExhausted': true,
+      }, index: 1);
+
+      final result = await loadRaw(raw);
+
+      expect(result.recoveredFromInvalidSave, isFalse);
+      expect(
+        result.state.sites[MiningSiteId.landingBasin]!.rigPlacements,
+        isEmpty,
+      );
+      expect(
+        result.state.sites[MiningSiteId.landingBasin]!.mines[1].remainingHp,
+        0,
+      );
+    });
+
+    test(
+      'missing and pre-mines saves recover to a fresh pristine save',
+      () async {
+        final missingRepository = finiteRepository();
+        final missing = await missingRepository.load(nowUtc: now);
+        expect(missing.wasMissing, isTrue);
+        expect(missing.recoveredFromInvalidSave, isFalse);
+        expect(
+          missing.state.sites[MiningSiteId.landingBasin]!.mines,
+          MineProgress.pristineList,
+        );
+
+        final old = _rawDocument(nowUtc: now);
+        final sites = Map<String, Object?>.from(
+          old['sites']! as Map<String, Object?>,
+        );
+        final landing = Map<String, Object?>.from(
+          sites['landingBasin']! as Map<String, Object?>,
+        )..remove('mines');
+        sites['landingBasin'] = landing;
+        old['sites'] = sites;
+
+        await expectRecovered(old);
+      },
+    );
+
+    test('rejects malformed, negative and nonfinite mine values', () async {
+      final base = _rawDocument(nowUtc: now);
+      final missingMines = _rawDocument(nowUtc: now);
+      final sites = Map<String, Object?>.from(
+        missingMines['sites']! as Map<String, Object?>,
+      );
+      final landing = Map<String, Object?>.from(
+        sites['landingBasin']! as Map<String, Object?>,
+      )..remove('mines');
+      sites['landingBasin'] = landing;
+      missingMines['sites'] = sites;
+      await expectRecovered(missingMines);
+
+      await expectRecovered(
+        _rawWithMine(base, const <String, Object?>{'remainingHp': null}),
+      );
+      await expectRecovered(
+        _rawWithMine(base, {
+          'remainingHp': null,
+          'refillAtUtc': null,
+          'everExhausted': false,
+          'extra': 1,
+        }),
+      );
+      await expectRecovered(_rawWithMine(_rawDocument(nowUtc: now), -1.0));
+      await expectRecovered(_rawWithMine(_rawDocument(nowUtc: now), 'twelve'));
+      await expectRecovered(
+        _rawWithMine(_rawDocument(nowUtc: now), {
+          'remainingHp': 12.0,
+          'refillAtUtc': 'not-a-date',
+          'everExhausted': false,
+        }),
+      );
+      await expectRecovered(
+        _rawWithMine(_rawDocument(nowUtc: now), {
+          'remainingHp': 12.0,
+          'refillAtUtc': '2026-11-26T20:00:00',
+          'everExhausted': false,
+        }),
+      );
+      await expectRecovered(
+        _rawWithMine(_rawDocument(nowUtc: now), {
+          'remainingHp': 12.0,
+          'refillAtUtc': null,
+          'everExhausted': 'yes',
+        }),
+      );
+      final short = _rawDocument(nowUtc: now);
+      final shortSites = Map<String, Object?>.from(
+        short['sites']! as Map<String, Object?>,
+      );
+      final shortMines = List<Object?>.from(
+        (shortSites['landingBasin']! as Map<String, Object?>)['mines']!
+            as List<Object?>,
+      )..removeLast();
+      final shortLanding = Map<String, Object?>.from(
+        shortSites['landingBasin']! as Map<String, Object?>,
+      )..['mines'] = shortMines;
+      shortSites['landingBasin'] = shortLanding;
+      short['sites'] = shortSites;
+      await expectRecovered(short);
+
+      final notList = _rawDocument(nowUtc: now);
+      final notListSites = Map<String, Object?>.from(
+        notList['sites']! as Map<String, Object?>,
+      );
+      final notListLanding = Map<String, Object?>.from(
+        notListSites['landingBasin']! as Map<String, Object?>,
+      )..['mines'] = <String, Object?>{};
+      notListSites['landingBasin'] = notListLanding;
+      notList['sites'] = notListSites;
+      await expectRecovered(notList);
+
+      final nonfinite = _rawWithMine(_rawDocument(nowUtc: now), {
+        'remainingHp': '__nonfinite__',
+        'refillAtUtc': null,
+        'everExhausted': false,
+      });
+      final nonfiniteJson = jsonEncode(
+        nonfinite,
+      ).replaceFirst('"__nonfinite__"', '1e999');
+      SharedPreferences.setMockInitialValues({
+        MiningSaveRepository.saveKey: nonfiniteJson,
+      });
+      final nonfiniteResult = await finiteRepository().load(nowUtc: now);
+      expect(nonfiniteResult.recoveredFromInvalidSave, isTrue);
+      expect(nonfiniteResult.state, MiningSave.initial(nowUtc: now));
+    });
+
+    test('rejects inconsistent deadlines and history', () async {
+      final cases = <String, Map<String, Object?>>{
+        'zero without a deadline': {
+          'remainingHp': 0.0,
+          'refillAtUtc': null,
+          'everExhausted': true,
+        },
+        'zero without exhaustion history': {
+          'remainingHp': 0.0,
+          'refillAtUtc': now.add(const Duration(hours: 1)).toIso8601String(),
+          'everExhausted': false,
+        },
+        'nonzero with a deadline': {
+          'remainingHp': 4.0,
+          'refillAtUtc': now.add(const Duration(hours: 1)).toIso8601String(),
+          'everExhausted': false,
+        },
+        'null HP with a deadline': {
+          'remainingHp': null,
+          'refillAtUtc': now.add(const Duration(hours: 1)).toIso8601String(),
+          'everExhausted': true,
+        },
+      };
+      for (final entry in cases.entries) {
+        await expectRecovered(
+          _rawWithMine(_rawDocument(nowUtc: now), entry.value, index: 1),
+          repository: MiningSaveRepository(),
+        );
+      }
+    });
+
+    test('rejects finite state on an unlimited authored mine', () async {
+      final cases = <Map<String, Object?>>[
+        {'remainingHp': 10.0, 'refillAtUtc': null, 'everExhausted': false},
+        {
+          'remainingHp': null,
+          'refillAtUtc': now.add(const Duration(hours: 1)).toIso8601String(),
+          'everExhausted': false,
+        },
+        {'remainingHp': null, 'refillAtUtc': null, 'everExhausted': true},
+      ];
+      for (final mine in cases) {
+        await expectRecovered(
+          _rawWithMine(_rawDocument(nowUtc: now), mine),
+          repository: MiningSaveRepository(),
+        );
+      }
+    });
+  });
+
+  group('locked mines stay pristine', () {
+    final deadline = now.add(const Duration(hours: 1));
+
+    Map<String, Object?> lockedMineDocument(
+      String siteId,
+      Map<String, Object?> mine, {
+      bool unlocked = false,
+    }) {
+      final raw = _rawDocument(nowUtc: now);
+      final sites = Map<String, Object?>.from(
+        raw['sites']! as Map<String, Object?>,
+      );
+      final site = Map<String, Object?>.from(
+        sites[siteId]! as Map<String, Object?>,
+      )..['unlocked'] = unlocked;
+      site['mines'] = [mine, ..._pristineMineJsonList().skip(1)];
+      sites[siteId] = site;
+      raw['sites'] = sites;
+      return raw;
+    }
+
+    Future<void> expectLockedRecovered(Map<String, Object?> raw) async {
+      SharedPreferences.setMockInitialValues({
+        MiningSaveRepository.saveKey: jsonEncode(raw),
+      });
+      final result = await MiningSaveRepository(
+        content: finiteMineContent,
+      ).load(nowUtc: now);
+      expect(result.recoveredFromInvalidSave, isTrue);
+      expect(result.state, MiningSave.initial(nowUtc: now));
+    }
+
+    final mines = <String, Map<String, Object?>>{
+      'numeric full HP': {
+        'remainingHp': 100.0,
+        'refillAtUtc': null,
+        'everExhausted': false,
+      },
+      'partial HP': {
+        'remainingHp': 40.0,
+        'refillAtUtc': null,
+        'everExhausted': true,
+      },
+      'dry deadline': {
+        'remainingHp': 0.0,
+        'refillAtUtc': deadline.toIso8601String(),
+        'everExhausted': true,
+      },
+      'exhaustion history': {
+        'remainingHp': null,
+        'refillAtUtc': null,
+        'everExhausted': true,
+      },
+    };
+
+    test('a locked site rejects every non-pristine mine field', () async {
+      for (final entry in mines.entries) {
+        await expectLockedRecovered(
+          lockedMineDocument('carbonRidge', entry.value),
+        );
+      }
+    });
+
+    test(
+      'a site on a locked planet rejects every non-pristine mine field',
+      () async {
+        for (final entry in mines.entries) {
+          await expectLockedRecovered(
+            lockedMineDocument('frozenBasin', entry.value),
+          );
+        }
+      },
+    );
+
+    test('locked-planet normalization cannot hide numeric full HP', () async {
+      await expectLockedRecovered(
+        lockedMineDocument('frozenBasin', {
+          'remainingHp': 80.0,
+          'refillAtUtc': null,
+          'everExhausted': false,
+        }, unlocked: true),
       );
     });
   });
@@ -768,42 +1195,65 @@ void main() {
       await expectRecovered(raw);
     });
 
-    test(
-      'round-trips two rigs sharing one resource and rebuilds the target',
-      () async {
-        final site = _content.site(MiningSiteId.landingBasin);
-        final target = site.deposits.first;
-        final cells = site.perimeterCellsByDeposit[target]!.toList();
-        expect(cells.length, greaterThanOrEqualTo(2));
-        final initial = MiningSave.initial(nowUtc: now);
-        final state = initial.copyWith(
-          sites: {
-            ...initial.sites,
-            MiningSiteId.landingBasin: initial.sites[MiningSiteId.landingBasin]!
-                .copyWith(
-                  commissioned: true,
-                  rigPlacements: [
-                    MiningRigPlacement(tier: RigTier.t1, cell: cells[0]),
-                    MiningRigPlacement(tier: RigTier.t2, cell: cells[1]),
-                  ],
-                ),
-          },
-        );
-        final repository = MiningSaveRepository();
+    test('round-trips two rigs sharing one seam at its width cap', () async {
+      final site = _content.site(MiningSiteId.landingBasin);
+      final target = site.deposits.firstWhere((deposit) => deposit.size == 2);
+      final cells = site.perimeterCellsByDeposit[target]!.toList();
+      expect(cells.length, greaterThanOrEqualTo(2));
+      final initial = MiningSave.initial(nowUtc: now);
+      final state = initial.copyWith(
+        technology: TechnologyLevels(surveying: target.requiredSurveyingLevel),
+        sites: {
+          ...initial.sites,
+          MiningSiteId.landingBasin: initial.sites[MiningSiteId.landingBasin]!
+              .copyWith(
+                commissioned: true,
+                rigPlacements: [
+                  MiningRigPlacement(tier: RigTier.t1, cell: cells[0]),
+                  MiningRigPlacement(tier: RigTier.t2, cell: cells[1]),
+                ],
+              ),
+        },
+      );
+      final repository = MiningSaveRepository();
 
-        await repository.save(state);
-        final loaded = await repository.load(nowUtc: now);
+      await repository.save(state);
+      final loaded = await repository.load(nowUtc: now);
 
-        expect(loaded.state, state);
-        expect(loaded.recoveredFromInvalidSave, isFalse);
-        final placement =
-            loaded.state.sites[MiningSiteId.landingBasin]!.rigPlacements.first;
-        expect(
-          uniqueAdjacentDeposit(deposits: site.deposits, cell: placement.cell),
-          target,
-        );
-      },
-    );
+      expect(loaded.state, state);
+      expect(loaded.recoveredFromInvalidSave, isFalse);
+      final placement =
+          loaded.state.sites[MiningSiteId.landingBasin]!.rigPlacements.first;
+      expect(
+        uniqueAdjacentDeposit(deposits: site.deposits, cell: placement.cell),
+        target,
+      );
+    });
+
+    test('rejects a second rig on a one-cell pocket', () async {
+      final target = _landingSite.deposits.first;
+      final cells = _landingSite.perimeterCellsByDeposit[target]!.toList();
+      final raw = rawWithLandingPlacements([
+        {'tier': 't1', 'x': cells[0].x, 'y': cells[0].y},
+        {'tier': 't1', 'x': cells[1].x, 'y': cells[1].y},
+      ]);
+
+      await expectRecovered(raw);
+    });
+
+    test('rejects a third rig on a two-cell seam', () async {
+      final target = _landingSite.deposits.firstWhere(
+        (deposit) => deposit.size == 2,
+      );
+      final cells = _landingSite.perimeterCellsByDeposit[target]!.toList();
+      expect(cells.length, greaterThanOrEqualTo(3));
+      final raw = rawWithLandingPlacements([
+        for (final cell in cells.take(3))
+          {'tier': 't1', 'x': cell.x, 'y': cell.y},
+      ], surveying: target.requiredSurveyingLevel);
+
+      await expectRecovered(raw);
+    });
 
     test(
       'Surveying-gated placements round-trip at their required level',
@@ -844,7 +1294,7 @@ void main() {
     );
 
     test('valid placements decode in order into an immutable list', () async {
-      final cells = _firstResourceCells;
+      final cells = [_landingRigCell, _secondPocketRigCell];
       final raw = rawWithLandingPlacements([
         {'tier': 't1', 'x': cells[0].x, 'y': cells[0].y},
         {'tier': 't2', 'x': cells[1].x, 'y': cells[1].y},

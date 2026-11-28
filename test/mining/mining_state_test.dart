@@ -23,6 +23,64 @@ void main() {
     );
   });
 
+  test('mine progress has exact JSON, equality and nullable copyWith', () {
+    final deadline = DateTime.utc(2026, 11, 26, 20);
+    const partial = MineProgress(remainingHp: 42.5, everExhausted: true);
+    final dry = MineProgress(
+      remainingHp: 0,
+      refillAtUtc: deadline,
+      everExhausted: true,
+    );
+
+    expect(partial.toJson(), {
+      'remainingHp': 42.5,
+      'refillAtUtc': null,
+      'everExhausted': true,
+    });
+    expect(dry.toJson(), {
+      'remainingHp': 0.0,
+      'refillAtUtc': '2026-11-26T20:00:00.000Z',
+      'everExhausted': true,
+    });
+    expect(const MineProgress(remainingHp: 42.5, everExhausted: true), partial);
+    expect(
+      const MineProgress(remainingHp: 42.5, everExhausted: true).hashCode,
+      partial.hashCode,
+    );
+    expect(partial, isNot(dry));
+    expect(
+      dry.copyWith(remainingHp: null, refillAtUtc: null),
+      const MineProgress(everExhausted: true),
+    );
+    expect(partial.copyWith(everExhausted: false).everExhausted, isFalse);
+    expect(partial.copyWith(remainingHp: 3).remainingHp, 3.0);
+  });
+
+  test('pristine mines are full-or-unlimited with no history', () {
+    expect(const MineProgress().isPristine, isTrue);
+    expect(const MineProgress(remainingHp: 1).isPristine, isFalse);
+    expect(
+      MineProgress(
+        refillAtUtc: DateTime.utc(2026),
+        everExhausted: true,
+      ).isPristine,
+      isFalse,
+    );
+    expect(const MineProgress(everExhausted: true).isPristine, isFalse);
+  });
+
+  test('the shared pristine list matches the authored deposit count', () {
+    expect(
+      MineProgress.pristineList,
+      hasLength(MiningContentRegistry.minesPerSite),
+    );
+    expect(MineProgress.pristineList.every((mine) => mine.isPristine), isTrue);
+    expect(
+      () => MineProgress.pristineList.add(const MineProgress()),
+      throwsUnsupportedError,
+    );
+  });
+
   test('site progress serializes and protects rig placements', () {
     const placement = MiningRigPlacement(
       tier: RigTier.t2,
@@ -46,6 +104,97 @@ void main() {
         const MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(16, 2)),
       ),
       throwsUnsupportedError,
+    );
+  });
+
+  test('site progress defaults to pristine mines and defends the list', () {
+    final defaults = SiteProgress(
+      unlocked: true,
+      commissioned: false,
+      storedAmount: 0,
+      rigPlacements: const [],
+    );
+    expect(defaults.mines, MineProgress.pristineList);
+    expect(defaults.toJson()['mines'], [
+      for (var i = 0; i < MiningContentRegistry.minesPerSite; i++)
+        {'remainingHp': null, 'refillAtUtc': null, 'everExhausted': false},
+    ]);
+
+    final deadline = DateTime.utc(2026, 11, 26, 20);
+    final source = <MineProgress>[
+      const MineProgress(remainingHp: 12.5),
+      MineProgress(remainingHp: 0, refillAtUtc: deadline, everExhausted: true),
+      const MineProgress(remainingHp: 0.5, everExhausted: true),
+    ];
+    final progress = SiteProgress(
+      unlocked: true,
+      commissioned: true,
+      storedAmount: 4,
+      rigPlacements: const [],
+      mines: source,
+    );
+    source[0] = const MineProgress(remainingHp: 99);
+
+    expect(progress.mines[0], const MineProgress(remainingHp: 12.5));
+    expect(progress.mines[1].refillAtUtc, deadline);
+    expect(progress.mines[1].everExhausted, isTrue);
+    expect(
+      progress.mines[2],
+      const MineProgress(remainingHp: 0.5, everExhausted: true),
+    );
+    expect(
+      () => progress.mines.add(const MineProgress()),
+      throwsUnsupportedError,
+    );
+    expect(progress.copyWith().mines, progress.mines);
+    expect(
+      progress.copyWith(mines: const [MineProgress(everExhausted: true)]).mines,
+      const [MineProgress(everExhausted: true)],
+    );
+    expect(progress.toJson()['mines'], [
+      {'remainingHp': 12.5, 'refillAtUtc': null, 'everExhausted': false},
+      {
+        'remainingHp': 0.0,
+        'refillAtUtc': '2026-11-26T20:00:00.000Z',
+        'everExhausted': true,
+      },
+      {'remainingHp': 0.5, 'refillAtUtc': null, 'everExhausted': true},
+    ]);
+  });
+
+  test('mine progress participates in site and save equality', () {
+    final now = DateTime.utc(2026, 8, 26, 12);
+    final base = MiningSave.initial(nowUtc: now);
+    final partial = SiteProgress(
+      unlocked: true,
+      commissioned: false,
+      storedAmount: 0,
+      rigPlacements: const [],
+      mines: const [MineProgress(remainingHp: 7)],
+    );
+    final state = base.copyWith(
+      sites: {...base.sites, MiningSiteId.landingBasin: partial},
+    );
+    final reloaded = state.copyWith();
+
+    expect(reloaded, state);
+    expect(reloaded.hashCode, state.hashCode);
+    expect(
+      reloaded.sites[MiningSiteId.landingBasin]!.mines.first.remainingHp,
+      7,
+    );
+    expect(
+      state,
+      isNot(
+        base.copyWith(
+          sites: {
+            ...base.sites,
+            MiningSiteId.landingBasin: partial.copyWith(
+              mines: const [MineProgress(remainingHp: 8)],
+            ),
+          },
+        ),
+      ),
     );
   });
 
@@ -85,6 +234,7 @@ void main() {
     expect(state.sites.keys.toSet(), MiningSiteId.values.toSet());
     for (final progress in state.sites.values) {
       expect(progress.rigPlacements, isEmpty);
+      expect(progress.mines, MineProgress.pristineList);
     }
 
     for (final id in [
@@ -117,6 +267,7 @@ void main() {
         },
     };
     final placements = <MiningRigPlacement>[];
+    final mineValues = <MineProgress>[const MineProgress(remainingHp: 5)];
     final sites = <MiningSiteId, SiteProgress>{
       for (final site in MiningSiteId.values)
         site: SiteProgress(
@@ -124,6 +275,7 @@ void main() {
           commissioned: false,
           storedAmount: 0,
           rigPlacements: placements,
+          mines: site == MiningSiteId.landingBasin ? mineValues : null,
         ),
     };
     final state = MiningSave(
@@ -141,6 +293,7 @@ void main() {
     placements.add(
       const MiningRigPlacement(tier: RigTier.t5, cell: MiningGridCell(0, 0)),
     );
+    mineValues[0] = const MineProgress(remainingHp: 99);
     sites[MiningSiteId.landingBasin] = SiteProgress(
       unlocked: false,
       commissioned: false,
@@ -151,6 +304,7 @@ void main() {
     expect(state.docks[MiningPlanetId.homeworld]![DockBayId.b1], isNull);
     expect(state.sites[MiningSiteId.landingBasin]!.rigPlacements, isEmpty);
     expect(state.sites[MiningSiteId.landingBasin]!.storedAmount, 0);
+    expect(state.sites[MiningSiteId.landingBasin]!.mines.first.remainingHp, 5);
 
     final copiedDocks = {
       for (final entry in state.docks.entries)
@@ -181,6 +335,12 @@ void main() {
     expect(
       () => state.sites[MiningSiteId.landingBasin]!.rigPlacements.add(
         const MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(3, 2)),
+      ),
+      throwsUnsupportedError,
+    );
+    expect(
+      () => state.sites[MiningSiteId.landingBasin]!.mines.add(
+        const MineProgress(),
       ),
       throwsUnsupportedError,
     );

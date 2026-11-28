@@ -31,7 +31,132 @@ void main() {
     expect(target.isOrthogonallyAdjacent(const MiningGridCell(2, 2)), isFalse);
   });
 
-  test('same resource hosts multiple robots on sibling perimeter cells', () {
+  test('deposit capacity is its authored width, not its perimeter length', () {
+    for (final size in [1, 2, 3, 4]) {
+      final deposit = MiningDepositDefinition(
+        x: 2,
+        y: 2,
+        size: size,
+        requiredSurveyingLevel: 0,
+      );
+      final perimeter = miningPerimeterCells(
+        gridWidth: 8,
+        gridHeight: 8,
+        deposits: [deposit],
+        target: deposit,
+      );
+      expect(deposit.capacity, size);
+      expect(perimeter.length, greaterThan(deposit.capacity));
+    }
+  });
+
+  test('a deposit admits at most its width in rigs', () {
+    for (final size in [1, 2, 3, 4]) {
+      final deposit = MiningDepositDefinition(
+        x: 2,
+        y: 2,
+        size: size,
+        requiredSurveyingLevel: 0,
+      );
+      final cells = miningPerimeterCells(
+        gridWidth: 8,
+        gridHeight: 8,
+        deposits: [deposit],
+        target: deposit,
+      ).toList();
+      MiningPlacementResult place(int index) => evaluateMiningPlacement(
+        gridWidth: 8,
+        gridHeight: 8,
+        deposits: [deposit],
+        occupiedRigCells: cells.take(index),
+        candidate: cells[index],
+        surveyingLevel: 0,
+        maxRigCount: 10,
+      );
+
+      for (var index = 0; index < size; index++) {
+        expect(
+          place(index).isAllowed,
+          isTrue,
+          reason: 'size $size place $index',
+        );
+      }
+      final overflow = place(size);
+      expect(
+        overflow.rejection,
+        MiningPlacementRejection.mineAtCapacity,
+        reason: 'size $size',
+      );
+      expect(overflow.target, deposit);
+    }
+  });
+
+  test('Surveying rejection precedes the deposit capacity rejection', () {
+    const locked = MiningDepositDefinition(
+      x: 3,
+      y: 3,
+      size: 1,
+      requiredSurveyingLevel: 3,
+    );
+    final cells = miningPerimeterCells(
+      gridWidth: 8,
+      gridHeight: 8,
+      deposits: const [locked],
+      target: locked,
+    ).toList();
+
+    final result = evaluateMiningPlacement(
+      gridWidth: 8,
+      gridHeight: 8,
+      deposits: const [locked],
+      occupiedRigCells: [cells.first],
+      candidate: cells[1],
+      surveyingLevel: 0,
+      maxRigCount: 10,
+    );
+
+    expect(result.rejection, MiningPlacementRejection.surveyingLocked);
+  });
+
+  test('another deposit remains legal after the first caps', () {
+    const first = MiningDepositDefinition(
+      x: 1,
+      y: 1,
+      size: 1,
+      requiredSurveyingLevel: 0,
+    );
+    const second = MiningDepositDefinition(
+      x: 5,
+      y: 1,
+      size: 1,
+      requiredSurveyingLevel: 0,
+    );
+    const firstCell = MiningGridCell(1, 0);
+    const secondCell = MiningGridCell(5, 0);
+
+    expect(
+      placement(firstCell, authored: const [first, second]).isAllowed,
+      true,
+    );
+    expect(
+      placement(
+        secondCell,
+        authored: const [first, second],
+        occupied: const [firstCell],
+      ).isAllowed,
+      isTrue,
+    );
+    expect(
+      placement(
+        const MiningGridCell(2, 1),
+        authored: const [first, second],
+        occupied: const [firstCell],
+      ).rejection,
+      MiningPlacementRejection.mineAtCapacity,
+    );
+  });
+
+  test('a one-cell resource caps at one rig on its perimeter', () {
     expect(
       miningPerimeterCells(
         gridWidth: 8,
@@ -56,7 +181,8 @@ void main() {
       surveyingLevel: 0,
       maxRigCount: 4,
     );
-    expect(second.isAllowed, isTrue);
+    expect(second.isAllowed, isFalse);
+    expect(second.rejection, MiningPlacementRejection.mineAtCapacity);
     expect(second.target, target);
   });
 
@@ -154,6 +280,18 @@ void main() {
           'Place the rig next to a single resource.',
       placement(const MiningGridCell(3, 2), surveying: 0, authored: [locked]):
           'Requires Surveying 3.',
+      placement(
+        const MiningGridCell(2, 1),
+        authored: const [
+          MiningDepositDefinition(
+            x: 1,
+            y: 1,
+            size: 1,
+            requiredSurveyingLevel: 0,
+          ),
+        ],
+        occupied: const [MiningGridCell(1, 0)],
+      ): 'This resource already has its maximum rigs.',
     };
 
     expect({

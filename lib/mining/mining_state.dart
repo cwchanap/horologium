@@ -82,29 +82,93 @@ class MiningRigPlacement {
   int get hashCode => Object.hash(tier, cell);
 }
 
+const Object _unsetMineProgressField = Object();
+
+/// Immutable per-deposit mine state, indexed exactly like the authored site's
+/// deposit list. A null [remainingHp] is full or unlimited; a zero value is a
+/// dry mine waiting for [refillAtUtc].
+class MineProgress {
+  const MineProgress({
+    this.remainingHp,
+    this.refillAtUtc,
+    this.everExhausted = false,
+  });
+
+  /// One shared full-or-unlimited value per authored deposit.
+  static final List<MineProgress> pristineList =
+      List<MineProgress>.unmodifiable([
+        for (var index = 0; index < MiningContentRegistry.minesPerSite; index++)
+          const MineProgress(),
+      ]);
+
+  final double? remainingHp;
+  final DateTime? refillAtUtc;
+  final bool everExhausted;
+
+  bool get isPristine =>
+      remainingHp == null && refillAtUtc == null && !everExhausted;
+
+  MineProgress copyWith({
+    Object? remainingHp = _unsetMineProgressField,
+    Object? refillAtUtc = _unsetMineProgressField,
+    bool? everExhausted,
+  }) => MineProgress(
+    remainingHp: identical(remainingHp, _unsetMineProgressField)
+        ? this.remainingHp
+        : (remainingHp as num?)?.toDouble(),
+    refillAtUtc: identical(refillAtUtc, _unsetMineProgressField)
+        ? this.refillAtUtc
+        : refillAtUtc as DateTime?,
+    everExhausted: everExhausted ?? this.everExhausted,
+  );
+
+  Map<String, Object?> toJson() => {
+    'remainingHp': remainingHp,
+    'refillAtUtc': refillAtUtc?.toUtc().toIso8601String(),
+    'everExhausted': everExhausted,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is MineProgress &&
+      remainingHp == other.remainingHp &&
+      refillAtUtc == other.refillAtUtc &&
+      everExhausted == other.everExhausted;
+
+  @override
+  int get hashCode => Object.hash(remainingHp, refillAtUtc, everExhausted);
+}
+
 class SiteProgress {
   SiteProgress({
     required this.unlocked,
     required this.commissioned,
     required this.storedAmount,
     required List<MiningRigPlacement> rigPlacements,
-  }) : rigPlacements = List<MiningRigPlacement>.unmodifiable(rigPlacements);
+    List<MineProgress>? mines,
+  }) : rigPlacements = List<MiningRigPlacement>.unmodifiable(rigPlacements),
+       mines = List<MineProgress>.unmodifiable(
+         mines ?? MineProgress.pristineList,
+       );
 
   final bool unlocked;
   final bool commissioned;
   final double storedAmount;
   final List<MiningRigPlacement> rigPlacements;
+  final List<MineProgress> mines;
 
   SiteProgress copyWith({
     bool? unlocked,
     bool? commissioned,
     double? storedAmount,
     List<MiningRigPlacement>? rigPlacements,
+    List<MineProgress>? mines,
   }) => SiteProgress(
     unlocked: unlocked ?? this.unlocked,
     commissioned: commissioned ?? this.commissioned,
     storedAmount: storedAmount ?? this.storedAmount,
     rigPlacements: rigPlacements ?? this.rigPlacements,
+    mines: mines ?? this.mines,
   );
 
   Map<String, Object?> toJson() => {
@@ -114,6 +178,7 @@ class SiteProgress {
     'rigPlacements': rigPlacements
         .map((placement) => placement.toJson())
         .toList(),
+    'mines': mines.map((mine) => mine.toJson()).toList(),
   };
 
   @override
@@ -122,7 +187,8 @@ class SiteProgress {
       unlocked == other.unlocked &&
       commissioned == other.commissioned &&
       storedAmount == other.storedAmount &&
-      _listsEqual(rigPlacements, other.rigPlacements);
+      _listsEqual(rigPlacements, other.rigPlacements) &&
+      _listsEqual(mines, other.mines);
 
   @override
   int get hashCode => Object.hash(
@@ -130,6 +196,7 @@ class SiteProgress {
     commissioned,
     storedAmount,
     Object.hashAll(rigPlacements),
+    Object.hashAll(mines),
   );
 }
 
@@ -333,6 +400,7 @@ Map<MiningSiteId, SiteProgress> _copySites(
       commissioned: entry.value.commissioned,
       storedAmount: entry.value.storedAmount,
       rigPlacements: entry.value.rigPlacements,
+      mines: entry.value.mines,
     ),
 });
 

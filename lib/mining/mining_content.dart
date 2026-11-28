@@ -271,13 +271,30 @@ class MiningPlanetDefinition {
 }
 
 class MiningContentRegistry {
-  MiningContentRegistry._(Map<MiningPlanetId, MiningPlanetDefinition> planets)
-    : planets = Map.unmodifiable(planets);
+  MiningContentRegistry._(
+    Map<MiningPlanetId, MiningPlanetDefinition> planets, {
+    Map<MiningSiteId, Map<int, double>> maxMineHp = const {},
+  }) : planets = Map.unmodifiable(planets),
+       _maxMineHp = Map.unmodifiable({
+         for (final entry in maxMineHp.entries)
+           entry.key: Map<int, double>.unmodifiable(entry.value),
+       });
 
   static const int mineGridWidth = 8;
   static const int mineGridHeight = 22;
   static const int maxTechnologyLevel = 5;
   static const int maxDeployedRigsPerSite = 4;
+
+  /// The one deposit count shared by the authored band geometry, the pristine
+  /// save value and the decoder's length check.
+  static final int minesPerSite = _mineBandGeometry.values.fold(
+    0,
+    (total, band) => total + band.length,
+  );
+
+  /// Automatic refill after a finite mine reaches zero HP.
+  static const mineRefillDuration = Duration(hours: 2);
+
   static const technologyCosts = <int>[300, 700, 1500, 300000, 750000];
   static const technologySiteGates = <MiningSiteId>[
     MiningSiteId.landingBasin,
@@ -322,6 +339,7 @@ class MiningContentRegistry {
   ];
 
   final Map<MiningPlanetId, MiningPlanetDefinition> planets;
+  final Map<MiningSiteId, Map<int, double>> _maxMineHp;
 
   static const Map<ResourceType, ResourceSilhouette> resourceSilhouettes = {
     ResourceType.gold: ResourceSilhouette(
@@ -403,10 +421,16 @@ class MiningContentRegistry {
 
   static final MiningContentRegistry _stellar = _buildStellarMining();
 
-  factory MiningContentRegistry.stellarMining() => _stellar;
+  /// The shipped registry, or a test-only copy with finite authored mine HP
+  /// keyed by site and deposit index. The default remains all unlimited.
+  factory MiningContentRegistry.stellarMining({
+    Map<MiningSiteId, Map<int, double>> maxMineHp = const {},
+  }) =>
+      maxMineHp.isEmpty ? _stellar : _buildStellarMining(maxMineHp: maxMineHp);
 
-  static MiningContentRegistry
-  _buildStellarMining() => MiningContentRegistry._({
+  static MiningContentRegistry _buildStellarMining({
+    Map<MiningSiteId, Map<int, double>> maxMineHp = const {},
+  }) => MiningContentRegistry._({
     MiningPlanetId.homeworld: MiningPlanetDefinition(
       id: MiningPlanetId.homeworld,
       name: 'Homeworld',
@@ -745,9 +769,21 @@ class MiningContentRegistry {
         ),
       ],
     ),
-  });
+  }, maxMineHp: maxMineHp);
 
   MiningPlanetDefinition planet(MiningPlanetId id) => planets[id]!;
+
+  /// Authored finite mine HP; null means the mine is unlimited.
+  double? maxMineHp(MiningSiteId siteId, int depositIndex) {
+    assert(depositIndex >= 0 && depositIndex < site(siteId).deposits.length);
+    final maxHp = _maxMineHp[siteId]?[depositIndex];
+    assert(maxHp == null || (maxHp.isFinite && maxHp > 0));
+    return maxHp;
+  }
+
+  /// HP drained per second by one rig on a finite mine.
+  double mineDrainPerSecond(RigTier tier, int extraction) =>
+      10 * rigRateMultiplier(tier) * extractionRateMultipliers[extraction];
 
   MiningSiteDefinition site(MiningSiteId id) => planets.values
       .expand((planet) => planet.sites)

@@ -130,7 +130,7 @@ class MiningSaveRepository {
     );
     final activePlanetId = _decodePlanetId(raw['activePlanetId']);
     final docks = _decodeDocks(raw['docks']);
-    final sites = _decodeSites(raw['sites'], technology);
+    final sites = _decodeSites(raw['sites'], technology, unlockedPlanetIds);
     _validateInvariants(
       activePlanetId: activePlanetId,
       unlockedPlanetIds: unlockedPlanetIds,
@@ -252,6 +252,7 @@ class MiningSaveRepository {
   Map<MiningSiteId, SiteProgress> _decodeSites(
     Object? raw,
     TechnologyLevels technology,
+    Set<MiningPlanetId> unlockedPlanetIds,
   ) {
     if (raw is! Map<String, Object?>) {
       throw const FormatException('sites must be an object');
@@ -275,10 +276,11 @@ class MiningSaveRepository {
         'commissioned',
         'storedAmount',
         'rigPlacements',
+        'mines',
       })) {
         throw FormatException(
           'site ${id.name} keys must be exactly unlocked, commissioned, '
-          'storedAmount, rigPlacements',
+          'storedAmount, rigPlacements, mines',
         );
       }
       final unlocked = siteRaw['unlocked'];
@@ -296,13 +298,24 @@ class MiningSaveRepository {
         );
       }
       final definition = content.site(id);
+      final planetUnlocked = unlockedPlanetIds.contains(
+        content.planetForSite(id),
+      );
+      final mines = _decodeMines(
+        siteRaw['mines'],
+        definition,
+        mustBePristine: !unlocked || !planetUnlocked,
+      );
       final rigPlacements = _decodeRigPlacements(
         siteRaw['rigPlacements'],
         definition,
         technology,
       );
       if (!unlocked &&
-          (commissioned || storedAmount != 0 || rigPlacements.isNotEmpty)) {
+          (commissioned ||
+              storedAmount != 0 ||
+              rigPlacements.isNotEmpty ||
+              mines.any((mine) => !mine.isPristine))) {
         throw FormatException('locked site ${id.name} must be pristine');
       }
 
@@ -320,9 +333,138 @@ class MiningSaveRepository {
         commissioned: commissioned,
         storedAmount: normalizedStored,
         rigPlacements: rigPlacements,
+        mines: mines,
       );
     }
     return sites;
+  }
+
+  List<MineProgress> _decodeMines(
+    Object? raw,
+    MiningSiteDefinition definition, {
+    required bool mustBePristine,
+  }) {
+    if (raw is! List<Object?>) {
+      throw FormatException('site ${definition.id.name} mines must be a list');
+    }
+    if (raw.length != MiningContentRegistry.minesPerSite) {
+      throw FormatException(
+        'site ${definition.id.name} mines must have exactly '
+        '${MiningContentRegistry.minesPerSite} entries',
+      );
+    }
+
+    final decoded = <MineProgress>[];
+    for (var index = 0; index < raw.length; index++) {
+      final mine = _decodeMine(raw[index], definition, index);
+      if (mustBePristine && !mine.isPristine) {
+        throw FormatException(
+          'site ${definition.id.name} mine $index must be pristine while '
+          'locked',
+        );
+      }
+      decoded.add(_normalizeMine(mine, definition, index));
+    }
+    return List<MineProgress>.unmodifiable(decoded);
+  }
+
+  MineProgress _decodeMine(
+    Object? raw,
+    MiningSiteDefinition definition,
+    int index,
+  ) {
+    final label = 'site ${definition.id.name} mine $index';
+    if (raw is! Map<String, Object?>) {
+      throw FormatException('$label must be an object');
+    }
+    if (!hasExactKeys(raw, const {
+      'remainingHp',
+      'refillAtUtc',
+      'everExhausted',
+    })) {
+      throw FormatException(
+        '$label keys must be exactly remainingHp, refillAtUtc, everExhausted',
+      );
+    }
+
+    final remainingRaw = raw['remainingHp'];
+    double? remainingHp;
+    if (remainingRaw != null) {
+      if (remainingRaw is! num || !remainingRaw.isFinite || remainingRaw < 0) {
+        throw FormatException(
+          '$label remainingHp must be null or a finite non-negative number',
+        );
+      }
+      remainingHp = remainingRaw.toDouble();
+    }
+
+    final refillRaw = raw['refillAtUtc'];
+    DateTime? refillAtUtc;
+    if (refillRaw != null) {
+      if (refillRaw is! String) {
+        throw FormatException('$label refillAtUtc must be null or a string');
+      }
+      final parsed = DateTime.tryParse(refillRaw);
+      if (parsed == null || !parsed.isUtc) {
+        throw FormatException('$label refillAtUtc must be a UTC timestamp');
+      }
+      refillAtUtc = parsed;
+    }
+
+    final everExhausted = raw['everExhausted'];
+    if (everExhausted is! bool) {
+      throw FormatException('$label everExhausted must be a bool');
+    }
+
+    return MineProgress(
+      remainingHp: remainingHp,
+      refillAtUtc: refillAtUtc,
+      everExhausted: everExhausted,
+    );
+  }
+
+  MineProgress _normalizeMine(
+    MineProgress mine,
+    MiningSiteDefinition definition,
+    int index,
+  ) {
+    final label = 'site ${definition.id.name} mine $index';
+    final maxHp = content.maxMineHp(definition.id, index);
+    if (maxHp != null && (!maxHp.isFinite || maxHp <= 0)) {
+      throw FormatException(
+        '$label authored max HP must be positive and finite',
+      );
+    }
+    if (maxHp == null) {
+      if (!mine.isPristine) {
+        throw FormatException('$label is unlimited and must stay pristine');
+      }
+      return mine;
+    }
+
+    final remainingHp = mine.remainingHp;
+    if (remainingHp == null) {
+      if (mine.refillAtUtc != null) {
+        throw FormatException('$label full mine must have no refill deadline');
+      }
+      return mine;
+    }
+    if (remainingHp == 0) {
+      if (mine.refillAtUtc == null) {
+        throw FormatException('$label dry mine needs a refill deadline');
+      }
+      if (!mine.everExhausted) {
+        throw FormatException('$label dry mine needs exhaustion history');
+      }
+      return mine;
+    }
+    if (mine.refillAtUtc != null) {
+      throw FormatException('$label working mine must have no refill deadline');
+    }
+    if (remainingHp >= maxHp) {
+      return MineProgress(everExhausted: mine.everExhausted);
+    }
+    return mine;
   }
 
   List<MiningRigPlacement> _decodeRigPlacements(
@@ -450,7 +592,8 @@ class MiningSaveRepository {
             (progress.unlocked ||
                 progress.commissioned ||
                 progress.storedAmount != 0 ||
-                progress.rigPlacements.isNotEmpty)) {
+                progress.rigPlacements.isNotEmpty ||
+                progress.mines.any((mine) => !mine.isPristine))) {
           throw FormatException(
             '${planet.name} sites must be pristine while the planet is locked',
           );
