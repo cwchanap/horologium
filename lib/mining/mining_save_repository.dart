@@ -29,8 +29,8 @@ bool hasExactKeys(Map<String, Object?> map, Set<String> expected) =>
 class MiningSaveRepository {
   static const saveKey = 'horologium.mergeMining.save';
   static final RegExp _utcDeadlinePattern = RegExp(
-    r'^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})'
-    r'(?:\.(\d{1,6}))?(Z|[+-]\d{2}:\d{2})$',
+    r'^((?:[+-]\d{6})|(?:-?\d{4}))-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})'
+    r'(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})$',
   );
 
   MiningSaveRepository({MiningContentRegistry? content})
@@ -444,10 +444,12 @@ class MiningSaveRepository {
     if (day < 1 || day > DateTime.utc(year, month + 1, 0).day) return null;
     if (hour > 23 || minute > 59 || second > 59) return null;
 
+    // Dart parses fractional seconds at microsecond precision, truncating
+    // digits beyond the sixth.
     final fraction = match.group(7);
     final microseconds = fraction == null
         ? 0
-        : int.parse(fraction.padRight(6, '0'));
+        : int.parse(fraction.padRight(6, '0').substring(0, 6));
     var parsed = DateTime.utc(
       year,
       month,
