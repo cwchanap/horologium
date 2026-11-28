@@ -441,38 +441,30 @@ class MiningSaveRepository {
     final minute = int.parse(match.group(5)!);
     final second = int.parse(match.group(6)!);
     if (month < 1 || month > 12) return null;
-    if (day < 1 || day > DateTime.utc(year, month + 1, 0).day) return null;
+    if (day < 1 || day > _daysInMonth(year, month)) return null;
     if (hour > 23 || minute > 59 || second > 59) return null;
-
-    // Dart parses fractional seconds at microsecond precision, truncating
-    // digits beyond the sixth.
-    final fraction = match.group(7);
-    final microseconds = fraction == null
-        ? 0
-        : int.parse(fraction.padRight(6, '0').substring(0, 6));
-    var parsed = DateTime.utc(
-      year,
-      month,
-      day,
-      hour,
-      minute,
-      second,
-      microseconds ~/ 1000,
-      microseconds % 1000,
-    );
 
     final zone = match.group(8)!;
     if (zone != 'Z') {
       final offsetHours = int.parse(zone.substring(1, 3));
       final offsetMinutes = int.parse(zone.substring(4, 6));
       if (offsetHours > 23 || offsetMinutes > 59) return null;
-      final sign = zone.startsWith('+') ? 1 : -1;
-      parsed = parsed.subtract(
-        Duration(minutes: sign * (offsetHours * 60 + offsetMinutes)),
-      );
     }
+
+    // The components are checked above, so tryParse cannot normalize an
+    // invalid calendar date. It also handles Dart's full DateTime range,
+    // including +275760-09-13 (the maximum UTC instant), without constructing
+    // an out-of-range intermediate date.
+    final parsed = DateTime.tryParse(raw);
+    if (parsed == null || !parsed.isUtc) return null;
     return parsed;
   }
+
+  int _daysInMonth(int year, int month) => switch (month) {
+    2 => (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 ? 29 : 28,
+    4 || 6 || 9 || 11 => 30,
+    _ => 31,
+  };
 
   MineProgress _normalizeMine(
     MineProgress mine,
