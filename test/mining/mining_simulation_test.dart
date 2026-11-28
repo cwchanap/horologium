@@ -2,9 +2,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:horologium/game/resources/resource_type.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_grid.dart';
+import 'package:horologium/mining/mining_save_repository.dart';
 import 'package:horologium/mining/mining_simulation.dart';
 import 'package:horologium/mining/mining_state.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import '../support/mining_content_fixtures.dart';
 import '../support/mining_grid_fixtures.dart';
 
 List<MiningRigPlacement> placements(List<(MiningGridCell, RigTier)> rigs) => [
@@ -98,6 +101,112 @@ MiningSave threePlanetState(
       ),
     },
   );
+}
+
+final _eventContent = eventMineContent;
+final _eventSite = _eventContent.site(MiningSiteId.landingBasin);
+
+/// Legal perimeter cells of one event-content Landing Basin deposit, sorted
+/// row-major so multi-rig tests pick the same two seam cells every run.
+List<MiningGridCell> eventDepositCells(int depositIndex) {
+  final cells = _eventSite
+      .perimeterCellsByDeposit[_eventSite.deposits[depositIndex]]!
+      .toList();
+  cells.sort((a, b) {
+    final row = a.y.compareTo(b.y);
+    return row != 0 ? row : a.x.compareTo(b.x);
+  });
+  return cells;
+}
+
+MiningRigPlacement eventRig(int depositIndex, RigTier tier, [int rank = 0]) =>
+    MiningRigPlacement(tier: tier, cell: eventDepositCells(depositIndex)[rank]);
+
+/// A fresh save with the finite event content's Landing Basin staffed and
+/// optionally seeded with mine progress.
+MiningSave eventState({
+  required DateTime now,
+  List<MiningRigPlacement> rigs = const [],
+  double storedAmount = 0,
+  Map<int, MineProgress> mines = const {},
+  int extraction = 0,
+  int logistics = 0,
+}) {
+  final base = MiningSave.initial(nowUtc: now);
+  final landing = progress(storedAmount: storedAmount, rigs: rigs);
+  final mineList = [...landing.mines];
+  for (final entry in mines.entries) {
+    mineList[entry.key] = entry.value;
+  }
+  return base.copyWith(
+    technology: TechnologyLevels(extraction: extraction, logistics: logistics),
+    sites: {
+      ...base.sites,
+      MiningSiteId.landingBasin: landing.copyWith(mines: mineList),
+    },
+  );
+}
+
+SiteProgress eventSite(MiningSave state) =>
+    state.sites[MiningSiteId.landingBasin]!;
+
+MineProgress eventMine(MiningSave state, int index) =>
+    eventSite(state).mines[index];
+
+AccrualResult accrueEvent(
+  MiningSave state,
+  Duration elapsed, {
+  MiningContentRegistry? content,
+}) => MiningSimulation(
+  content ?? _eventContent,
+).accrue(state, state.lastAccruedAtUtc.add(elapsed));
+
+/// Serializes through the real repository with the same fixture content and
+/// asserts exact canonical equality without recovery. This is the only
+/// round-trip helper used by these cases.
+Future<void> expectRepositoryRoundTrip(
+  MiningSave state, {
+  MiningContentRegistry? content,
+}) async {
+  SharedPreferences.setMockInitialValues({});
+  final repository = MiningSaveRepository(content: content ?? _eventContent);
+  await repository.save(state);
+  final loaded = await repository.load(nowUtc: state.lastAccruedAtUtc);
+  expect(loaded.wasMissing, isFalse);
+  expect(loaded.recoveredFromInvalidSave, isFalse);
+  expect(loaded.state, state);
+  expect(loaded.state.toJson(), state.toJson());
+}
+
+/// Cross-partition comparison: exhaustion history exactly, HP/cargo within the
+/// documented 1e-6 tolerance and deadlines within ±1 ms. Serialization
+/// equality is asserted separately and exactly by [expectRepositoryRoundTrip].
+void expectEquivalentAdvance(MiningSave actual, MiningSave expected) {
+  final actualSite = eventSite(actual);
+  final expectedSite = eventSite(expected);
+  expect(actualSite.storedAmount, closeTo(expectedSite.storedAmount, 1e-6));
+  expect(actualSite.mines, hasLength(expectedSite.mines.length));
+  for (var index = 0; index < expectedSite.mines.length; index++) {
+    final a = actualSite.mines[index];
+    final e = expectedSite.mines[index];
+    expect(a.everExhausted, e.everExhausted, reason: 'mine $index history');
+    if (e.remainingHp == null) {
+      expect(a.remainingHp, isNull, reason: 'mine $index full/unlimited');
+    } else {
+      expect(a.remainingHp, isNotNull, reason: 'mine $index working');
+      expect(a.remainingHp!, closeTo(e.remainingHp!, 1e-6));
+    }
+    if (e.refillAtUtc == null) {
+      expect(a.refillAtUtc, isNull, reason: 'mine $index no deadline');
+    } else {
+      expect(a.refillAtUtc, isNotNull, reason: 'mine $index deadline');
+      expect(
+        a.refillAtUtc!.difference(e.refillAtUtc!).inMicroseconds.abs(),
+        lessThanOrEqualTo(1000),
+        reason: 'mine $index deadline tolerance',
+      );
+    }
+  }
 }
 
 void main() {
@@ -468,5 +577,727 @@ void main() {
     expect(first.summary.wasOfflineCapped, second.summary.wasOfflineCapped);
     expect(first.summary.produced, second.summary.produced);
     expect(first.summary.productionByPlanet, second.summary.productionByPlanet);
+  });
+
+  group('finite mine event kernel', () {
+    test('parallel mines sum rate and drop it when one exhausts', () async {
+      final state = eventState(
+        now: start,
+        rigs: [eventRig(0, RigTier.t1), eventRig(1, RigTier.t1)],
+      );
+
+      final half = accrueEvent(state, const Duration(milliseconds: 500));
+      expect(eventSite(half.state).storedAmount, 0.5);
+      expect(eventMine(half.state, 0).remainingHp, 15);
+      expect(eventMine(half.state, 0).refillAtUtc, isNull);
+      expect(eventMine(half.state, 0).everExhausted, isFalse);
+      expect(eventMine(half.state, 1).remainingHp, 0);
+      expect(
+        eventMine(half.state, 1).refillAtUtc,
+        start.add(const Duration(milliseconds: 500, hours: 2)),
+      );
+      expect(eventMine(half.state, 1).everExhausted, isTrue);
+
+      final oneSecond = accrueEvent(state, const Duration(seconds: 1));
+      expect(eventSite(oneSecond.state).storedAmount, 0.75);
+      expect(eventMine(oneSecond.state, 0).remainingHp, 10);
+      expect(eventMine(oneSecond.state, 1).remainingHp, 0);
+      expect(oneSecond.summary.produced[ResourceType.gold], 0.75);
+      await expectRepositoryRoundTrip(oneSecond.state);
+    });
+
+    test('rigs sharing one seam sum their drain', () async {
+      final cells = eventDepositCells(4);
+      expect(cells.length, greaterThanOrEqualTo(2));
+      final state = eventState(
+        now: start,
+        rigs: [
+          MiningRigPlacement(tier: RigTier.t1, cell: cells[0]),
+          MiningRigPlacement(tier: RigTier.t1, cell: cells[1]),
+        ],
+      );
+
+      final dry = accrueEvent(state, const Duration(seconds: 10));
+      expect(eventSite(dry.state).storedAmount, 10);
+      expect(eventMine(dry.state, 4).remainingHp, 0);
+      expect(
+        eventMine(dry.state, 4).refillAtUtc,
+        start.add(const Duration(seconds: 10, hours: 2)),
+      );
+      expect(eventMine(dry.state, 4).everExhausted, isTrue);
+      await expectRepositoryRoundTrip(dry.state);
+    });
+
+    test('fractional HP exhausts at a subsecond event boundary', () async {
+      final state = eventState(now: start, rigs: [eventRig(2, RigTier.t1)]);
+
+      final before = accrueEvent(state, const Duration(milliseconds: 249));
+      expect(eventMine(before.state, 2).remainingHp, closeTo(0.01, 1e-9));
+      expect(eventMine(before.state, 2).refillAtUtc, isNull);
+      expect(eventMine(before.state, 2).everExhausted, isFalse);
+
+      final dry = accrueEvent(state, const Duration(milliseconds: 250));
+      expect(eventMine(dry.state, 2).remainingHp, 0);
+      expect(
+        eventMine(dry.state, 2).refillAtUtc,
+        start.add(const Duration(milliseconds: 250, hours: 2)),
+      );
+      expect(eventMine(dry.state, 2).everExhausted, isTrue);
+      expect(eventSite(dry.state).storedAmount, 0.125);
+      await expectRepositoryRoundTrip(before.state);
+      await expectRepositoryRoundTrip(dry.state);
+    });
+
+    test(
+      'a dry mine keeps capacity and stays a legal placement target',
+      () async {
+        final deadline = start.add(const Duration(hours: 1));
+        final cells = eventDepositCells(4);
+        final state = eventState(
+          now: start,
+          rigs: [MiningRigPlacement(tier: RigTier.t1, cell: cells[0])],
+          mines: {
+            4: MineProgress(
+              remainingHp: 0,
+              refillAtUtc: deadline,
+              everExhausted: true,
+            ),
+          },
+        );
+        final capacity = _eventContent.effectiveSiteCapacity(
+          MiningSiteId.landingBasin,
+          const [RigTier.t1],
+          0,
+        );
+
+        final result = accrueEvent(state, const Duration(minutes: 30));
+
+        expect(eventMine(result.state, 4).remainingHp, 0);
+        expect(eventMine(result.state, 4).refillAtUtc, deadline);
+        expect(eventSite(result.state).storedAmount, 0);
+        expect(result.summary.totalProduced, 0);
+        expect(result.summary.produced[ResourceType.gold], 0);
+        expect(
+          result.summary.productionByPlanet[MiningPlanetId
+              .homeworld]![ResourceType.gold],
+          0,
+        );
+        expect(
+          _eventContent.effectiveSiteCapacity(
+            MiningSiteId.landingBasin,
+            result.state.sites[MiningSiteId.landingBasin]!.rigPlacements.map(
+              (placement) => placement.tier,
+            ),
+            0,
+          ),
+          capacity,
+        );
+
+        final placement = evaluateMiningPlacement(
+          gridWidth: _eventSite.gridWidth,
+          gridHeight: _eventSite.gridHeight,
+          deposits: _eventSite.deposits,
+          occupiedRigCells: [cells[0]],
+          candidate: cells[1],
+          surveyingLevel: 0,
+          maxRigCount: MiningContentRegistry.maxDeployedRigsPerSite,
+        );
+        expect(placement.isAllowed, isTrue);
+        expect(placement.target, _eventSite.deposits[4]);
+      },
+    );
+
+    test(
+      'refill resolves exactly at the deadline and resumes mining',
+      () async {
+        final deadline = start.add(const Duration(hours: 2));
+        MiningSave dryState() => eventState(
+          now: start,
+          rigs: [eventRig(0, RigTier.t1)],
+          mines: {
+            0: MineProgress(
+              remainingHp: 0,
+              refillAtUtc: deadline,
+              everExhausted: true,
+            ),
+          },
+        );
+
+        final before = accrueEvent(
+          dryState(),
+          const Duration(hours: 2, milliseconds: -1),
+        );
+        expect(eventMine(before.state, 0).remainingHp, 0);
+        expect(eventMine(before.state, 0).refillAtUtc, deadline);
+        expect(eventSite(before.state).storedAmount, 0);
+        expect(before.summary.totalProduced, 0);
+
+        final at = accrueEvent(dryState(), const Duration(hours: 2));
+        expect(eventMine(at.state, 0).remainingHp, isNull);
+        expect(eventMine(at.state, 0).refillAtUtc, isNull);
+        expect(eventMine(at.state, 0).everExhausted, isTrue);
+        expect(eventSite(at.state).storedAmount, 0);
+        expect(at.summary.totalProduced, 0);
+        expect(eventMine(at.state, 0).toJson()['remainingHp'], isNull);
+        expect(eventMine(at.state, 0).toJson()['everExhausted'], isTrue);
+        await expectRepositoryRoundTrip(at.state);
+
+        final after = accrueEvent(
+          dryState(),
+          const Duration(hours: 2, seconds: 1),
+        );
+        expect(eventMine(after.state, 0).remainingHp, 10);
+        expect(eventMine(after.state, 0).everExhausted, isTrue);
+        expect(eventSite(after.state).storedAmount, 0.5);
+        expect(after.summary.produced[ResourceType.gold], 0.5);
+        await expectRepositoryRoundTrip(after.state);
+        await expectRepositoryRoundTrip(before.state);
+      },
+    );
+
+    test('a lost refill deadline is exactly two hours after depletion', () {
+      final state = eventState(now: start, rigs: [eventRig(0, RigTier.t1)]);
+
+      final dry = accrueEvent(state, const Duration(seconds: 2));
+
+      expect(eventMine(dry.state, 0).remainingHp, 0);
+      expect(
+        eventMine(dry.state, 0).refillAtUtc,
+        start.add(const Duration(seconds: 2, hours: 2)),
+      );
+    });
+
+    test('refills while storage is full without producing', () async {
+      final capacity = _eventContent.effectiveSiteCapacity(
+        MiningSiteId.landingBasin,
+        const [RigTier.t1],
+        0,
+      );
+      final state = eventState(
+        now: start,
+        storedAmount: capacity,
+        rigs: [eventRig(0, RigTier.t1)],
+        mines: {
+          0: MineProgress(
+            remainingHp: 0,
+            refillAtUtc: start.add(const Duration(hours: 1)),
+            everExhausted: true,
+          ),
+        },
+      );
+
+      final result = accrueEvent(state, const Duration(hours: 2));
+
+      expect(eventMine(result.state, 0).remainingHp, isNull);
+      expect(eventMine(result.state, 0).refillAtUtc, isNull);
+      expect(eventMine(result.state, 0).everExhausted, isTrue);
+      expect(eventSite(result.state).storedAmount, capacity);
+      expect(result.summary.totalProduced, 0);
+      expect(result.summary.fullSites, contains(MiningSiteId.landingBasin));
+      await expectRepositoryRoundTrip(result.state);
+    });
+
+    test(
+      'a zero-rig site resolves a due refill without summary entries',
+      () async {
+        final state = eventState(
+          now: start,
+          mines: {
+            0: MineProgress(
+              remainingHp: 0,
+              refillAtUtc: start.add(const Duration(hours: 1)),
+              everExhausted: true,
+            ),
+          },
+        );
+
+        final result = accrueEvent(state, const Duration(hours: 1));
+
+        expect(eventMine(result.state, 0).remainingHp, isNull);
+        expect(eventMine(result.state, 0).refillAtUtc, isNull);
+        expect(eventMine(result.state, 0).everExhausted, isTrue);
+        expect(result.summary.produced, isEmpty);
+        expect(result.summary.productionByPlanet, isEmpty);
+        expect(result.summary.fullSites, isEmpty);
+        await expectRepositoryRoundTrip(result.state);
+      },
+    );
+
+    test('runs multiple depletion and refill cycles inside the cap', () async {
+      final state = eventState(now: start, rigs: [eventRig(0, RigTier.t1)]);
+
+      final result = accrueEvent(state, const Duration(hours: 24));
+
+      expect(eventSite(result.state).storedAmount, 12);
+      expect(eventMine(result.state, 0).remainingHp, 0);
+      expect(
+        eventMine(result.state, 0).refillAtUtc,
+        start.add(const Duration(hours: 24, seconds: 24)),
+      );
+      expect(eventMine(result.state, 0).everExhausted, isTrue);
+      expect(result.summary.elapsedAway, const Duration(hours: 24));
+      expect(result.summary.elapsedUsed, const Duration(hours: 24));
+      expect(result.summary.wasOfflineCapped, isFalse);
+      expect(result.summary.produced[ResourceType.gold], 12);
+      await expectRepositoryRoundTrip(result.state);
+    });
+
+    test('an unlimited mine keeps working beside a dry finite one', () async {
+      final state = eventState(
+        now: start,
+        rigs: [eventRig(0, RigTier.t1), eventRig(3, RigTier.t1)],
+      );
+
+      final result = accrueEvent(state, const Duration(seconds: 3));
+
+      expect(eventSite(result.state).storedAmount, 2.5);
+      expect(eventMine(result.state, 0).remainingHp, 0);
+      expect(
+        eventMine(result.state, 0).refillAtUtc,
+        start.add(const Duration(seconds: 2, hours: 2)),
+      );
+      expect(eventMine(result.state, 0).everExhausted, isTrue);
+      expect(eventMine(result.state, 3), const MineProgress());
+      expect(result.summary.produced[ResourceType.gold], 2.5);
+      await expectRepositoryRoundTrip(result.state);
+    });
+
+    test('depletion and cargo full land on the same instant', () async {
+      final capacity = _eventContent.effectiveSiteCapacity(
+        MiningSiteId.landingBasin,
+        const [RigTier.t1],
+        0,
+      );
+      final state = eventState(
+        now: start,
+        storedAmount: capacity - 10,
+        rigs: [eventRig(4, RigTier.t1)],
+      );
+
+      final nearly = accrueEvent(state, const Duration(seconds: 19));
+      expect(eventSite(nearly.state).storedAmount, capacity - 0.5);
+      expect(eventMine(nearly.state, 4).remainingHp, 10);
+      expect(eventMine(nearly.state, 4).everExhausted, isFalse);
+
+      final both = accrueEvent(state, const Duration(seconds: 20));
+      expect(eventSite(both.state).storedAmount, capacity);
+      expect(eventMine(both.state, 4).remainingHp, 0);
+      expect(
+        eventMine(both.state, 4).refillAtUtc,
+        start.add(const Duration(seconds: 20, hours: 2)),
+      );
+      expect(eventMine(both.state, 4).everExhausted, isTrue);
+      expect(both.summary.produced[ResourceType.gold], 10);
+      expect(both.summary.fullSites, contains(MiningSiteId.landingBasin));
+      await expectRepositoryRoundTrip(both.state);
+    });
+
+    test('simultaneous depletions and refills process together', () async {
+      final simultaneousContent = MiningContentRegistry.stellarMining(
+        maxMineHp: const {
+          MiningSiteId.landingBasin: {0: 20, 1: 20},
+        },
+      );
+      final state = eventState(
+        now: start,
+        rigs: [eventRig(0, RigTier.t1), eventRig(1, RigTier.t1)],
+      );
+
+      final dry = accrueEvent(
+        state,
+        const Duration(seconds: 2),
+        content: simultaneousContent,
+      );
+      expect(eventSite(dry.state).storedAmount, 2);
+      for (final index in [0, 1]) {
+        expect(eventMine(dry.state, index).remainingHp, 0);
+        expect(
+          eventMine(dry.state, index).refillAtUtc,
+          start.add(const Duration(seconds: 2, hours: 2)),
+        );
+        expect(eventMine(dry.state, index).everExhausted, isTrue);
+      }
+      await expectRepositoryRoundTrip(dry.state, content: simultaneousContent);
+
+      final restored = accrueEvent(
+        dry.state,
+        const Duration(hours: 2),
+        content: simultaneousContent,
+      );
+      expect(eventSite(restored.state).storedAmount, 2);
+      for (final index in [0, 1]) {
+        expect(eventMine(restored.state, index).remainingHp, isNull);
+        expect(eventMine(restored.state, index).refillAtUtc, isNull);
+        expect(eventMine(restored.state, index).everExhausted, isTrue);
+      }
+      expect(restored.summary.totalProduced, 0);
+      await expectRepositoryRoundTrip(
+        restored.state,
+        content: simultaneousContent,
+      );
+    });
+
+    test('subsecond fill snaps cargo and stops post-end production', () async {
+      final capacity = _eventContent.effectiveSiteCapacity(
+        MiningSiteId.landingBasin,
+        const [RigTier.t1],
+        0,
+      );
+      final state = eventState(
+        now: start,
+        storedAmount: capacity - 0.25,
+        rigs: [eventRig(3, RigTier.t1)],
+      );
+
+      final before = accrueEvent(state, const Duration(milliseconds: 499));
+      expect(eventSite(before.state).storedAmount, lessThan(capacity));
+      expect(before.summary.fullSites, isEmpty);
+
+      final full = accrueEvent(state, const Duration(milliseconds: 500));
+      expect(eventSite(full.state).storedAmount, capacity);
+      expect(full.summary.produced[ResourceType.gold], 0.25);
+      expect(full.summary.fullSites, contains(MiningSiteId.landingBasin));
+
+      final later = accrueEvent(state, const Duration(seconds: 1));
+      expect(eventSite(later.state).storedAmount, capacity);
+      expect(later.summary.produced[ResourceType.gold], 0.25);
+      expect(later.summary.fullSites, contains(MiningSiteId.landingBasin));
+      await expectRepositoryRoundTrip(later.state);
+    });
+
+    test('advanceSite reports its first fill boundary for reuse', () {
+      final state = eventState(now: start, rigs: [eventRig(3, RigTier.t1)]);
+      final landing = state.sites[MiningSiteId.landingBasin]!;
+      final definition = _eventContent.site(MiningSiteId.landingBasin);
+      final kernel = MiningSimulation(_eventContent);
+
+      final before = kernel.advanceSite(
+        site: definition,
+        progress: landing,
+        technology: state.technology,
+        fromUtc: start,
+        toUtc: start.add(const Duration(hours: 2, milliseconds: -1)),
+      );
+      expect(before.firstFullAtUtc, isNull);
+      expect(before.site.storedAmount, lessThan(3600));
+
+      final full = kernel.advanceSite(
+        site: definition,
+        progress: landing,
+        technology: state.technology,
+        fromUtc: start,
+        toUtc: start.add(const Duration(hours: 24)),
+      );
+      expect(full.firstFullAtUtc, start.add(const Duration(hours: 2)));
+      expect(full.site.storedAmount, 3600);
+      expect(full.produced, 3600);
+    });
+
+    test('an initially full site reports full without producing', () async {
+      final capacity = _eventContent.effectiveSiteCapacity(
+        MiningSiteId.landingBasin,
+        const [RigTier.t1],
+        0,
+      );
+      final state = eventState(
+        now: start,
+        storedAmount: capacity,
+        rigs: [eventRig(3, RigTier.t1)],
+      );
+
+      final result = accrueEvent(state, const Duration(hours: 1));
+
+      expect(eventSite(result.state).toJson(), eventSite(state).toJson());
+      expect(result.summary.produced[ResourceType.gold], 0);
+      expect(result.summary.fullSites, contains(MiningSiteId.landingBasin));
+    });
+
+    test('a site with no rigs and no events is untouched', () {
+      final state = eventState(now: start);
+
+      final result = accrueEvent(state, const Duration(seconds: 10));
+
+      expect(eventSite(result.state).toJson(), eventSite(state).toJson());
+      expect(
+        result.state.sites[MiningSiteId.carbonRidge]!.toJson(),
+        state.sites[MiningSiteId.carbonRidge]!.toJson(),
+      );
+      expect(result.summary.produced, isEmpty);
+      expect(result.summary.productionByPlanet, isEmpty);
+      expect(result.summary.fullSites, isEmpty);
+    });
+
+    test('stale deadlines load and resolve on the next advance', () async {
+      final state = eventState(
+        now: start,
+        rigs: [eventRig(0, RigTier.t1)],
+        mines: {
+          0: MineProgress(
+            remainingHp: 0,
+            refillAtUtc: start.subtract(const Duration(hours: 1)),
+            everExhausted: true,
+          ),
+        },
+      );
+
+      SharedPreferences.setMockInitialValues({});
+      final repository = MiningSaveRepository(content: _eventContent);
+      await repository.save(state);
+      final loaded = await repository.load(nowUtc: start);
+
+      expect(loaded.recoveredFromInvalidSave, isFalse);
+      expect(loaded.state, state);
+
+      final result = accrueEvent(loaded.state, const Duration(seconds: 1));
+      expect(eventMine(result.state, 0).remainingHp, 10);
+      expect(eventMine(result.state, 0).refillAtUtc, isNull);
+      expect(eventMine(result.state, 0).everExhausted, isTrue);
+      expect(eventSite(result.state).storedAmount, 0.5);
+    });
+  });
+
+  group('accrual equivalence and caps', () {
+    test('long accrual matches short and irregular partitions', () async {
+      final state = eventState(
+        now: start,
+        rigs: [eventRig(0, RigTier.t1), eventRig(1, RigTier.t1)],
+      );
+      const tenHours = Duration(hours: 10);
+      final direct = accrueEvent(state, tenHours);
+
+      var repeated = state;
+      for (var second = 0; second < 36000; second++) {
+        repeated = accrueEvent(repeated, const Duration(seconds: 1)).state;
+      }
+
+      var irregular = state;
+      var remaining = tenHours.inMicroseconds;
+      var chunkIndex = 0;
+      while (remaining > 0) {
+        final proposed =
+            ((chunkIndex * 7919) % 500 + 1) * 1000000 +
+            (chunkIndex * 31) % 1000;
+        final chunk = proposed < remaining ? proposed : remaining;
+        irregular = MiningSimulation(_eventContent)
+            .accrue(
+              irregular,
+              irregular.lastAccruedAtUtc.add(Duration(microseconds: chunk)),
+            )
+            .state;
+        remaining -= chunk;
+        chunkIndex++;
+      }
+
+      final expectedEnd = start.add(tenHours);
+      expect(direct.state.lastAccruedAtUtc, expectedEnd);
+      expect(repeated.lastAccruedAtUtc, expectedEnd);
+      expect(irregular.lastAccruedAtUtc, expectedEnd);
+      expectEquivalentAdvance(direct.state, repeated);
+      expectEquivalentAdvance(direct.state, irregular);
+      await expectRepositoryRoundTrip(direct.state);
+      await expectRepositoryRoundTrip(repeated);
+      await expectRepositoryRoundTrip(irregular);
+    });
+
+    test('zero and backward elapsed leave a due refill untouched', () {
+      final state = eventState(
+        now: start,
+        mines: {
+          0: MineProgress(
+            remainingHp: 0,
+            refillAtUtc: start.subtract(const Duration(hours: 1)),
+            everExhausted: true,
+          ),
+        },
+      );
+
+      final same = simulation.accrue(state, start);
+      final backward = simulation.accrue(
+        state,
+        start.subtract(const Duration(minutes: 1)),
+      );
+
+      expect(same.state.toJson(), state.toJson());
+      expect(backward.state.toJson(), state.toJson());
+      expect(same.summary.totalProduced, 0);
+      expect(backward.summary.totalProduced, 0);
+      expect(eventMine(same.state, 0).remainingHp, 0);
+      expect(eventMine(same.state, 0).refillAtUtc, isNotNull);
+    });
+
+    test(
+      'beyond 24h only the first day mines but due refills use now',
+      () async {
+        final base = eventState(now: start, rigs: [eventRig(0, RigTier.t1)]);
+        final frozen = base.sites[MiningSiteId.frozenBasin]!.copyWith(
+          unlocked: true,
+          mines: [
+            MineProgress(
+              remainingHp: 0,
+              refillAtUtc: start.add(const Duration(hours: 25)),
+              everExhausted: true,
+            ),
+            ...MineProgress.pristineList.skip(1),
+          ],
+        );
+        final state = base.copyWith(
+          unlockedPlanetIds: const {
+            MiningPlanetId.homeworld,
+            MiningPlanetId.lunarFrontier,
+          },
+          sites: {...base.sites, MiningSiteId.frozenBasin: frozen},
+        );
+        final now = start.add(const Duration(hours: 30));
+
+        final result = MiningSimulation(finiteMineContent).accrue(state, now);
+
+        expect(result.summary.elapsedAway, const Duration(hours: 30));
+        expect(result.summary.elapsedUsed, const Duration(hours: 24));
+        expect(result.summary.wasOfflineCapped, isTrue);
+        expect(result.state.lastAccruedAtUtc, now);
+        expect(eventSite(result.state).storedAmount, 60);
+        expect(eventMine(result.state, 0).remainingHp, isNull);
+        expect(eventMine(result.state, 0).everExhausted, isTrue);
+        expect(
+          result.state.sites[MiningSiteId.frozenBasin]!.mines[0].remainingHp,
+          isNull,
+        );
+        expect(
+          result.state.sites[MiningSiteId.frozenBasin]!.mines[0].everExhausted,
+          isTrue,
+        );
+        expect(result.summary.produced, {ResourceType.gold: 60.0});
+        expect(
+          result.summary.productionByPlanet.containsKey(
+            MiningPlanetId.lunarFrontier,
+          ),
+          isFalse,
+        );
+        expect(result.summary.fullSites, isEmpty);
+        await expectRepositoryRoundTrip(
+          result.state,
+          content: finiteMineContent,
+        );
+      },
+    );
+
+    test('unlimited content keeps the pre-change amount and pacing', () {
+      final landing = MiningSiteId.landingBasin;
+      final cases =
+          <
+            ({
+              List<RigTier> tiers,
+              int extraction,
+              int logistics,
+              Duration elapsed,
+            })
+          >[
+            (
+              tiers: [for (final _ in landingCells.take(4)) RigTier.t5],
+              extraction: 5,
+              logistics: 5,
+              elapsed: const Duration(hours: 10),
+            ),
+            (
+              tiers: [RigTier.t1, RigTier.t3],
+              extraction: 1,
+              logistics: 2,
+              elapsed: const Duration(minutes: 30),
+            ),
+            (
+              tiers: [RigTier.t1],
+              extraction: 0,
+              logistics: 0,
+              elapsed: const Duration(hours: 1),
+            ),
+          ];
+
+      for (final testCase in cases) {
+        final state = stateWithLandingRigs(
+          now: start,
+          rigs: placements([
+            for (var index = 0; index < testCase.tiers.length; index++)
+              (landingCells[index], testCase.tiers[index]),
+          ]),
+          extraction: testCase.extraction,
+          logistics: testCase.logistics,
+        );
+        final result = simulation.accrue(state, start.add(testCase.elapsed));
+        final rate = content.effectiveSiteRate(
+          landing,
+          testCase.tiers,
+          testCase.extraction,
+        );
+        final capacity = content.effectiveSiteCapacity(
+          landing,
+          testCase.tiers,
+          testCase.logistics,
+        );
+        final expected =
+            (rate *
+                    testCase.elapsed.inMicroseconds /
+                    Duration.microsecondsPerSecond)
+                .clamp(0.0, capacity)
+                .toDouble();
+
+        expect(
+          result.state.sites[landing]!.storedAmount,
+          closeTo(expected, 1e-9),
+        );
+        expect(
+          result.summary.produced[ResourceType.gold],
+          closeTo(expected, 1e-9),
+        );
+        expect(
+          result.summary.fullSites.contains(landing),
+          expected >= capacity,
+        );
+      }
+    });
+
+    test('round-trips each canonical kernel boundary exactly', () async {
+      final micro = accrueEvent(
+        eventState(now: start, rigs: [eventRig(0, RigTier.t1)]),
+        const Duration(microseconds: 1),
+      ).state;
+      final dry = accrueEvent(
+        eventState(now: start, rigs: [eventRig(0, RigTier.t1)]),
+        const Duration(seconds: 2),
+      ).state;
+      final refilled = accrueEvent(
+        eventState(
+          now: start,
+          rigs: [eventRig(0, RigTier.t1)],
+          mines: {
+            0: MineProgress(
+              remainingHp: 0,
+              refillAtUtc: start.add(const Duration(hours: 2)),
+              everExhausted: true,
+            ),
+          },
+        ),
+        const Duration(hours: 2, seconds: 1),
+      ).state;
+      final capacity = _eventContent.effectiveSiteCapacity(
+        MiningSiteId.landingBasin,
+        const [RigTier.t1],
+        0,
+      );
+      final full = accrueEvent(
+        eventState(
+          now: start,
+          storedAmount: capacity - 0.25,
+          rigs: [eventRig(3, RigTier.t1)],
+        ),
+        const Duration(seconds: 1),
+      ).state;
+
+      for (final state in [micro, dry, refilled, full]) {
+        await expectRepositoryRoundTrip(state);
+      }
+      expect(eventMine(micro, 0).remainingHp, closeTo(19.99999, 1e-12));
+      expect(eventMine(refilled, 0).remainingHp, 10);
+      expect(eventMine(full, 3), const MineProgress());
+    });
   });
 }
