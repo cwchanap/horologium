@@ -37,6 +37,31 @@ const double miningRigChipClearance = miningRigChipHeight + 2;
 /// Minimum actionable depth-rail target.
 const double _depthRailTargetSize = 44;
 
+/// Dry static deposits are desaturated and dimmed rather than showing fake HP;
+/// refill removes the treatment with the real HP state.
+const List<double> _dryDepositGrey = <double>[
+  0.2126,
+  0.7152,
+  0.0722,
+  0,
+  0,
+  0.2126,
+  0.7152,
+  0.0722,
+  0,
+  0,
+  0.2126,
+  0.7152,
+  0.0722,
+  0,
+  0,
+  0,
+  0,
+  0,
+  1,
+  0,
+];
+
 /// Height of the bounded IDLE badge at the bottom of an idle rig cell.
 const double _rigIdleChipHeight = 13;
 
@@ -89,6 +114,7 @@ class MiningGridMap extends StatefulWidget {
     required this.view,
     required this.onCellTap,
     required this.impactSequence,
+    this.impactEpoch = 0,
     this.onMiningImpact,
     required this.reducedMotion,
     this.viewportInsets = EdgeInsets.zero,
@@ -107,6 +133,10 @@ class MiningGridMap extends StatefulWidget {
   final MineSiteView view;
   final ValueChanged<MiningGridCell> onCellTap;
   final int impactSequence;
+
+  /// Bumped by the shell on a background transition; invalidates transient
+  /// strikes/beats without acting as a production impact.
+  final int impactEpoch;
   final VoidCallback? onMiningImpact;
   final bool reducedMotion;
 
@@ -464,6 +494,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
         view: view,
         frames: frames,
         impactSequence: widget.impactSequence,
+        impactEpoch: widget.impactEpoch,
         onMiningImpact: widget.onMiningImpact,
         reducedMotion: widget.reducedMotion,
         cellSize: miningGridCellSize,
@@ -1397,17 +1428,34 @@ class _StaticMiningGridVisualLayer extends StatelessWidget {
             maxWidth: depositVisualSize(deposit.definition.size),
             maxHeight: depositVisualSize(deposit.definition.size),
             alignment: Alignment.center,
-            child: Image.asset(
-              view.definition.depositAsset,
-              width: depositVisualSize(deposit.definition.size),
-              height: depositVisualSize(deposit.definition.size),
-              fit: BoxFit.contain,
-              errorBuilder: (context, error, stackTrace) => const SizedBox(),
-              // Unsurveyed art dims so locked resources read differently
-              // from surveyed peers without floating lock badges.
-              opacity: deposit.isSurveyed
-                  ? null
-                  : const AlwaysStoppedAnimation(.62),
+            child: Builder(
+              builder: (context) {
+                final art = Image.asset(
+                  view.definition.depositAsset,
+                  width: depositVisualSize(deposit.definition.size),
+                  height: depositVisualSize(deposit.definition.size),
+                  fit: BoxFit.contain,
+                  errorBuilder: (context, error, stackTrace) =>
+                      const SizedBox(),
+                  // Unsurveyed art dims so locked resources read differently
+                  // from surveyed peers without floating lock badges.
+                  opacity: deposit.isSurveyed
+                      ? null
+                      : const AlwaysStoppedAnimation(.62),
+                );
+                if (!deposit.isExhausted) return art;
+                return Opacity(
+                  key: Key(
+                    'static-deposit-exhausted-'
+                    '${_depositKey(deposit.definition)}',
+                  ),
+                  opacity: .45,
+                  child: ColorFiltered(
+                    colorFilter: const ColorFilter.matrix(_dryDepositGrey),
+                    child: art,
+                  ),
+                );
+              },
             ),
           ),
         ),

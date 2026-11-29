@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show FontLoader;
+import 'package:flutter/services.dart' show FontLoader, rootBundle;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:horologium/mining/fleet_dock_view.dart';
 import 'package:horologium/mining/mine_site_view.dart';
@@ -11,42 +11,71 @@ import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/mining_progression_views.dart';
 import 'package:horologium/mining/mining_state.dart';
 import 'package:horologium/mining/presentation/mine_site_screen.dart';
+import 'package:horologium/mining/presentation/mining_visuals.dart';
 import 'package:horologium/mining/presentation/site_deck_screen.dart';
 import 'package:horologium/mining/presentation/stellar_map_screen.dart';
 import 'package:horologium/mining/site_deck_view.dart';
 
 import '../../support/mining_grid_fixtures.dart';
+import '../../support/mining_visual_frames.dart';
 
 final _content = MiningContentRegistry.stellarMining();
 final _now = DateTime.utc(2026, 8, 29, 12);
 
-/// Finite authored HP for the two 3x3 lodes shown by the exhaustion frames,
-/// so each mine reports different HP and occupied slot counts.
+final _landing = _content.site(MiningSiteId.landingBasin);
+final _deposits = _landing.deposits;
+
+/// Left-side 1x1 pockets used by F/H: clear of portrait Back, cargo and the
+/// right depth rail at 360/430 dp.
+final _pocketA = _deposits.firstWhere(
+  (deposit) => deposit.size == 1 && deposit.x == 2,
+);
+final _pocketB = _deposits.firstWhere(
+  (deposit) => deposit.size == 1 && deposit.x == 5,
+);
+
+/// Seam pair used by E: two different deposits in one visible band, clear of
+/// the landscape Sell column and right rail.
+final _seamA = _deposits.firstWhere(
+  (deposit) => deposit.size == 2 && deposit.x == 0,
+);
+final _seamB = _deposits.firstWhere(
+  (deposit) => deposit.size == 2 && deposit.x == 6,
+);
+
+/// Finite authored HP for the visible pockets/seams, so each frame reports
+/// distinct HP and occupied slots.
 final _finiteContent = MiningContentRegistry.stellarMining(
   maxMineHp: {
-    MiningSiteId.landingBasin: {7: 120, 8: 240},
+    MiningSiteId.landingBasin: {
+      _deposits.indexOf(_pocketA): 40,
+      _deposits.indexOf(_pocketB): 40,
+      _deposits.indexOf(_seamA): 80,
+      _deposits.indexOf(_seamB): 80,
+    },
   },
 );
 
-final _landing = _content.site(MiningSiteId.landingBasin);
-final _lodeA = _landing.deposits.firstWhere(
-  (deposit) => deposit.size == 3 && deposit.x == 0,
-);
-final _lodeB = _landing.deposits.firstWhere(
-  (deposit) => deposit.size == 3 && deposit.x > 0,
-);
-
-List<MiningGridCell> _cellsFor(
-  MiningDepositDefinition deposit, {
-  int count = 1,
-}) => deployableMiningCells(_landing, surveyingLevel: 1)
-    .where(
+/// A legal perimeter cell directly below [deposit] at [offset] cells from its
+/// left edge, so the rig and its readout stay in one unobstructed row band.
+MiningGridCell _cellBelow(MiningDepositDefinition deposit, int offset) =>
+    deployableMiningCells(_landing).firstWhere(
       (cell) =>
-          uniqueAdjacentDeposit(deposits: _landing.deposits, cell: cell) ==
-          deposit,
-    )
-    .take(count)
-    .toList();
+          cell.y == deposit.y + deposit.size &&
+          cell.x == deposit.x + offset &&
+          uniqueAdjacentDeposit(deposits: _deposits, cell: cell) == deposit,
+    );
+
+List<MiningRigPlacement> get _pocketRigs => [
+  MiningRigPlacement(tier: RigTier.t1, cell: _cellBelow(_pocketA, 0)),
+  MiningRigPlacement(tier: RigTier.t1, cell: _cellBelow(_pocketB, 0)),
+];
+
+List<MiningRigPlacement> get _seamRigs => [
+  MiningRigPlacement(tier: RigTier.t1, cell: _cellBelow(_seamA, 0)),
+  MiningRigPlacement(tier: RigTier.t1, cell: _cellBelow(_seamB, 0)),
+  MiningRigPlacement(tier: RigTier.t1, cell: _cellBelow(_seamB, 1)),
+];
 
 List<MineProgress> _mines(Map<int, double?> remainingHp, DateTime? refillAt) {
   final mines = [...MineProgress.pristineList];
@@ -63,26 +92,20 @@ List<MineProgress> _mines(Map<int, double?> remainingHp, DateTime? refillAt) {
 MiningSave _finiteState({
   required Map<int, double?> remainingHp,
   required double cargo,
+  required List<MiningRigPlacement> rigs,
   DateTime? refillAt,
 }) {
   final initial = MiningSave.initial(nowUtc: _now);
   return initial.copyWith(
-    technology: const TechnologyLevels(surveying: 1),
     sites: {
       ...initial.sites,
       MiningSiteId.landingBasin: initial.sites[MiningSiteId.landingBasin]!
           .copyWith(
+            unlocked: true,
             commissioned: true,
             storedAmount: cargo,
             mines: _mines(remainingHp, refillAt),
-            rigPlacements: [
-              MiningRigPlacement(
-                tier: RigTier.t1,
-                cell: _cellsFor(_lodeA).first,
-              ),
-              for (final cell in _cellsFor(_lodeB, count: 2))
-                MiningRigPlacement(tier: RigTier.t1, cell: cell),
-            ],
+            rigPlacements: rigs,
           ),
     },
   );
@@ -113,6 +136,7 @@ Future<void> _pumpSurface(
   WidgetTester tester, {
   required Size size,
   required Widget child,
+  bool settle = true,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
@@ -123,7 +147,10 @@ Future<void> _pumpSurface(
   await tester.pumpWidget(
     MaterialApp(
       theme: ThemeData(brightness: Brightness.dark, fontFamily: 'Orbitron'),
-      home: child,
+      // The real shell wraps surfaces in Scaffold/Material, which installs the
+      // theme's DefaultTextStyle. Without it, test text falls back to the
+      // monospace test font and renders as rectangles in goldens.
+      home: Material(type: MaterialType.transparency, child: child),
     ),
   );
   final context = tester.element(find.byType(MaterialApp));
@@ -133,7 +160,11 @@ Future<void> _pumpSurface(
       await precacheImage(image.image, context);
     }
   });
-  await tester.pumpAndSettle();
+  if (settle) {
+    await tester.pumpAndSettle();
+  } else {
+    await tester.pump();
+  }
 }
 
 Future<void> _pumpMineSite(
@@ -141,9 +172,12 @@ Future<void> _pumpMineSite(
   required Size size,
   required MiningSave state,
   required MiningContentRegistry content,
+  int impactSequence = 0,
+  bool settle = true,
 }) => _pumpSurface(
   tester,
   size: size,
+  settle: settle,
   child: MineSiteScreen(
     view: MineSiteView.from(
       state: state,
@@ -160,7 +194,7 @@ Future<void> _pumpMineSite(
     ),
     cash: state.cash,
     reducedMotion: true,
-    impactSequence: 0,
+    impactSequence: impactSequence,
     onGridCellTap: (_) {},
     onBayTap: (_) {},
     onSpawnRig: () {},
@@ -172,6 +206,30 @@ Future<void> _pumpMineSite(
   ),
 );
 
+/// Scrolls scene [row] to the bottom edge of the fixed top chrome, so the
+/// deposit and its below-rig row stay clear of cash/cargo/Back/rail.
+Future<void> _frameSceneRow(WidgetTester tester, int row) async {
+  final scrollable = find
+      .descendant(
+        of: find.byKey(const Key('mining-grid-scroll')),
+        matching: find.byType(Scrollable),
+      )
+      .first;
+  final position = tester.state<ScrollableState>(scrollable).position;
+  final surface = tester.getRect(find.byKey(const Key('mining-grid-surface')));
+  final cell = surface.height / MiningContentRegistry.mineGridHeight;
+  final topChromeBottom = tester
+      .getRect(find.byKey(const Key('mine-site-cargo')))
+      .bottom;
+  final delta = surface.top + row * cell - topChromeBottom;
+  position.jumpTo(
+    (position.pixels + delta)
+        .clamp(position.minScrollExtent, position.maxScrollExtent)
+        .toDouble(),
+  );
+  await tester.pump();
+}
+
 void main() {
   setUpAll(() async {
     if (kIsWeb) return;
@@ -181,6 +239,34 @@ void main() {
       loader.addFont(fontFile.readAsBytes().then(ByteData.sublistView));
       await loader.load();
     }
+    // Icons need the generated MaterialIcons asset; the test runner otherwise
+    // substitutes the monospace test font and paints solid squares.
+    final icons = FontLoader('MaterialIcons')
+      ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
+    await icons.load();
+  });
+
+  testWidgets('golden surface installs the production text theme', (
+    tester,
+  ) async {
+    await _pumpSurface(
+      tester,
+      size: const Size(200, 100),
+      child: Builder(
+        builder: (context) => const Center(
+          child: Text('HP 30/40', style: TextStyle(fontSize: 10)),
+        ),
+      ),
+    );
+    final text = find.text('HP 30/40');
+    final effective = DefaultTextStyle.of(
+      tester.element(text),
+    ).style.merge(tester.widget<Text>(text).style);
+    expect(
+      effective.fontFamily,
+      'Orbitron',
+      reason: 'golden text must not fall back to the monospace test font',
+    );
   });
 
   for (final size in [const Size(430, 932), const Size(874, 402)]) {
@@ -234,17 +320,56 @@ void main() {
     );
   }
 
-  // HPA-1241 frames E/F/H use finite authored HP at the visible lodes; the
-  // map geometry is the merged 8x22 field, not the mockup's pre-map layout.
+  // HPA-1241 frames E/F/H use finite authored HP on the visible seam/pocket
+  // rows; the map geometry is the merged 8x22 field, not the mockup's pre-map
+  // layout. Rows are framed to the fixed chrome bottom so rigs and readouts
+  // are not cropped or covered.
   testWidgets('E: two working finite mines, HP and occupied slots', (
     tester,
   ) async {
+    await warmDepositFrames(tester, MiningDepositFrames.gold);
     await _pumpMineSite(
       tester,
       size: const Size(874, 402),
-      state: _finiteState(remainingHp: {7: 60, 8: 180}, cargo: 100),
+      state: _finiteState(
+        remainingHp: {
+          _deposits.indexOf(_seamA): 80,
+          _deposits.indexOf(_seamB): 80,
+        },
+        cargo: 100,
+        rigs: _seamRigs,
+      ),
       content: _finiteContent,
     );
+    await _frameSceneRow(tester, _seamA.y);
+    await _pumpMineSite(
+      tester,
+      size: const Size(874, 402),
+      state: _finiteState(
+        remainingHp: {
+          _deposits.indexOf(_seamA): 70,
+          _deposits.indexOf(_seamB): 40,
+        },
+        cargo: 100,
+        rigs: _seamRigs,
+      ),
+      content: _finiteContent,
+      impactSequence: 1,
+      settle: false,
+    );
+    await tester.pump(const Duration(milliseconds: 470));
+    // The captured frame proves two distinct per-deposit damage labels.
+    expect(
+      find.byKey(
+        Key(
+          'landing-basin-damage-'
+          '${_cellBelow(_seamA, 0).x}-${_cellBelow(_seamA, 0).y}',
+        ),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('-10'), findsWidgets);
+    expect(find.text('-20'), findsWidgets);
     await expectLater(
       find.byType(MineSiteScreen),
       matchesGoldenFile('goldens/exhaustion_e_landscape_874x402.png'),
@@ -256,12 +381,17 @@ void main() {
       tester,
       size: const Size(430, 932),
       state: _finiteState(
-        remainingHp: {7: 60, 8: 0},
+        remainingHp: {
+          _deposits.indexOf(_pocketA): 0,
+          _deposits.indexOf(_pocketB): 40,
+        },
         cargo: 50,
+        rigs: _pocketRigs,
         refillAt: _now.add(const Duration(hours: 1, minutes: 5)),
       ),
       content: _finiteContent,
     );
+    await _frameSceneRow(tester, _pocketA.y);
     await expectLater(
       find.byType(MineSiteScreen),
       matchesGoldenFile('goldens/exhaustion_f_dry_idle_430x932.png'),
@@ -273,12 +403,17 @@ void main() {
       tester,
       size: const Size(360, 640),
       state: _finiteState(
-        remainingHp: {7: 60, 8: 0},
+        remainingHp: {
+          _deposits.indexOf(_pocketA): 0,
+          _deposits.indexOf(_pocketB): 40,
+        },
         cargo: 50,
+        rigs: _pocketRigs,
         refillAt: _now.add(const Duration(hours: 1, minutes: 5)),
       ),
       content: _finiteContent,
     );
+    await _frameSceneRow(tester, _pocketA.y);
     await expectLater(
       find.byType(MineSiteScreen),
       matchesGoldenFile('goldens/exhaustion_f_dry_idle_360x640.png'),
@@ -287,8 +422,12 @@ void main() {
 
   testWidgets('G: Site Deck dry/idle warning', (tester) async {
     final state = _finiteState(
-      remainingHp: {7: 0, 8: 120},
+      remainingHp: {
+        _deposits.indexOf(_pocketA): 0,
+        _deposits.indexOf(_pocketB): 40,
+      },
       cargo: 40,
+      rigs: _pocketRigs,
       refillAt: _now.add(const Duration(hours: 1, minutes: 5)),
     );
     await _pumpSurface(
@@ -317,9 +456,17 @@ void main() {
     await _pumpMineSite(
       tester,
       size: const Size(430, 932),
-      state: _finiteState(remainingHp: {7: null, 8: null}, cargo: 100),
+      state: _finiteState(
+        remainingHp: {
+          _deposits.indexOf(_pocketA): 40,
+          _deposits.indexOf(_pocketB): 40,
+        },
+        cargo: 100,
+        rigs: _pocketRigs,
+      ),
       content: _finiteContent,
     );
+    await _frameSceneRow(tester, _pocketA.y);
     await expectLater(
       find.byType(MineSiteScreen),
       matchesGoldenFile('goldens/exhaustion_h_restored_430x932.png'),

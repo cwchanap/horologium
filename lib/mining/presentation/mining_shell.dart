@@ -177,6 +177,10 @@ class _MiningShellState extends State<MiningShell>
   MiningSiteId? _openSiteId;
   int _miningImpactSequence = 0;
 
+  /// Background invalidation marker for transient strikes/beats. Bumped once
+  /// per foreground→background transition; it is not a production sequence.
+  int _impactEpoch = 0;
+
   /// Scene sheets currently covering the primary surface. A deck behind any
   /// of them skips time-to-full projections until the last cover closes.
   int _sceneSheetDepth = 0;
@@ -247,7 +251,7 @@ class _MiningShellState extends State<MiningShell>
   }
 
   void _refreshForegroundProduction() {
-    if (_controller.isBusy) return;
+    if (_controller.isBusy || _isBackgrounded()) return;
 
     final before = _controller.state;
 
@@ -909,11 +913,18 @@ class _MiningShellState extends State<MiningShell>
     if (!_initialized) return;
     final summary = await _controller.resume();
     if (!mounted) return;
+    // A second hide can land while the resume waits behind a slow checkpoint.
+    // Publish the accrued state but never restart the foreground timer or show
+    // a return sheet for an app that is still in the background.
+    if (_isBackgrounded()) {
+      _refreshPresentation(announceCargo: false);
+      return;
+    }
     _refreshPresentation(announceCargo: false);
     _startRefreshTimer();
     // A transient inactive → resumed (system dialog, notification shade)
     // is not an "away" return: accrue silently without the return sheet.
-    if (wasBackgrounded && summary != null) {
+    if (wasBackgrounded && summary != null && !_isBackgrounded()) {
       await _showOfflineReturn(summary);
     }
   }
@@ -937,6 +948,9 @@ class _MiningShellState extends State<MiningShell>
         // schedules.
         if (_initialized && !_backgrounded) {
           _backgrounded = true;
+          // Any live or deferred strike belongs to the foreground; invalidate
+          // it before a possible resume/rehide race can leave tickers running.
+          _impactEpoch++;
           unawaited(_checkpoint().whenComplete(_scheduleStorageAlert));
           _refreshPresentation(announceCargo: false);
         }
@@ -1388,6 +1402,7 @@ class _MiningShellState extends State<MiningShell>
           cash: _displayState.cash,
           reducedMotion: _reducedMotion,
           impactSequence: _miningImpactSequence,
+          impactEpoch: _impactEpoch,
           onMiningImpact: _playMiningImpact,
           onGridCellTap: _handleSiteGridCellTap,
           onBayTap: _handleDockBayTap,
