@@ -81,9 +81,42 @@ class MiningSaveRepository {
 
   Future<void> save(MiningSave state) async {
     final prefs = await SharedPreferences.getInstance();
-    final saved = await prefs.setString(saveKey, jsonEncode(state.toJson()));
+    final encoded = jsonEncode(state.toJson());
+    final previous = prefs.get(saveKey);
+    bool saved;
+    try {
+      saved = await prefs.setString(saveKey, encoded);
+    } catch (_) {
+      _restoreRejectedWrite(prefs, encoded, previous);
+      rethrow;
+    }
     if (!saved) {
+      _restoreRejectedWrite(prefs, encoded, previous);
       throw StateError('Mining save was rejected by SharedPreferences.');
+    }
+  }
+
+  /// Legacy SharedPreferences records a value in its in-process cache before
+  /// the backend confirms the write, so a rejected save would otherwise be
+  /// read back by the next load in this process. Restore the previous cache
+  /// entry only while no newer write has replaced the rejected one; the cache
+  /// changes synchronously before the backend call, so this repair still
+  /// hides the rejection when the store keeps failing.
+  void _restoreRejectedWrite(
+    SharedPreferences prefs,
+    String rejected,
+    Object? previous,
+  ) {
+    if (prefs.get(saveKey) != rejected) return;
+    try {
+      if (previous is String) {
+        prefs.setString(saveKey, previous).ignore();
+      } else {
+        prefs.remove(saveKey).ignore();
+      }
+    } catch (_) {
+      // The cache was already restored before the backend call.
+      return;
     }
   }
 
@@ -307,10 +340,13 @@ class MiningSaveRepository {
       final planetUnlocked = unlockedPlanetIds.contains(
         content.planetForSite(id),
       );
-      final remainders = _decodeRemainders(siteRaw['accrualRemainders']);
-      if (remainders != null && (!unlocked || !planetUnlocked)) {
+      final remaindersRaw = siteRaw['accrualRemainders'];
+      // A locked site is pristine by contract, so any remainder payload is
+      // already invalid: reject it before parsing the exact rationals.
+      if (remaindersRaw != null && (!unlocked || !planetUnlocked)) {
         throw FormatException('locked site ${id.name} cannot have remainders');
       }
+      final remainders = _decodeRemainders(remaindersRaw);
       final mines = _decodeMines(
         siteRaw['mines'],
         definition,
@@ -363,7 +399,7 @@ class MiningSaveRepository {
     return sites;
   }
 
-  ({MiningAmount? cargo, Map<int, MiningAmount> hp})? _decodeRemainders(
+  ({MiningAmount? cargo, Map<int, Object?> hp})? _decodeRemainders(
     Object? raw,
   ) {
     if (raw == null) return null;
@@ -375,7 +411,10 @@ class MiningSaveRepository {
     final cargo = raw['cargo'] == null
         ? null
         : MiningAmount.readRemainder(raw['cargo']);
-    final hp = <int, MiningAmount>{};
+    // Keep HP values unparsed until the authored mine proves it can own one:
+    // locked sites are rejected by the caller and unlimited mines are checked
+    // in _decodeMines before their rationals reach BigInt.
+    final hp = <int, Object?>{};
     for (final entry in (raw['hp']! as Map<String, Object?>).entries) {
       final index = int.tryParse(entry.key);
       if (index == null ||
@@ -384,7 +423,7 @@ class MiningSaveRepository {
           '$index' != entry.key) {
         throw const FormatException('invalid HP remainder index');
       }
-      hp[index] = MiningAmount.readRemainder(entry.value);
+      hp[index] = entry.value;
     }
     if (cargo == null && hp.isEmpty) {
       throw const FormatException('empty accrual remainders must be null');
@@ -396,7 +435,7 @@ class MiningSaveRepository {
     Object? raw,
     MiningSiteDefinition definition, {
     required bool mustBePristine,
-    Map<int, MiningAmount>? hpRemainders,
+    Map<int, Object?>? hpRemainders,
   }) {
     if (raw is! List<Object?>) {
       throw FormatException('site ${definition.id.name} mines must be a list');
@@ -410,11 +449,21 @@ class MiningSaveRepository {
 
     final decoded = <MineProgress>[];
     for (var index = 0; index < raw.length; index++) {
-      final mine = _decodeMine(
-        raw[index],
-        definition,
-        index,
-      ).copyWith(hpRemainder: hpRemainders?[index]);
+      final remainderRaw = hpRemainders?[index];
+      // An unlimited authored mine cannot carry finite HP, so reject its
+      // remainder before the exact rational is parsed.
+      if (remainderRaw != null &&
+          content.maxMineHp(definition.id, index) == null) {
+        throw FormatException(
+          'site ${definition.id.name} mine $index is unlimited and cannot '
+          'have an HP remainder',
+        );
+      }
+      final mine = _decodeMine(raw[index], definition, index).copyWith(
+        hpRemainder: remainderRaw == null
+            ? null
+            : MiningAmount.readRemainder(remainderRaw),
+      );
       if (mustBePristine && !mine.isPristine) {
         throw FormatException(
           'site ${definition.id.name} mine $index must be pristine while '

@@ -41,10 +41,20 @@ final class MiningAmount implements Comparable<MiningAmount> {
   static final _ten = BigInt.from(10);
   static final zero = MiningAmount._(BigInt.zero, _one);
   static final _remainderPattern = RegExp(r'^-?[1-9][0-9]*/[1-9][0-9]*$');
+
+  /// Debug-only count of persisted-remainder parses, so tests can prove
+  /// structurally invalid remainders are rejected before BigInt parsing.
+  /// Gameplay never reads it, and release assertions strip the increment.
+  static int debugRemainderParseCount = 0;
+
   final BigInt _n;
   final BigInt _d;
 
   static MiningAmount readRemainder(Object? raw) {
+    assert(() {
+      debugRemainderParseCount++;
+      return true;
+    }());
     if (raw is! String || !_remainderPattern.hasMatch(raw)) {
       throw const FormatException('invalid accrual remainder');
     }
