@@ -27,16 +27,59 @@ final _content = MiningContentRegistry.stellarMining();
 final _landingDefinition = _content.site(MiningSiteId.landingBasin);
 final _landingRigCells = deployableMiningCells(_landingDefinition);
 
+/// Two Surveying-0 pockets with finite authored HP: the left and right edge
+/// 1x1 deposits that the map must fit HP/countdown chrome inside.
+final _leftPocket = _landingDefinition.deposits.firstWhere(
+  (deposit) => deposit.size == 1 && deposit.x == 0,
+);
+final _rightPocket = _landingDefinition.deposits.firstWhere(
+  (deposit) => deposit.size == 1 && deposit.x == 7,
+);
+final _leftPocketIndex = _landingDefinition.deposits.indexOf(_leftPocket);
+final _rightPocketIndex = _landingDefinition.deposits.indexOf(_rightPocket);
+final _finiteContent = MiningContentRegistry.stellarMining(
+  maxMineHp: {
+    MiningSiteId.landingBasin: {_leftPocketIndex: 40, _rightPocketIndex: 40},
+  },
+);
+
+MiningGridCell _cellForDeposit(MiningDepositDefinition deposit) =>
+    _landingRigCells.firstWhere(
+      (cell) =>
+          uniqueAdjacentDeposit(
+            deposits: _landingDefinition.deposits,
+            cell: cell,
+          ) ==
+          deposit,
+    );
+
+List<MineProgress> _mineStates(
+  Map<int, double> remainingHp, {
+  DateTime? refillAtUtc,
+}) {
+  final mines = [...MineProgress.pristineList];
+  for (final entry in remainingHp.entries) {
+    mines[entry.key] = MineProgress(
+      remainingHp: entry.value,
+      refillAtUtc: entry.value == 0 ? refillAtUtc : null,
+      everExhausted: entry.value == 0,
+    );
+  }
+  return mines;
+}
+
 SiteProgress _progress({
   bool unlocked = true,
   bool commissioned = false,
   double storedAmount = 0,
   List<MiningRigPlacement> rigs = const [],
+  List<MineProgress>? mines,
 }) => SiteProgress(
   unlocked: unlocked,
   commissioned: commissioned,
   storedAmount: storedAmount,
   rigPlacements: rigs,
+  mines: mines,
 );
 
 MiningSave _stateWith({SiteProgress? landing, int? cash}) {
@@ -103,9 +146,10 @@ MineSiteView _siteView(
   DockBayId? selectedBayId,
   bool isBusy = false,
   MiningSiteId siteId = MiningSiteId.landingBasin,
+  MiningContentRegistry? content,
 }) => MineSiteView.from(
   state: state,
-  content: _content,
+  content: content ?? _content,
   siteId: siteId,
   selectedBayId: selectedBayId,
   isBusy: isBusy,
@@ -348,11 +392,11 @@ void _expectRailClearOfLegalCellCentres(
 final _edgeCellOverlays = <MiningGridCell, List<String>>{
   const MiningGridCell(2, 1): const [
     'landing-basin-robot-2-1',
-    'landing-basin-hp-2-2-4',
+    'mining-deposit-chrome-2-2-4',
   ],
   const MiningGridCell(7, 21): const [
     'landing-basin-robot-7-21',
-    'landing-basin-hp-7-20-1',
+    'mining-deposit-chrome-7-20-1',
   ],
 };
 
@@ -441,7 +485,20 @@ void main() {
         tester,
         size: const Size(402, 874),
         impactSequence: 1,
-        view: _siteView(state),
+        view: _siteView(
+          _stateWith(
+            landing: _progress(
+              commissioned: true,
+              storedAmount: 10,
+              rigs: [
+                MiningRigPlacement(
+                  tier: RigTier.t1,
+                  cell: _landingRigCells.first,
+                ),
+              ],
+            ),
+          ),
+        ),
         dock: _dockView(state),
       );
       // With the finite frames warmed, _framesReady is true and the one-shot
@@ -3801,5 +3858,353 @@ void main() {
       greaterThanOrEqualTo(5),
       reason: 'rail transformed height ${railBounds.height}',
     );
+  });
+
+  testWidgets(
+    'E: two working finite pockets show their own HP, slots and total rate',
+    (tester) async {
+      final leftCell = _cellForDeposit(_leftPocket);
+      final rightCell = _cellForDeposit(_rightPocket);
+      final state = _stateWith(
+        landing: _progress(
+          commissioned: true,
+          storedAmount: 10,
+          mines: _mineStates({_leftPocketIndex: 30, _rightPocketIndex: 40}),
+          rigs: [
+            MiningRigPlacement(tier: RigTier.t1, cell: leftCell),
+            MiningRigPlacement(tier: RigTier.t1, cell: rightCell),
+          ],
+        ),
+      );
+      await _pumpMineSite(
+        tester,
+        size: const Size(390, 844),
+        textScale: 1.3,
+        view: _siteView(state, content: _finiteContent),
+        dock: _dockView(state),
+      );
+      expect(tester.takeException(), isNull);
+
+      expect(
+        tester
+            .widget<Text>(
+              find.descendant(
+                of: find.byKey(Key('mining-deposit-hp-0-20-1')),
+                matching: find.byType(Text),
+              ),
+            )
+            .data,
+        '30/40',
+      );
+      expect(
+        tester
+            .widget<Text>(
+              find.descendant(
+                of: find.byKey(Key('mining-deposit-hp-7-20-1')),
+                matching: find.byType(Text),
+              ),
+            )
+            .data,
+        '40/40',
+      );
+      expect(
+        find.byKey(const Key('mining-deposit-hp-bar-0-20-1')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('mining-deposit-hp-bar-7-20-1')),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<Text>(find.byKey(const Key('mining-deposit-slots-0-20-1')))
+            .data,
+        '1/1',
+      );
+      expect(
+        tester
+            .widget<Text>(find.byKey(const Key('mining-deposit-slots-7-20-1')))
+            .data,
+        '1/1',
+      );
+      // A surveyed unlimited seam keeps real slots and no HP.
+      expect(
+        tester
+            .widget<Text>(find.byKey(const Key('mining-deposit-slots-0-15-2')))
+            .data,
+        'RIGS 0/2',
+      );
+      expect(find.byKey(const Key('mining-deposit-hp-0-15-2')), findsNothing);
+      expect(find.text('1.0/s'), findsOneWidget);
+      expect(find.byKey(const Key('mine-site-idle-hint')), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'F: a dry pocket shows DRY, countdown and IDLE while the other keeps '
+    'working at a reduced total rate',
+    (tester) async {
+      final leftCell = _cellForDeposit(_leftPocket);
+      final rightCell = _cellForDeposit(_rightPocket);
+      final state = _stateWith(
+        landing: _progress(
+          commissioned: true,
+          storedAmount: 10,
+          mines: _mineStates({
+            _leftPocketIndex: 0,
+            _rightPocketIndex: 40,
+          }, refillAtUtc: _start.add(const Duration(hours: 1, minutes: 5))),
+          rigs: [
+            MiningRigPlacement(tier: RigTier.t1, cell: leftCell),
+            MiningRigPlacement(tier: RigTier.t1, cell: rightCell),
+          ],
+        ),
+      );
+      final view = _siteView(state, content: _finiteContent);
+      await _pumpMineSite(
+        tester,
+        size: const Size(390, 844),
+        textScale: 1.3,
+        view: view,
+        dock: _dockView(state),
+      );
+      expect(tester.takeException(), isNull);
+
+      expect(find.text('1 RIG IDLE · RECALL TO REDEPLOY'), findsOneWidget);
+      expect(
+        find.byKey(Key('mining-rig-idle-${leftCell.x}-${leftCell.y}')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(Key('mining-rig-idle-${rightCell.x}-${rightCell.y}')),
+        findsNothing,
+      );
+      expect(find.text('DRY'), findsOneWidget);
+      expect(find.text('1H 05M'), findsOneWidget);
+      expect(find.text('40/40'), findsOneWidget);
+      expect(find.text('0.5/s'), findsOneWidget);
+      expect(
+        find.bySemanticsLabel(RegExp(r'Idle until the mine refills\.')),
+        findsOneWidget,
+      );
+      expect(
+        find.bySemanticsLabel(RegExp(r'Exhausted, refills in 1h 05m\.')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('mine-site-sell')), findsOneWidget);
+
+      // Selling cargo does not heal the dry mine.
+      final sold = _stateWith(
+        landing: _progress(
+          commissioned: true,
+          storedAmount: 0,
+          mines: _mineStates({
+            _leftPocketIndex: 0,
+            _rightPocketIndex: 40,
+          }, refillAtUtc: _start.add(const Duration(hours: 1, minutes: 5))),
+          rigs: [
+            MiningRigPlacement(tier: RigTier.t1, cell: leftCell),
+            MiningRigPlacement(tier: RigTier.t1, cell: rightCell),
+          ],
+        ),
+      );
+      await _pumpMineSite(
+        tester,
+        size: const Size(390, 844),
+        view: _siteView(sold, content: _finiteContent),
+        dock: _dockView(sold),
+      );
+      expect(find.text('DRY'), findsOneWidget);
+      expect(find.text('1 RIG IDLE · RECALL TO REDEPLOY'), findsOneWidget);
+    },
+  );
+
+  testWidgets('H: refill clears the countdown and idle cues automatically', (
+    tester,
+  ) async {
+    final leftCell = _cellForDeposit(_leftPocket);
+    final rightCell = _cellForDeposit(_rightPocket);
+    final dry = _stateWith(
+      landing: _progress(
+        commissioned: true,
+        mines: _mineStates({
+          _leftPocketIndex: 0,
+          _rightPocketIndex: 40,
+        }, refillAtUtc: _start.add(const Duration(hours: 1))),
+        rigs: [
+          MiningRigPlacement(tier: RigTier.t1, cell: leftCell),
+          MiningRigPlacement(tier: RigTier.t1, cell: rightCell),
+        ],
+      ),
+    );
+    await _pumpMineSite(
+      tester,
+      view: _siteView(dry, content: _finiteContent),
+      dock: _dockView(dry),
+    );
+    expect(find.text('DRY'), findsOneWidget);
+    expect(find.byKey(const Key('mine-site-idle-hint')), findsOneWidget);
+
+    final refilled = _stateWith(
+      landing: _progress(
+        commissioned: true,
+        mines: _mineStates({_leftPocketIndex: 40, _rightPocketIndex: 40}),
+        rigs: [
+          MiningRigPlacement(tier: RigTier.t1, cell: leftCell),
+          MiningRigPlacement(tier: RigTier.t1, cell: rightCell),
+        ],
+      ),
+    );
+    await _pumpMineSite(
+      tester,
+      view: _siteView(refilled, content: _finiteContent),
+      dock: _dockView(refilled),
+    );
+    await tester.pump(const Duration(milliseconds: 125));
+
+    expect(find.text('DRY'), findsNothing);
+    expect(find.text('1H 00M'), findsNothing);
+    expect(find.byKey(const Key('mine-site-idle-hint')), findsNothing);
+    expect(
+      find.byKey(Key('mining-rig-idle-${leftCell.x}-${leftCell.y}')),
+      findsNothing,
+    );
+    expect(find.text('40/40'), findsNWidgets(2));
+    final image = tester.widget<Image>(
+      find.descendant(
+        of: find.byKey(const Key('landing-basin-deposit-0-20-1')),
+        matching: find.byType(Image),
+      ),
+    );
+    expect(
+      (image.image as AssetImage).assetName,
+      isNot(MiningDepositFrames.gold.stage(4)),
+    );
+  });
+
+  for (final size in const [Size(360, 640), Size(874, 402)]) {
+    testWidgets(
+      'keeps the idle hint clear and edge HP tappable at ${size.width.toInt()}x'
+      '${size.height.toInt()}',
+      (tester) async {
+        final leftCell = _cellForDeposit(_leftPocket);
+        final rightCell = _cellForDeposit(_rightPocket);
+        final state = _stateWith(
+          landing: _progress(
+            commissioned: true,
+            storedAmount: 10,
+            mines: _mineStates({
+              _leftPocketIndex: 0,
+              _rightPocketIndex: 40,
+            }, refillAtUtc: _start.add(const Duration(hours: 1, minutes: 5))),
+            rigs: [
+              MiningRigPlacement(tier: RigTier.t1, cell: leftCell),
+              MiningRigPlacement(tier: RigTier.t1, cell: rightCell),
+            ],
+          ),
+        );
+        final taps = <MiningGridCell>[];
+        await _pumpMineSite(
+          tester,
+          size: size,
+          textScale: 1.3,
+          view: _siteView(state, content: _finiteContent),
+          dock: _dockView(state),
+          onGridCellTap: taps.add,
+        );
+        final hint = tester.getRect(
+          find.byKey(const Key('mine-site-idle-hint')),
+        );
+        final cavern = tester.getRect(
+          find.byKey(const Key('mine-site-cavern')),
+        );
+        expect(hint.left, greaterThanOrEqualTo(cavern.left));
+        expect(hint.right, lessThanOrEqualTo(cavern.right + .01));
+        for (final key in const [
+          'mining-cash-chip',
+          'mine-site-cargo',
+          'mining-depth-rail',
+          'mine-site-sell',
+          'fleet-dock',
+          'mine-site-toolbar',
+          'mine-site-right-rail',
+          'mining-bottom-navigation',
+        ]) {
+          if (!tester.any(find.byKey(Key(key)))) continue;
+          final chrome = tester.getRect(find.byKey(Key(key)));
+          expect(
+            hint.overlaps(chrome),
+            isFalse,
+            reason: '$size hint $hint overlaps $key $chrome',
+          );
+        }
+
+        final point = await _scrollToCell(tester, leftCell);
+        taps.clear();
+        await tester.tapAt(point);
+        await tester.pump();
+        expect(taps, orderedEquals(<MiningGridCell>[leftCell]));
+
+        final semantics = tester.ensureSemantics();
+        final rigLabel = find.semantics.byLabel(
+          RegExp(
+            'T1 rig at \\(${leftCell.x},${leftCell.y}\\) mining deposit '
+            '\\(${_leftPocket.x},${_leftPocket.y}\\)',
+          ),
+        );
+        expect(rigLabel, findsOneWidget);
+        taps.clear();
+        tester.semantics.performAction(rigLabel, SemanticsAction.tap);
+        await tester.pump();
+        expect(taps, orderedEquals(<MiningGridCell>[leftCell]));
+        semantics.dispose();
+
+        // The HP/countdown block stays inside the left pocket's footprint.
+        final surface = tester.getRect(
+          find.byKey(const Key('mining-grid-surface')),
+        );
+        final scale = surface.width / miningGridSceneWidth;
+        final cellSize = miningGridCellSize * scale;
+        final depositRect = Rect.fromLTWH(
+          surface.left + _leftPocket.x * cellSize,
+          surface.top + _leftPocket.y * cellSize,
+          cellSize,
+          cellSize,
+        );
+        final hp = tester.getRect(
+          find.byKey(const Key('mining-deposit-hp-0-20-1')),
+        );
+        expect(
+          depositRect.inflate(.01).contains(hp.topLeft),
+          isTrue,
+          reason: '$size HP $hp outside $depositRect',
+        );
+        expect(
+          depositRect.inflate(.01).contains(hp.bottomRight),
+          isTrue,
+          reason: '$size HP $hp outside $depositRect',
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets('never shows the idle hint on the unlimited build', (
+    tester,
+  ) async {
+    final state = _stateWith(
+      landing: _progress(
+        commissioned: true,
+        rigs: [
+          MiningRigPlacement(
+            tier: RigTier.t1,
+            cell: _cellForDeposit(_leftPocket),
+          ),
+        ],
+      ),
+    );
+    await _pumpMineSite(tester, view: _siteView(state), dock: _dockView(state));
+    expect(find.byKey(const Key('mine-site-idle-hint')), findsNothing);
+    expect(find.byKey(const Key('mining-rig-idle-0-19')), findsNothing);
   });
 }

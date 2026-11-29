@@ -7,6 +7,7 @@ import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:horologium/mining/mining_content.dart';
+import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/mining_state.dart';
 import 'package:horologium/mining/next_goal_view.dart';
 import 'package:horologium/mining/presentation/mining_hex.dart';
@@ -48,15 +49,65 @@ SiteProgress _progress({
   bool commissioned = false,
   double storedAmount = 0,
   List<MiningRigPlacement> rigs = const [],
+  List<MineProgress>? mines,
 }) => SiteProgress(
   unlocked: unlocked,
   commissioned: commissioned,
   storedAmount: storedAmount,
   rigPlacements: rigs,
+  mines: mines,
 );
 
-SiteDeckView _deckView(MiningSave state, {bool isBusy = false}) =>
-    SiteDeckView.from(state: state, content: _content, isBusy: isBusy);
+final _leftPocket = _content
+    .site(MiningSiteId.landingBasin)
+    .deposits
+    .firstWhere((deposit) => deposit.size == 1 && deposit.x == 0);
+final _leftPocketIndex = _content
+    .site(MiningSiteId.landingBasin)
+    .deposits
+    .indexOf(_leftPocket);
+final _finiteContent = MiningContentRegistry.stellarMining(
+  maxMineHp: {
+    MiningSiteId.landingBasin: {_leftPocketIndex: 1e9},
+    MiningSiteId.carbonRidge: {_leftPocketIndex: 1e9},
+    MiningSiteId.graniteCrater: {_leftPocketIndex: 1e9},
+  },
+);
+
+final _carbonCell = firstPlayableCell(_content.site(MiningSiteId.carbonRidge));
+final _landingPocketCell = _landingCells.firstWhere(
+  (cell) =>
+      uniqueAdjacentDeposit(
+        deposits: _content.site(MiningSiteId.landingBasin).deposits,
+        cell: cell,
+      ) ==
+      _leftPocket,
+);
+
+List<MineProgress> _mineStates(
+  Map<int, double> remainingHp, {
+  DateTime? refillAtUtc,
+}) {
+  final mines = [...MineProgress.pristineList];
+  for (final entry in remainingHp.entries) {
+    mines[entry.key] = MineProgress(
+      remainingHp: entry.value,
+      refillAtUtc: entry.value == 0 ? refillAtUtc : null,
+      everExhausted: entry.value == 0,
+    );
+  }
+  return mines;
+}
+
+SiteDeckView _deckView(
+  MiningSave state, {
+  bool isBusy = false,
+  MiningContentRegistry? content,
+}) => SiteDeckView.from(
+  state: state,
+  content: content ?? _content,
+  isBusy: isBusy,
+);
 
 MiningNextGoalView _goalFor(MiningSave state) => MiningNextGoalView.from(
   state: state,
@@ -1460,4 +1511,176 @@ void main() {
       }
     });
   });
+
+  testWidgets(
+    'G: landscape all-dry card stays operational at 0/s with cargo, FULL IN '
+    'and the dry warning row',
+    (tester) async {
+      final state = _stateWith(
+        sites: {
+          MiningSiteId.landingBasin: _progress(
+            unlocked: true,
+            commissioned: true,
+            storedAmount: 100,
+            mines: _mineStates({
+              _leftPocketIndex: 0,
+            }, refillAtUtc: _start.add(const Duration(hours: 1))),
+            rigs: [
+              MiningRigPlacement(tier: RigTier.t1, cell: _landingPocketCell),
+            ],
+          ),
+        },
+      );
+      var entered = 0;
+      await _pumpDeck(
+        tester,
+        view: _deckView(state, content: _finiteContent),
+        size: const Size(874, 402),
+        onEnterSite: (_) => entered++,
+      );
+      expect(tester.takeException(), isNull);
+
+      expect(
+        find.bySemanticsLabel(
+          RegExp(r'Landing Basin, OPERATIONAL site, full in .+'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.bySemanticsLabel(RegExp(r'1 mine dry · 1 rig idle')),
+        findsOneWidget,
+      );
+      expect(find.text('1 MINE DRY · 1 RIG IDLE'), findsOneWidget);
+      expect(
+        find.text('0.00/s  ·  100.0 / 3,600\nFULL IN 2H 57M'),
+        findsOneWidget,
+        reason: 'zero rate keeps actual cargo/capacity and a real FULL IN',
+      );
+      expect(find.text('IDLE'), findsNothing);
+      final enter = find.byKey(const Key('site-card-landingBasin-enter'));
+      expect(enter, findsOneWidget);
+      await tester.tap(enter);
+      await tester.pump();
+      expect(entered, 1);
+    },
+  );
+
+  testWidgets(
+    'G: an all-dry landscape card keeps its FULL cargo status and Sell',
+    (tester) async {
+      final state = _stateWith(
+        sites: {
+          MiningSiteId.landingBasin: _progress(
+            unlocked: true,
+            commissioned: true,
+            storedAmount: 3600,
+            mines: _mineStates({
+              _leftPocketIndex: 0,
+            }, refillAtUtc: _start.add(const Duration(hours: 1))),
+            rigs: [
+              MiningRigPlacement(tier: RigTier.t1, cell: _landingPocketCell),
+            ],
+          ),
+        },
+      );
+      var sales = 0;
+      await _pumpDeck(
+        tester,
+        view: _deckView(state, content: _finiteContent),
+        size: const Size(874, 402),
+        onSellCargo: () => sales++,
+      );
+
+      expect(
+        find.bySemanticsLabel(RegExp(r'Landing Basin, FULL site')),
+        findsOneWidget,
+      );
+      expect(
+        find.bySemanticsLabel(RegExp(r'1 mine dry · 1 rig idle')),
+        findsOneWidget,
+      );
+      expect(
+        find.text('FULL · 0.00/s · 3,600 / 3,600\nSELL TO RESUME'),
+        findsOneWidget,
+      );
+      expect(find.text('1 MINE DRY · 1 RIG IDLE'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('site-deck-sell')));
+      await tester.pump();
+      expect(sales, 1);
+    },
+  );
+
+  testWidgets(
+    'G: portrait dry cards add a measured warning row at 360 dp, including '
+    'a dry no-rig card with zero idle rigs',
+    (tester) async {
+      final state = _stateWith(
+        sites: {
+          // Third card: dry authored mine with no rig at all.
+          MiningSiteId.graniteCrater: _progress(
+            unlocked: true,
+            commissioned: true,
+            mines: _mineStates({
+              _leftPocketIndex: 0,
+            }, refillAtUtc: _start.add(const Duration(hours: 1))),
+          ),
+          // Second card: dry and staffed.
+          MiningSiteId.carbonRidge: _progress(
+            unlocked: true,
+            commissioned: true,
+            mines: _mineStates({
+              _leftPocketIndex: 0,
+            }, refillAtUtc: _start.add(const Duration(hours: 1))),
+            rigs: [MiningRigPlacement(tier: RigTier.t1, cell: _carbonCell)],
+          ),
+        },
+      );
+      await _pumpDeck(
+        tester,
+        view: _deckView(state, content: _finiteContent),
+        size: const Size(360, 640),
+        textScale: 1.3,
+      );
+      expect(tester.takeException(), isNull);
+      expect(find.text('1 MINE DRY · 1 RIG IDLE'), findsOneWidget);
+
+      await tester.drag(
+        find.byKey(const Key('site-deck-scroll')),
+        const Offset(0, -700),
+      );
+      await tester.pump();
+      expect(
+        find.bySemanticsLabel(
+          RegExp(r'Granite Crater, .*1 mine dry · 0 rigs idle'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('1 MINE DRY · 0 RIGS IDLE'), findsOneWidget);
+      final warning = tester.getRect(
+        find.byKey(const Key('site-card-graniteCrater-dry-warning')),
+      );
+      expect(warning.height, greaterThan(0));
+      final card = tester.getRect(
+        find.byKey(const Key('site-card-graniteCrater')),
+      );
+      expect(
+        card.height,
+        greaterThan(104),
+        reason: 'the warning row expands the 104dp base card',
+      );
+      expect(
+        find.byKey(const Key('site-card-graniteCrater-enter')),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<Text>(
+              find.byKey(const Key('site-card-carbonRidge-dry-warning')),
+            )
+            .data,
+        '1 MINE DRY · 1 RIG IDLE',
+        reason: 'the second card keeps its own warning copy',
+      );
+    },
+  );
 }

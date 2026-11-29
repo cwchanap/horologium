@@ -2349,6 +2349,59 @@ void main() {
       }
     });
 
+    for (final size in const [Size(360, 640), Size(874, 402)]) {
+      testWidgets('feedback stays below the idle hint at ${size.width.toInt()}x'
+          '${size.height.toInt()}', (tester) async {
+        final content = MiningContentRegistry.stellarMining(
+          maxMineHp: {
+            MiningSiteId.landingBasin: {landingRigDepositIndex: 1e9},
+          },
+        );
+        final repository = CountingMiningSaveRepository(content: content);
+        await repository.save(
+          dryRefillingLandingState(
+            _start,
+            content: content,
+            refillIn: const Duration(hours: 1),
+            cargo: 10,
+          ),
+        );
+        await pumpShell(
+          tester,
+          content: content,
+          repository: repository,
+          viewport: size,
+        );
+
+        final enter = find.byKey(const Key('site-card-landingBasin-enter'));
+        await tester.ensureVisible(enter);
+        await tester.pump();
+        await tester.tap(enter);
+        await tester.pump();
+
+        final hint = find.byKey(const Key('mine-site-idle-hint'));
+        expect(hint, findsOneWidget);
+        await tester.tap(find.byKey(const Key('mine-site-sell')));
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(_resultPanel, findsOneWidget);
+
+        expectPanelClearOf(tester, hint);
+        for (final key in const [
+          'mining-cash-chip',
+          'mine-site-cargo',
+          'mining-depth-rail',
+          'mine-site-sell',
+          'fleet-dock',
+          'mine-site-toolbar',
+          'mine-site-right-rail',
+          'mining-bottom-navigation',
+        ]) {
+          if (!tester.any(find.byKey(Key(key)))) continue;
+          expectPanelClearOf(tester, find.byKey(Key(key)));
+        }
+      });
+    }
+
     testWidgets('feedback clears Stellar Map chrome', (tester) async {
       final repository = CountingMiningSaveRepository();
       await repository.save(MiningSave.initial(nowUtc: _start));

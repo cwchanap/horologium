@@ -1051,6 +1051,7 @@ class _MiningShellState extends State<MiningShell>
     // Scaffold's Material sets the ambient DefaultTextStyle to bodyMedium,
     // which the Sell label inherits; measure against that same style.
     final ambientTextStyle = Theme.of(context).textTheme.bodyMedium!;
+    final idleShift = _mineSiteIdleShift(media);
     var usableLeft = pad.left + 16;
     var usableRight = media.size.width - pad.right - 16;
     var stepRightOfSell = false;
@@ -1067,6 +1068,7 @@ class _MiningShellState extends State<MiningShell>
       final panelBottom =
           pad.top +
           144.0 +
+          idleShift +
           MiningShell.measureMessageHeight(
             _message!,
             panelWidth: centeredWidth,
@@ -1093,7 +1095,7 @@ class _MiningShellState extends State<MiningShell>
     var left =
         usableLeft +
         (stepRightOfSell ? 0.0 : (usableRight - usableLeft - panelWidth) / 2);
-    var top = pad.top + (portrait ? 160.0 : 144.0);
+    var top = pad.top + (portrait ? 160.0 : 144.0) + idleShift;
     var maxPanelHeight = double.infinity;
     if (stepRightOfSell) {
       // The stepped strip's only top chrome is the cargo gauge pinned to the
@@ -1102,7 +1104,10 @@ class _MiningShellState extends State<MiningShell>
       // of the Sell — below the cash chip, above the compact nav — which is
       // wider and usually holds more of the message. Each candidate is
       // bounded to its free vertical run; the larger visible share wins.
-      var topLimit = math.max(pad.top + 8, landscapeMineCargoBottom + 8);
+      var topLimit = math.max(
+        pad.top + 8,
+        landscapeMineCargoBottom + 8 + idleShift,
+      );
       var bottomLimit = media.size.height - pad.bottom - 8;
       var panelHeight =
           MiningShell.measureMessageHeight(
@@ -1120,7 +1125,7 @@ class _MiningShellState extends State<MiningShell>
       if (leftWidth > 0) {
         final leftTopLimit = math.max(
           pad.top + 8,
-          landscapeMineCashChipBottom + 8,
+          landscapeMineCashChipBottom + 8 + idleShift,
         );
         final leftBottomLimit =
             landscapeMineNavTop(media.size.height, pad.bottom) - 8;
@@ -1255,6 +1260,25 @@ class _MiningShellState extends State<MiningShell>
           ),
         ),
       ),
+    );
+  }
+
+  /// Top chrome the open Mine Site's idle hint strip consumes, so the result
+  /// panel and its landscape fallbacks start below the strip instead of over
+  /// it. Zero on every other surface and on the shipped unlimited build.
+  double _mineSiteIdleShift(MediaQueryData media) {
+    final siteId = _openSiteId;
+    if (siteId == null) return 0;
+    final metrics = SiteMetrics.of(
+      content: _content,
+      site: _content.site(siteId),
+      progress: _displayState.sites[siteId]!,
+      technology: _displayState.technology,
+    );
+    return mineSiteIdleHintShift(
+      idleRigCount: metrics.idleRigCount,
+      textScaler: media.textScaler,
+      baseStyle: Theme.of(context).textTheme.bodyMedium,
     );
   }
 

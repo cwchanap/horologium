@@ -37,6 +37,13 @@ const double miningRigChipClearance = miningRigChipHeight + 2;
 /// Minimum actionable depth-rail target.
 const double _depthRailTargetSize = 44;
 
+/// Height of the bounded IDLE badge at the bottom of an idle rig cell.
+const double _rigIdleChipHeight = 13;
+
+/// Deposit chrome sits just inside the authored footprint, so a 1x1 pocket at
+/// either edge never paints into its neighbour or the cavern gutter.
+const EdgeInsets _depositChromePadding = EdgeInsets.all(2);
+
 /// Rail targets read top-to-bottom as the map scrolls: Motherlode at the top,
 /// pockets at the bottom. The compact horizontal row keeps that same order.
 const List<MiningBand> _depthRailBands = [
@@ -914,6 +921,13 @@ class _MiningGridMapState extends State<MiningGridMap> {
                                       ),
                                     ),
                                   ),
+                                  // Shared deposit chrome lives above both
+                                  // object layers and below the rig chips, so
+                                  // static and animated sites read the same
+                                  // real HP, slots and refill countdown.
+                                  for (final deposit in view.deposits)
+                                    if (deposit.isSurveyed)
+                                      _depositChrome(deposit),
                                   // Only visuals live inside the scaled scroll
                                   // content. Actionable semantics overlays are
                                   // positioned in screen space outside the
@@ -943,6 +957,8 @@ class _MiningGridMapState extends State<MiningGridMap> {
                                         ),
                                       ),
                                     ),
+                                  for (final rig in view.rigs)
+                                    if (rig.isIdle) _rigIdleChip(rig),
                                 ],
                               ),
                             ),
@@ -1096,9 +1112,17 @@ class _MiningGridMapState extends State<MiningGridMap> {
         ? ''
         : ' Requires Surveying ${definition.requiredSurveyingLevel}.';
     final freeSlots = deposit.slotCount - deposit.minerCount;
+    final maxHp = deposit.maxHp;
+    final remainingHp = deposit.remainingHp;
+    final hp = !deposit.isSurveyed || maxHp == null || remainingHp == null
+        ? ''
+        : deposit.isExhausted
+        ? ' Exhausted, refills in '
+              '${_refillCountdown(deposit.refillsIn).toLowerCase()}.'
+        : ' HP ${_formatHp(remainingHp)} of ${_formatHp(maxHp)}.';
     return '$resource resource ${definition.size}x${definition.size}, '
         '${deposit.minerCount} miners, '
-        '$freeSlots of ${deposit.slotCount} slots free.$locked';
+        '$freeSlots of ${deposit.slotCount} slots free.$hp$locked';
   }
 
   String _rigLabel(MineSiteRigView rig) {
@@ -1106,15 +1130,204 @@ class _MiningGridMapState extends State<MiningGridMap> {
         '${rig.placement.tier.name.toUpperCase()} rig at '
         '(${rig.placement.cell.x},${rig.placement.cell.y}) mining '
         'deposit (${rig.target.x},${rig.target.y}).';
+    final idle = rig.isIdle ? ' Idle until the mine refills.' : '';
     if (widget.view.selectedRig != null) {
       if (rig.canUpgradeWithSelection) {
         final next = RigTier.values[rig.placement.tier.index + 1];
-        return '$base Upgrade to ${next.name.toUpperCase()}.';
+        return '$base$idle Upgrade to ${next.name.toUpperCase()}.';
       }
-      return '$base ${rig.upgradeFailure}';
+      return '$base$idle ${rig.upgradeFailure}';
     }
     final reason = rig.disabledReason;
-    return '$base${reason == null ? '' : ' $reason'}';
+    return '$base$idle${reason == null ? '' : ' $reason'}';
+  }
+
+  /// Shared HP/slot/refill chrome for one surveyed deposit, bounded by the
+  /// authored footprint. Depleted and damaged state reads identically on
+  /// static and animated sites because both layers sit below this stack.
+  Widget _depositChrome(MineSiteDepositView deposit) {
+    final definition = deposit.definition;
+    if (!deposit.isSurveyed) return const SizedBox.shrink();
+    final compact = definition.size == 1;
+    final maxHp = deposit.maxHp;
+    final remainingHp = deposit.remainingHp;
+    final exhausted = deposit.isExhausted;
+    final countdown = _refillCountdown(deposit.refillsIn);
+    final keySuffix = _depositKey(definition);
+    return Positioned(
+      key: Key('mining-deposit-chrome-$keySuffix'),
+      left: definition.x * miningGridCellSize,
+      top: definition.y * miningGridCellSize,
+      width: definition.size * miningGridCellSize,
+      height: definition.size * miningGridCellSize,
+      child: IgnorePointer(
+        child: ExcludeSemantics(
+          child: Padding(
+            padding: _depositChromePadding,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Positioned(
+                  top: 0,
+                  right: 0,
+                  child: Text(
+                    compact
+                        ? '${deposit.minerCount}/${deposit.slotCount}'
+                        : 'RIGS ${deposit.minerCount}/${deposit.slotCount}',
+                    key: Key('mining-deposit-slots-$keySuffix'),
+                    textScaler: TextScaler.noScaling,
+                    style: TextStyle(
+                      color: Colors.white70,
+                      fontSize: compact ? 8 : 9,
+                      fontWeight: FontWeight.w800,
+                      height: 1.1,
+                      shadows: const [
+                        Shadow(color: Colors.black, blurRadius: 2),
+                      ],
+                    ),
+                  ),
+                ),
+                if (maxHp != null && remainingHp != null)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: _depositHpChrome(
+                      keySuffix: keySuffix,
+                      compact: compact,
+                      remainingHp: remainingHp,
+                      maxHp: maxHp,
+                      exhausted: exhausted,
+                      countdown: countdown,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _depositHpChrome({
+    required String keySuffix,
+    required bool compact,
+    required double remainingHp,
+    required double maxHp,
+    required bool exhausted,
+    required String countdown,
+  }) {
+    final remaining = _formatHp(remainingHp);
+    final max = _formatHp(maxHp);
+    return Column(
+      key: Key('mining-deposit-hp-$keySuffix'),
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(
+            exhausted
+                ? (compact ? 'DRY' : 'EXHAUSTED')
+                : (compact ? '$remaining/$max' : 'HP $remaining/$max'),
+            maxLines: 1,
+            textScaler: TextScaler.noScaling,
+            style: TextStyle(
+              color: exhausted ? MiningTheme.warning : MiningTheme.primaryText,
+              fontSize: compact ? 8 : 9,
+              fontWeight: FontWeight.w900,
+              height: 1.1,
+              shadows: const [Shadow(color: Colors.black, blurRadius: 2)],
+            ),
+          ),
+        ),
+        if (exhausted)
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              compact ? countdown : 'REFILLS IN $countdown',
+              key: Key('mining-deposit-refill-$keySuffix'),
+              maxLines: 1,
+              textScaler: TextScaler.noScaling,
+              style: TextStyle(
+                color: MiningTheme.warning,
+                fontSize: compact ? 8 : 9,
+                fontWeight: FontWeight.w800,
+                height: 1.1,
+                shadows: const [Shadow(color: Colors.black, blurRadius: 2)],
+              ),
+            ),
+          )
+        else ...[
+          const SizedBox(height: 2),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(2),
+            child: LinearProgressIndicator(
+              key: Key('mining-deposit-hp-bar-$keySuffix'),
+              minHeight: compact ? 3 : 4,
+              value: (remainingHp / maxHp).clamp(0.0, 1.0),
+              color: MiningTheme.warning,
+              backgroundColor: Colors.black54,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  /// Bounded IDLE badge at the bottom of an idle rig's cell; the tier or
+  /// upgrade chip keeps the top of the same cell.
+  Widget _rigIdleChip(MineSiteRigView rig) {
+    final cell = rig.placement.cell;
+    return Positioned(
+      key: Key('mining-rig-idle-${cell.x}-${cell.y}'),
+      left: cell.x * miningGridCellSize + 6,
+      top: (cell.y + 1) * miningGridCellSize - _rigIdleChipHeight - 2,
+      width: miningGridCellSize - 12,
+      height: _rigIdleChipHeight,
+      child: IgnorePointer(
+        child: ExcludeSemantics(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: const Color(0xE6060A10),
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(
+                color: MiningTheme.warning.withValues(alpha: .7),
+              ),
+            ),
+            child: const Center(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  'IDLE',
+                  maxLines: 1,
+                  textScaler: TextScaler.noScaling,
+                  style: TextStyle(
+                    color: MiningTheme.warning,
+                    fontSize: 8,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: .5,
+                    height: 1.1,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  String _formatHp(double value) => value == value.roundToDouble()
+      ? value.toStringAsFixed(0)
+      : value.toStringAsFixed(1);
+
+  String _refillCountdown(Duration? refillsIn) {
+    if (refillsIn == null) return 'SOON';
+    if (refillsIn <= Duration.zero) return '<1M';
+    return formatMiningDuration(refillsIn).toUpperCase();
   }
 
   /// The one tier chip for a placed rig: its tier, or the gold `Tn→Tn+1` of
