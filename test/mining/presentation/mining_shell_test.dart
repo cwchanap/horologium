@@ -3609,6 +3609,86 @@ void main() {
     );
   });
 
+  testWidgets(
+    'a resume queued behind a slow checkpoint that hides again never restarts '
+    'the timer or replays impacts',
+    (tester) async {
+      final clock = TestClock(_start);
+      final repository = DelayedMiningSaveRepository();
+      await repository.save(deployedLandingBasin(_start));
+      final effects = FakeBackgroundMusicPlayer();
+      final audio = AudioManager(
+        backgroundMusicPlayer: FakeBackgroundMusicPlayer(),
+        soundEffectPlayer: effects,
+      );
+      addTearDown(audio.dispose);
+      await pumpShell(
+        tester,
+        repository: repository,
+        clock: clock,
+        audioManager: audio,
+      );
+      await tester.tap(find.byKey(const Key('site-card-landingBasin-enter')));
+      await tester.pump();
+
+      MineSiteScreen mineScreen() =>
+          tester.widget<MineSiteScreen>(find.byType(MineSiteScreen));
+      final beforeEpoch = mineScreen().impactEpoch;
+      final beforeSequence = mineScreen().impactSequence;
+
+      // Pause starts a checkpoint whose save is stuck.
+      repository.delayNextSave = true;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+      await repository.saveStarted.future;
+
+      // Resume queues behind that checkpoint, then a second hide wins.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      await tester.pump();
+      repository.allowSave.complete();
+      await tester.pump();
+      await tester.pump();
+
+      expect(mineScreen().impactEpoch, greaterThan(beforeEpoch));
+      expect(mineScreen().impactSequence, beforeSequence);
+      expect(find.byType(MineSiteScreen), findsOneWidget);
+      expect(find.byKey(const Key('offline-return-sheet')), findsNothing);
+
+      final cargoWhileHidden = shellHandles(
+        tester,
+      ).controller.state.sites[MiningSiteId.landingBasin]!.storedAmount;
+      clock.now = clock.now.add(const Duration(seconds: 30));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      expect(
+        shellHandles(
+          tester,
+        ).controller.state.sites[MiningSiteId.landingBasin]!.storedAmount,
+        cargoWhileHidden,
+        reason: 'a hidden resume must not start the foreground timer',
+      );
+      expect(
+        effects.playedAssets.where((path) => path == 'audio/mining.wav'),
+        isEmpty,
+      );
+
+      // A later real resume restores foreground ticking.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      await tester.pump();
+      clock.now = clock.now.add(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      expect(
+        shellHandles(
+          tester,
+        ).controller.state.sites[MiningSiteId.landingBasin]!.storedAmount,
+        greaterThan(cargoWhileHidden),
+      );
+    },
+  );
+
   group('animated site impacts', () {
     int impactSequence(WidgetTester tester) => tester
         .widget<MineSiteScreen>(find.byType(MineSiteScreen))

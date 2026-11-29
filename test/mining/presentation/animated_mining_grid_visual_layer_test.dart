@@ -190,6 +190,7 @@ Future<void> _pumpLayer(
   bool withRig = true,
   List<(RigTier, MiningGridCell)> rigs = const [],
   int impactSequence = 0,
+  int impactEpoch = 0,
   VoidCallback? onMiningImpact,
   bool reducedMotion = false,
   AssetBundle? assetBundle,
@@ -218,6 +219,7 @@ Future<void> _pumpLayer(
     ),
     frames: MiningDepositFrames.gold,
     impactSequence: impactSequence,
+    impactEpoch: impactEpoch,
     onMiningImpact: onMiningImpact,
     reducedMotion: reducedMotion,
     cellSize: 56,
@@ -321,6 +323,91 @@ void main() {
     imageCache.clearLiveImages();
   });
 
+  group('impact planning (cross-platform)', () {
+    test('one mine exhausts while its neighbour keeps hitting', () {
+      final otherCell = _firstAdjacentCell(_unminedDeposit);
+      final previous = _view(
+        content: _twoFiniteContent,
+        mines: _mines({_minedIndex: 10, _unminedIndex: 80}),
+        rigs: [(RigTier.t1, _defaultCell), (RigTier.t1, otherCell)],
+      );
+      final current = _view(
+        content: _twoFiniteContent,
+        mines: _mines({_minedIndex: 0, _unminedIndex: 70}),
+        rigs: [(RigTier.t1, _defaultCell), (RigTier.t1, otherCell)],
+      );
+      final plan = planMiningImpact(previous: previous, current: current);
+
+      expect(plan.exhaust, {_minedDeposit});
+      expect(plan.strikes.keys, {_defaultCell, otherCell});
+      expect(plan.strikes[_defaultCell]!.damage, 10);
+      expect(plan.strikes[otherCell]!.damage, 10);
+    });
+
+    test('a replaced or moved rig cannot inherit the swing', () {
+      final otherCell = _firstAdjacentCell(_unminedDeposit);
+      final previous = _view(
+        content: _twoFiniteContent,
+        mines: _mines({_minedIndex: 40, _unminedIndex: 40}),
+        rigs: [(RigTier.t1, _defaultCell), (RigTier.t1, otherCell)],
+      );
+
+      final replaced = _view(
+        content: _twoFiniteContent,
+        mines: _mines({_minedIndex: 30, _unminedIndex: 30}),
+        rigs: [(RigTier.t2, _defaultCell), (RigTier.t1, otherCell)],
+      );
+      final replacedPlan = planMiningImpact(
+        previous: previous,
+        current: replaced,
+      );
+      expect(replacedPlan.strikes.keys, {otherCell});
+      expect(replacedPlan.strikes[otherCell]!.damage, 10);
+
+      final moved = _view(
+        content: _twoFiniteContent,
+        mines: _mines({_minedIndex: 30, _unminedIndex: 30}),
+        rigs: [
+          // The first rig moved away from its previous position.
+          (
+            RigTier.t1,
+            _minedAdjacentCells.firstWhere((cell) => cell != _defaultCell),
+          ),
+          (RigTier.t1, otherCell),
+        ],
+      );
+      final movedPlan = planMiningImpact(previous: previous, current: moved);
+      expect(movedPlan.strikes.keys, isNot(contains(_defaultCell)));
+      expect(movedPlan.strikes.keys, {otherCell});
+    });
+
+    test('apportions the final observed loss by previous drain rates', () {
+      final rigs = [
+        (RigTier.t1, _sharedAdjacentCells[0]),
+        (RigTier.t2, _sharedAdjacentCells[1]),
+      ];
+      final previous = _view(
+        content: _twoFiniteContent,
+        mines: _mines({_minedIndex: 40}),
+        rigs: rigs,
+      );
+      final current = _view(
+        content: _twoFiniteContent,
+        mines: _mines({_minedIndex: 0}),
+        rigs: rigs,
+      );
+      final plan = planMiningImpact(previous: previous, current: current);
+
+      expect(plan.exhaust, {_minedDeposit});
+      expect(plan.strikes[_sharedAdjacentCells[0]]!.damage, 16);
+      expect(plan.strikes[_sharedAdjacentCells[1]]!.damage, 24);
+      expect(
+        plan.strikes.values.map((strike) => strike.damage),
+        everyElement(isNot(0)),
+      );
+    });
+  });
+
   group('real HP strike eligibility', () {
     testWidgets(
       'emits one sound at a visible finite strike, never on load, reduced '
@@ -373,6 +460,43 @@ void main() {
         // Delayed past the 0.62 contact window: a late frame is a miss.
         await tester.pump(const Duration(milliseconds: 650));
         expect(impacts, 1);
+      },
+      skip: kIsWeb,
+    );
+
+    testWidgets(
+      'a background epoch invalidates an active strike without replaying it',
+      (tester) async {
+        await warmDepositFrames(tester, MiningDepositFrames.gold);
+        await _pumpLayer(
+          tester,
+          content: _finiteContent,
+          mines: _mines({_minedIndex: 40}),
+          impactSequence: 0,
+        );
+        await _pumpLayer(
+          tester,
+          content: _finiteContent,
+          mines: _mines({_minedIndex: 30}),
+          impactSequence: 1,
+        );
+        await tester.pump(const Duration(milliseconds: 240));
+        expect(_depositAsset(tester), MiningDepositFrames.gold.hit(1));
+
+        await _pumpLayer(
+          tester,
+          content: _finiteContent,
+          mines: _mines({_minedIndex: 30}),
+          impactSequence: 1,
+          impactEpoch: 1,
+        );
+        await tester.pump(const Duration(milliseconds: 470));
+        expect(find.byKey(_damageKey(_defaultCell)), findsNothing);
+        expect(
+          {for (var f = 1; f <= 4; f++) MiningDepositFrames.gold.idle(f)},
+          contains(_depositAsset(tester)),
+          reason: 'the invalidated timeline returns to the resting stage',
+        );
       },
       skip: kIsWeb,
     );
@@ -477,7 +601,14 @@ void main() {
         expect(_depositAsset(tester), MiningDepositFrames.gold.exhaust(2));
         await tester.pump(const Duration(milliseconds: 100));
         expect(_depositAsset(tester), MiningDepositFrames.gold.exhaust(3));
-        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pump(const Duration(milliseconds: 30));
+        expect(find.byKey(_damageKey(_defaultCell)), findsOneWidget);
+        expect(
+          _damageText(tester, _defaultCell),
+          '-10',
+          reason: 'the final strike must report observed loss, never -0',
+        );
+        await tester.pump(const Duration(milliseconds: 70));
         expect(_depositAsset(tester), MiningDepositFrames.gold.exhaust(4));
         await tester.pump(const Duration(milliseconds: 100));
         expect(_depositAsset(tester), MiningDepositFrames.gold.stage(4));
@@ -1011,7 +1142,7 @@ void main() {
       await _pumpLayer(
         tester,
         content: _finiteContent,
-        mines: _mines({_minedIndex: 30}),
+        mines: _mines({_minedIndex: 15}),
         rigs: rigs,
         impactSequence: 1,
       );
