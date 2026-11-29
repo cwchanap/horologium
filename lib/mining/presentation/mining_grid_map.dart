@@ -36,6 +36,7 @@ const double miningRigChipClearance = miningRigChipHeight + 2;
 
 /// Minimum actionable depth-rail target.
 const double _depthRailTargetSize = 44;
+const double _depthRailMarkerSize = 30;
 
 /// Dry static deposits are desaturated and dimmed rather than showing fake HP;
 /// refill removes the treatment with the real HP state.
@@ -83,7 +84,7 @@ typedef _RailGeometry = ({
   double top,
   double width,
   double height,
-  List<({MiningBand band, Rect rect})> targets,
+  List<({MiningBand band, Rect rect, Rect marker})> targets,
 });
 
 typedef _JumpInputs = ({
@@ -715,25 +716,31 @@ class _MiningGridMapState extends State<MiningGridMap> {
     final railTop = belowScene ? belowTop : top;
     final railHeightFinal = belowScene ? _depthRailTargetSize : railHeight;
     final spacing = belowScene ? belowGap : gap;
-    final targets = <({MiningBand band, Rect rect})>[
-      for (final (index, band) in _depthRailBands.indexed)
-        (
-          band: band,
-          rect: belowScene || !vertical
-              ? Rect.fromLTWH(
-                  left + index * (_depthRailTargetSize + spacing),
-                  railTop,
-                  _depthRailTargetSize,
-                  _depthRailTargetSize,
-                )
-              : Rect.fromLTWH(
-                  left,
-                  railTop + index * (_depthRailTargetSize + spacing),
-                  _depthRailTargetSize,
-                  _depthRailTargetSize,
-                ),
+    final targets = <({MiningBand band, Rect rect, Rect marker})>[];
+    for (final (index, band) in _depthRailBands.indexed) {
+      final rect = belowScene || !vertical
+          ? Rect.fromLTWH(
+              left + index * (_depthRailTargetSize + spacing),
+              railTop,
+              _depthRailTargetSize,
+              _depthRailTargetSize,
+            )
+          : Rect.fromLTWH(
+              left,
+              railTop + index * (_depthRailTargetSize + spacing),
+              _depthRailTargetSize,
+              _depthRailTargetSize,
+            );
+      targets.add((
+        band: band,
+        rect: rect,
+        marker: Rect.fromCenter(
+          center: rect.center,
+          width: _depthRailMarkerSize,
+          height: _depthRailMarkerSize,
         ),
-    ];
+      ));
+    }
     return (
       left: left,
       top: railTop,
@@ -806,8 +813,9 @@ class _MiningGridMapState extends State<MiningGridMap> {
         : MiningTheme.accent;
     final key = Key('mining-depth-marker-${band.name}');
     return Container(
-      width: 30,
-      height: 30,
+      key: Key('mining-depth-disc-${band.name}'),
+      width: _depthRailMarkerSize,
+      height: _depthRailMarkerSize,
       alignment: Alignment.center,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
@@ -961,10 +969,25 @@ class _MiningGridMapState extends State<MiningGridMap> {
                                   // Shared deposit chrome lives above both
                                   // object layers and below the rig chips, so
                                   // static and animated sites read the same
-                                  // real HP, slots and refill countdown.
-                                  for (final deposit in view.deposits)
-                                    if (deposit.isSurveyed)
-                                      _depositChrome(deposit, railGeometry),
+                                  // real HP, slots and refill countdown. The
+                                  // corner choice follows the scroll offset, so
+                                  // this layer rebuilds while the map moves.
+                                  Positioned.fill(
+                                    child: AnimatedBuilder(
+                                      animation: _scrollController,
+                                      builder: (context, _) => Stack(
+                                        clipBehavior: Clip.none,
+                                        children: [
+                                          for (final deposit in view.deposits)
+                                            if (deposit.isSurveyed)
+                                              _depositChrome(
+                                                deposit,
+                                                railGeometry,
+                                              ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
                                   // Only visuals live inside the scaled scroll
                                   // content. Actionable semantics overlays are
                                   // positioned in screen space outside the
@@ -1220,8 +1243,9 @@ class _MiningGridMapState extends State<MiningGridMap> {
         definition.y * miningGridCellSize * scale;
     final cellScreenWidth = definition.size * miningGridCellSize * scale;
     final cellScreenHeight = definition.size * miningGridCellSize * scale;
+    final renderedStyle = DefaultTextStyle.of(context).style.merge(slotStyle);
     final painter = TextPainter(
-      text: TextSpan(text: slotLabel, style: slotStyle),
+      text: TextSpan(text: slotLabel, style: renderedStyle),
       textDirection: TextDirection.ltr,
       textScaler: TextScaler.noScaling,
     )..layout();
@@ -1245,23 +1269,62 @@ class _MiningGridMapState extends State<MiningGridMap> {
         Rect.fromLTWH(left, top, labelWidth, labelHeight),
       ),
     );
-    final topRightClear = !overlapsRailAt(labelRight, labelTop);
-    final topLeftClear = !overlapsRailAt(labelLeft, labelTop);
-    final bottomRightClear = !overlapsRailAt(labelRight, labelBottom);
-    final bottomLeftClear = !overlapsRailAt(labelLeft, labelBottom);
-    var slotAtLeft = true;
-    var slotAtBottom = false;
-    if (topRightClear) {
-      slotAtLeft = false;
-    } else if (topLeftClear) {
-      slotAtLeft = true;
-    } else if (bottomRightClear) {
-      slotAtLeft = false;
-      slotAtBottom = true;
-    } else if (bottomLeftClear) {
-      slotAtLeft = true;
-      slotAtBottom = true;
+    bool overlapsMarkerAt(double left, double top) => railGeometry.targets.any(
+      (target) => target.marker.overlaps(
+        Rect.fromLTWH(left, top, labelWidth, labelHeight),
+      ),
+    );
+    // Bottom labels are reserved for unlimited deposits; finite deposits keep
+    // that band for the HP bar, countdown and their measured text.
+    final protectsHp = maxHp != null && remainingHp != null;
+    final corners =
+        <({bool atLeft, bool atBottom, bool clearsHit, bool clearsMarker})>[
+          (
+            atLeft: false,
+            atBottom: false,
+            clearsHit: !overlapsRailAt(labelRight, labelTop),
+            clearsMarker: !overlapsMarkerAt(labelRight, labelTop),
+          ),
+          (
+            atLeft: true,
+            atBottom: false,
+            clearsHit: !overlapsRailAt(labelLeft, labelTop),
+            clearsMarker: !overlapsMarkerAt(labelLeft, labelTop),
+          ),
+          if (!protectsHp) ...[
+            (
+              atLeft: false,
+              atBottom: true,
+              clearsHit: !overlapsRailAt(labelRight, labelBottom),
+              clearsMarker: !overlapsMarkerAt(labelRight, labelBottom),
+            ),
+            (
+              atLeft: true,
+              atBottom: true,
+              clearsHit: !overlapsRailAt(labelLeft, labelBottom),
+              clearsMarker: !overlapsMarkerAt(labelLeft, labelBottom),
+            ),
+          ],
+        ];
+    ({bool atLeft, bool atBottom})? chosen;
+    for (final corner in corners) {
+      if (corner.clearsHit) {
+        chosen = (atLeft: corner.atLeft, atBottom: corner.atBottom);
+        break;
+      }
     }
+    if (chosen == null) {
+      // All 44dp hit targets collide. Prefer a corner that clears the actual
+      // painted marker disc while keeping the 44dp target untouched.
+      for (final corner in corners) {
+        if (corner.clearsMarker) {
+          chosen = (atLeft: corner.atLeft, atBottom: corner.atBottom);
+          break;
+        }
+      }
+    }
+    final slotAtLeft = chosen?.atLeft ?? true;
+    final slotAtBottom = chosen?.atBottom ?? false;
     return Positioned(
       key: Key('mining-deposit-chrome-$keySuffix'),
       left: definition.x * miningGridCellSize,

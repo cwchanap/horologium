@@ -183,6 +183,7 @@ Future<void> _pumpMineSite(
   VoidCallback? onSettings,
   ValueChanged<MiningNavigationDestination>? onDestinationSelected,
   double textScale = 1.3,
+  bool freshMount = false,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
@@ -190,6 +191,10 @@ Future<void> _pumpMineSite(
     tester.view.resetPhysicalSize();
     tester.view.resetDevicePixelRatio();
   });
+  if (freshMount) {
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  }
   await tester.pumpWidget(
     MaterialApp(
       theme: ThemeData(brightness: Brightness.dark, fontFamily: 'Orbitron'),
@@ -358,6 +363,71 @@ Rect _sellControlRect(WidgetTester tester) => tester.getRect(
       )
       .first,
 );
+
+/// Every visible slot label must stay inside its authored deposit footprint,
+/// clear of the depth-rail's actual 44dp hit targets (unless
+/// [allowHitOverlap] is set for the all-blocked marker fallback), clear of the
+/// painted 30dp marker discs, and clear of any finite HP/countdown chrome.
+void _expectSlotLabelsSafe(
+  WidgetTester tester, {
+  required Size size,
+  required MiningContentRegistry content,
+  required bool allowHitOverlap,
+}) {
+  final viewport = Offset.zero & size;
+  final hitTargets = [
+    for (final band in MiningBand.values)
+      tester.getRect(find.byKey(Key('mining-depth-rail-${band.name}'))),
+  ];
+  final discs = [
+    for (final band in MiningBand.values)
+      tester.getRect(find.byKey(Key('mining-depth-disc-${band.name}'))),
+  ];
+  const epsilon = .51;
+  for (final deposit in content.site(MiningSiteId.landingBasin).deposits) {
+    final suffix = '${deposit.x}-${deposit.y}-${deposit.size}';
+    final slotKey = Key('mining-deposit-slots-$suffix');
+    if (!tester.any(find.byKey(slotKey))) continue;
+    final label = tester.getRect(find.byKey(slotKey));
+    if (!label.overlaps(viewport)) continue;
+    final chrome = tester.getRect(
+      find.byKey(Key('mining-deposit-chrome-$suffix')),
+    );
+    expect(
+      label.left >= chrome.left - epsilon &&
+          label.right <= chrome.right + epsilon &&
+          label.top >= chrome.top - epsilon &&
+          label.bottom <= chrome.bottom + epsilon,
+      isTrue,
+      reason: 'label $suffix $label must stay inside footprint $chrome',
+    );
+    if (!allowHitOverlap) {
+      for (final target in hitTargets) {
+        expect(
+          label.overlaps(target),
+          isFalse,
+          reason: 'label $suffix $label overlaps rail hit $target at $size',
+        );
+      }
+    }
+    for (final disc in discs) {
+      expect(
+        label.overlaps(disc),
+        isFalse,
+        reason: 'label $suffix $label overlaps painted marker $disc at $size',
+      );
+    }
+    final hpKey = Key('mining-deposit-hp-$suffix');
+    if (tester.any(find.byKey(hpKey))) {
+      final hp = tester.getRect(find.byKey(hpKey));
+      expect(
+        label.overlaps(hp),
+        isFalse,
+        reason: 'label $suffix $label overlaps HP chrome $hp at $size',
+      );
+    }
+  }
+}
 
 /// [extraLegalCells] are rig cells the test state adds on top of the site's
 /// legal deploy cells. At maximum scroll no depth-rail target may swallow the
@@ -2105,6 +2175,137 @@ void main() {
       await expectLabelsClear(const Size(500, 300), pockets: true);
     },
   );
+
+  testWidgets('keeps slot labels scroll-aware and clear at fresh 390x730', (
+    tester,
+  ) async {
+    final state = _stateWith(
+      landing: _progress(
+        commissioned: true,
+        rigs: const [
+          MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(0, 21)),
+          MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(2, 19)),
+          MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(7, 21)),
+        ],
+      ),
+    );
+    await _pumpMineSite(
+      tester,
+      size: const Size(390, 730),
+      textScale: 1,
+      freshMount: true,
+      view: _siteView(state),
+      dock: _dockView(state),
+    );
+
+    Future<void> check() async {
+      _expectSlotLabelsSafe(
+        tester,
+        size: const Size(390, 730),
+        content: _content,
+        allowHitOverlap: false,
+      );
+    }
+
+    await tester.tap(find.byKey(const Key('mining-depth-rail-pockets')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    await check();
+
+    final position = _scrollPosition(tester);
+    position.jumpTo(position.maxScrollExtent);
+    await tester.pump();
+    await check();
+
+    position.jumpTo(position.maxScrollExtent / 2);
+    await tester.pump();
+    await check();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'prefers a painted-marker-clear corner at 390x680 when all hit targets '
+    'collide',
+    (tester) async {
+      final state = _stateWith(
+        landing: _progress(
+          commissioned: true,
+          rigs: const [
+            MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(7, 21)),
+          ],
+        ),
+      );
+      await _pumpMineSite(
+        tester,
+        size: const Size(390, 680),
+        textScale: 1,
+        freshMount: true,
+        view: _siteView(state),
+        dock: _dockView(state),
+      );
+      await tester.tap(find.byKey(const Key('mining-depth-rail-pockets')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      final position = _scrollPosition(tester);
+      position.jumpTo(position.maxScrollExtent);
+      await tester.pump();
+      _expectSlotLabelsSafe(
+        tester,
+        size: const Size(390, 680),
+        content: _content,
+        allowHitOverlap: true,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final scale in const [1.0, 1.3]) {
+    for (final dry in const [false, true]) {
+      testWidgets(
+        'keeps ${dry ? 'dry' : 'working'} finite slot labels clear of HP '
+        'chrome at 390x730 text $scale',
+        (tester) async {
+          final state = _stateWith(
+            landing: _progress(
+              commissioned: true,
+              mines: dry
+                  ? _mineStates({
+                      _rightPocketIndex: 0,
+                    }, refillAtUtc: _start.add(const Duration(hours: 1)))
+                  : _mineStates({_rightPocketIndex: 20}),
+              rigs: const [
+                MiningRigPlacement(
+                  tier: RigTier.t1,
+                  cell: MiningGridCell(7, 21),
+                ),
+              ],
+            ),
+          );
+          await _pumpMineSite(
+            tester,
+            size: const Size(390, 730),
+            textScale: scale,
+            freshMount: true,
+            view: _siteView(state, content: _finiteContent),
+            dock: _dockView(state),
+          );
+          await tester.tap(find.byKey(const Key('mining-depth-rail-pockets')));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 600));
+          final position = _scrollPosition(tester);
+          position.jumpTo(position.maxScrollExtent);
+          await tester.pump();
+          _expectSlotLabelsSafe(
+            tester,
+            size: const Size(390, 730),
+            content: _finiteContent,
+            allowHitOverlap: true,
+          );
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
 
   testWidgets(
     'keeps the zero-inset compact rail off the bottom-right cell centre',
