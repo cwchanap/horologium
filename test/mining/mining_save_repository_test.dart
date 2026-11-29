@@ -556,6 +556,107 @@ void main() {
         expect(prefs.getBool('notifications.storageFullEnabled'), isFalse);
       },
     );
+
+    test('a mixed second failure keeps every unconfirmed candidate', () async {
+      final (initial, published) = await seedPriorSave(throwOnReject: false);
+      store.publishBeforeCommit = true;
+      await expectLater(
+        MiningSaveRepository().save(published),
+        throwsA(isA<StateError>()),
+      );
+      // The second rejection throws before publishing, so the store keeps
+      // reporting the first rejected candidate.
+      store
+        ..publishBeforeCommit = false
+        ..rejectThrows = true;
+      await expectLater(
+        MiningSaveRepository().save(initial.copyWith(cash: 50)),
+        throwsA(isA<StateError>()),
+      );
+
+      expect(await storedRaw(), jsonEncode(published.toJson()));
+      final loaded = await MiningSaveRepository().load(nowUtc: now);
+      expect(loaded.wasMissing, isFalse);
+      expect(loaded.state, initial);
+    });
+
+    test('an unknown baseline is unavailable, not a missing save', () async {
+      store
+        ..publishBeforeCommit = true
+        ..rejectWrites = true
+        // The pre-write snapshot fails, so no baseline is ever confirmed.
+        ..failGetAllCount = 1;
+
+      await expectLater(
+        MiningSaveRepository().save(MiningSave.initial(nowUtc: now)),
+        throwsA(isA<StateError>()),
+      );
+
+      // Only the rejected candidate is visible: the store has confirmed
+      // nothing, which is unavailable storage rather than a missing save.
+      await expectLater(
+        MiningSaveRepository().load(nowUtc: now),
+        throwsA(isA<StateError>()),
+      );
+      await expectLater(
+        MiningSaveRepository().hasSave(),
+        throwsA(isA<StateError>()),
+      );
+    });
+
+    test(
+      'a malformed unrelated preference cannot break the mining load',
+      () async {
+        final initial = MiningSave.initial(nowUtc: now);
+        await MiningSaveRepository().save(initial);
+
+        // A fresh process finds a corrupt encoded string list under another
+        // key, which the Android adapter fails to decode while answering a
+        // whole-map read.
+        final restarted = store.restart();
+        await restarted.writeExternally(
+          'flutter.someOtherPlugin.encodedList',
+          '${RejectingSharedPreferencesStore.jsonListPrefix}{not a list',
+        );
+        SharedPreferencesStorePlatform.instance = restarted;
+
+        final loaded = await MiningSaveRepository().load(nowUtc: now);
+        expect(loaded.recoveredFromInvalidSave, isFalse);
+        expect(loaded.state, initial);
+        expect(await MiningSaveRepository().hasSave(), isTrue);
+      },
+    );
+
+    test(
+      'an unrelated whole-map commit is the documented restart boundary',
+      () async {
+        final (initial, candidate) = await seedPriorSave(throwOnReject: false);
+        store
+          ..publishBeforeCommit = true
+          ..rejectWrites = true;
+        await expectLater(
+          MiningSaveRepository().save(candidate),
+          throwsA(isA<StateError>()),
+        );
+
+        // StorageAlerts persists a setting on an accepted commit, which
+        // writes the whole map the adapter kept the rejected candidate in.
+        final prefs = await SharedPreferences.getInstance();
+        store.rejectWrites = false;
+        await prefs.setBool('notifications.storageFullEnabled', true);
+
+        // Guaranteed: this process never reports the rejected candidate.
+        expect((await MiningSaveRepository().load(nowUtc: now)).state, initial);
+        expect(await storedRaw(), jsonEncode(candidate.toJson()));
+
+        // Out of scope: the legacy store has no atomic per-key commit, so a
+        // restarted process reads the committed candidate.
+        SharedPreferencesStorePlatform.instance = store.restart();
+        final restarted = await MiningSaveRepository().load(nowUtc: now);
+        expect(restarted.recoveredFromInvalidSave, isFalse);
+        expect(restarted.state, candidate);
+      },
+    );
   });
 
   group('invalid remainders are rejected before exact parsing', () {

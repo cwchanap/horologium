@@ -118,12 +118,19 @@ nonzero or null HP has no deadline. Each dock stores a `RigTier` or null.
   compatibility reader.
 - Mining saves from every repository instance run on one serialized write chain,
   and reads wait for pending writes. Reads of the mining key go to the platform
-  store, never the legacy in-process cache that publishes a candidate before the
-  backend accepts it. A store that still reports a candidate no write confirmed
-  (the Android adapter keeps a failed commit in memory) has confirmed nothing, so
-  the last confirmed value stands; with nothing confirmed and no readable store,
-  the read reports storage unavailable. A rejection never reloads or rewrites the
-  store, so unrelated preferences and an independently accepted write survive.
+  store with a mining-key allowlist, never the legacy in-process cache that
+  publishes a candidate before the backend accepts it, so a malformed unrelated
+  preference cannot break a mining load. Every candidate a write did not get
+  confirmed stays ambiguous until a confirmed observation resolves it; while it
+  is ambiguous the last confirmed value stands, and with no confirmed baseline
+  the read reports storage unavailable instead of a missing save. A rejection
+  never reloads or rewrites the store, so unrelated preferences and an
+  independently accepted write survive. The guarantee covers a running process:
+  the legacy store commits its whole map on every successful write (mining keeps
+  no second key), so a candidate the Android adapter published before a failed
+  commit can reach disk through a later unrelated write, and a process restarted
+  after that commit reads it. Closing that needs an atomic per-key store; there
+  is deliberately no compensating write.
 - Relaunch replaces the save with a fresh initial state and keeps only
   `relaunchCount`.
 - `accrualRemainders` is null or a validated cargo remainder and sparse HP

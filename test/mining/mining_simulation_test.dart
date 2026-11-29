@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:horologium/game/resources/resource_type.dart';
 import 'package:horologium/mining/mining_amount.dart';
@@ -2741,7 +2742,9 @@ void main() {
       expect(backwards.summary.elapsedAway, Duration.zero);
 
       // A forward jump across the whole range is one capped window, not a
-      // negative span that skips accrual.
+      // negative span that skips accrual. The VM wraps that difference into a
+      // negative Duration and reports the cap as away time; the web runtime
+      // represents the full span, so away time is the whole span there.
       final pastState = stateWithLandingRigs(now: minUtc, rigs: [rig]);
       final forward = MiningSimulation(_content).accrue(pastState, maxUtc);
       expect(
@@ -2750,7 +2753,9 @@ void main() {
       );
       expect(
         forward.summary.elapsedAway,
-        MiningContentRegistry.offlineAccrualCap,
+        kIsWeb
+            ? maxUtc.difference(minUtc)
+            : MiningContentRegistry.offlineAccrualCap,
       );
       expect(forward.summary.wasOfflineCapped, isTrue);
       expect(forward.state.lastAccruedAtUtc, maxUtc);
