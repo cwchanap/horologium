@@ -34,7 +34,9 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
   shortest decimal text and integrates exact elapsed time, HP, and cargo.
   Positive durations stay exact; only the reported UTC timestamp is ceiled.
   Projection horizons and refill deadlines saturate at Dart's maximum
-  representable UTC instant instead of overflowing.
+  representable UTC instant instead of overflowing, and accrual compares the
+  clock against the saved anchor before subtracting, so an extreme saved stamp
+  is a zero or capped window instead of a wrapped span.
 - `MiningSaveRepository` exclusively owns the mining-save SharedPreferences
   key, strict decoding, current-save validation, and missing/invalid
   recovery.
@@ -115,10 +117,13 @@ nonzero or null HP has no deadline. Each dock stores a `RigTier` or null.
   initial state and set the recovered-load flag; there is no migration table or
   compatibility reader.
 - Mining saves from every repository instance run on one serialized write chain,
-  and reads wait for pending writes. A false or thrown backend write reloads the
-  SharedPreferences cache from the backend instead of writing a value back, so a
-  same-process read never sees the rejected candidate and a byte-identical or
-  independently accepted write is kept.
+  and reads wait for pending writes. Reads of the mining key go to the platform
+  store, never the legacy in-process cache that publishes a candidate before the
+  backend accepts it. A store that still reports a candidate no write confirmed
+  (the Android adapter keeps a failed commit in memory) has confirmed nothing, so
+  the last confirmed value stands; with nothing confirmed and no readable store,
+  the read reports storage unavailable. A rejection never reloads or rewrites the
+  store, so unrelated preferences and an independently accepted write survive.
 - Relaunch replaces the save with a fresh initial state and keeps only
   `relaunchCount`.
 - `accrualRemainders` is null or a validated cargo remainder and sparse HP

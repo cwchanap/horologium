@@ -423,6 +423,139 @@ void main() {
 
       expect((await load).state, initial);
     });
+
+    test('a read between two writes never sees the pending one', () async {
+      final (initial, candidate) = await seedPriorSave(throwOnReject: false);
+      final firstGate = Completer<bool>();
+      final secondGate = Completer<bool>();
+      final firstStarted = Completer<void>();
+      final secondStarted = Completer<void>();
+      store
+        ..rejectGate = firstGate
+        ..onWrite = (_, _) {
+          if (!firstStarted.isCompleted) {
+            firstStarted.complete();
+          } else if (!secondStarted.isCompleted) {
+            // Keeping the second, unconfirmed write pending at the store is
+            // what lets the reads prove they never observed it.
+            store.rejectGate = secondGate;
+            secondStarted.complete();
+          }
+        };
+      final rejectedSave = MiningSaveRepository().save(candidate);
+      final rejected = expectLater(rejectedSave, throwsA(isA<StateError>()));
+      await firstStarted.future;
+
+      store.rejectWrites = true;
+      final load = MiningSaveRepository().load(nowUtc: now);
+      final hasSave = MiningSaveRepository().hasSave();
+      final pendingSave = MiningSaveRepository().save(
+        initial.copyWith(cash: 50),
+      );
+      final pendingRejected = expectLater(
+        pendingSave,
+        throwsA(isA<StateError>()),
+      );
+
+      // The shared write chain stays wedged if a held gate escapes a failing
+      // expectation, so release both on every path.
+      try {
+        firstGate.complete(false);
+        await rejected;
+        expect((await load).state, initial);
+        expect(await hasSave, isTrue);
+        await secondStarted.future;
+      } finally {
+        if (!firstGate.isCompleted) firstGate.complete(false);
+        if (!secondGate.isCompleted) secondGate.complete(false);
+        await pendingRejected;
+      }
+    });
+
+    test(
+      'a rejected save is never confirmed by the store that kept it',
+      () async {
+        final (initial, candidate) = await seedPriorSave(throwOnReject: false);
+        store
+          ..publishBeforeCommit = true
+          ..rejectWrites = true;
+
+        await expectLater(
+          MiningSaveRepository().save(candidate),
+          throwsA(isA<StateError>()),
+        );
+        // The Android adapter keeps a failed commit in its in-memory map.
+        expect(await storedRaw(), jsonEncode(candidate.toJson()));
+
+        // The rejection's own read fails once, exactly like a reload that throws.
+        store.failGetAllCount = 1;
+        final duringFailure = await MiningSaveRepository().load(nowUtc: now);
+        expect(duringFailure.wasMissing, isFalse);
+        expect(duringFailure.state, initial);
+
+        final recovered = await MiningSaveRepository().load(nowUtc: now);
+        expect(recovered.recoveredFromInvalidSave, isFalse);
+        expect(recovered.state, initial);
+        expect(await MiningSaveRepository().hasSave(), isTrue);
+      },
+    );
+
+    test('a rejected first save never reports a save', () async {
+      store
+        ..rejectWrites = true
+        ..publishBeforeCommit = true;
+
+      await expectLater(
+        MiningSaveRepository().save(MiningSave.initial(nowUtc: now)),
+        throwsA(isA<StateError>()),
+      );
+      expect(await storedRaw(), isNotNull);
+
+      expect(await MiningSaveRepository().hasSave(), isFalse);
+      expect(
+        (await MiningSaveRepository().load(nowUtc: now)).wasMissing,
+        isTrue,
+      );
+    });
+
+    test(
+      'a rejected write never hides an independent accepted write',
+      () async {
+        final (initial, candidate) = await seedPriorSave(throwOnReject: false);
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool('notifications.storageFullEnabled', true);
+        final external = initial.copyWith(cash: 200);
+        store
+          ..publishBeforeCommit = true
+          ..rejectWrites = true
+          ..getAllGate = Completer<void>();
+
+        final rejectedSave = MiningSaveRepository().save(candidate);
+        final rejected = expectLater(rejectedSave, throwsA(isA<StateError>()));
+        // The rejection's recovery read takes its snapshot before the
+        // independent writes land.
+        try {
+          await pumpEventQueue();
+          await store.writeExternally(
+            storedKey(),
+            jsonEncode(external.toJson()),
+          );
+          store.rejectWrites = false;
+          await prefs.setBool('notifications.storageFullEnabled', false);
+        } finally {
+          store.getAllGate?.complete();
+          store.getAllGate = null;
+        }
+        await rejected;
+
+        expect(await storedRaw(), jsonEncode(external.toJson()));
+        expect(
+          (await MiningSaveRepository().load(nowUtc: now)).state,
+          external,
+        );
+        expect(prefs.getBool('notifications.storageFullEnabled'), isFalse);
+      },
+    );
   });
 
   group('invalid remainders are rejected before exact parsing', () {

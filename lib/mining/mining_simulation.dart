@@ -358,8 +358,15 @@ class MiningSimulation {
 
   AccrualResult accrue(MiningSave state, DateTime nowUtc) {
     final now = nowUtc.toUtc();
-    final rawElapsed = now.difference(state.lastAccruedAtUtc);
-    if (rawElapsed <= Duration.zero) {
+    const offlineCap = MiningContentRegistry.offlineAccrualCap;
+    // Compare before subtracting: DateTime.difference wraps when the span does
+    // not fit in a Duration (a save stamped near an extreme instant). A
+    // negative result past this guard is a wrapped span, not a future stamp.
+    final rawElapsed = now.isBefore(state.lastAccruedAtUtc)
+        ? Duration.zero
+        : now.difference(state.lastAccruedAtUtc);
+    final wrapped = rawElapsed.isNegative;
+    if (!wrapped && rawElapsed <= Duration.zero) {
       return AccrualResult(
         state: state,
         summary: const OfflineProductionSummary(
@@ -373,10 +380,10 @@ class MiningSimulation {
       );
     }
 
-    const offlineCap = MiningContentRegistry.offlineAccrualCap;
-    final elapsed = rawElapsed > offlineCap ? offlineCap : rawElapsed;
+    final capped = wrapped || rawElapsed > offlineCap;
+    final elapsed = capped ? offlineCap : rawElapsed;
     final windowStart = state.lastAccruedAtUtc;
-    final windowEnd = windowStart.add(elapsed);
+    final windowEnd = _utcAtMost(windowStart, elapsed);
     final produced = <ResourceType, double>{};
     final producedByPlanet = <MiningPlanetId, Map<ResourceType, double>>{};
     final full = <MiningSiteId>{};
@@ -396,7 +403,7 @@ class MiningSimulation {
           toUtc: windowEnd,
         );
         var siteProgress = advance.site;
-        if (rawElapsed > offlineCap) {
+        if (capped) {
           final restored = _restoreDueMines(
             siteProgress.mines,
             (deadline) => !deadline.isAfter(now),
@@ -435,7 +442,7 @@ class MiningSimulation {
     return AccrualResult(
       state: state.copyWith(lastAccruedAtUtc: now, sites: sites),
       summary: OfflineProductionSummary(
-        elapsedAway: rawElapsed,
+        elapsedAway: wrapped ? offlineCap : rawElapsed,
         elapsedUsed: elapsed,
         produced: Map.unmodifiable(produced),
         productionByPlanet:
@@ -444,7 +451,7 @@ class MiningSimulation {
                 entry.key: Map.unmodifiable(entry.value),
             }),
         fullSites: Set.unmodifiable(full),
-        wasOfflineCapped: rawElapsed > offlineCap,
+        wasOfflineCapped: capped,
       ),
     );
   }

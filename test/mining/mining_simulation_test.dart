@@ -2723,5 +2723,37 @@ void main() {
       expect(result.site.mines[0].refillAtUtc, maxUtc);
       expect(result.produced, 0);
     });
+
+    test('a save stamped at an extreme instant neither wraps nor skips', () {
+      final minUtc = DateTime.fromMicrosecondsSinceEpoch(
+        -8640000000000000000,
+        isUtc: true,
+      );
+      final rig = MiningRigPlacement(
+        tier: RigTier.t1,
+        cell: _firstCell(MiningSiteId.landingBasin),
+      );
+
+      // A clock earlier than the stamp is no elapsed time, not a wrapped span.
+      final futureState = stateWithLandingRigs(now: maxUtc, rigs: [rig]);
+      final backwards = MiningSimulation(_content).accrue(futureState, minUtc);
+      expect(backwards.state, futureState);
+      expect(backwards.summary.elapsedAway, Duration.zero);
+
+      // A forward jump across the whole range is one capped window, not a
+      // negative span that skips accrual.
+      final pastState = stateWithLandingRigs(now: minUtc, rigs: [rig]);
+      final forward = MiningSimulation(_content).accrue(pastState, maxUtc);
+      expect(
+        forward.summary.elapsedUsed,
+        MiningContentRegistry.offlineAccrualCap,
+      );
+      expect(
+        forward.summary.elapsedAway,
+        MiningContentRegistry.offlineAccrualCap,
+      );
+      expect(forward.summary.wasOfflineCapped, isTrue);
+      expect(forward.state.lastAccruedAtUtc, maxUtc);
+    });
   });
 }
