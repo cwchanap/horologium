@@ -1502,9 +1502,22 @@ void main() {
         reason: 'text scale $scale: chip $chip overlaps damage label $damage',
       );
       expect(
-        damage.bottom,
-        lessThanOrEqualTo(chip.top),
+        damage.top,
+        greaterThanOrEqualTo(chip.bottom),
         reason: 'text scale $scale',
+      );
+      expect(
+        damage.bottom,
+        lessThanOrEqualTo((rigCell.y + 1) * miningGridCellSize),
+        reason: 'text scale $scale',
+      );
+      final hp = tester.getRect(
+        find.byKey(const Key('mining-deposit-hp-0-20-1')),
+      );
+      expect(
+        damage.overlaps(hp),
+        isFalse,
+        reason: 'text scale $scale: damage $damage overlaps HP $hp',
       );
     }
   }, skip: kIsWeb);
@@ -2495,9 +2508,17 @@ void main() {
       expect(
         find.descendant(
           of: find.byKey(Key('mining-deposit-hp-$suffix')),
-          matching: find.text('DRY'),
+          matching: find.text('0/40'),
         ),
         findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<LinearProgressIndicator>(
+              find.byKey(Key('mining-deposit-hp-bar-$suffix')),
+            )
+            .value,
+        0,
       );
     }
     expect(tester.takeException(), isNull);

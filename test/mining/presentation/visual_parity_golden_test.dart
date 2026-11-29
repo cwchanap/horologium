@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart' show FontLoader, rootBundle;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:horologium/mining/fleet_dock_view.dart';
@@ -25,17 +26,8 @@ final _now = DateTime.utc(2026, 8, 29, 12);
 final _landing = _content.site(MiningSiteId.landingBasin);
 final _deposits = _landing.deposits;
 
-/// Left-side 1x1 pockets used by F/H: clear of portrait Back, cargo and the
-/// right depth rail at 360/430 dp.
-final _pocketA = _deposits.firstWhere(
-  (deposit) => deposit.size == 1 && deposit.x == 2,
-);
-final _pocketB = _deposits.firstWhere(
-  (deposit) => deposit.size == 1 && deposit.x == 5,
-);
-
-/// Seam pair used by E: two different deposits in one visible band, clear of
-/// the landscape Sell column and right rail.
+/// E uses the landing seam pair; F/H use Carbon Ridge, whose seams are still
+/// locked at Surveying 0 so only the featured pockets render deposit readouts.
 final _seamA = _deposits.firstWhere(
   (deposit) => deposit.size == 2 && deposit.x == 0,
 );
@@ -43,38 +35,85 @@ final _seamB = _deposits.firstWhere(
   (deposit) => deposit.size == 2 && deposit.x == 6,
 );
 
-/// Finite authored HP for the visible pockets/seams, so each frame reports
-/// distinct HP and occupied slots.
+final _landingPocketA = _deposits.firstWhere(
+  (deposit) => deposit.size == 1 && deposit.x == 2,
+);
+final _landingPocketB = _deposits.firstWhere(
+  (deposit) => deposit.size == 1 && deposit.x == 5,
+);
+
+final _carbon = _content.site(MiningSiteId.carbonRidge);
+final _carbonDeposits = _carbon.deposits;
+final _pocketA = _carbonDeposits.firstWhere(
+  (deposit) => deposit.size == 1 && deposit.x == 2,
+);
+final _pocketB = _carbonDeposits.firstWhere(
+  (deposit) => deposit.size == 1 && deposit.x == 5,
+);
+
+/// Finite authored HP for the visible deposits so each frame reports distinct
+/// HP and occupied slots.
 final _finiteContent = MiningContentRegistry.stellarMining(
   maxMineHp: {
     MiningSiteId.landingBasin: {
-      _deposits.indexOf(_pocketA): 40,
-      _deposits.indexOf(_pocketB): 40,
+      _deposits.indexOf(_landingPocketA): 40,
+      _deposits.indexOf(_landingPocketB): 40,
       _deposits.indexOf(_seamA): 80,
       _deposits.indexOf(_seamB): 80,
+    },
+    MiningSiteId.carbonRidge: {
+      _carbonDeposits.indexOf(_pocketA): 40,
+      _carbonDeposits.indexOf(_pocketB): 40,
     },
   },
 );
 
 /// A legal perimeter cell directly below [deposit] at [offset] cells from its
 /// left edge, so the rig and its readout stay in one unobstructed row band.
-MiningGridCell _cellBelow(MiningDepositDefinition deposit, int offset) =>
-    deployableMiningCells(_landing).firstWhere(
-      (cell) =>
-          cell.y == deposit.y + deposit.size &&
-          cell.x == deposit.x + offset &&
-          uniqueAdjacentDeposit(deposits: _deposits, cell: cell) == deposit,
-    );
+MiningGridCell _cellBelow(
+  MiningSiteDefinition site,
+  MiningDepositDefinition deposit,
+  int offset,
+) => deployableMiningCells(site).firstWhere(
+  (cell) =>
+      cell.y == deposit.y + deposit.size &&
+      cell.x == deposit.x + offset &&
+      uniqueAdjacentDeposit(deposits: site.deposits, cell: cell) == deposit,
+);
+
+/// A legal perimeter cell directly above [deposit] at [offset] cells from its
+/// left edge; portrait pockets keep their idle chips above the below-grid rail.
+MiningGridCell _cellAbove(
+  MiningSiteDefinition site,
+  MiningDepositDefinition deposit,
+  int offset,
+) => deployableMiningCells(site).firstWhere(
+  (cell) =>
+      cell.y == deposit.y - 1 &&
+      cell.x == deposit.x + offset &&
+      uniqueAdjacentDeposit(deposits: site.deposits, cell: cell) == deposit,
+);
 
 List<MiningRigPlacement> get _pocketRigs => [
-  MiningRigPlacement(tier: RigTier.t1, cell: _cellBelow(_pocketA, 0)),
-  MiningRigPlacement(tier: RigTier.t1, cell: _cellBelow(_pocketB, 0)),
+  MiningRigPlacement(tier: RigTier.t1, cell: _cellAbove(_carbon, _pocketA, 0)),
+  MiningRigPlacement(tier: RigTier.t1, cell: _cellAbove(_carbon, _pocketB, 0)),
+];
+
+List<MiningRigPlacement> get _landingPocketRigs => [
+  MiningRigPlacement(
+    tier: RigTier.t1,
+    cell: _cellAbove(_landing, _landingPocketA, 0),
+  ),
+  MiningRigPlacement(
+    tier: RigTier.t1,
+    cell: _cellAbove(_landing, _landingPocketB, 0),
+  ),
 ];
 
 List<MiningRigPlacement> get _seamRigs => [
-  MiningRigPlacement(tier: RigTier.t1, cell: _cellBelow(_seamA, 0)),
-  MiningRigPlacement(tier: RigTier.t1, cell: _cellBelow(_seamB, 0)),
-  MiningRigPlacement(tier: RigTier.t1, cell: _cellBelow(_seamB, 1)),
+  MiningRigPlacement(tier: RigTier.t1, cell: _cellBelow(_landing, _seamA, 0)),
+  MiningRigPlacement(tier: RigTier.t1, cell: _cellBelow(_landing, _seamB, 0)),
+  MiningRigPlacement(tier: RigTier.t1, cell: _cellBelow(_landing, _seamB, 1)),
 ];
 
 List<MineProgress> _mines(Map<int, double?> remainingHp, DateTime? refillAt) {
@@ -90,6 +129,7 @@ List<MineProgress> _mines(Map<int, double?> remainingHp, DateTime? refillAt) {
 }
 
 MiningSave _finiteState({
+  required MiningSiteId siteId,
   required Map<int, double?> remainingHp,
   required double cargo,
   required List<MiningRigPlacement> rigs,
@@ -99,14 +139,13 @@ MiningSave _finiteState({
   return initial.copyWith(
     sites: {
       ...initial.sites,
-      MiningSiteId.landingBasin: initial.sites[MiningSiteId.landingBasin]!
-          .copyWith(
-            unlocked: true,
-            commissioned: true,
-            storedAmount: cargo,
-            mines: _mines(remainingHp, refillAt),
-            rigPlacements: rigs,
-          ),
+      siteId: initial.sites[siteId]!.copyWith(
+        unlocked: true,
+        commissioned: true,
+        storedAmount: cargo,
+        mines: _mines(remainingHp, refillAt),
+        rigPlacements: rigs,
+      ),
     },
   );
 }
@@ -172,6 +211,7 @@ Future<void> _pumpMineSite(
   required Size size,
   required MiningSave state,
   required MiningContentRegistry content,
+  MiningSiteId siteId = MiningSiteId.landingBasin,
   int impactSequence = 0,
   bool settle = true,
 }) => _pumpSurface(
@@ -182,7 +222,7 @@ Future<void> _pumpMineSite(
     view: MineSiteView.from(
       state: state,
       content: content,
-      siteId: MiningSiteId.landingBasin,
+      siteId: siteId,
       selectedBayId: null,
       isBusy: false,
     ),
@@ -228,6 +268,49 @@ Future<void> _frameSceneRow(WidgetTester tester, int row) async {
         .toDouble(),
   );
   await tester.pump();
+}
+
+/// Every visible deposit/rig readout must stay clear of persistent fixed
+/// chrome; offscreen readouts are skipped.
+void _expectReadoutsClearOfFixedChrome(WidgetTester tester, Size size) {
+  final readouts = find.byWidgetPredicate((widget) {
+    final key = widget.key;
+    return key is ValueKey<String> &&
+        (key.value.startsWith('mining-deposit-hp-') ||
+            key.value.startsWith('mining-deposit-slots-') ||
+            key.value.startsWith('mining-rig-idle-'));
+  });
+  const chromeKeys = [
+    'mining-cash-chip',
+    'mine-site-cargo',
+    'mine-site-back',
+    'mining-depth-rail',
+    'mine-site-sell',
+    'fleet-dock',
+    'mine-site-toolbar',
+    'mine-site-right-rail',
+    'mining-bottom-navigation',
+  ];
+  final chrome = <(String, Rect)>[
+    for (final key in chromeKeys)
+      if (tester.any(find.byKey(Key(key))))
+        (key, tester.getRect(find.byKey(Key(key)))),
+  ];
+  for (final element in readouts.evaluate()) {
+    final box = element.renderObject;
+    if (box is! RenderBox || !box.hasSize) continue;
+    final rect = box.localToGlobal(Offset.zero) & box.size;
+    if (rect.bottom <= 0 || rect.top >= size.height) continue;
+    for (final (key, blocked) in chrome) {
+      expect(
+        rect.overlaps(blocked),
+        isFalse,
+        reason:
+            'readout ${(element.widget.key as ValueKey<String>).value} '
+            '$rect overlaps $key $blocked',
+      );
+    }
+  }
 }
 
 void main() {
@@ -332,6 +415,7 @@ void main() {
       tester,
       size: const Size(874, 402),
       state: _finiteState(
+        siteId: MiningSiteId.landingBasin,
         remainingHp: {
           _deposits.indexOf(_seamA): 80,
           _deposits.indexOf(_seamB): 80,
@@ -342,10 +426,12 @@ void main() {
       content: _finiteContent,
     );
     await _frameSceneRow(tester, _seamA.y);
+    _expectReadoutsClearOfFixedChrome(tester, const Size(874, 402));
     await _pumpMineSite(
       tester,
       size: const Size(874, 402),
       state: _finiteState(
+        siteId: MiningSiteId.landingBasin,
         remainingHp: {
           _deposits.indexOf(_seamA): 70,
           _deposits.indexOf(_seamB): 40,
@@ -358,18 +444,42 @@ void main() {
       settle: false,
     );
     await tester.pump(const Duration(milliseconds: 470));
+    _expectReadoutsClearOfFixedChrome(tester, const Size(874, 402));
     // The captured frame proves two distinct per-deposit damage labels.
     expect(
       find.byKey(
         Key(
           'landing-basin-damage-'
-          '${_cellBelow(_seamA, 0).x}-${_cellBelow(_seamA, 0).y}',
+          '${_cellBelow(_landing, _seamA, 0).x}-${_cellBelow(_landing, _seamA, 0).y}',
         ),
       ),
       findsOneWidget,
     );
     expect(find.text('-10'), findsWidgets);
     expect(find.text('-20'), findsWidgets);
+    for (final (deposit, cells) in [
+      (_seamA, [_cellBelow(_landing, _seamA, 0)]),
+      (
+        _seamB,
+        [_cellBelow(_landing, _seamB, 0), _cellBelow(_landing, _seamB, 1)],
+      ),
+    ]) {
+      final hp = tester.getRect(
+        find.byKey(
+          Key('mining-deposit-hp-${deposit.x}-${deposit.y}-${deposit.size}'),
+        ),
+      );
+      for (final cell in cells) {
+        final label = tester.getRect(
+          find.byKey(Key('landing-basin-damage-${cell.x}-${cell.y}')),
+        );
+        expect(
+          label.overlaps(hp),
+          isFalse,
+          reason: 'damage $label must not cross HP $hp',
+        );
+      }
+    }
     await expectLater(
       find.byType(MineSiteScreen),
       matchesGoldenFile('goldens/exhaustion_e_landscape_874x402.png'),
@@ -380,10 +490,12 @@ void main() {
     await _pumpMineSite(
       tester,
       size: const Size(430, 932),
+      siteId: MiningSiteId.carbonRidge,
       state: _finiteState(
+        siteId: MiningSiteId.carbonRidge,
         remainingHp: {
-          _deposits.indexOf(_pocketA): 0,
-          _deposits.indexOf(_pocketB): 40,
+          _carbonDeposits.indexOf(_pocketA): 0,
+          _carbonDeposits.indexOf(_pocketB): 40,
         },
         cargo: 50,
         rigs: _pocketRigs,
@@ -392,6 +504,7 @@ void main() {
       content: _finiteContent,
     );
     await _frameSceneRow(tester, _pocketA.y);
+    _expectReadoutsClearOfFixedChrome(tester, const Size(430, 932));
     await expectLater(
       find.byType(MineSiteScreen),
       matchesGoldenFile('goldens/exhaustion_f_dry_idle_430x932.png'),
@@ -402,10 +515,12 @@ void main() {
     await _pumpMineSite(
       tester,
       size: const Size(360, 640),
+      siteId: MiningSiteId.carbonRidge,
       state: _finiteState(
+        siteId: MiningSiteId.carbonRidge,
         remainingHp: {
-          _deposits.indexOf(_pocketA): 0,
-          _deposits.indexOf(_pocketB): 40,
+          _carbonDeposits.indexOf(_pocketA): 0,
+          _carbonDeposits.indexOf(_pocketB): 40,
         },
         cargo: 50,
         rigs: _pocketRigs,
@@ -414,6 +529,7 @@ void main() {
       content: _finiteContent,
     );
     await _frameSceneRow(tester, _pocketA.y);
+    _expectReadoutsClearOfFixedChrome(tester, const Size(360, 640));
     await expectLater(
       find.byType(MineSiteScreen),
       matchesGoldenFile('goldens/exhaustion_f_dry_idle_360x640.png'),
@@ -422,12 +538,13 @@ void main() {
 
   testWidgets('G: Site Deck dry/idle warning', (tester) async {
     final state = _finiteState(
+      siteId: MiningSiteId.landingBasin,
       remainingHp: {
-        _deposits.indexOf(_pocketA): 0,
-        _deposits.indexOf(_pocketB): 40,
+        _deposits.indexOf(_landingPocketA): 0,
+        _deposits.indexOf(_landingPocketB): 40,
       },
       cargo: 40,
-      rigs: _pocketRigs,
+      rigs: _landingPocketRigs,
       refillAt: _now.add(const Duration(hours: 1, minutes: 5)),
     );
     await _pumpSurface(
@@ -456,10 +573,12 @@ void main() {
     await _pumpMineSite(
       tester,
       size: const Size(430, 932),
+      siteId: MiningSiteId.carbonRidge,
       state: _finiteState(
+        siteId: MiningSiteId.carbonRidge,
         remainingHp: {
-          _deposits.indexOf(_pocketA): 40,
-          _deposits.indexOf(_pocketB): 40,
+          _carbonDeposits.indexOf(_pocketA): 40,
+          _carbonDeposits.indexOf(_pocketB): 40,
         },
         cargo: 100,
         rigs: _pocketRigs,
@@ -467,6 +586,7 @@ void main() {
       content: _finiteContent,
     );
     await _frameSceneRow(tester, _pocketA.y);
+    _expectReadoutsClearOfFixedChrome(tester, const Size(430, 932));
     await expectLater(
       find.byType(MineSiteScreen),
       matchesGoldenFile('goldens/exhaustion_h_restored_430x932.png'),
