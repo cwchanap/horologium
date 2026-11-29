@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:horologium/game/audio_manager.dart';
+import 'package:horologium/game/resources/resource_type.dart';
 import 'package:horologium/game/storage_alerts.dart';
 import 'package:horologium/mining/fleet_dock_view.dart';
 import 'package:horologium/mining/mine_site_view.dart';
@@ -181,6 +182,14 @@ class _MiningShellState extends State<MiningShell>
   /// per foreground→background transition; it is not a production sequence.
   int _impactEpoch = 0;
 
+  /// Incremented for every lifecycle event so an awaited resume can prove no
+  /// later hide/inactive event superseded it.
+  int _lifecycleEpoch = 0;
+
+  /// Accrued while stale resumes completed in the background; merged into the
+  /// next genuine foreground resume so no away report is dropped.
+  OfflineProductionSummary? _deferredReturnSummary;
+
   /// Scene sheets currently covering the primary surface. A deck behind any
   /// of them skips time-to-full projections until the last cover closes.
   int _sceneSheetDepth = 0;
@@ -288,7 +297,11 @@ class _MiningShellState extends State<MiningShell>
     }
   }
 
-  void _playMiningImpact() {
+  /// Plays the strike cue only for the epoch that is still current. A ticker
+  /// can reach contact before the child receives the new epoch; the closure
+  /// captured by the old build then carries an older epoch and is rejected.
+  void _playMiningImpact(int epoch) {
+    if (epoch != _impactEpoch || _isBackgrounded()) return;
     final openSiteId = _openSiteId;
     if (mounted &&
         openSiteId != null &&
@@ -909,28 +922,77 @@ class _MiningShellState extends State<MiningShell>
     });
   }
 
-  Future<void> _resumeMining({required bool wasBackgrounded}) async {
+  Future<void> _resumeMining({
+    required bool wasBackgrounded,
+    required int lifecycleEpoch,
+  }) async {
     if (!_initialized) return;
     final summary = await _controller.resume();
     if (!mounted) return;
-    // A second hide can land while the resume waits behind a slow checkpoint.
-    // Publish the accrued state but never restart the foreground timer or show
-    // a return sheet for an app that is still in the background.
-    if (_isBackgrounded()) {
+    final stillCurrent =
+        lifecycleEpoch == _lifecycleEpoch &&
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    if (!stillCurrent) {
+      // A second hide/inactive superseded this resume. A real background
+      // report is retained for the next genuine foreground return; a
+      // transient inactive summary keeps its silent contract and is dropped.
+      if (wasBackgrounded) {
+        _deferredReturnSummary = _mergeReturnSummaries(
+          _deferredReturnSummary,
+          summary,
+        );
+      }
       _refreshPresentation(announceCargo: false);
       return;
     }
     _refreshPresentation(announceCargo: false);
     _startRefreshTimer();
-    // A transient inactive → resumed (system dialog, notification shade)
-    // is not an "away" return: accrue silently without the return sheet.
-    if (wasBackgrounded && summary != null && !_isBackgrounded()) {
-      await _showOfflineReturn(summary);
+    final hadDeferred = _deferredReturnSummary != null;
+    if (wasBackgrounded || hadDeferred) {
+      final report = _mergeReturnSummaries(_deferredReturnSummary, summary);
+      _deferredReturnSummary = null;
+      if (report != null && !_isBackgrounded()) {
+        await _showOfflineReturn(report);
+      }
     }
+  }
+
+  /// Sums the production windows of two away reports without changing saved
+  /// state; used when a stale resume's report is carried to the next real
+  /// resume instead of being shown or lost.
+  static OfflineProductionSummary? _mergeReturnSummaries(
+    OfflineProductionSummary? first,
+    OfflineProductionSummary? second,
+  ) {
+    if (first == null) return second;
+    if (second == null) return first;
+    final produced = <ResourceType, double>{...first.produced};
+    for (final entry in second.produced.entries) {
+      produced[entry.key] = (produced[entry.key] ?? 0) + entry.value;
+    }
+    final byPlanet = <MiningPlanetId, Map<ResourceType, double>>{
+      for (final entry in first.productionByPlanet.entries)
+        entry.key: {...entry.value},
+    };
+    for (final entry in second.productionByPlanet.entries) {
+      final planet = byPlanet.putIfAbsent(entry.key, () => {});
+      for (final resource in entry.value.entries) {
+        planet[resource.key] = (planet[resource.key] ?? 0) + resource.value;
+      }
+    }
+    return OfflineProductionSummary(
+      elapsedAway: first.elapsedAway + second.elapsedAway,
+      elapsedUsed: first.elapsedUsed + second.elapsedUsed,
+      produced: produced,
+      productionByPlanet: byPlanet,
+      fullSites: {...first.fullSites, ...second.fullSites},
+      wasOfflineCapped: first.wasOfflineCapped || second.wasOfflineCapped,
+    );
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _lifecycleEpoch++;
     switch (state) {
       case AppLifecycleState.inactive:
         // Transient focus loss: system dialogs, the notification shade,
@@ -958,7 +1020,12 @@ class _MiningShellState extends State<MiningShell>
       case AppLifecycleState.resumed:
         // The player is back: a pending storage-full alert is obsolete.
         unawaited(_storageAlerts.cancel());
-        unawaited(_resumeMining(wasBackgrounded: _backgrounded));
+        unawaited(
+          _resumeMining(
+            wasBackgrounded: _backgrounded,
+            lifecycleEpoch: _lifecycleEpoch,
+          ),
+        );
         _backgrounded = false;
         break;
       default:
@@ -1326,6 +1393,7 @@ class _MiningShellState extends State<MiningShell>
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
     _reducedMotion = media.disableAnimations;
+    final impactEpoch = _impactEpoch;
     final Widget surface;
     if (!_initialized) {
       surface = ColoredBox(
@@ -1402,8 +1470,8 @@ class _MiningShellState extends State<MiningShell>
           cash: _displayState.cash,
           reducedMotion: _reducedMotion,
           impactSequence: _miningImpactSequence,
-          impactEpoch: _impactEpoch,
-          onMiningImpact: _playMiningImpact,
+          impactEpoch: impactEpoch,
+          onMiningImpact: () => _playMiningImpact(impactEpoch),
           onGridCellTap: _handleSiteGridCellTap,
           onBayTap: _handleDockBayTap,
           onSpawnRig: _spawnRig,

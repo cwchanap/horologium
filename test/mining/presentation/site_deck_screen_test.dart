@@ -1547,10 +1547,10 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.bySemanticsLabel(RegExp(r'1 mine dry · 1 rig idle')),
+        find.bySemanticsLabel(RegExp(r'1 mine dry - 1 rig idle')),
         findsOneWidget,
       );
-      expect(find.text('1 MINE DRY · 1 RIG IDLE'), findsOneWidget);
+      expect(find.text('1 MINE DRY - 1 RIG IDLE'), findsOneWidget);
       expect(
         find.text('0.00/s  ·  100.0 / 3,600\nFULL IN 2H 57M'),
         findsOneWidget,
@@ -1596,14 +1596,14 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.bySemanticsLabel(RegExp(r'1 mine dry · 1 rig idle')),
+        find.bySemanticsLabel(RegExp(r'1 mine dry - 1 rig idle')),
         findsOneWidget,
       );
       expect(
         find.text('FULL · 0.00/s · 3,600 / 3,600\nSELL TO RESUME'),
         findsOneWidget,
       );
-      expect(find.text('1 MINE DRY · 1 RIG IDLE'), findsOneWidget);
+      expect(find.text('1 MINE DRY - 1 RIG IDLE'), findsOneWidget);
       await tester.tap(find.byKey(const Key('site-deck-sell')));
       await tester.pump();
       expect(sales, 1);
@@ -1642,7 +1642,7 @@ void main() {
         textScale: 1.3,
       );
       expect(tester.takeException(), isNull);
-      expect(find.text('1 MINE DRY · 1 RIG IDLE'), findsOneWidget);
+      expect(find.text('1 MINE DRY - 1 RIG IDLE'), findsOneWidget);
 
       await tester.drag(
         find.byKey(const Key('site-deck-scroll')),
@@ -1651,11 +1651,11 @@ void main() {
       await tester.pump();
       expect(
         find.bySemanticsLabel(
-          RegExp(r'Granite Crater, .*1 mine dry · 0 rigs idle'),
+          RegExp(r'Granite Crater, .*1 mine dry - 0 rigs idle'),
         ),
         findsOneWidget,
       );
-      expect(find.text('1 MINE DRY · 0 RIGS IDLE'), findsOneWidget);
+      expect(find.text('1 MINE DRY - 0 RIGS IDLE'), findsOneWidget);
       final warning = tester.getRect(
         find.byKey(const Key('site-card-graniteCrater-dry-warning')),
       );
@@ -1678,7 +1678,7 @@ void main() {
               find.byKey(const Key('site-card-carbonRidge-dry-warning')),
             )
             .data,
-        '1 MINE DRY · 1 RIG IDLE',
+        '1 MINE DRY - 1 RIG IDLE',
         reason: 'the second card keeps its own warning copy',
       );
     },

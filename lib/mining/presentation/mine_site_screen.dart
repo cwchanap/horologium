@@ -64,7 +64,7 @@ const double _portraitRailSellGap = 12;
 /// Copy of the compact, noninteractive idle strip. The row reads recall and
 /// redeploy because drag-and-drop does not exist yet.
 String mineSiteIdleHintLabel(int idleRigCount) =>
-    '$idleRigCount RIG${idleRigCount == 1 ? '' : 'S'} IDLE · '
+    '$idleRigCount RIG${idleRigCount == 1 ? '' : 'S'} IDLE - '
     'RECALL TO REDEPLOY';
 
 /// Worst-case rendered height of the idle hint strip at [textScaler]. The

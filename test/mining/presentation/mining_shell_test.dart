@@ -3565,6 +3565,93 @@ void main() {
     },
   );
 
+  testWidgets(
+    'rejects a mining strike callback captured before a hide/resume cycle',
+    (tester) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(deployedLandingBasin(_start));
+      final effects = FakeBackgroundMusicPlayer();
+      final audio = AudioManager(
+        backgroundMusicPlayer: FakeBackgroundMusicPlayer(),
+        soundEffectPlayer: effects,
+      );
+      addTearDown(audio.dispose);
+      await pumpShell(tester, repository: repository, audioManager: audio);
+      await tester.tap(find.byKey(const Key('site-card-landingBasin-enter')));
+      await tester.pump();
+
+      MineSiteScreen screen() =>
+          tester.widget<MineSiteScreen>(find.byType(MineSiteScreen));
+      final staleCallback = screen().onMiningImpact!;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      // No frame has delivered the new epoch to the old child yet.
+      staleCallback();
+      await tester.pump();
+      expect(
+        effects.playedAssets.where((path) => path == 'audio/mining.wav'),
+        isEmpty,
+        reason: 'a pre-hide callback must be rejected at the shell boundary',
+      );
+
+      await tester.pump();
+      await tester.pump();
+      screen().onMiningImpact!();
+      await tester.pump();
+      expect(
+        effects.playedAssets.where((path) => path == 'audio/mining.wav'),
+        hasLength(1),
+      );
+    },
+  );
+
+  testWidgets(
+    'a stale resume retains its away report for the next genuine resume',
+    (tester) async {
+      final clock = TestClock(_start);
+      final repository = DelayedMiningSaveRepository();
+      await repository.save(deployedLandingState(_start, cargo: 10));
+      await pumpShell(tester, repository: repository, clock: clock);
+
+      repository.delayNextSave = true;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+      await repository.saveStarted.future;
+
+      clock.now = clock.now.add(const Duration(minutes: 6));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      // A second hide/inactive supersedes the resume while the save is slow.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+      repository.allowSave.complete();
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.byKey(const Key('offline-return-sheet')), findsNothing);
+      final cargoAfterStaleResume = shellHandles(
+        tester,
+      ).controller.state.sites[MiningSiteId.landingBasin]!.storedAmount;
+      expect(cargoAfterStaleResume, greaterThan(0));
+
+      // The next genuine resume shows the retained six-minute report without
+      // accruing the same window twice.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const Key('offline-return-sheet')), findsOneWidget);
+      expect(find.text('Away\n6m'), findsOneWidget);
+      expect(
+        shellHandles(
+          tester,
+        ).controller.state.sites[MiningSiteId.landingBasin]!.storedAmount,
+        cargoAfterStaleResume,
+        reason: 'the away window was accrued once and only reported later',
+      );
+    },
+  );
+
   testWidgets('lifecycle resume does not replay passive impacts', (
     tester,
   ) async {

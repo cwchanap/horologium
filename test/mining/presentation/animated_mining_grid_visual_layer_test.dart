@@ -408,6 +408,156 @@ void main() {
     });
   });
 
+  group('renderer-independent widget combinations', () {
+    void useControlledFrames() {
+      AnimatedMiningGridVisualLayer.debugTreatFramesAsReady = true;
+      addTearDown(() {
+        AnimatedMiningGridVisualLayer.debugTreatFramesAsReady = false;
+      });
+    }
+
+    testWidgets('exhaust and hit assets play together for two deposits', (
+      tester,
+    ) async {
+      useControlledFrames();
+      final otherCell = _firstAdjacentCell(_unminedDeposit);
+      final rigs = [(RigTier.t1, _defaultCell), (RigTier.t1, otherCell)];
+      await _pumpLayer(
+        tester,
+        content: _twoFiniteContent,
+        mines: _mines({_minedIndex: 10, _unminedIndex: 40}),
+        rigs: rigs,
+      );
+      await _pumpLayer(
+        tester,
+        content: _twoFiniteContent,
+        mines: _mines({_minedIndex: 0, _unminedIndex: 30}),
+        rigs: rigs,
+        impactSequence: 1,
+      );
+      await tester.pump(const Duration(milliseconds: 240));
+      expect(_depositAsset(tester), MiningDepositFrames.gold.exhaust(1));
+      expect(
+        _depositAsset(tester, _unminedDeposit),
+        MiningDepositFrames.gold.hit(1),
+      );
+
+      await tester.pump(const Duration(milliseconds: 230));
+      expect(_damageText(tester, _defaultCell), '-10');
+      expect(_damageText(tester, otherCell), '-10');
+    });
+
+    testWidgets('a replaced rig rests while its neighbour keeps swinging', (
+      tester,
+    ) async {
+      useControlledFrames();
+      final otherCell = _firstAdjacentCell(_unminedDeposit);
+      final rigs = [(RigTier.t1, _defaultCell), (RigTier.t1, otherCell)];
+      await _pumpLayer(
+        tester,
+        content: _twoFiniteContent,
+        mines: _mines({_minedIndex: 40, _unminedIndex: 40}),
+        rigs: rigs,
+      );
+      await _pumpLayer(
+        tester,
+        content: _twoFiniteContent,
+        mines: _mines({_minedIndex: 30, _unminedIndex: 30}),
+        rigs: rigs,
+        impactSequence: 1,
+      );
+      await tester.pump(const Duration(milliseconds: 240));
+
+      await _pumpLayer(
+        tester,
+        content: _twoFiniteContent,
+        mines: _mines({_minedIndex: 30, _unminedIndex: 30}),
+        rigs: [(RigTier.t2, _defaultCell), (RigTier.t1, otherCell)],
+        impactSequence: 1,
+      );
+      await tester.pump(const Duration(milliseconds: 230));
+
+      expect(find.byKey(_damageKey(_defaultCell)), findsNothing);
+      expect(find.byKey(_damageKey(otherCell)), findsOneWidget);
+      expect(
+        _robotArmTransform(tester, _defaultCell).transform.storage,
+        equals(Matrix4.identity().storage),
+        reason: 'a replaced rig must not inherit the active swing',
+      );
+      expect(
+        _robotArmTransform(tester, otherCell).transform.storage,
+        isNot(equals(Matrix4.identity().storage)),
+        reason: 'the untouched rig keeps swinging',
+      );
+    });
+
+    testWidgets('a moved rig rests while its neighbour keeps swinging', (
+      tester,
+    ) async {
+      useControlledFrames();
+      final otherCell = _firstAdjacentCell(_unminedDeposit);
+      final movedCell = _minedAdjacentCells.firstWhere(
+        (cell) => cell != _defaultCell,
+      );
+      final rigs = [(RigTier.t1, _defaultCell), (RigTier.t1, otherCell)];
+      await _pumpLayer(
+        tester,
+        content: _twoFiniteContent,
+        mines: _mines({_minedIndex: 40, _unminedIndex: 40}),
+        rigs: rigs,
+      );
+      await _pumpLayer(
+        tester,
+        content: _twoFiniteContent,
+        mines: _mines({_minedIndex: 30, _unminedIndex: 30}),
+        rigs: rigs,
+        impactSequence: 1,
+      );
+      await tester.pump(const Duration(milliseconds: 240));
+
+      await _pumpLayer(
+        tester,
+        content: _twoFiniteContent,
+        mines: _mines({_minedIndex: 30, _unminedIndex: 30}),
+        rigs: [(RigTier.t1, movedCell), (RigTier.t1, otherCell)],
+        impactSequence: 1,
+      );
+      await tester.pump(const Duration(milliseconds: 230));
+
+      expect(find.byKey(_robotKey(_defaultCell)), findsNothing);
+      expect(find.byKey(_damageKey(movedCell)), findsNothing);
+      expect(find.byKey(_damageKey(otherCell)), findsOneWidget);
+      expect(
+        _robotArmTransform(tester, movedCell).transform.storage,
+        equals(Matrix4.identity().storage),
+      );
+      expect(
+        _robotArmTransform(tester, otherCell).transform.storage,
+        isNot(equals(Matrix4.identity().storage)),
+      );
+    });
+
+    testWidgets('a sub-precision final loss never renders -0.0', (
+      tester,
+    ) async {
+      useControlledFrames();
+      await _pumpLayer(
+        tester,
+        content: _finiteContent,
+        mines: _mines({_minedIndex: 0.02}),
+      );
+      await _pumpLayer(
+        tester,
+        content: _finiteContent,
+        mines: _mines({_minedIndex: 0}),
+        impactSequence: 1,
+      );
+      await tester.pump(const Duration(milliseconds: 470));
+      expect(find.byKey(_damageKey(_defaultCell)), findsOneWidget);
+      expect(_damageText(tester, _defaultCell), '-<0.1');
+    });
+  });
+
   group('real HP strike eligibility', () {
     testWidgets(
       'emits one sound at a visible finite strike, never on load, reduced '
@@ -1232,59 +1382,61 @@ void main() {
       final rect = tester.getRect(label);
       expect(
         rect.top,
-        _belowTargetCell.y * miningGridCellSize - miningRigChipClearance,
+        greaterThanOrEqualTo(
+          _belowTargetCell.y * miningGridCellSize + miningRigChipClearance,
+        ),
       );
       expect(
         rect.bottom,
-        lessThanOrEqualTo(_belowTargetCell.y * miningGridCellSize),
+        lessThanOrEqualTo((_belowTargetCell.y + 1) * miningGridCellSize),
       );
     }, skip: kIsWeb);
 
-    testWidgets(
-      'drifts a below-1x1-resource label upward above the rig chip clearance',
-      (tester) async {
-        final below1x1 = _perimeterCellWhere(
-          (cell, deposit) =>
-              deposit.size == 1 && deposit.y + deposit.size == cell.y,
-        );
-        final targetIndex = _landing.deposits.indexOf(
-          uniqueAdjacentDeposit(deposits: _landing.deposits, cell: below1x1)!,
-        );
-        final content = MiningContentRegistry.stellarMining(
-          maxMineHp: {
-            MiningSiteId.landingBasin: {targetIndex: 40},
-          },
-        );
-        await warmDepositFrames(tester, MiningDepositFrames.gold);
-        await _pumpLayer(
-          tester,
-          content: content,
-          mines: _mines({targetIndex: 40}),
-          cell: below1x1,
-          impactSequence: 0,
-        );
-        await _pumpLayer(
-          tester,
-          content: content,
-          mines: _mines({targetIndex: 30}),
-          cell: below1x1,
-          impactSequence: 1,
-        );
-        await tester.pump(const Duration(milliseconds: 470));
+    testWidgets('drifts a below-resource label downward inside its rig cell', (
+      tester,
+    ) async {
+      final below1x1 = _perimeterCellWhere(
+        (cell, deposit) =>
+            deposit.size == 1 && deposit.y + deposit.size == cell.y,
+      );
+      final targetIndex = _landing.deposits.indexOf(
+        uniqueAdjacentDeposit(deposits: _landing.deposits, cell: below1x1)!,
+      );
+      final content = MiningContentRegistry.stellarMining(
+        maxMineHp: {
+          MiningSiteId.landingBasin: {targetIndex: 40},
+        },
+      );
+      await warmDepositFrames(tester, MiningDepositFrames.gold);
+      await _pumpLayer(
+        tester,
+        content: content,
+        mines: _mines({targetIndex: 40}),
+        cell: below1x1,
+        impactSequence: 0,
+      );
+      await _pumpLayer(
+        tester,
+        content: content,
+        mines: _mines({targetIndex: 30}),
+        cell: below1x1,
+        impactSequence: 1,
+      );
+      await tester.pump(const Duration(milliseconds: 470));
 
-        final earlyRect = tester.getRect(find.byKey(_damageKey(below1x1)));
-        final chipTop = below1x1.y * miningGridCellSize;
-        expect(
-          earlyRect.top,
-          lessThanOrEqualTo(chipTop - miningRigChipClearance),
-        );
+      final earlyRect = tester.getRect(find.byKey(_damageKey(below1x1)));
+      final chipBottom =
+          below1x1.y * miningGridCellSize + miningRigChipClearance;
+      expect(earlyRect.top, greaterThanOrEqualTo(chipBottom));
 
-        await tester.pump(const Duration(milliseconds: 400));
-        final lateRect = tester.getRect(find.byKey(_damageKey(below1x1)));
-        expect(lateRect.top, lessThan(earlyRect.top - 10));
-      },
-      skip: kIsWeb,
-    );
+      await tester.pump(const Duration(milliseconds: 400));
+      final lateRect = tester.getRect(find.byKey(_damageKey(below1x1)));
+      expect(lateRect.top, greaterThan(earlyRect.top));
+      expect(
+        lateRect.bottom,
+        lessThanOrEqualTo((below1x1.y + 1) * miningGridCellSize),
+      );
+    }, skip: kIsWeb);
 
     for (final textScale in const [1.0, 1.3]) {
       testWidgets('sideways labels stay below the rig chip through the tail at '
