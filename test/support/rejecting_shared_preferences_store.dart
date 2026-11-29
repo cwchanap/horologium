@@ -16,8 +16,20 @@ class RejectingSharedPreferencesStore extends SharedPreferencesStorePlatform {
   final InMemorySharedPreferencesStore _backing;
   bool rejectWrites = false;
   bool rejectThrows;
+
+  /// Holds the next write open; completing it with false rejects that write
+  /// and leaves the backing store untouched, true accepts it.
   Completer<bool>? rejectGate;
-  final writeStarted = Completer<void>();
+
+  /// Called as every write reaches the store, so a test can wait for one
+  /// specific attempt before releasing it or writing externally.
+  void Function(String key, Object value)? onWrite;
+
+  /// An independent accepted write straight to the backing store, as another
+  /// plugin sharing the same localStorage/storage would do without updating
+  /// this process's [SharedPreferences] cache.
+  Future<bool> writeExternally(String key, Object value) =>
+      _backing.setValue('String', key, value);
 
   @override
   Future<Map<String, Object>> getAll() => _backing.getAll();
@@ -30,12 +42,16 @@ class RejectingSharedPreferencesStore extends SharedPreferencesStorePlatform {
 
   @override
   Future<bool> setValue(String valueType, String key, Object value) async {
+    onWrite?.call(key, value);
+    final gate = rejectGate;
+    if (gate != null) {
+      return await gate.future
+          ? _backing.setValue(valueType, key, value)
+          : false;
+    }
     if (!rejectWrites) {
       return _backing.setValue(valueType, key, value);
     }
-    if (!writeStarted.isCompleted) writeStarted.complete();
-    final gate = rejectGate;
-    if (gate != null) return gate.future;
     if (rejectThrows) throw StateError('platform rejected $key');
     return false;
   }

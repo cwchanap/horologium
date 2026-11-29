@@ -235,6 +235,23 @@ void main() {
       SharedPreferencesStorePlatform.instance = store;
     });
 
+    String storedKey() => 'flutter.${MiningSaveRepository.saveKey}';
+
+    Future<Object?> storedRaw() async => (await store.getAll())[storedKey()];
+
+    /// Holds the next platform write open and reports the attempt that
+    /// reached the store, so a test can interleave another writer with it.
+    ({Completer<bool> gate, Completer<void> started}) holdNextWrite() {
+      final gate = Completer<bool>();
+      final started = Completer<void>();
+      store
+        ..rejectGate = gate
+        ..onWrite = (_, _) {
+          if (!started.isCompleted) started.complete();
+        };
+      return (gate: gate, started: started);
+    }
+
     Future<(MiningSave, MiningSave)> seedPriorSave({
       required bool throwOnReject,
     }) async {
@@ -295,21 +312,116 @@ void main() {
       final olderRepository = MiningSaveRepository();
       await olderRepository.save(initial);
 
-      store
-        ..rejectWrites = true
-        ..rejectGate = Completer<bool>();
+      final hold = holdNextWrite();
       final older = olderRepository.save(initial.copyWith(cash: 75));
-      await store.writeStarted.future;
+      final olderRejected = expectLater(older, throwsA(isA<StateError>()));
+      await hold.started.future;
 
-      store.rejectWrites = false;
+      store
+        ..rejectWrites = false
+        ..rejectGate = null;
       final newer = initial.copyWith(cash: 50, relaunchCount: 2);
-      await MiningSaveRepository().save(newer);
+      final newerSave = MiningSaveRepository().save(newer);
+      hold.gate.complete(false);
+      await olderRejected;
+      await newerSave;
 
-      store.rejectGate!.complete(false);
-      await expectLater(older, throwsA(isA<StateError>()));
-
+      expect(await storedRaw(), jsonEncode(newer.toJson()));
       final loaded = await MiningSaveRepository().load(nowUtc: now);
       expect(loaded.state, newer);
+    });
+
+    test(
+      'overlapping rejections leave the last accepted save everywhere',
+      () async {
+        final (initial, older) = await seedPriorSave(throwOnReject: false);
+        final hold = holdNextWrite();
+        final olderSave = MiningSaveRepository().save(older);
+        final olderRejected = expectLater(
+          olderSave,
+          throwsA(isA<StateError>()),
+        );
+        await hold.started.future;
+        // Both writes are rejected once the held attempt settles.
+        final newerSave = MiningSaveRepository().save(
+          initial.copyWith(cash: 50),
+        );
+        final newerRejected = expectLater(
+          newerSave,
+          throwsA(isA<StateError>()),
+        );
+        hold.gate.complete(false);
+        await olderRejected;
+        await newerRejected;
+
+        expect(await storedRaw(), jsonEncode(initial.toJson()));
+        final loaded = await MiningSaveRepository().load(nowUtc: now);
+        expect(loaded.wasMissing, isFalse);
+        expect(loaded.recoveredFromInvalidSave, isFalse);
+        expect(loaded.state, initial);
+      },
+    );
+
+    test('a byte-identical newer accepted write is not rolled back', () async {
+      final (initial, candidate) = await seedPriorSave(throwOnReject: false);
+      final hold = holdNextWrite();
+      final olderSave = MiningSaveRepository().save(candidate);
+      final olderRejected = expectLater(olderSave, throwsA(isA<StateError>()));
+      await hold.started.future;
+
+      store
+        ..rejectWrites = false
+        ..rejectGate = null;
+      // The newer write persists the exact same bytes as the rejected one.
+      final newerSave = MiningSaveRepository().save(candidate);
+      await pumpEventQueue();
+      hold.gate.complete(false);
+      await olderRejected;
+      await newerSave;
+
+      expect(await storedRaw(), jsonEncode(candidate.toJson()));
+      final loaded = await MiningSaveRepository().load(nowUtc: now);
+      expect(loaded.state, candidate);
+      expect(loaded.state.cash, 75);
+    });
+
+    test(
+      'a rejection never overwrites an independent accepted write',
+      () async {
+        final (initial, candidate) = await seedPriorSave(throwOnReject: false);
+        final external = initial.copyWith(cash: 200);
+        final hold = holdNextWrite();
+        final rejectedSave = MiningSaveRepository().save(candidate);
+        final rejected = expectLater(rejectedSave, throwsA(isA<StateError>()));
+        await hold.started.future;
+
+        // Another writer sharing the platform store commits while this attempt
+        // is still in flight; only the platform value may win.
+        await store.writeExternally(storedKey(), jsonEncode(external.toJson()));
+        store
+          ..rejectWrites = false
+          ..rejectGate = null;
+        hold.gate.complete(false);
+        await rejected;
+
+        expect(await storedRaw(), jsonEncode(external.toJson()));
+        final loaded = await MiningSaveRepository().load(nowUtc: now);
+        expect(loaded.state, external);
+      },
+    );
+
+    test('a load never reads an unconfirmed candidate', () async {
+      final (initial, candidate) = await seedPriorSave(throwOnReject: false);
+      final hold = holdNextWrite();
+      final rejectedSave = MiningSaveRepository().save(candidate);
+      final rejected = expectLater(rejectedSave, throwsA(isA<StateError>()));
+      await hold.started.future;
+
+      final load = MiningSaveRepository().load(nowUtc: now);
+      hold.gate.complete(false);
+      await rejected;
+
+      expect((await load).state, initial);
     });
   });
 
@@ -354,6 +466,70 @@ void main() {
       });
 
       final result = await MiningSaveRepository().load(nowUtc: now);
+
+      expect(result.recoveredFromInvalidSave, isTrue);
+      expect(MiningAmount.debugRemainderParseCount, 0);
+    });
+
+    test(
+      'a mixed cargo and unlimited-HP payload rejects before any parse',
+      () async {
+        final raw = _rawDocument(nowUtc: now);
+        final sites = raw['sites']! as Map<String, Object?>;
+        final landing =
+            sites[MiningSiteId.landingBasin.name]! as Map<String, Object?>;
+        landing['accrualRemainders'] = {
+          'cargo': huge,
+          'hp': {'0': huge},
+        };
+        SharedPreferences.setMockInitialValues({
+          MiningSaveRepository.saveKey: jsonEncode(raw),
+        });
+
+        final result = await MiningSaveRepository().load(nowUtc: now);
+
+        expect(result.recoveredFromInvalidSave, isTrue);
+        expect(MiningAmount.debugRemainderParseCount, 0);
+      },
+    );
+
+    test('a present null HP remainder recovers before any parse', () async {
+      final raw = _rawDocument(nowUtc: now);
+      final sites = raw['sites']! as Map<String, Object?>;
+      final landing =
+          sites[MiningSiteId.landingBasin.name]! as Map<String, Object?>;
+      landing['accrualRemainders'] = {
+        'cargo': null,
+        'hp': {'0': null},
+      };
+      SharedPreferences.setMockInitialValues({
+        MiningSaveRepository.saveKey: jsonEncode(raw),
+      });
+
+      final result = await MiningSaveRepository(
+        content: finiteMineContent,
+      ).load(nowUtc: now);
+
+      expect(result.recoveredFromInvalidSave, isTrue);
+      expect(MiningAmount.debugRemainderParseCount, 0);
+    });
+
+    test('a non-string HP remainder recovers before any parse', () async {
+      final raw = _rawDocument(nowUtc: now);
+      final sites = raw['sites']! as Map<String, Object?>;
+      final landing =
+          sites[MiningSiteId.landingBasin.name]! as Map<String, Object?>;
+      landing['accrualRemainders'] = {
+        'cargo': null,
+        'hp': {'0': 5},
+      };
+      SharedPreferences.setMockInitialValues({
+        MiningSaveRepository.saveKey: jsonEncode(raw),
+      });
+
+      final result = await MiningSaveRepository(
+        content: finiteMineContent,
+      ).load(nowUtc: now);
 
       expect(result.recoveredFromInvalidSave, isTrue);
       expect(MiningAmount.debugRemainderParseCount, 0);

@@ -33,6 +33,13 @@ class FakeStorageAlertPlatform implements StorageAlertPlatform {
   Completer<void>? scheduleGate;
   Completer<void>? cancelGate;
 
+  /// Models the single pending OS notification: a successful schedule arms
+  /// it and a successful cancel clears it.
+  bool pending = false;
+
+  /// Number of upcoming cancels that fail without clearing [pending].
+  int failCancelCount = 0;
+
   @override
   Future<bool> requestPermission() async {
     requestPermissionCount++;
@@ -53,6 +60,7 @@ class FakeStorageAlertPlatform implements StorageAlertPlatform {
     scheduledAtUtc = atUtc;
     final gate = scheduleGate;
     if (gate != null) await gate.future;
+    pending = true;
     eventLog.add('$_name schedule');
   }
 
@@ -61,6 +69,11 @@ class FakeStorageAlertPlatform implements StorageAlertPlatform {
     cancelAllCount++;
     final gate = cancelGate;
     if (gate != null) await gate.future;
+    if (failCancelCount > 0) {
+      failCancelCount--;
+      throw StateError('cancel failed');
+    }
+    pending = false;
     eventLog.add('$_name cancel');
   }
 }

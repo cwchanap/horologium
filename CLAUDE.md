@@ -114,9 +114,11 @@ nonzero or null HP has no deadline. Each dock stores a `RigTier` or null.
 - Malformed, incompatible, and pre-release mining data clean-reset to a fresh
   initial state and set the recovered-load flag; there is no migration table or
   compatibility reader.
-- A false or thrown backend write restores the previous SharedPreferences cache
-  entry unless a newer write replaced it, so a same-process load never reads a
-  rejected candidate while concurrent legitimate writes win.
+- Mining saves from every repository instance run on one serialized write chain,
+  and reads wait for pending writes. A false or thrown backend write reloads the
+  SharedPreferences cache from the backend instead of writing a value back, so a
+  same-process read never sees the rejected candidate and a byte-identical or
+  independently accepted write is kept.
 - Relaunch replaces the save with a fresh initial state and keeps only
   `relaunchCount`.
 - `accrualRemainders` is null or a validated cargo remainder and sparse HP
@@ -126,7 +128,10 @@ nonzero or null HP has no deadline. Each dock stores a `RigTier` or null.
   Reproject cargo against capacity after deploy, recall, upgrade or Logistics
   without changing the exact amount. Recall tests the exact cargo. Locked-site
   payloads and unlimited-mine HP remainders are rejected from that structural
-  fact before their rationals are parsed.
+  fact before their rationals are parsed, and every HP key, authored
+  eligibility, and value type is checked for the whole site before any rational
+  parses, so a present null or non-string HP value is invalid rather than
+  absent.
 - Locked sites and every site on a locked planet must stay pristine before HP
   normalization, and relaunch drops all mine progress with the rest of the run.
 - A finite mine refills exactly two hours after depletion, on real UTC, even
@@ -224,6 +229,9 @@ the shared notification id. Writes to that id serialize on one shared
 `StorageAlerts` chain across shell instances, so a superseded in-flight
 write always lands ahead of the newest owner's cancel or fresh
 projection. Mining logic never calls the notification plugin directly.
+An unsupported platform projects nothing; with alerts turned off the shell
+skips the forecast but still clears a stale pending alert on the same
+serialized cancel path.
 An animated site's visual reports its visible strike through `onMiningImpact`;
 the shell decides whether to play it. Cargo-full cues are foreground transitions,
 and commissioning/mastery cues follow successful persistence. Taps and mining
