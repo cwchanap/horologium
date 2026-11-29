@@ -3635,19 +3635,20 @@ void main() {
       ).controller.state.sites[MiningSiteId.landingBasin]!.storedAmount;
       expect(cargoAfterStaleResume, greaterThan(0));
 
-      // The next genuine resume shows the retained six-minute report without
-      // accruing the same window twice.
+      // The next genuine resume adds only the new minute, shows the merged
+      // seven-minute report, and never re-accrues the stale six-minute window.
+      clock.now = clock.now.add(const Duration(minutes: 1));
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.byKey(const Key('offline-return-sheet')), findsOneWidget);
-      expect(find.text('Away\n6m'), findsOneWidget);
+      expect(find.text('Away\n7m'), findsOneWidget);
       expect(
         shellHandles(
           tester,
         ).controller.state.sites[MiningSiteId.landingBasin]!.storedAmount,
-        cargoAfterStaleResume,
-        reason: 'the away window was accrued once and only reported later',
+        closeTo(cargoAfterStaleResume + 30, .01),
+        reason: 'only the new minute accrued; the first six were not replayed',
       );
     },
   );
