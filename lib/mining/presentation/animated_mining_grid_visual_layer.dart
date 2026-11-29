@@ -144,6 +144,12 @@ class AnimatedMiningGridVisualLayer extends StatefulWidget {
   final double cellSize;
   final VoidCallback? onMiningImpact;
 
+  /// Renderer-dependent frame decode is skipped on web test platforms. Widget
+  /// tests that assert impact composition set this to true so frame readiness
+  /// is controlled without decoding assets. Production never sets it.
+  @visibleForTesting
+  static bool debugTreatFramesAsReady = false;
+
   @override
   State<AnimatedMiningGridVisualLayer> createState() =>
       _AnimatedMiningGridVisualLayerState();
@@ -183,6 +189,9 @@ class _AnimatedMiningGridVisualLayerState
   bool _framesPrecached = false;
   bool _framesReady = false;
   int? _pendingImpactSequence;
+
+  bool get _effectiveFramesReady =>
+      _framesReady || AnimatedMiningGridVisualLayer.debugTreatFramesAsReady;
 
   /// Deposits that actually exhausted during the current (or deferred) impact
   /// sequence. Only these play the authored exhaust beat; every dry deposit
@@ -460,7 +469,7 @@ class _AnimatedMiningGridVisualLayerState
       final eligibility = _impactEligibility(oldWidget.view);
       if (eligibility.exhaust.isEmpty && eligibility.strikes.isEmpty) {
         _invalidateImpacts();
-      } else if (_framesReady) {
+      } else if (_effectiveFramesReady) {
         _fireImpact(eligibility.exhaust, eligibility.strikes);
       } else {
         _deferImpact(
@@ -519,36 +528,21 @@ class _AnimatedMiningGridVisualLayerState
     final t = _t;
     if (t < .46 || t >= 1.0) return null;
     final tail = (t - .46) / .54;
-    final target = strike.target;
-    final anchor = Offset(
-      (rig.placement.cell.x + .5 + target.x + target.size / 2) / 2 * cell,
-      (rig.placement.cell.y + .5 + target.y + target.size / 2) / 2 * cell,
+    // Keep every damage label inside its rig cell, below the top tier chip and
+    // clear of the target's HP row. Rig-side placement keeps both the HP
+    // fraction and the strike number readable at once.
+    final drift = widget.reducedMotion ? 0.0 : tail * 10;
+    final left = rig.placement.cell.x * cell + (cell - 48) / 2;
+    final top = math.min(
+      rig.placement.cell.y * cell + miningRigChipClearance + 4 + drift,
+      (rig.placement.cell.y + 1) * cell - 14,
     );
-    final drift = widget.reducedMotion ? 0.0 : tail * 18;
-    // A rig below its resource anchors this label on or near the shared cell
-    // edge, where the map paints the rig's top-anchored tier chip. Clamp its
-    // origin above that chip first so the upward drift still animates smoothly
-    // away from the chip rather than stalling against the clearance floor. A
-    // rig beside its 1x1 resource anchors only 28px below its own cell top, so
-    // the same upward drift would enter the chip band late in the tail; hold
-    // that drift below the chip instead.
-    final targetAbove = target.y + target.size == rig.placement.cell.y;
-    final top = targetAbove
-        ? math.min(
-                anchor.dy,
-                rig.placement.cell.y * cell - miningRigChipClearance,
-              ) -
-              drift
-        : math.max(
-            anchor.dy - drift,
-            rig.placement.cell.y * cell + miningRigChipClearance,
-          );
     return Positioned(
       key: Key(
         '$_keyPrefix-damage-'
         '${rig.placement.cell.x}-${rig.placement.cell.y}',
       ),
-      left: anchor.dx - 24,
+      left: left,
       top: top,
       width: 48,
       child: ExcludeSemantics(
@@ -572,9 +566,14 @@ class _AnimatedMiningGridVisualLayerState
     );
   }
 
-  String _formatDamage(double damage) => damage == damage.roundToDouble()
-      ? damage.toStringAsFixed(0)
-      : damage.toStringAsFixed(1);
+  String _formatDamage(double damage) {
+    if (damage <= 0) return '0';
+    // A real non-zero loss below one decimal must never render as -0.0.
+    if (damage < .1) return '<0.1';
+    return damage == damage.roundToDouble()
+        ? damage.toStringAsFixed(0)
+        : damage.toStringAsFixed(1);
+  }
 
   @override
   Widget build(BuildContext context) {

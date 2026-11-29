@@ -923,7 +923,7 @@ String _siteCardWarning(MiningSiteCardView card) {
   final mines = card.dryMineCount;
   if (mines == 0) return '';
   final rigs = card.idleRigCount;
-  return '$mines MINE${mines == 1 ? '' : 'S'} DRY · '
+  return '$mines MINE${mines == 1 ? '' : 'S'} DRY - '
       '$rigs RIG${rigs == 1 ? '' : 'S'} IDLE';
 }
 
@@ -939,7 +939,7 @@ const TextStyle _siteCardWarningStyle = TextStyle(
 double _siteCardWarningTextHeight(TextScaler textScaler, TextStyle? baseStyle) {
   final painter = TextPainter(
     text: TextSpan(
-      text: '2 MINES DRY · 2 RIGS IDLE',
+      text: '2 MINES DRY - 2 RIGS IDLE',
       style: (baseStyle ?? const TextStyle()).merge(_siteCardWarningStyle),
     ),
     textDirection: TextDirection.ltr,

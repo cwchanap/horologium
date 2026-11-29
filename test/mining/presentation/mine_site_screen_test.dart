@@ -3970,7 +3970,7 @@ void main() {
       );
       expect(tester.takeException(), isNull);
 
-      expect(find.text('1 RIG IDLE · RECALL TO REDEPLOY'), findsOneWidget);
+      expect(find.text('1 RIG IDLE - RECALL TO REDEPLOY'), findsOneWidget);
       expect(
         find.byKey(Key('mining-rig-idle-${leftCell.x}-${leftCell.y}')),
         findsOneWidget,
@@ -3979,7 +3979,7 @@ void main() {
         find.byKey(Key('mining-rig-idle-${rightCell.x}-${rightCell.y}')),
         findsNothing,
       );
-      expect(find.text('DRY'), findsOneWidget);
+      expect(find.text('0/40'), findsOneWidget);
       expect(find.text('1H 05M'), findsOneWidget);
       expect(find.text('40/40'), findsOneWidget);
       expect(find.text('0.5/s'), findsOneWidget);
@@ -4014,8 +4014,8 @@ void main() {
         view: _siteView(sold, content: _finiteContent),
         dock: _dockView(sold),
       );
-      expect(find.text('DRY'), findsOneWidget);
-      expect(find.text('1 RIG IDLE · RECALL TO REDEPLOY'), findsOneWidget);
+      expect(find.text('0/40'), findsOneWidget);
+      expect(find.text('1 RIG IDLE - RECALL TO REDEPLOY'), findsOneWidget);
     },
   );
 
@@ -4042,7 +4042,7 @@ void main() {
       view: _siteView(dry, content: _finiteContent),
       dock: _dockView(dry),
     );
-    expect(find.text('DRY'), findsOneWidget);
+    expect(find.text('0/40'), findsOneWidget);
     expect(find.byKey(const Key('mine-site-idle-hint')), findsOneWidget);
 
     final refilled = _stateWith(
@@ -4062,7 +4062,7 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 125));
 
-    expect(find.text('DRY'), findsNothing);
+    expect(find.text('0/40'), findsNothing);
     expect(find.text('1H 00M'), findsNothing);
     expect(find.byKey(const Key('mine-site-idle-hint')), findsNothing);
     expect(

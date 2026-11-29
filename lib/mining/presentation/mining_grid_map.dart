@@ -1259,9 +1259,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
           fit: BoxFit.scaleDown,
           alignment: Alignment.centerLeft,
           child: Text(
-            exhausted
-                ? (compact ? 'DRY' : 'EXHAUSTED')
-                : (compact ? '$remaining/$max' : 'HP $remaining/$max'),
+            compact ? '$remaining/$max' : 'HP $remaining/$max',
             maxLines: 1,
             textScaler: TextScaler.noScaling,
             style: TextStyle(
@@ -1273,12 +1271,23 @@ class _MiningGridMapState extends State<MiningGridMap> {
             ),
           ),
         ),
+        const SizedBox(height: 2),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(2),
+          child: LinearProgressIndicator(
+            key: Key('mining-deposit-hp-bar-$keySuffix'),
+            minHeight: compact ? 3 : 4,
+            value: exhausted ? 0 : (remainingHp / maxHp).clamp(0.0, 1.0),
+            color: MiningTheme.warning,
+            backgroundColor: Colors.black54,
+          ),
+        ),
         if (exhausted)
           FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
             child: Text(
-              compact ? countdown : 'REFILLS IN $countdown',
+              compact ? countdown : 'DRY - $countdown',
               key: Key('mining-deposit-refill-$keySuffix'),
               maxLines: 1,
               textScaler: TextScaler.noScaling,
@@ -1290,20 +1299,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
                 shadows: const [Shadow(color: Colors.black, blurRadius: 2)],
               ),
             ),
-          )
-        else ...[
-          const SizedBox(height: 2),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(2),
-            child: LinearProgressIndicator(
-              key: Key('mining-deposit-hp-bar-$keySuffix'),
-              minHeight: compact ? 3 : 4,
-              value: (remainingHp / maxHp).clamp(0.0, 1.0),
-              color: MiningTheme.warning,
-              backgroundColor: Colors.black54,
-            ),
           ),
-        ],
       ],
     );
   }
