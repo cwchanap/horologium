@@ -5,7 +5,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:horologium/game/audio_manager.dart';
-import 'package:horologium/game/resources/resource_type.dart';
 import 'package:horologium/game/storage_alerts.dart';
 import 'package:horologium/mining/fleet_dock_view.dart';
 import 'package:horologium/mining/mine_site_view.dart';
@@ -163,6 +162,7 @@ class _MiningShellState extends State<MiningShell>
   late final StorageAlerts _storageAlerts;
   late MiningSave _displayState;
   late final _MiningDisplayNotifier _displayNotifier;
+  late final DateTime Function() _nowUtc;
   Timer? _refreshTimer;
   String? _message;
   int _messageSequence = 0;
@@ -204,6 +204,7 @@ class _MiningShellState extends State<MiningShell>
     _storageAlerts = widget.storageAlerts ?? StorageAlerts();
     _content = widget.content ?? MiningContentRegistry.stellarMining();
     final nowUtc = widget.nowUtc ?? () => DateTime.now().toUtc();
+    _nowUtc = nowUtc;
     _controller = MiningController(
       content: _content,
       repository: widget.repository ?? MiningSaveRepository(content: _content),
@@ -345,7 +346,8 @@ class _MiningShellState extends State<MiningShell>
   }
 
   Future<void> _showOfflineReturn(OfflineProductionSummary summary) {
-    if (summary.elapsedAway < const Duration(minutes: 5)) {
+    if (summary.elapsedAway < const Duration(minutes: 5) ||
+        summary.totalProduced <= 0) {
       return Future<void>.value();
     }
     return _showModalSheet(
@@ -359,6 +361,11 @@ class _MiningShellState extends State<MiningShell>
   }
 
   Future<void> _showModalSheet(Widget child) async {
+    final route = ModalRoute.of(context);
+    // A popped shell can stay mounted through its exit animation. It must not
+    // push a sheet over the menu that already replaced it; a covering sheet
+    // above this route leaves it active, so isActive (not isCurrent) is right.
+    if (route == null || !route.isActive) return;
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -925,9 +932,10 @@ class _MiningShellState extends State<MiningShell>
   Future<void> _resumeMining({
     required bool wasBackgrounded,
     required int lifecycleEpoch,
+    required DateTime atUtc,
   }) async {
     if (!_initialized) return;
-    final summary = await _controller.resume();
+    final summary = await _controller.resume(atUtc: atUtc);
     if (!mounted) return;
     final stillCurrent =
         lifecycleEpoch == _lifecycleEpoch &&
@@ -963,34 +971,8 @@ class _MiningShellState extends State<MiningShell>
   static OfflineProductionSummary? _mergeReturnSummaries(
     OfflineProductionSummary? first,
     OfflineProductionSummary? second,
-  ) {
-    if (first == null) return second;
-    if (second == null) return first;
-    final produced = <ResourceType, double>{...first.produced};
-    for (final entry in second.produced.entries) {
-      produced[entry.key] = (produced[entry.key] ?? 0) + entry.value;
-    }
-    final byPlanet = <MiningPlanetId, Map<ResourceType, double>>{
-      for (final entry in first.productionByPlanet.entries)
-        entry.key: {...entry.value},
-    };
-    for (final entry in second.productionByPlanet.entries) {
-      final planet = byPlanet.putIfAbsent(entry.key, () => {});
-      for (final resource in entry.value.entries) {
-        planet[resource.key] = (planet[resource.key] ?? 0) + resource.value;
-      }
-    }
-    return OfflineProductionSummary(
-      elapsedAway: first.elapsedAway + second.elapsedAway,
-      elapsedUsed: first.elapsedUsed + second.elapsedUsed,
-      produced: produced,
-      productionByPlanet: byPlanet,
-      fullSites: {...first.fullSites, ...second.fullSites},
-      wasOfflineCapped: first.wasOfflineCapped || second.wasOfflineCapped,
-    );
-  }
+  ) => mergeOfflineProductionSummaries(first, second);
 
-  @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _lifecycleEpoch++;
     switch (state) {
@@ -1013,7 +995,9 @@ class _MiningShellState extends State<MiningShell>
           // Any live or deferred strike belongs to the foreground; invalidate
           // it before a possible resume/rehide race can leave tickers running.
           _impactEpoch++;
-          unawaited(_checkpoint().whenComplete(_scheduleStorageAlert));
+          unawaited(
+            _checkpoint(atUtc: _nowUtc()).whenComplete(_scheduleStorageAlert),
+          );
           _refreshPresentation(announceCargo: false);
         }
         break;
@@ -1024,6 +1008,7 @@ class _MiningShellState extends State<MiningShell>
           _resumeMining(
             wasBackgrounded: _backgrounded,
             lifecycleEpoch: _lifecycleEpoch,
+            atUtc: _nowUtc(),
           ),
         );
         _backgrounded = false;
@@ -1053,8 +1038,8 @@ class _MiningShellState extends State<MiningShell>
 
   /// Best-effort lifecycle checkpoint. The next load re-accrues if storage
   /// rejects this write.
-  Future<void> _checkpoint({bool accrue = true}) {
-    return _controller.checkpoint(accrue: accrue).catchError((
+  Future<void> _checkpoint({bool accrue = true, DateTime? atUtc}) {
+    return _controller.checkpoint(accrue: accrue, atUtc: atUtc).catchError((
       error,
       stackTrace,
     ) {

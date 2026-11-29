@@ -661,20 +661,32 @@ class MiningController {
     );
   });
 
-  Future<void> checkpoint({bool accrue = true}) => _enqueueMutation(() async {
-    final next = accrue
-        ? simulation.accrue(_state, _nowUtc().toUtc()).state
-        : _state;
-    await repository.save(next);
-    _state = next;
-  });
+  Future<void> checkpoint({bool accrue = true, DateTime? atUtc}) {
+    final boundary = (atUtc ?? _nowUtc()).toUtc();
+    return _enqueueMutation(() async {
+      final next = accrue ? simulation.accrue(_state, boundary).state : _state;
+      await repository.save(next);
+      _state = next;
+    });
+  }
 
-  Future<OfflineProductionSummary?> resume() => _enqueueMutation(() async {
-    final accrued = simulation.accrue(_state, _nowUtc().toUtc());
-    _state = accrued.state;
-    if (accrued.summary.totalProduced > 0) {
-      _pendingReturnSummary = accrued.summary;
-    }
-    return takePendingReturnSummary();
-  });
+  /// Accrues to [atUtc] captured when the resume event arrived, not when the
+  /// queued mutation drains. A zero-production segment still returns its
+  /// elapsed time so the shell can aggregate interrupted away reports.
+  Future<OfflineProductionSummary?> resume({DateTime? atUtc}) {
+    final boundary = (atUtc ?? _nowUtc()).toUtc();
+    return _enqueueMutation(() async {
+      final accrued = simulation.accrue(_state, boundary);
+      _state = accrued.state;
+      final pending = _pendingReturnSummary;
+      _pendingReturnSummary = null;
+      final summary = mergeOfflineProductionSummaries(pending, accrued.summary);
+      if (summary == null ||
+          (summary.elapsedAway <= Duration.zero &&
+              summary.totalProduced <= 0)) {
+        return null;
+      }
+      return summary;
+    });
+  }
 }
