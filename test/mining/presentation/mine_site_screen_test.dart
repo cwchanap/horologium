@@ -1957,6 +1957,151 @@ void main() {
   }
 
   testWidgets(
+    'keeps the 360 bottom-right rig clear of Sell at the Pockets stop and '
+    'maximum scroll',
+    (tester) async {
+      final taps = <MiningGridCell>[];
+      var sold = false;
+      final state = _stateWith(
+        cash: 412,
+        landing: _progress(
+          commissioned: true,
+          rigs: const [
+            MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(0, 21)),
+            MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(2, 21)),
+            MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(5, 21)),
+            MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(7, 21)),
+          ],
+        ),
+      );
+      await _pumpMineSite(
+        tester,
+        size: const Size(360, 640),
+        textScale: 1,
+        view: _siteView(state),
+        dock: _dockView(state),
+        onGridCellTap: taps.add,
+        onSellCargo: () => sold = true,
+      );
+
+      Future<void> expectBottomRightClear() async {
+        final sell = _sellControlRect(tester);
+        final hint = tester.getRect(find.byKey(const Key('fleet-dock-hint')));
+        final center = _cellPoint(tester, const MiningGridCell(7, 21));
+        final surface = tester.getRect(
+          find.byKey(const Key('mining-grid-surface')),
+        );
+        final cellSize = surface.width / MiningContentRegistry.mineGridWidth;
+        final cellRect = Rect.fromCenter(
+          center: center,
+          width: cellSize,
+          height: cellSize,
+        );
+        expect(
+          cellRect.overlaps(sell),
+          isFalse,
+          reason: 'bottom-right cell $cellRect must clear Sell $sell',
+        );
+        expect(
+          cellRect.overlaps(hint),
+          isFalse,
+          reason: 'bottom-right cell $cellRect must clear the dock hint $hint',
+        );
+        taps.clear();
+        sold = false;
+        await tester.tapAt(center);
+        await tester.pump();
+        expect(taps, <MiningGridCell>[const MiningGridCell(7, 21)]);
+        expect(sold, isFalse);
+      }
+
+      await tester.tap(find.byKey(const Key('mining-depth-rail-pockets')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      await expectBottomRightClear();
+
+      final position = _scrollPosition(tester);
+      position.jumpTo(position.maxScrollExtent);
+      await tester.pump();
+      await expectBottomRightClear();
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'keeps deposit slot labels clear of the depth rail and portrait chrome',
+    (tester) async {
+      final state = _stateWith(
+        landing: _progress(
+          commissioned: true,
+          rigs: const [
+            MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(7, 21)),
+          ],
+        ),
+      );
+
+      Future<void> expectLabelsClear(Size size, {required bool pockets}) async {
+        await _pumpMineSite(
+          tester,
+          size: size,
+          textScale: 1,
+          view: _siteView(state),
+          dock: _dockView(state),
+        );
+        if (pockets) {
+          await tester.tap(find.byKey(const Key('mining-depth-rail-pockets')));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 600));
+        }
+        void checkLabels() {
+          final railTargets = [
+            for (final band in MiningBand.values)
+              tester.getRect(find.byKey(Key('mining-depth-rail-${band.name}'))),
+          ];
+          final back = tester.any(find.byKey(const Key('mine-site-back')))
+              ? tester.getRect(find.byKey(const Key('mine-site-back')))
+              : Rect.zero;
+          final viewport = Offset.zero & size;
+          for (final site
+              in _content.site(MiningSiteId.landingBasin).deposits) {
+            final key = Key(
+              'mining-deposit-slots-${site.x}-${site.y}-${site.size}',
+            );
+            if (!tester.any(find.byKey(key))) continue;
+            final rect = tester.getRect(find.byKey(key));
+            if (!rect.overlaps(viewport)) continue;
+            for (final target in railTargets) {
+              expect(
+                rect.overlaps(target),
+                isFalse,
+                reason:
+                    'label $key $rect overlaps depth rail target $target at $size',
+              );
+            }
+            expect(
+              back.isEmpty || !rect.overlaps(back),
+              isTrue,
+              reason: 'label $key $rect overlaps Back $back at $size',
+            );
+          }
+        }
+
+        checkLabels();
+        if (pockets) {
+          final position = _scrollPosition(tester);
+          position.jumpTo(position.maxScrollExtent);
+          await tester.pump();
+          checkLabels();
+        }
+        expect(tester.takeException(), isNull);
+      }
+
+      await expectLabelsClear(const Size(390, 844), pockets: false);
+      await expectLabelsClear(const Size(360, 640), pockets: true);
+    },
+  );
+
+  testWidgets(
     'keeps the zero-inset compact rail off the bottom-right cell centre',
     (tester) async {
       // 360x640 at 1.3x text with no safe-area insets leaves a clear band
