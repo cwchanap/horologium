@@ -2098,6 +2098,11 @@ void main() {
 
       await expectLabelsClear(const Size(390, 844), pockets: false);
       await expectLabelsClear(const Size(360, 640), pockets: true);
+      await expectLabelsClear(const Size(390, 730), pockets: true);
+      // Landscape caverns narrower than the screen: the depth rail is inside
+      // the map's own width, not at the screen's right edge.
+      await expectLabelsClear(const Size(590, 390), pockets: true);
+      await expectLabelsClear(const Size(500, 300), pockets: true);
     },
   );
 

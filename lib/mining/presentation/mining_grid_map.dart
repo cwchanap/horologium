@@ -78,6 +78,14 @@ const List<MiningBand> _depthRailBands = [
   MiningBand.pockets,
 ];
 
+typedef _RailGeometry = ({
+  double left,
+  double top,
+  double width,
+  double height,
+  List<({MiningBand band, Rect rect})> targets,
+});
+
 typedef _JumpInputs = ({
   Size size,
   EdgeInsets viewportInsets,
@@ -311,11 +319,14 @@ class _MiningGridMapState extends State<MiningGridMap> {
       target = math.max(labelTarget, placementBottomTarget);
     }
     final mapBox = context.findRenderObject();
+    final railRects = mapBox is RenderBox && mapBox.hasSize
+        ? _measuredHitRects(_railHitKeys.values, mapBox).toList()
+        : const <Rect>[];
     final hitRects = [
       if (widget.upperHudHitRect != null) widget.upperHudHitRect!,
       if (mapBox is RenderBox && mapBox.hasSize) ...[
         ..._measuredHitRects(widget.hudHitKeys, mapBox),
-        ..._measuredHitRects(_railHitKeys.values, mapBox),
+        ...railRects,
       ],
     ];
     if (open && hitRects.isNotEmpty) {
@@ -638,20 +649,16 @@ class _MiningGridMapState extends State<MiningGridMap> {
   /// when the HUD-clear band cannot hold the compact row. The column is sized
   /// to its buttons so the rest of the rail region is pointer transparent,
   /// and each target keeps a full 44dp hit region.
-  Widget _depthRail(double viewportHeight, double viewportWidth) {
+  /// Map-local geometry of the four depth-rail targets. The deposit chrome
+  /// uses the same bounds for its corner choice, so a landscape map with a
+  /// narrower cavern cannot be mistaken for the full screen width.
+  _RailGeometry _railGeometry(double viewportHeight, double viewportWidth) {
     final top = widget.railTop.clamp(0.0, viewportHeight);
     final requestedBottom = widget.railBottom.isFinite
         ? widget.railBottom
         : viewportHeight;
     final bottom = requestedBottom.clamp(top, viewportHeight);
     final height = bottom - top;
-    // On narrow viewports the scene reaches the rail's right-edge column, so
-    // the rail must never cover the bottom row's legal centre at maximum
-    // scroll. Reserve one full scaled cell there; a wide viewport keeps the
-    // rail beside the scene and needs no reserve. Landscape puts the last row
-    // well above the band's lower edge because the bottom scroll padding ends
-    // the scene earlier, so reserve down to that row's actual centre instead
-    // of assuming it scrolls up to [railBottom].
     final railLeft = viewportWidth - widget.railRight - _depthRailTargetSize;
     final sceneRight = (viewportWidth + miningGridSceneWidth * _sceneScale) / 2;
     final cellSize = miningGridCellSize * _sceneScale;
@@ -663,17 +670,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
         ? math.max(cellSize, bottom - (sceneBottom - cellSize / 2))
         : 0.0;
     final targetHeight = math.max(0.0, height - bottomRowReserve);
-    // Four 44dp targets need 176dp of the reserved band to sit in one column
-    // without overlap. Above that threshold the gaps shrink from 16dp to zero
-    // first. A shorter clear band keeps the targets high in a horizontal row;
-    // when the band cannot hold that row either, the row moves below the grid
-    // (see [belowScene]). Both compact arrangements stay inside the HUD bounds
-    // and only the targets intercept pointers.
     final vertical = targetHeight >= 176;
-    // A horizontal row gets the space between the map's left safe edge and
-    // the Sell column (when the screen supplies it) or the rail's right inset.
-    // Four 44dp targets need 176dp; gaps shrink from 8dp to zero first, so a
-    // left safe-area inset cannot push the row under Sell.
     final clearRight =
         widget.railClearRight ?? viewportWidth - widget.railRight;
     final rowSpace = math.max(0.0, clearRight - widget.viewportInsets.left);
@@ -686,14 +683,6 @@ class _MiningGridMapState extends State<MiningGridMap> {
     final railHeight = vertical
         ? math.min(targetHeight, 176 + gap * 3)
         : _depthRailTargetSize;
-    // A top-anchored row can also sit over a legal cell's centre at maximum
-    // scroll (590x390 landscape ends the row at the Sell column, on top of
-    // the Pockets band's right cells). The strip below the grid can be
-    // narrower than the row's own band — portrait's Sell column eats into
-    // it — so size a second row for the strip's space; when it holds the
-    // four targets clear of the HUD, prefer that spot, otherwise the cell
-    // stays rescuable by scrolling, the same contract as the rest of the
-    // chrome.
     final stripClearRight =
         widget.railBelowClearRight ??
         widget.railClearRight ??
@@ -717,46 +706,59 @@ class _MiningGridMapState extends State<MiningGridMap> {
         sceneBottom + _depthRailTargetSize <=
             (widget.railBelowBottom ?? viewportHeight) &&
         stripRowSpace >= 4 * _depthRailTargetSize;
-    // A compact row needs the whole 44dp clear band. Drop it just below the
-    // grid's maximum-scroll bottom whenever that strip can hold the targets:
-    // the top row can otherwise cover a legal centre or the locked-band
-    // Surveying copy framed at the same top edge. The portrait Sell column
-    // shares that strip and is stacked above the map, so a row reaching under
-    // it would sell cargo on a rail tap.
     final belowScene = !vertical && belowStripFits;
-    // shortcut: a clear band or viewport narrower than one 44dp row cannot
-    // fit, and a viewport whose chrome leaves no strip below the grid or
-    // beside its start edge cannot hold the compact row; no tested viewport
-    // reaches either, revisit with HPA-1244's rail.
+    final left = belowScene
+        ? belowLeft
+        : vertical
+        ? viewportWidth - widget.railRight - railWidth
+        : clearRight - railWidth;
+    final railTop = belowScene ? belowTop : top;
+    final railHeightFinal = belowScene ? _depthRailTargetSize : railHeight;
+    final spacing = belowScene ? belowGap : gap;
+    final targets = <({MiningBand band, Rect rect})>[
+      for (final (index, band) in _depthRailBands.indexed)
+        (
+          band: band,
+          rect: belowScene || !vertical
+              ? Rect.fromLTWH(
+                  left + index * (_depthRailTargetSize + spacing),
+                  railTop,
+                  _depthRailTargetSize,
+                  _depthRailTargetSize,
+                )
+              : Rect.fromLTWH(
+                  left,
+                  railTop + index * (_depthRailTargetSize + spacing),
+                  _depthRailTargetSize,
+                  _depthRailTargetSize,
+                ),
+        ),
+    ];
+    return (
+      left: left,
+      top: railTop,
+      width: belowScene ? belowRailWidth : railWidth,
+      height: railHeightFinal,
+      targets: targets,
+    );
+  }
+
+  Widget _depthRail(_RailGeometry geometry) {
     return Positioned(
       key: const Key('mining-depth-rail'),
-      top: belowScene ? belowTop : top,
-      height: railHeight,
-      left: belowScene ? belowLeft : null,
-      // A horizontal row must stay inside the supplied right edge (the Sell
-      // column's left edge); the right inset only bounds vertical rails.
-      right: belowScene
-          ? null
-          : vertical
-          ? widget.railRight
-          : viewportWidth - clearRight,
-      child: SizedBox(
-        width: belowScene ? belowRailWidth : railWidth,
-        height: railHeight,
-        child: Stack(
-          children: [
-            for (final (index, band) in _depthRailBands.indexed)
-              Positioned(
-                top: vertical ? index * (_depthRailTargetSize + gap) : 0,
-                left: vertical
-                    ? 0
-                    : index *
-                          (_depthRailTargetSize +
-                              (belowScene ? belowGap : gap)),
-                child: _depthRailButton(band),
-              ),
-          ],
-        ),
+      top: geometry.top,
+      left: geometry.left,
+      width: geometry.width,
+      height: geometry.height,
+      child: Stack(
+        children: [
+          for (final target in geometry.targets)
+            Positioned(
+              left: target.rect.left - geometry.left,
+              top: target.rect.top - geometry.top,
+              child: _depthRailButton(target.band),
+            ),
+        ],
       ),
     );
   }
@@ -876,6 +878,10 @@ class _MiningGridMapState extends State<MiningGridMap> {
           _jumpInputs = jumpInputs;
           _retargetPendingJump();
         }
+        final railGeometry = _railGeometry(
+          constraints.maxHeight,
+          constraints.maxWidth,
+        );
         return Stack(
           key: const Key('mining-grid-map'),
           children: [
@@ -958,7 +964,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
                                   // real HP, slots and refill countdown.
                                   for (final deposit in view.deposits)
                                     if (deposit.isSurveyed)
-                                      _depositChrome(deposit),
+                                      _depositChrome(deposit, railGeometry),
                                   // Only visuals live inside the scaled scroll
                                   // content. Actionable semantics overlays are
                                   // positioned in screen space outside the
@@ -1010,7 +1016,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
                 ),
               ),
             ),
-            _depthRail(constraints.maxHeight, constraints.maxWidth),
+            _depthRail(railGeometry),
           ],
         );
       },
@@ -1176,7 +1182,10 @@ class _MiningGridMapState extends State<MiningGridMap> {
   /// Shared HP/slot/refill chrome for one surveyed deposit, bounded by the
   /// authored footprint. Depleted and damaged state reads identically on
   /// static and animated sites because both layers sit below this stack.
-  Widget _depositChrome(MineSiteDepositView deposit) {
+  Widget _depositChrome(
+    MineSiteDepositView deposit,
+    _RailGeometry railGeometry,
+  ) {
     final definition = deposit.definition;
     if (!deposit.isSurveyed) return const SizedBox.shrink();
     final compact = definition.size == 1;
@@ -1185,17 +1194,74 @@ class _MiningGridMapState extends State<MiningGridMap> {
     final exhausted = deposit.isExhausted;
     final countdown = _refillCountdown(deposit.refillsIn);
     final keySuffix = _depositKey(definition);
-    // Keep the slot fraction inside the authored footprint but move it to the
-    // opposite corner when the deposit reaches the depth rail's target column,
-    // so the rail cannot mask the label at a normal band frame.
-    final slotRight =
-        _sceneLeft +
-        (definition.x + definition.size) * miningGridCellSize * _sceneScale;
-    final railLeft =
-        MediaQuery.sizeOf(context).width -
-        widget.railRight -
-        _depthRailTargetSize;
-    final slotAtLeft = slotRight > railLeft;
+    final slotLabel = compact
+        ? '${deposit.minerCount}/${deposit.slotCount}'
+        : 'RIGS ${deposit.minerCount}/${deposit.slotCount}';
+    final slotStyle = TextStyle(
+      color: Colors.white70,
+      fontSize: compact ? 8 : 9,
+      fontWeight: FontWeight.w800,
+      height: 1.1,
+      shadows: const [Shadow(color: Colors.black, blurRadius: 2)],
+    );
+    // Keep the slot fraction inside the authored footprint, but compare both
+    // top and bottom inside corners against the actual map-local rail
+    // targets. A 1x1 pocket in the rail's column has no clear horizontal
+    // corner; its bottom edge can still clear the rail's vertical target.
+    final scroll = _scrollController.hasClients
+        ? _scrollController.position.pixels
+        : 0.0;
+    final scale = _sceneScale;
+    final cellScreenLeft =
+        _sceneLeft + definition.x * miningGridCellSize * scale;
+    final cellScreenTop =
+        widget.viewportInsets.top -
+        scroll +
+        definition.y * miningGridCellSize * scale;
+    final cellScreenWidth = definition.size * miningGridCellSize * scale;
+    final cellScreenHeight = definition.size * miningGridCellSize * scale;
+    final painter = TextPainter(
+      text: TextSpan(text: slotLabel, style: slotStyle),
+      textDirection: TextDirection.ltr,
+      textScaler: TextScaler.noScaling,
+    )..layout();
+    final labelWidth = painter.width * scale;
+    final labelHeight = painter.height * scale;
+    painter.dispose();
+    final labelTop = cellScreenTop + _depositChromePadding.top * scale;
+    final labelBottom =
+        cellScreenTop +
+        cellScreenHeight -
+        _depositChromePadding.bottom * scale -
+        labelHeight;
+    final labelLeft = cellScreenLeft + _depositChromePadding.left * scale;
+    final labelRight =
+        cellScreenLeft +
+        cellScreenWidth -
+        _depositChromePadding.right * scale -
+        labelWidth;
+    bool overlapsRailAt(double left, double top) => railGeometry.targets.any(
+      (target) => target.rect.overlaps(
+        Rect.fromLTWH(left, top, labelWidth, labelHeight),
+      ),
+    );
+    final topRightClear = !overlapsRailAt(labelRight, labelTop);
+    final topLeftClear = !overlapsRailAt(labelLeft, labelTop);
+    final bottomRightClear = !overlapsRailAt(labelRight, labelBottom);
+    final bottomLeftClear = !overlapsRailAt(labelLeft, labelBottom);
+    var slotAtLeft = true;
+    var slotAtBottom = false;
+    if (topRightClear) {
+      slotAtLeft = false;
+    } else if (topLeftClear) {
+      slotAtLeft = true;
+    } else if (bottomRightClear) {
+      slotAtLeft = false;
+      slotAtBottom = true;
+    } else if (bottomLeftClear) {
+      slotAtLeft = true;
+      slotAtBottom = true;
+    }
     return Positioned(
       key: Key('mining-deposit-chrome-$keySuffix'),
       left: definition.x * miningGridCellSize,
@@ -1210,24 +1276,15 @@ class _MiningGridMapState extends State<MiningGridMap> {
               clipBehavior: Clip.none,
               children: [
                 Positioned(
-                  top: 0,
+                  top: slotAtBottom ? null : 0,
+                  bottom: slotAtBottom ? 0 : null,
                   left: slotAtLeft ? 0 : null,
                   right: slotAtLeft ? null : 0,
                   child: Text(
-                    compact
-                        ? '${deposit.minerCount}/${deposit.slotCount}'
-                        : 'RIGS ${deposit.minerCount}/${deposit.slotCount}',
+                    slotLabel,
                     key: Key('mining-deposit-slots-$keySuffix'),
                     textScaler: TextScaler.noScaling,
-                    style: TextStyle(
-                      color: Colors.white70,
-                      fontSize: compact ? 8 : 9,
-                      fontWeight: FontWeight.w800,
-                      height: 1.1,
-                      shadows: const [
-                        Shadow(color: Colors.black, blurRadius: 2),
-                      ],
-                    ),
+                    style: slotStyle,
                   ),
                 ),
                 if (maxHp != null && remainingHp != null)
