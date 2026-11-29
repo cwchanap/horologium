@@ -3607,6 +3607,170 @@ void main() {
   );
 
   testWidgets(
+    'zero-ore resume segments still add their elapsed time to the report',
+    (tester) async {
+      final clock = TestClock(_start);
+      final repository = DelayedMiningSaveRepository();
+      await repository.save(deployedLandingState(_start, cargo: 3510));
+      await pumpShell(tester, repository: repository, clock: clock);
+
+      repository.delayNextSave = true;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+      await repository.saveStarted.future;
+
+      // Stale resume: four minutes fill the remaining cargo.
+      clock.now = clock.now.add(const Duration(minutes: 4));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+      repository.allowSave.complete();
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.byKey(const Key('offline-return-sheet')), findsNothing);
+      expect(
+        shellHandles(
+          tester,
+        ).controller.state.sites[MiningSiteId.landingBasin]!.storedAmount,
+        3600,
+      );
+
+      // Two more minutes produce nothing (full storage) but must count toward
+      // the away window.
+      clock.now = clock.now.add(const Duration(minutes: 2));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.byKey(const Key('offline-return-sheet')), findsOneWidget);
+      expect(find.text('Away\n6m'), findsOneWidget);
+      expect(
+        shellHandles(
+          tester,
+        ).controller.state.sites[MiningSiteId.landingBasin]!.storedAmount,
+        3600,
+        reason: 'the full-storage segment must not replay stored ore',
+      );
+    },
+  );
+
+  testWidgets(
+    'an inactive resume queued behind a slow save leaves the hidden window '
+    'for the real resume',
+    (tester) async {
+      final clock = TestClock(_start);
+      final repository = DelayedMiningSaveRepository();
+      await repository.save(deployedLandingState(_start));
+      await pumpShell(tester, repository: repository, clock: clock);
+
+      // Hold the mutation queue open with a checkpoint.
+      repository.delayNextSave = true;
+      unawaited(shellHandles(tester).controller.checkpoint());
+      await repository.saveStarted.future;
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+
+      clock.now = clock.now.add(const Duration(minutes: 6));
+      repository.allowSave.complete();
+      await tester.pump();
+      await tester.pump();
+      expect(find.byKey(const Key('offline-return-sheet')), findsNothing);
+      expect(
+        shellHandles(
+          tester,
+        ).controller.state.sites[MiningSiteId.landingBasin]!.storedAmount,
+        0,
+        reason: 'the queued event-time boundary excludes the hidden window',
+      );
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const Key('offline-return-sheet')), findsOneWidget);
+      expect(find.text('Away\n6m'), findsOneWidget);
+      expect(
+        shellHandles(
+          tester,
+        ).controller.state.sites[MiningSiteId.landingBasin]!.storedAmount,
+        closeTo(180, .01),
+        reason: 'the six-minute window accrues exactly once',
+      );
+    },
+  );
+
+  testWidgets('a popped shell cannot open a return sheet over the menu', (
+    tester,
+  ) async {
+    final clock = TestClock(_start);
+    final repository = DelayedMiningSaveRepository();
+    await repository.save(deployedLandingState(_start));
+    final audio = AudioManager(
+      backgroundMusicPlayer: FakeBackgroundMusicPlayer(),
+      soundEffectPlayer: FakeBackgroundMusicPlayer(),
+    );
+    addTearDown(audio.dispose);
+    final alerts = StorageAlerts(platform: FakeStorageAlertPlatform());
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            key: const Key('test-menu'),
+            body: Center(
+              child: TextButton(
+                key: const Key('open-shell'),
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => MiningShell(
+                      repository: repository,
+                      nowUtc: clock.call,
+                      audioManager: audio,
+                      storageAlerts: alerts,
+                    ),
+                  ),
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(const Key('open-shell')));
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await tester.pump();
+
+    repository.delayNextSave = true;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+    await repository.saveStarted.future;
+    clock.now = clock.now.add(const Duration(minutes: 6));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+
+    tester.state<NavigatorState>(find.byType(Navigator)).pop();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(
+      find.byType(MiningShell),
+      findsOneWidget,
+      reason: 'the outgoing shell is still mounted during its exit frame',
+    );
+
+    repository.allowSave.complete();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(const Key('test-menu')), findsOneWidget);
+    expect(find.byKey(const Key('offline-return-sheet')), findsNothing);
+  });
+
+  testWidgets(
     'a stale resume retains its away report for the next genuine resume',
     (tester) async {
       final clock = TestClock(_start);

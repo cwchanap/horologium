@@ -3980,7 +3980,7 @@ void main() {
         findsNothing,
       );
       expect(find.text('0/40'), findsOneWidget);
-      expect(find.text('1H 05M'), findsOneWidget);
+      expect(find.text('DRY 1H 05M'), findsOneWidget);
       expect(find.text('40/40'), findsOneWidget);
       expect(find.text('0.5/s'), findsOneWidget);
       expect(
@@ -4063,7 +4063,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 125));
 
     expect(find.text('0/40'), findsNothing);
-    expect(find.text('1H 00M'), findsNothing);
+    expect(find.text('DRY 1H 00M'), findsNothing);
     expect(find.byKey(const Key('mine-site-idle-hint')), findsNothing);
     expect(
       find.byKey(Key('mining-rig-idle-${leftCell.x}-${leftCell.y}')),

@@ -2153,6 +2153,19 @@ void main() {
       expect(summary!.produced[ResourceType.gold], 5.0);
       expect(await controller.resume(), isNull);
     });
+
+    test('resume keeps elapsed time for a zero-production segment', () async {
+      final controller = await controllerOver(MiningSaveRepository());
+      final boundary = clock.now.add(const Duration(minutes: 4));
+      clock.now = boundary;
+
+      final summary = await controller.resume(atUtc: boundary);
+
+      expect(summary, isNotNull);
+      expect(summary!.elapsedAway, const Duration(minutes: 4));
+      expect(summary.totalProduced, 0);
+      expect(summary.produced, isEmpty);
+    });
   });
 
   group('relaunch', () {

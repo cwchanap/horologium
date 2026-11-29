@@ -2503,7 +2503,7 @@ void main() {
         tester
             .widget<Text>(find.byKey(Key('mining-deposit-refill-$suffix')))
             .data,
-        '1H 05M',
+        'DRY 1H 05M',
       );
       expect(
         find.descendant(

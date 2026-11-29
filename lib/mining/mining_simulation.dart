@@ -31,6 +31,39 @@ class AccrualResult {
   final OfflineProductionSummary summary;
 }
 
+/// Sums two away-production reports (elapsed, used time, ore, per-planet ore,
+/// full sites and cap history) without changing saved state. A zero-ore
+/// segment still contributes its elapsed time.
+OfflineProductionSummary? mergeOfflineProductionSummaries(
+  OfflineProductionSummary? first,
+  OfflineProductionSummary? second,
+) {
+  if (first == null) return second;
+  if (second == null) return first;
+  final produced = <ResourceType, double>{...first.produced};
+  for (final entry in second.produced.entries) {
+    produced[entry.key] = (produced[entry.key] ?? 0) + entry.value;
+  }
+  final byPlanet = <MiningPlanetId, Map<ResourceType, double>>{
+    for (final entry in first.productionByPlanet.entries)
+      entry.key: {...entry.value},
+  };
+  for (final entry in second.productionByPlanet.entries) {
+    final planet = byPlanet.putIfAbsent(entry.key, () => {});
+    for (final resource in entry.value.entries) {
+      planet[resource.key] = (planet[resource.key] ?? 0) + resource.value;
+    }
+  }
+  return OfflineProductionSummary(
+    elapsedAway: first.elapsedAway + second.elapsedAway,
+    elapsedUsed: first.elapsedUsed + second.elapsedUsed,
+    produced: produced,
+    productionByPlanet: byPlanet,
+    fullSites: {...first.fullSites, ...second.fullSites},
+    wasOfflineCapped: first.wasOfflineCapped || second.wasOfflineCapped,
+  );
+}
+
 /// One pure site advance over a closed UTC window.
 class SiteAdvanceResult {
   const SiteAdvanceResult({

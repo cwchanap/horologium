@@ -1287,7 +1287,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
             child: Text(
-              compact ? countdown : 'DRY - $countdown',
+              compact ? 'DRY $countdown' : 'DRY - $countdown',
               key: Key('mining-deposit-refill-$keySuffix'),
               maxLines: 1,
               textScaler: TextScaler.noScaling,
