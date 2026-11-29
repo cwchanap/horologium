@@ -258,7 +258,8 @@ class OfflineReturnSheet extends StatelessWidget {
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                'Capped at ${formatMiningDuration(summary.elapsedUsed)}.',
+                'Capped at '
+                '${formatMiningDuration(MiningContentRegistry.offlineAccrualCap)}.',
                 key: const Key('offline-return-cap'),
                 style: const TextStyle(
                   fontFamily: 'IBM Plex Mono',
