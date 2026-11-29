@@ -25,6 +25,18 @@ class RejectingSharedPreferencesStore extends SharedPreferencesStorePlatform {
   /// specific attempt before releasing it or writing externally.
   void Function(String key, Object value)? onWrite;
 
+  /// Models the legacy Android adapter, which publishes a write to its
+  /// in-memory map before the disk commit that can still fail.
+  bool publishBeforeCommit = false;
+
+  /// Fails this many [getAll] calls, modelling a store that cannot answer a
+  /// read.
+  int failGetAllCount = 0;
+
+  /// Delays the next [getAll] answer, keeping the snapshot taken before the
+  /// delay so a test can accept a write while that snapshot is in flight.
+  Completer<void>? getAllGate;
+
   /// An independent accepted write straight to the backing store, as another
   /// plugin sharing the same localStorage/storage would do without updating
   /// this process's [SharedPreferences] cache.
@@ -32,7 +44,15 @@ class RejectingSharedPreferencesStore extends SharedPreferencesStorePlatform {
       _backing.setValue('String', key, value);
 
   @override
-  Future<Map<String, Object>> getAll() => _backing.getAll();
+  Future<Map<String, Object>> getAll() async {
+    if (failGetAllCount > 0) {
+      failGetAllCount--;
+      throw StateError('platform store cannot answer a read');
+    }
+    final snapshot = await _backing.getAll();
+    await getAllGate?.future;
+    return snapshot;
+  }
 
   @override
   Future<bool> remove(String key) => _backing.remove(key);
@@ -44,14 +64,14 @@ class RejectingSharedPreferencesStore extends SharedPreferencesStorePlatform {
   Future<bool> setValue(String valueType, String key, Object value) async {
     onWrite?.call(key, value);
     final gate = rejectGate;
-    if (gate != null) {
-      return await gate.future
-          ? _backing.setValue(valueType, key, value)
-          : false;
+    final accepted = gate != null ? await gate.future : !rejectWrites;
+    if (publishBeforeCommit) {
+      await _backing.setValue(valueType, key, value);
+      if (accepted) return true;
+      if (rejectThrows) throw StateError('platform rejected $key');
+      return false;
     }
-    if (!rejectWrites) {
-      return _backing.setValue(valueType, key, value);
-    }
+    if (accepted) return _backing.setValue(valueType, key, value);
     if (rejectThrows) throw StateError('platform rejected $key');
     return false;
   }

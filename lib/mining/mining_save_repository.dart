@@ -8,6 +8,7 @@ import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/mining_state.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
 /// One write chain shared by every repository instance, so saves land in call
 /// order and a rejection can never repair its cache under a newer write.
@@ -15,6 +16,19 @@ import 'package:shared_preferences/shared_preferences.dart';
 final _writeQueue = SerialTaskQueue(
   (Object error) => debugPrint('Mining save write failed: $error'),
 );
+
+/// The mining key as the platform store holds it. The legacy plugin prefixes
+/// every preference with `flutter.`, and the app never calls `setPrefix`.
+const _storeKey = 'flutter.${MiningSaveRepository.saveKey}';
+
+/// The value the backend last confirmed, the value of a write it did not
+/// confirm, and the store those confirmations describe. Shared by every
+/// repository instance with [_writeQueue], so only a queued operation reads or
+/// writes them.
+Object? _confirmedRaw;
+bool _confirmedKnown = false;
+Object? _unconfirmedRaw;
+SharedPreferencesStorePlatform? _confirmedStore;
 
 class MiningLoadResult {
   const MiningLoadResult({
@@ -48,83 +62,110 @@ class MiningSaveRepository {
 
   final MiningContentRegistry content;
 
-  Future<bool> hasSave() async {
-    await _awaitPendingWrites();
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.containsKey(saveKey);
-  }
+  Future<bool> hasSave() =>
+      _writeQueue.enqueue(() async => await _readConfirmedRaw() != null);
 
-  Future<MiningLoadResult> load({required DateTime nowUtc}) async {
-    await _awaitPendingWrites();
-    final prefs = await SharedPreferences.getInstance();
-    // Read the raw preference generically. SharedPreferences.getString casts
-    // the cached value to String? and throws when a non-String (e.g. an int
-    // left by a corrupted or migrated preference) is stored under the key.
-    // hasSave() reports presence for any value type, so load() must route a
-    // type mismatch through the recovery boundary rather than letting the cast
-    // escape and brick initialization.
-    final raw = prefs.get(saveKey);
-    if (raw == null) {
-      return MiningLoadResult(
-        state: MiningSave.initial(nowUtc: nowUtc),
-        recoveredFromInvalidSave: false,
-        wasMissing: true,
-      );
-    }
-
-    try {
-      if (raw is! String) {
-        throw const FormatException('mining save must be a JSON string');
+  Future<MiningLoadResult> load({required DateTime nowUtc}) {
+    return _writeQueue.enqueue(() async {
+      final raw = await _readConfirmedRaw();
+      if (raw == null) {
+        return MiningLoadResult(
+          state: MiningSave.initial(nowUtc: nowUtc),
+          recoveredFromInvalidSave: false,
+          wasMissing: true,
+        );
       }
-      return MiningLoadResult(
-        state: _decode(jsonDecode(raw)),
-        recoveredFromInvalidSave: false,
-        wasMissing: false,
-      );
-    } catch (_) {
-      return MiningLoadResult(
-        state: MiningSave.initial(nowUtc: nowUtc),
-        recoveredFromInvalidSave: true,
-        wasMissing: false,
-      );
-    }
+
+      try {
+        // Read the value generically: a non-String (e.g. an int left by a
+        // corrupted or migrated preference) must route through the recovery
+        // boundary rather than letting a cast escape and brick initialization.
+        if (raw is! String) {
+          throw const FormatException('mining save must be a JSON string');
+        }
+        return MiningLoadResult(
+          state: _decode(jsonDecode(raw)),
+          recoveredFromInvalidSave: false,
+          wasMissing: false,
+        );
+      } catch (_) {
+        return MiningLoadResult(
+          state: MiningSave.initial(nowUtc: nowUtc),
+          recoveredFromInvalidSave: true,
+          wasMissing: false,
+        );
+      }
+    });
   }
 
   Future<void> save(MiningSave state) {
     final encoded = jsonEncode(state.toJson());
     return _writeQueue.enqueue(() async {
+      final store = SharedPreferencesStorePlatform.instance;
+      _trackStore(store);
+      if (!_confirmedKnown) await _rememberStoredRaw(store);
       final prefs = await SharedPreferences.getInstance();
       bool saved;
       try {
         saved = await prefs.setString(saveKey, encoded);
       } catch (_) {
-        await _reloadAfterRejection(prefs);
+        _unconfirmedRaw = encoded;
         rethrow;
       }
       if (!saved) {
-        await _reloadAfterRejection(prefs);
+        _unconfirmedRaw = encoded;
         throw StateError('Mining save was rejected by SharedPreferences.');
       }
+      _confirmedRaw = encoded;
+      _confirmedKnown = true;
+      _unconfirmedRaw = null;
     });
   }
 
-  /// Enqueueing a no-op waits for every write submitted so far, so a read
-  /// never observes a candidate its backend has not confirmed.
-  Future<void> _awaitPendingWrites() => _writeQueue.enqueue(() async {});
-
-  /// Legacy SharedPreferences records the candidate in its in-process cache
-  /// before the backend confirms the write and leaves it there when the
-  /// backend rejects it. Reload the cache from the backend instead of writing
-  /// the old value back: the rejected candidate disappears, a byte-identical
-  /// accepted write is kept, and an independently accepted write from another
-  /// writer is read back rather than overwritten.
-  Future<void> _reloadAfterRejection(SharedPreferences prefs) async {
+  /// The mining value the backend reports. The legacy in-process cache is not
+  /// consulted: it records a candidate before the backend accepts it and keeps
+  /// it after a rejection. A store that still reports a candidate no write
+  /// confirmed (the Android adapter publishes a failed commit to its memory)
+  /// has confirmed nothing, so the last confirmed value stands.
+  Future<Object?> _readConfirmedRaw() async {
+    final store = SharedPreferencesStorePlatform.instance;
+    _trackStore(store);
+    Object? raw;
     try {
-      await prefs.reload();
+      raw = (await store.getAll())[_storeKey];
     } catch (_) {
-      // A store that cannot answer a read cannot confirm the rejection either;
-      // the next successful save or load repairs the cache instead.
+      // A store that cannot answer a read cannot confirm a rejection either.
+      if (_confirmedKnown) return _confirmedRaw;
+      rethrow;
     }
+    if (_unconfirmedRaw != null && raw == _unconfirmedRaw) {
+      return _confirmedRaw;
+    }
+    _confirmedRaw = raw;
+    _confirmedKnown = true;
+    _unconfirmedRaw = null;
+    return raw;
+  }
+
+  /// Records what the backend held before the first write of this process, so
+  /// a rejected first write still reports the real save presence.
+  Future<void> _rememberStoredRaw(SharedPreferencesStorePlatform store) async {
+    try {
+      _confirmedRaw = (await store.getAll())[_storeKey];
+      _confirmedKnown = true;
+    } catch (_) {
+      // Nothing to confirm; the write still reports its own outcome.
+    }
+  }
+
+  /// A replacement store (tests reinstall one, as `setMockInitialValues` does)
+  /// describes a different backend, so earlier confirmations no longer apply.
+  void _trackStore(SharedPreferencesStorePlatform store) {
+    if (identical(store, _confirmedStore)) return;
+    _confirmedStore = store;
+    _confirmedRaw = null;
+    _confirmedKnown = false;
+    _unconfirmedRaw = null;
   }
 
   MiningSave _decode(Object? raw) {
