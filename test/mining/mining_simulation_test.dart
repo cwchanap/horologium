@@ -2544,4 +2544,87 @@ void main() {
       expect(eventMine(full, 3), const MineProgress());
     });
   });
+
+  group('maximum UTC boundary', () {
+    final maxUtc = DateTime.fromMicrosecondsSinceEpoch(
+      8640000000000000000,
+      isUtc: true,
+    );
+
+    test('clips the projection horizon to the maximum instant', () {
+      final anchor = maxUtc.subtract(const Duration(hours: 4));
+      final state = stateWithLandingRigs(
+        now: anchor,
+        rigs: [
+          MiningRigPlacement(
+            tier: RigTier.t1,
+            cell: _firstCell(MiningSiteId.landingBasin),
+          ),
+        ],
+      );
+
+      final projected = MiningSimulation(_content).projectTimeToFull(
+        site: _content.site(MiningSiteId.landingBasin),
+        progress: state.sites[MiningSiteId.landingBasin]!,
+        technology: state.technology,
+        anchorUtc: anchor,
+      );
+
+      expect(projected, const Duration(hours: 2));
+      expect(anchor.add(projected!), maxUtc.subtract(const Duration(hours: 2)));
+    });
+
+    test('saturates a refill deadline that would pass the maximum', () {
+      final anchor = maxUtc.subtract(const Duration(hours: 4));
+      final content = MiningContentRegistry.stellarMining(
+        maxMineHp: const {
+          MiningSiteId.landingBasin: {0: 108000},
+        },
+      );
+      final state = eventState(
+        now: anchor,
+        rigs: [eventRig(0, RigTier.t1)],
+        logistics: 5,
+      );
+
+      final result = MiningSimulation(content).advanceSite(
+        site: content.site(MiningSiteId.landingBasin),
+        progress: eventSite(state),
+        technology: state.technology,
+        fromUtc: anchor,
+        toUtc: maxUtc,
+      );
+
+      expect(result.site.mines[0].remainingHp, isNull);
+      expect(result.site.mines[0].refillAtUtc, isNull);
+      expect(result.site.mines[0].everExhausted, isTrue);
+      expect(result.produced, closeTo(5400, 1e-9));
+    });
+
+    test('a depletion at the maximum instant has no zero-time loop', () {
+      final anchor = maxUtc.subtract(const Duration(hours: 2));
+      final content = MiningContentRegistry.stellarMining(
+        maxMineHp: const {
+          MiningSiteId.landingBasin: {0: 72000},
+        },
+      );
+      final state = eventState(
+        now: anchor,
+        rigs: [eventRig(0, RigTier.t1)],
+        logistics: 5,
+      );
+
+      final result = MiningSimulation(content).advanceSite(
+        site: content.site(MiningSiteId.landingBasin),
+        progress: eventSite(state),
+        technology: state.technology,
+        fromUtc: anchor,
+        toUtc: maxUtc,
+      );
+
+      expect(result.site.mines[0].remainingHp, isNull);
+      expect(result.site.mines[0].refillAtUtc, isNull);
+      expect(result.site.mines[0].everExhausted, isTrue);
+    });
+  });
 }

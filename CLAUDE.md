@@ -33,6 +33,8 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
   routine. The kernel interprets existing rate/limit doubles using their
   shortest decimal text and integrates exact elapsed time, HP, and cargo.
   Positive durations stay exact; only the reported UTC timestamp is ceiled.
+  Projection horizons and refill deadlines saturate at Dart's maximum
+  representable UTC instant instead of overflowing.
 - `MiningSaveRepository` exclusively owns the mining-save SharedPreferences
   key, strict decoding, current-save validation, and missing/invalid
   recovery.
@@ -44,10 +46,10 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
 - A non-null `MiningVisuals.depositFramesFor` result identifies an approved animated mining site; other sites use the static layer. An animated site's transient shell-owned `impactSequence` presents passive one-second deterministic production; animation is not an economy clock.
 - `MiningController`, `MiningSimulation`, `MineSiteView`, and `_displayState` remain authoritative. User-initiated mutations may publish their accrued state immediately and do not fabricate mining impacts.
 - Animated-site robot/deposit animation never calls the controller or persists animation/variant state. Cold-load/resume production is never replayed as historical strikes.
-- Real HP comes from the simulation and save. Animation derives strikes and
-  dry art from real per-deposit view deltas, never mutates or persists HP, and
-  never replays offline history. Displayed damage is presentation feedback
-  apportioned from observed loss, not simulation state.
+- Real HP comes from the simulation and save. Dry art reads that real HP, while
+  strikes and displayed damage apportion observed per-deposit view deltas as
+  presentation feedback; animation never mutates or persists HP and never
+  replays offline history.
 - Mine Site renders real HP/slot/countdown chrome only for surveyed finite
   deposits; unlimited deposits expose true slot fractions but never HP or
   damage. Dry deposits keep rubble art with a bounded DRY countdown and IDLE
@@ -112,6 +114,9 @@ nonzero or null HP has no deadline. Each dock stores a `RigTier` or null.
 - Malformed, incompatible, and pre-release mining data clean-reset to a fresh
   initial state and set the recovered-load flag; there is no migration table or
   compatibility reader.
+- A false or thrown backend write restores the previous SharedPreferences cache
+  entry unless a newer write replaced it, so a same-process load never reads a
+  rejected candidate while concurrent legitimate writes win.
 - Relaunch replaces the save with a fresh initial state and keeps only
   `relaunchCount`.
 - `accrualRemainders` is null or a validated cargo remainder and sparse HP
@@ -119,13 +124,16 @@ nonzero or null HP has no deadline. Each dock stores a `RigTier` or null.
   doubles. No other owner, save key, or migration. Keep remainders on copies
   and checkpoints; sale clears cargo only, refill clears that mine's HP.
   Reproject cargo against capacity after deploy, recall, upgrade or Logistics
-  without changing the exact amount. Recall tests the exact cargo.
+  without changing the exact amount. Recall tests the exact cargo. Locked-site
+  payloads and unlimited-mine HP remainders are rejected from that structural
+  fact before their rationals are parsed.
 - Locked sites and every site on a locked planet must stay pristine before HP
   normalization, and relaunch drops all mine progress with the rest of the run.
 - A finite mine refills exactly two hours after depletion, on real UTC, even
-  while away, unstaffed, or with full storage. Refill clears HP to null and the
-  deadline but keeps `everExhausted`. Selling cargo never heals HP, and deploy,
-  recall, and upgrade never reset HP or history.
+  while away, unstaffed, or with full storage; only a deadline that would pass
+  Dart's maximum representable UTC instant saturates there. Refill clears HP to
+  null and the deadline but keeps `everExhausted`. Selling cargo never heals HP,
+  and deploy, recall, and upgrade never reset HP or history.
 - Remainder size is deliberately unbounded: valid transitions can grow
   denominator digits without a fixed cap. Crafted or very long-lived local
   saves can stall the UI while reducing and validating huge rationals. This is

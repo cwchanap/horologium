@@ -91,6 +91,23 @@ final _microsPerSecond = MiningAmount.integer(Duration.microsecondsPerSecond);
 // or to advance a cursor. This is independent of the caller's partition.
 final _fillTieMicros = MiningAmount.decimal(1e-5);
 
+/// Dart's last representable UTC instant. No later timestamp can exist, so a
+/// projection horizon or refill deadline that would pass it saturates here;
+/// the unavoidable edge is that a mine depleted in the final two hours of the
+/// calendar range refills early at this boundary.
+final _maxUtc = DateTime.fromMicrosecondsSinceEpoch(
+  8640000000000000000,
+  isUtc: true,
+);
+
+DateTime _utcAtMost(DateTime from, Duration duration) {
+  try {
+    return from.add(duration);
+  } on RangeError {
+    return _maxUtc;
+  }
+}
+
 class MiningSimulation {
   const MiningSimulation(this.content);
   final MiningContentRegistry content;
@@ -257,7 +274,8 @@ class MiningSimulation {
           hp[i] = MiningAmount.zero;
           mines[i] = mines[i].copyWith(
             remainingHp: 0,
-            refillAtUtc: timestamp().add(
+            refillAtUtc: _utcAtMost(
+              timestamp(),
               MiningContentRegistry.mineRefillDuration,
             ),
             everExhausted: true,
@@ -326,7 +344,7 @@ class MiningSimulation {
       progress: progress,
       technology: technology,
       fromUtc: anchor,
-      toUtc: anchor.add(MiningContentRegistry.offlineAccrualCap),
+      toUtc: _utcAtMost(anchor, MiningContentRegistry.offlineAccrualCap),
       projectionOnly: true,
     ).firstFullAtUtc;
     return firstFullAtUtc?.difference(anchor);

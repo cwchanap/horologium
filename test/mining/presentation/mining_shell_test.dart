@@ -5125,6 +5125,97 @@ void main() {
       await tester.pump();
     });
 
+    testWidgets('pausing four hours before the maximum instant arms its fill', (
+      tester,
+    ) async {
+      final anchor = DateTime.fromMicrosecondsSinceEpoch(
+        8640000000000000000,
+        isUtc: true,
+      ).subtract(const Duration(hours: 4));
+      final repository = CountingMiningSaveRepository();
+      await repository.save(deployedLandingState(anchor));
+      final platform = FakeStorageAlertPlatform();
+      await pumpShell(
+        tester,
+        repository: repository,
+        clock: TestClock(anchor),
+        storageAlerts: StorageAlerts(platform: platform),
+      );
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+      await tester.pump();
+
+      expect(platform.scheduleCount, 1);
+      expect(platform.scheduledAtUtc, anchor.add(const Duration(hours: 2)));
+      expect(tester.takeException(), isNull);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+    });
+
+    testWidgets('disabled alerts skip the background forecast', (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'notifications.storageFullEnabled': false,
+      });
+      final repository = CountingMiningSaveRepository();
+      await repository.save(deployedLandingState(_start));
+      final platform = FakeStorageAlertPlatform();
+      await pumpShell(
+        tester,
+        repository: repository,
+        clock: TestClock(_start),
+        storageAlerts: StorageAlerts(platform: platform),
+      );
+      await tester.tap(find.byKey(const Key('site-card-landingBasin-enter')));
+      await tester.pump();
+      MiningSimulation.debugProjectionCount = 0;
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+      await tester.pump();
+
+      expect(MiningSimulation.debugProjectionCount, 0);
+      expect(platform.scheduleCount, 0);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+    });
+
+    testWidgets('an unsupported platform skips the background forecast', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      try {
+        final alerts = StorageAlerts();
+        expect(alerts.supported, isFalse);
+        final repository = CountingMiningSaveRepository();
+        await repository.save(deployedLandingState(_start));
+        await pumpShell(
+          tester,
+          repository: repository,
+          clock: TestClock(_start),
+          storageAlerts: alerts,
+        );
+        await tester.tap(find.byKey(const Key('site-card-landingBasin-enter')));
+        await tester.pump();
+        MiningSimulation.debugProjectionCount = 0;
+
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        await tester.pump();
+        await tester.pump();
+
+        expect(MiningSimulation.debugProjectionCount, 0);
+
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pump();
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
     testWidgets('resuming cancels the scheduled alert', (tester) async {
       final repository = CountingMiningSaveRepository();
       await repository.save(deployedLandingState(_start));

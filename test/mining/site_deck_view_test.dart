@@ -773,4 +773,42 @@ void main() {
       },
     );
   });
+
+  group('maximum UTC boundary', () {
+    final maxUtc = DateTime.fromMicrosecondsSinceEpoch(
+      8640000000000000000,
+      isUtc: true,
+    );
+
+    test('projects a deck fill and alert that land before the maximum', () {
+      final anchor = maxUtc.subtract(const Duration(hours: 4));
+      final base = MiningSave.initial(nowUtc: anchor);
+      final state = base.copyWith(
+        sites: {
+          ...base.sites,
+          MiningSiteId.landingBasin: progress(
+            unlocked: true,
+            commissioned: true,
+            rigs: [MiningRigPlacement(tier: RigTier.t1, cell: landingCell)],
+          ),
+        },
+      );
+
+      final view = SiteDeckView.from(
+        state: state,
+        content: content,
+        isBusy: false,
+      );
+
+      expect(
+        view.cards[MiningSiteId.landingBasin]!.timeToFull,
+        const Duration(hours: 2),
+      );
+      final next = nextStorageFull(content, state);
+      expect(next, isNotNull);
+      expect(next!.site, MiningSiteId.landingBasin);
+      expect(next.atUtc, anchor.add(const Duration(hours: 2)));
+      expect(next.atUtc.isBefore(maxUtc), isTrue);
+    });
+  });
 }
