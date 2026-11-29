@@ -369,12 +369,12 @@ void main() {
 
     // Losing that tiny remainder changes the mine's state at this anchor.
     clock.now = clock.now.add(const Duration(seconds: 10200));
-    await controller.refresh();
+    controller.refresh();
     final dry = controller.state.sites[id]!.mines[0];
     expect(dry.remainingHp, 0);
     expect(dry.refillAtUtc, clock.now.add(const Duration(microseconds: 1)));
     clock.now = clock.now.add(const Duration(microseconds: 1));
-    await controller.refresh();
+    controller.refresh();
     expect(controller.state.sites[id]!.mines[0].remainingHp, isNull);
   });
 
