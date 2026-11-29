@@ -2626,5 +2626,102 @@ void main() {
       expect(result.site.mines[0].refillAtUtc, isNull);
       expect(result.site.mines[0].everExhausted, isTrue);
     });
+
+    test('a projection horizon just inside the maximum saturates', () {
+      final anchor = maxUtc
+          .subtract(const Duration(hours: 24))
+          .add(const Duration(microseconds: 1));
+      final state = stateWithLandingRigs(
+        now: anchor,
+        rigs: [
+          MiningRigPlacement(
+            tier: RigTier.t1,
+            cell: _firstCell(MiningSiteId.landingBasin),
+          ),
+        ],
+      );
+
+      final projected = MiningSimulation(_content).projectTimeToFull(
+        site: _content.site(MiningSiteId.landingBasin),
+        progress: state.sites[MiningSiteId.landingBasin]!,
+        technology: state.technology,
+        anchorUtc: anchor,
+      );
+
+      expect(projected, const Duration(hours: 2));
+      expect(
+        anchor.add(projected!),
+        maxUtc
+            .subtract(const Duration(hours: 22))
+            .add(const Duration(microseconds: 1)),
+      );
+    });
+
+    test('a depletion just inside the maximum saturates its deadline', () {
+      final anchor = maxUtc
+          .subtract(const Duration(hours: 2))
+          .add(const Duration(microseconds: 1));
+      final content = MiningContentRegistry.stellarMining(
+        maxMineHp: const {
+          MiningSiteId.landingBasin: {0: 36000},
+        },
+      );
+      final state = eventState(
+        now: anchor,
+        rigs: [eventRig(0, RigTier.t1)],
+        logistics: 5,
+      );
+
+      final result = MiningSimulation(content).advanceSite(
+        site: content.site(MiningSiteId.landingBasin),
+        progress: eventSite(state),
+        technology: state.technology,
+        fromUtc: anchor,
+        toUtc: maxUtc,
+      );
+
+      // The mine dries one microsecond before the maximum, so its refill
+      // deadline saturates there and the site terminates at the boundary.
+      expect(result.site.mines[0].remainingHp, isNull);
+      expect(result.site.mines[0].refillAtUtc, isNull);
+      expect(result.site.mines[0].everExhausted, isTrue);
+    });
+
+    test('a far-future deadline is not refilled early by a wrapped offset', () {
+      final minUtc = DateTime.fromMicrosecondsSinceEpoch(
+        -8640000000000000000,
+        isUtc: true,
+      );
+      final content = MiningContentRegistry.stellarMining(
+        maxMineHp: const {
+          MiningSiteId.landingBasin: {0: 100},
+        },
+      );
+      final mines = [
+        MineProgress(remainingHp: 0, refillAtUtc: maxUtc, everExhausted: true),
+        ...MineProgress.pristineList.skip(1),
+      ];
+      final siteProgress = SiteProgress(
+        unlocked: true,
+        commissioned: true,
+        storedAmount: 0,
+        rigPlacements: [
+          MiningRigPlacement(tier: RigTier.t1, cell: eventDepositCells(0)[0]),
+        ],
+        mines: mines,
+      );
+
+      final result = MiningSimulation(content).advanceSite(
+        site: content.site(MiningSiteId.landingBasin),
+        progress: siteProgress,
+        technology: const TechnologyLevels(),
+        fromUtc: minUtc,
+        toUtc: minUtc.add(const Duration(hours: 1)),
+      );
+
+      expect(result.site.mines[0].remainingHp, 0);
+      expect(result.site.mines[0].refillAtUtc, maxUtc);
+      expect(result.produced, 0);
+    });
   });
 }

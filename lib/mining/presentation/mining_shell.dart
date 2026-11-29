@@ -1078,9 +1078,15 @@ class _MiningShellState extends State<MiningShell>
   /// lands ahead of the new owner's cancel or fresh projection.
   Future<void> _projectStorageAlert() async {
     if (!identical(_alertOwner, this)) return;
-    // Scheduling already no-ops while alerts are off or the platform cannot
-    // show them, so skip the 24-hour forecast entirely then.
-    if (!_storageAlerts.supported || !_storageAlerts.enabled) return;
+    // An unsupported platform cannot show or clear an alert.
+    if (!_storageAlerts.supported) return;
+    // Scheduling already no-ops while alerts are off, and the forecast is
+    // pointless then. A pending alert from before they were turned off still
+    // has to be cleared here, on the same serialized path.
+    if (!_storageAlerts.enabled) {
+      await _storageAlerts.cancel();
+      return;
+    }
     final next = nextStorageFull(_content, _controller.state);
     if (next == null) {
       await _storageAlerts.cancel();

@@ -5182,6 +5182,43 @@ void main() {
       await tester.pump();
     });
 
+    testWidgets('disabled alerts still clear a stale alert when pausing', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({
+        'notifications.storageFullEnabled': false,
+      });
+      final repository = CountingMiningSaveRepository();
+      await repository.save(deployedLandingState(_start));
+      // A previous run armed the alert, and this run's initialization cancel
+      // fails once, so the stale request is still pending when the app pauses.
+      final platform = FakeStorageAlertPlatform()
+        ..pending = true
+        ..failCancelCount = 1;
+      await pumpShell(
+        tester,
+        repository: repository,
+        clock: TestClock(_start),
+        storageAlerts: StorageAlerts(platform: platform),
+      );
+      expect(platform.pending, isTrue);
+      await tester.tap(find.byKey(const Key('site-card-landingBasin-enter')));
+      await tester.pump();
+      MiningSimulation.debugProjectionCount = 0;
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+      await tester.pump();
+
+      expect(platform.pending, isFalse);
+      expect(platform.scheduleCount, 0);
+      expect(MiningSimulation.debugProjectionCount, 0);
+      expect(tester.takeException(), isNull);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+    });
+
     testWidgets('an unsupported platform skips the background forecast', (
       tester,
     ) async {
