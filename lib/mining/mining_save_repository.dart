@@ -9,6 +9,7 @@ import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/mining_state.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
+import 'package:shared_preferences_platform_interface/types.dart';
 
 /// One write chain shared by every repository instance, so saves land in call
 /// order and a rejection can never repair its cache under a newer write.
@@ -19,15 +20,24 @@ final _writeQueue = SerialTaskQueue(
 
 /// The mining key as the platform store holds it. The legacy plugin prefixes
 /// every preference with `flutter.`, and the app never calls `setPrefix`.
-const _storeKey = 'flutter.${MiningSaveRepository.saveKey}';
+const _storeKeyPrefix = 'flutter.';
+const _storeKey = '$_storeKeyPrefix${MiningSaveRepository.saveKey}';
 
-/// The value the backend last confirmed, the value of a write it did not
-/// confirm, and the store those confirmations describe. Shared by every
+/// The value the backend last confirmed, every candidate a write did not get
+/// confirmed, and the store those confirmations describe. Shared by every
 /// repository instance with [_writeQueue], so only a queued operation reads or
 /// writes them.
+///
+/// Guarantee: a running process never reports a value its backend did not
+/// confirm. The legacy store has no atomic per-key write — every successful
+/// write, including an unrelated preference, commits the adapter's whole map —
+/// so a rejected candidate the Android adapter published to memory can reach
+/// disk through a later unrelated commit, and a process restarted after that
+/// commit reads the candidate. There is deliberately no compensating write:
+/// rewriting the mining key could clobber an independently accepted save.
 Object? _confirmedRaw;
 bool _confirmedKnown = false;
-Object? _unconfirmedRaw;
+final _unconfirmedRaws = <Object>{};
 SharedPreferencesStorePlatform? _confirmedStore;
 
 class MiningLoadResult {
@@ -109,16 +119,16 @@ class MiningSaveRepository {
       try {
         saved = await prefs.setString(saveKey, encoded);
       } catch (_) {
-        _unconfirmedRaw = encoded;
+        _unconfirmedRaws.add(encoded);
         rethrow;
       }
       if (!saved) {
-        _unconfirmedRaw = encoded;
+        _unconfirmedRaws.add(encoded);
         throw StateError('Mining save was rejected by SharedPreferences.');
       }
       _confirmedRaw = encoded;
       _confirmedKnown = true;
-      _unconfirmedRaw = null;
+      _unconfirmedRaws.clear();
     });
   }
 
@@ -126,32 +136,57 @@ class MiningSaveRepository {
   /// consulted: it records a candidate before the backend accepts it and keeps
   /// it after a rejection. A store that still reports a candidate no write
   /// confirmed (the Android adapter publishes a failed commit to its memory)
-  /// has confirmed nothing, so the last confirmed value stands.
+  /// has confirmed nothing, so the last confirmed value stands. Every rejected
+  /// candidate stays ambiguous until a confirmed observation resolves it, so a
+  /// later failure cannot expose an earlier one.
   Future<Object?> _readConfirmedRaw() async {
     final store = SharedPreferencesStorePlatform.instance;
     _trackStore(store);
     Object? raw;
     try {
-      raw = (await store.getAll())[_storeKey];
+      raw = await _readStoredRaw(store);
     } catch (_) {
       // A store that cannot answer a read cannot confirm a rejection either.
       if (_confirmedKnown) return _confirmedRaw;
       rethrow;
     }
-    if (_unconfirmedRaw != null && raw == _unconfirmedRaw) {
-      return _confirmedRaw;
+    if (_unconfirmedRaws.contains(raw)) {
+      // With no baseline to fall back on the store has confirmed nothing,
+      // which is unavailable storage, not a missing save.
+      if (_confirmedKnown) return _confirmedRaw;
+      throw StateError('Mining save storage is unavailable.');
     }
     _confirmedRaw = raw;
     _confirmedKnown = true;
-    _unconfirmedRaw = null;
+    _unconfirmedRaws.clear();
     return raw;
+  }
+
+  /// The mining key as the store reports it, read with a key allowlist so that
+  /// decoding an unrelated (or malformed) preference cannot break the load.
+  Future<Object?> _readStoredRaw(SharedPreferencesStorePlatform store) async {
+    Map<String, Object> values;
+    try {
+      values = await store.getAllWithParameters(
+        GetAllParameters(
+          filter: PreferencesFilter(
+            prefix: _storeKeyPrefix,
+            allowList: const {_storeKey},
+          ),
+        ),
+      );
+    } on UnimplementedError {
+      // An adapter without the scoped API can still answer the whole map.
+      values = await store.getAll();
+    }
+    return values[_storeKey];
   }
 
   /// Records what the backend held before the first write of this process, so
   /// a rejected first write still reports the real save presence.
   Future<void> _rememberStoredRaw(SharedPreferencesStorePlatform store) async {
     try {
-      _confirmedRaw = (await store.getAll())[_storeKey];
+      _confirmedRaw = await _readStoredRaw(store);
       _confirmedKnown = true;
     } catch (_) {
       // Nothing to confirm; the write still reports its own outcome.
@@ -165,7 +200,7 @@ class MiningSaveRepository {
     _confirmedStore = store;
     _confirmedRaw = null;
     _confirmedKnown = false;
-    _unconfirmedRaw = null;
+    _unconfirmedRaws.clear();
   }
 
   MiningSave _decode(Object? raw) {
