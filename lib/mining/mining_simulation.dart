@@ -100,13 +100,11 @@ final _maxUtc = DateTime.fromMicrosecondsSinceEpoch(
   isUtc: true,
 );
 
-DateTime _utcAtMost(DateTime from, Duration duration) {
-  try {
-    return from.add(duration);
-  } on RangeError {
-    return _maxUtc;
-  }
-}
+/// [from] plus [duration], saturating at [_maxUtc]. Comparing first instead of
+/// catching keeps this working where `DateTime.add` reports an out-of-range
+/// result differently (the web runtime throws `ArgumentError`).
+DateTime _utcAtMost(DateTime from, Duration duration) =>
+    from.isAfter(_maxUtc.subtract(duration)) ? _maxUtc : from.add(duration);
 
 class MiningSimulation {
   const MiningSimulation(this.content);
@@ -197,8 +195,16 @@ class MiningSimulation {
 
     DateTime timestamp() => from.add(Duration(microseconds: cursor.ceil()));
 
-    MiningAmount offset(DateTime time) =>
-        MiningAmount.integer(time.difference(from).inMicroseconds);
+    // A deadline past the window is not due and a deadline before it is
+    // already due. Checking the window bounds first also keeps the exact
+    // subtraction inside the integer range: the raw difference between two
+    // saved timestamps at opposite ends of Dart's range overflows.
+    final beyondEnd = end + MiningAmount.integer(1);
+    MiningAmount offset(DateTime time) => time.isAfter(to)
+        ? beyondEnd
+        : time.isAfter(from)
+        ? MiningAmount.integer(time.difference(from).inMicroseconds)
+        : MiningAmount.zero;
     while (true) {
       var boundary = end;
       for (var i = 0; i < mines.length; i++) {
