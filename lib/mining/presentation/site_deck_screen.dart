@@ -378,12 +378,20 @@ class _PrototypeSiteCard extends StatelessWidget {
     final silhouette =
         MiningContentRegistry.resourceSilhouettes[card.definition.resource];
     final locked = !card.isUnlocked && !card.canUnlock;
+    final warning = _siteCardWarning(card);
+    final warningReserve = warning.isEmpty
+        ? 0.0
+        : _siteCardWarningTextHeight(
+                MediaQuery.textScalerOf(context),
+                Theme.of(context).textTheme.bodyMedium,
+              ) +
+              4;
     return Semantics(
       container: true,
       label: _siteCardSemantics(card),
       child: Container(
         key: Key('site-card-${card.id.name}'),
-        height: height,
+        height: height + warningReserve,
         clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(18),
@@ -505,7 +513,7 @@ class _PrototypeSiteCard extends StatelessWidget {
                   if (height >= 200 && card.deployedRigs.isNotEmpty)
                     Positioned(
                       left: 22,
-                      bottom: 74,
+                      bottom: 74 + warningReserve,
                       child: Row(
                         children: [
                           for (final rig in card.deployedRigs) ...[
@@ -543,6 +551,18 @@ class _PrototypeSiteCard extends StatelessWidget {
                                 _SiteProgress(card: card)
                               else
                                 const _AvailableSiteMetrics(),
+                              if (warning.isNotEmpty) ...[
+                                const SizedBox(height: 4),
+                                Text(
+                                  warning,
+                                  key: Key(
+                                    'site-card-${card.id.name}-dry-warning',
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: _siteCardWarningStyle,
+                                ),
+                              ],
                             ],
                           ),
                         ),
@@ -897,6 +917,39 @@ class _CardAction extends StatelessWidget {
   );
 }
 
+/// One pluralized dry/idle warning shared by the visible copy and semantics of
+/// both Site Deck layouts. Empty when every mine still has HP.
+String _siteCardWarning(MiningSiteCardView card) {
+  final mines = card.dryMineCount;
+  if (mines == 0) return '';
+  final rigs = card.idleRigCount;
+  return '$mines MINE${mines == 1 ? '' : 'S'} DRY · '
+      '$rigs RIG${rigs == 1 ? '' : 'S'} IDLE';
+}
+
+const TextStyle _siteCardWarningStyle = TextStyle(
+  color: MiningTheme.warning,
+  fontSize: 10,
+  fontWeight: FontWeight.w800,
+  letterSpacing: .4,
+);
+
+/// Measured height of the warning row's text at [textScaler], so portrait
+/// cards reserve exactly the added row instead of a fixed guess.
+double _siteCardWarningTextHeight(TextScaler textScaler, TextStyle? baseStyle) {
+  final painter = TextPainter(
+    text: TextSpan(
+      text: '2 MINES DRY · 2 RIGS IDLE',
+      style: (baseStyle ?? const TextStyle()).merge(_siteCardWarningStyle),
+    ),
+    textDirection: TextDirection.ltr,
+    textScaler: textScaler,
+  )..layout();
+  final height = painter.height;
+  painter.dispose();
+  return height;
+}
+
 /// One card-label helper owns the `FULL` overlay: a cargo-full operational
 /// card reads FULL in portrait semantics, landscape semantics, and the
 /// landscape state chip, while chip/border color still comes from
@@ -910,11 +963,14 @@ String _siteCardLabel(MiningSiteCardView card) => card.isCargoFull
         MiningSiteCardState.operational => 'OPERATIONAL',
       };
 
-/// Card semantics: name and state, plus the time to full while producing.
+/// Card semantics: name and state, the time to full while producing, and the
+/// shared dry/idle warning when one applies.
 String _siteCardSemantics(MiningSiteCardView card) {
   final timeToFull = card.timeToFull;
+  final warning = _siteCardWarning(card);
   return '${card.name}, ${_siteCardLabel(card)} site'
-      '${timeToFull == null ? '' : ', full in ${formatMiningDuration(timeToFull)}'}';
+      '${timeToFull == null ? '' : ', full in ${formatMiningDuration(timeToFull)}'}'
+      '${warning.isEmpty ? '' : ', ${warning.toLowerCase()}'}';
 }
 
 /// Sell action for Site Deck chrome. Enabled only by `view.sale.canSell`;
@@ -1001,11 +1057,17 @@ class _SiteCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final stateLabel = _siteCardLabel(card);
-    final artHeight = MediaQuery.sizeOf(context).height < 500
-        ? 148.0
-        : card.isUnlocked
-        ? 196.0
-        : 128.0;
+    final warning = _siteCardWarning(card);
+    // A separate warning row reserves its own height above the two-line
+    // status and below the lifted title/gauge. Only dry cards grow.
+    final warningReserve = warning.isEmpty ? 0.0 : 22.0;
+    final artHeight =
+        (MediaQuery.sizeOf(context).height < 500
+            ? 148.0
+            : card.isUnlocked
+            ? 196.0
+            : 128.0) +
+        warningReserve;
     final silhouette =
         MiningContentRegistry.resourceSilhouettes[card.definition.resource];
     final status = !card.isUnlocked
@@ -1017,7 +1079,7 @@ class _SiteCard extends StatelessWidget {
         ? 'FULL · ${card.rate.toStringAsFixed(2)}/s · '
               '${formatMiningUnits(card.cargo)} / ${formatMiningUnits(card.capacity)}\n'
               'SELL TO RESUME'
-        : card.rate <= 0
+        : !card.isOperational
         ? 'IDLE'
         : '${card.rate.toStringAsFixed(2)}/s  ·  ${formatMiningUnits(card.cargo)} / ${formatMiningUnits(card.capacity)}'
               '${card.timeToFull == null ? '' : '\nFULL IN ${formatMiningDuration(card.timeToFull!).toUpperCase()}'}';
@@ -1074,7 +1136,7 @@ class _SiteCard extends StatelessWidget {
               Positioned(
                 left: 12,
                 right: card.isUnlocked ? 74 : 12,
-                bottom: 58,
+                bottom: 58 + warningReserve,
                 child: Row(
                   children: [
                     if (silhouette != null)
@@ -1132,7 +1194,7 @@ class _SiteCard extends StatelessWidget {
               if (card.isUnlocked)
                 Positioned(
                   right: 10,
-                  bottom: 54,
+                  bottom: 54 + warningReserve,
                   child: MiningCargoGauge(
                     key: Key('site-card-${card.id.name}-cargo-gauge'),
                     cargo: card.cargo,
@@ -1148,15 +1210,29 @@ class _SiteCard extends StatelessWidget {
                 child: Row(
                   children: [
                     Expanded(
-                      child: Text(
-                        status,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: MiningTheme.secondaryText,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                        ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (warning.isNotEmpty)
+                            Text(
+                              warning,
+                              key: Key('site-card-${card.id.name}-dry-warning'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: _siteCardWarningStyle,
+                            ),
+                          Text(
+                            status,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: MiningTheme.secondaryText,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                     const SizedBox(width: 8),

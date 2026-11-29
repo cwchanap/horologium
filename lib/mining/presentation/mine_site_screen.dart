@@ -21,6 +21,9 @@ import 'package:horologium/mining/presentation/mining_visuals.dart';
 // horizontal FleetDock.
 const double _portraitCashChipTop = 54;
 const double _portraitBackTop = 146;
+const double _idleHintTop = 4;
+const double _idleHintGap = 4;
+const EdgeInsets _idleHintPadding = EdgeInsets.fromLTRB(8, 5, 10, 5);
 const double _portraitBackLeft = 14;
 const double _portraitBackWidth = _MineChromeButton.width;
 const double _portraitCargoTop = 50;
@@ -57,6 +60,46 @@ const double _mapSellGap = 4;
 /// Larger gap kept between the depth rail and the portrait Sell column, so
 /// the bottom map row stays reachable below the rail at maximum scroll.
 const double _portraitRailSellGap = 12;
+
+/// Copy of the compact, noninteractive idle strip. The row reads recall and
+/// redeploy because drag-and-drop does not exist yet.
+String mineSiteIdleHintLabel(int idleRigCount) =>
+    '$idleRigCount RIG${idleRigCount == 1 ? '' : 'S'} IDLE · '
+    'RECALL TO REDEPLOY';
+
+/// Worst-case rendered height of the idle hint strip at [textScaler]. The
+/// strip is measured, not fixed, so large text reserves its real row instead
+/// of covering the cash chip or cargo gauge.
+double mineSiteIdleHintHeight(TextScaler textScaler, [TextStyle? baseStyle]) {
+  final painter = TextPainter(
+    text: TextSpan(
+      text: mineSiteIdleHintLabel(4),
+      style: (baseStyle ?? const TextStyle()).merge(_idleHintStyle),
+    ),
+    textDirection: TextDirection.ltr,
+    textScaler: textScaler,
+  )..layout();
+  final height = painter.height;
+  painter.dispose();
+  return height + _idleHintPadding.vertical;
+}
+
+/// Extra top-chrome height consumed by the idle strip. Zero on the shipped
+/// unlimited build, so its cash/cargo/header positions never move.
+double mineSiteIdleHintShift({
+  required int idleRigCount,
+  required TextScaler textScaler,
+  TextStyle? baseStyle,
+}) => idleRigCount == 0
+    ? 0
+    : mineSiteIdleHintHeight(textScaler, baseStyle) + _idleHintGap;
+
+const TextStyle _idleHintStyle = TextStyle(
+  color: MiningTheme.warning,
+  fontSize: 11,
+  fontWeight: FontWeight.w800,
+  letterSpacing: .7,
+);
 
 class MineSiteScreen extends StatefulWidget {
   const MineSiteScreen({
@@ -130,6 +173,12 @@ class _MineSiteScreenState extends State<MineSiteScreen> {
         final landscape = constraints.maxWidth > constraints.maxHeight;
         final textScaler = MediaQuery.textScalerOf(context);
         final ambientTextStyle = Theme.of(context).textTheme.bodyMedium;
+        final idleRigCount = view.rigs.where((rig) => rig.isIdle).length;
+        final topChromeShift = mineSiteIdleHintShift(
+          idleRigCount: idleRigCount,
+          textScaler: textScaler,
+          baseStyle: ambientTextStyle,
+        );
         final sellTop = landscape
             ? 0.0
             : portraitMineSellTop(
@@ -153,7 +202,10 @@ class _MineSiteScreenState extends State<MineSiteScreen> {
         final viewportInsets = landscape
             ? EdgeInsets.fromLTRB(
                 pad.left,
-                math.max(pad.top, _landscapeCargoTop + _landscapeCargoSize),
+                math.max(
+                  pad.top,
+                  _landscapeCargoTop + _landscapeCargoSize + topChromeShift,
+                ),
                 _landscapeCargoRight + _landscapeCargoSize,
                 math.max(
                   pad.bottom +
@@ -164,7 +216,10 @@ class _MineSiteScreenState extends State<MineSiteScreen> {
               )
             : EdgeInsets.fromLTRB(
                 pad.left + _portraitBackLeft + _portraitBackWidth,
-                pad.top + _portraitCargoTop + _portraitCargoSize,
+                pad.top +
+                    _portraitCargoTop +
+                    _portraitCargoSize +
+                    topChromeShift,
                 pad.right + _portraitCargoRight + _portraitCargoSize,
                 math.max(
                   pad.bottom + _portraitNavHeight,
@@ -195,13 +250,58 @@ class _MineSiteScreenState extends State<MineSiteScreen> {
                   onSellCargo: onSellCargo,
                   portraitTopInset: pad.top,
                   viewportInsets: viewportInsets,
+                  topChromeShift: topChromeShift,
                   cashChipHitKey: _cashChipHitKey,
                   cargoGaugeHitKey: _cargoGaugeHitKey,
                 ),
               ),
+              if (idleRigCount > 0)
+                Positioned(
+                  key: const Key('mine-site-idle-hint'),
+                  top: pad.top + _idleHintTop,
+                  left: pad.left + 12,
+                  right:
+                      (landscape
+                          ? landscapeRightRailWidth + pad.right
+                          : pad.right) +
+                      12,
+                  child: IgnorePointer(
+                    child: Container(
+                      padding: _idleHintPadding,
+                      decoration: BoxDecoration(
+                        color: const Color(0xD9060A10),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: MiningTheme.warning.withValues(alpha: .55),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.pause_circle_outline_rounded,
+                            color: MiningTheme.warning,
+                            size: 14,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                mineSiteIdleHintLabel(idleRigCount),
+                                maxLines: 1,
+                                style: _idleHintStyle,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
               if (landscape) ...[
                 Positioned(
-                  top: _landscapeCashChipTop,
+                  top: _landscapeCashChipTop + topChromeShift,
                   left: pad.left,
                   child: MiningCashChip(
                     key: _cashChipHitKey,
@@ -252,7 +352,7 @@ class _MineSiteScreenState extends State<MineSiteScreen> {
                 ),
               ] else ...[
                 Positioned(
-                  top: _portraitCashChipTop + pad.top,
+                  top: _portraitCashChipTop + pad.top + topChromeShift,
                   left: 0,
                   child: MiningCashChip(key: _cashChipHitKey, cash: cash),
                 ),
@@ -307,6 +407,7 @@ class _CavernScene extends StatelessWidget {
     required this.onSellCargo,
     this.portraitTopInset = 0,
     this.viewportInsets = EdgeInsets.zero,
+    this.topChromeShift = 0,
     required this.cashChipHitKey,
     required this.cargoGaugeHitKey,
   });
@@ -320,6 +421,7 @@ class _CavernScene extends StatelessWidget {
   final VoidCallback onSellCargo;
   final double portraitTopInset;
   final EdgeInsets viewportInsets;
+  final double topChromeShift;
   final GlobalKey cashChipHitKey;
   final GlobalKey cargoGaugeHitKey;
 
@@ -353,9 +455,14 @@ class _CavernScene extends StatelessWidget {
                 railTop: landscape
                     ? math.max(
                         padding.top,
-                        _landscapeCargoTop + _landscapeCargoSize,
+                        _landscapeCargoTop +
+                            _landscapeCargoSize +
+                            topChromeShift,
                       )
-                    : padding.top + _portraitCargoTop + _portraitCargoSize,
+                    : padding.top +
+                          _portraitCargoTop +
+                          _portraitCargoSize +
+                          topChromeShift,
                 railBottom: landscape
                     ? constraints.maxHeight - padding.bottom
                     : sellTop! - _portraitRailSellGap,
@@ -370,8 +477,8 @@ class _CavernScene extends StatelessWidget {
             ),
             Positioned(
               top: landscape
-                  ? _landscapeCargoTop
-                  : _portraitCargoTop + portraitTopInset,
+                  ? _landscapeCargoTop + topChromeShift
+                  : _portraitCargoTop + portraitTopInset + topChromeShift,
               right: landscape ? _landscapeCargoRight : _portraitCargoRight,
               child: KeyedSubtree(
                 key: cargoGaugeHitKey,
