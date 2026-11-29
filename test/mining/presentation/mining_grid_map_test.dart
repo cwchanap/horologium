@@ -2370,6 +2370,37 @@ void main() {
           .value,
       closeTo(.75, .001),
     );
+
+    // A dry static deposit greys out, and refill removes the treatment.
+    await _pumpMap(
+      tester,
+      _view(
+        staticMiningSiteId,
+        content: content,
+        mines: minesAt({
+          0: 0,
+        }, refillAtUtc: _start.add(const Duration(hours: 1))),
+      ),
+      (_) {},
+    );
+    expect(
+      find.byKey(const Key('static-deposit-exhausted-0-20-1')),
+      findsOneWidget,
+    );
+    expect(
+      tester
+          .widget<Opacity>(
+            find.byKey(const Key('static-deposit-exhausted-0-20-1')),
+          )
+          .opacity,
+      .45,
+    );
+
+    await _pumpMap(tester, _view(staticMiningSiteId, content: content), (_) {});
+    expect(
+      find.byKey(const Key('static-deposit-exhausted-0-20-1')),
+      findsNothing,
+    );
   });
 
   testWidgets('shows real HP on surveyed finite mines and slots on unlimited', (

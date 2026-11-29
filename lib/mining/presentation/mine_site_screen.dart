@@ -117,6 +117,7 @@ class MineSiteScreen extends StatefulWidget {
     this.cash = 0,
     this.reducedMotion = false,
     this.impactSequence = 0,
+    this.impactEpoch = 0,
     this.onMiningImpact,
   });
 
@@ -133,6 +134,10 @@ class MineSiteScreen extends StatefulWidget {
   final int cash;
   final bool reducedMotion;
   final int impactSequence;
+
+  /// Bumped by the shell when the app leaves the foreground, so any active or
+  /// deferred impact is invalidated without inventing a production sequence.
+  final int impactEpoch;
   final VoidCallback? onMiningImpact;
 
   @override
@@ -166,6 +171,7 @@ class _MineSiteScreenState extends State<MineSiteScreen> {
     final cash = widget.cash;
     final reducedMotion = widget.reducedMotion;
     final impactSequence = widget.impactSequence;
+    final impactEpoch = widget.impactEpoch;
     final onMiningImpact = widget.onMiningImpact;
     final pad = MediaQuery.paddingOf(context);
     return LayoutBuilder(
@@ -245,6 +251,7 @@ class _MineSiteScreenState extends State<MineSiteScreen> {
                   landscape: landscape,
                   reducedMotion: reducedMotion,
                   impactSequence: impactSequence,
+                  impactEpoch: impactEpoch,
                   onMiningImpact: onMiningImpact,
                   onGridCellTap: onGridCellTap,
                   onSellCargo: onSellCargo,
@@ -402,6 +409,7 @@ class _CavernScene extends StatelessWidget {
     required this.landscape,
     required this.reducedMotion,
     required this.impactSequence,
+    required this.impactEpoch,
     this.onMiningImpact,
     required this.onGridCellTap,
     required this.onSellCargo,
@@ -416,6 +424,7 @@ class _CavernScene extends StatelessWidget {
   final bool landscape;
   final bool reducedMotion;
   final int impactSequence;
+  final int impactEpoch;
   final VoidCallback? onMiningImpact;
   final ValueChanged<MiningGridCell> onGridCellTap;
   final VoidCallback onSellCargo;
@@ -446,6 +455,7 @@ class _CavernScene extends StatelessWidget {
                 landscape: landscape,
                 reducedMotion: reducedMotion,
                 impactSequence: impactSequence,
+                impactEpoch: impactEpoch,
                 onMiningImpact: onMiningImpact,
                 onGridCellTap: onGridCellTap,
                 viewportInsets: viewportInsets,
@@ -522,6 +532,7 @@ class _MineCavern extends StatelessWidget {
     required this.landscape,
     required this.reducedMotion,
     required this.impactSequence,
+    required this.impactEpoch,
     this.onMiningImpact,
     required this.onGridCellTap,
     this.viewportInsets = EdgeInsets.zero,
@@ -538,6 +549,7 @@ class _MineCavern extends StatelessWidget {
   final bool landscape;
   final bool reducedMotion;
   final int impactSequence;
+  final int impactEpoch;
   final VoidCallback? onMiningImpact;
   final ValueChanged<MiningGridCell> onGridCellTap;
   final EdgeInsets viewportInsets;
@@ -574,6 +586,7 @@ class _MineCavern extends StatelessWidget {
             view: view,
             onCellTap: onGridCellTap,
             impactSequence: impactSequence,
+            impactEpoch: impactEpoch,
             onMiningImpact: onMiningImpact,
             reducedMotion: reducedMotion,
             viewportInsets: viewportInsets,

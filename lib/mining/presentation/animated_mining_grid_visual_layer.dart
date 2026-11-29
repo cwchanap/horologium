@@ -16,12 +16,105 @@ String _depositKey(MiningDepositDefinition definition) =>
 
 /// A rig eligible to swing for one impact sequence, snapshotted so a replaced,
 /// recalled or moved rig cannot inherit the swing and an unlimited strike has
-/// no fabricated damage number.
-typedef _StrikeSnapshot = ({
-  MiningDepositDefinition target,
-  RigTier tier,
-  double? drainPerSecond,
-});
+/// no fabricated damage number. [damage] is the observed HP loss apportioned to
+/// this rig's previous drain; it is null for unlimited mines.
+class MiningStrikeSnapshot {
+  const MiningStrikeSnapshot({
+    required this.target,
+    required this.tier,
+    required this.damage,
+  });
+
+  final MiningDepositDefinition target;
+  final RigTier tier;
+  final double? damage;
+}
+
+/// Presentation-only result of diffing two site views for one impact sequence.
+class MiningImpactPlan {
+  const MiningImpactPlan({required this.exhaust, required this.strikes});
+
+  final Set<MiningDepositDefinition> exhaust;
+  final Map<MiningGridCell, MiningStrikeSnapshot> strikes;
+}
+
+/// Derives one impact sequence from the previous and current views only: a rig
+/// present in both with the same tier on a previously working mine. Unlimited
+/// production requires actual cargo growth; finite production requires an
+/// actual HP decrease, which includes the positive-to-zero final strike.
+/// Finite strike damage uses the observed HP loss apportioned by the previous
+/// working rigs' published drain rates, so a final dry strike never reads -0.
+@visibleForTesting
+MiningImpactPlan planMiningImpact({
+  required MineSiteView previous,
+  required MineSiteView current,
+}) {
+  final oldDeposits = {
+    for (final deposit in previous.deposits) deposit.definition: deposit,
+  };
+  final newDeposits = {
+    for (final deposit in current.deposits) deposit.definition: deposit,
+  };
+  final oldRigs = {for (final rig in previous.rigs) rig.placement.cell: rig};
+  final cargoGrew = current.cargo > previous.cargo;
+  final exhaust = <MiningDepositDefinition>{};
+  final strikes = <MiningGridCell, MiningStrikeSnapshot>{};
+
+  /// Previous working drain per finite deposit, used to split actual HP loss.
+  final oldDrainByDeposit =
+      <MiningDepositDefinition, Map<MiningGridCell, double>>{};
+  for (final rig in previous.rigs) {
+    final deposit = oldDeposits[rig.target];
+    final drain = rig.drainPerSecond;
+    if (deposit == null ||
+        deposit.maxHp == null ||
+        (deposit.remainingHp ?? 0) <= 0 ||
+        drain == null ||
+        drain <= 0) {
+      continue;
+    }
+    (oldDrainByDeposit[rig.target] ??= {})[rig.placement.cell] = drain;
+  }
+
+  for (final rig in current.rigs) {
+    final oldRig = oldRigs[rig.placement.cell];
+    if (oldRig == null || oldRig.placement.tier != rig.placement.tier) {
+      continue;
+    }
+    final oldDeposit = oldDeposits[rig.target];
+    final newDeposit = newDeposits[rig.target];
+    if (oldDeposit == null || newDeposit == null) continue;
+    if (newDeposit.maxHp == null) {
+      if (!cargoGrew) continue;
+      strikes[rig.placement.cell] = MiningStrikeSnapshot(
+        target: rig.target,
+        tier: rig.placement.tier,
+        damage: null,
+      );
+      continue;
+    }
+    final oldHp = oldDeposit.remainingHp;
+    final newHp = newDeposit.remainingHp;
+    // Null is full for a finite mine; a dry previous view cannot strike until
+    // a later productive tick after refill.
+    if (oldHp == null || newHp == null || oldHp <= 0 || newHp >= oldHp) {
+      continue;
+    }
+    final losses = oldDrainByDeposit[rig.target] ?? const {};
+    final totalDrain = losses.values.fold<double>(0, (sum, v) => sum + v);
+    final oldDrain = losses[rig.placement.cell] ?? 0;
+    final share = totalDrain > 0
+        ? oldDrain / totalDrain
+        : 1 / current.rigs.where((other) => other.target == rig.target).length;
+    strikes[rig.placement.cell] = MiningStrikeSnapshot(
+      target: rig.target,
+      tier: rig.placement.tier,
+      damage: (oldHp - newHp) * share,
+    );
+    if (newHp == 0) exhaust.add(rig.target);
+  }
+  return MiningImpactPlan(exhaust: exhaust, strikes: strikes);
+}
 
 /// HPA-451 authored art/animation for an animated mine site grid, drawn from
 /// one [MiningDepositFrames] family. Owns only visuals: one impact controller,
@@ -34,6 +127,7 @@ class AnimatedMiningGridVisualLayer extends StatefulWidget {
     required this.view,
     required this.frames,
     required this.impactSequence,
+    this.impactEpoch = 0,
     required this.reducedMotion,
     required this.cellSize,
     this.onMiningImpact,
@@ -42,6 +136,10 @@ class AnimatedMiningGridVisualLayer extends StatefulWidget {
   final MineSiteView view;
   final MiningDepositFrames frames;
   final int impactSequence;
+
+  /// Shell-owned background invalidation marker. A change stops any active or
+  /// pending strike without firing a synthetic sequence.
+  final int impactEpoch;
   final bool reducedMotion;
   final double cellSize;
   final VoidCallback? onMiningImpact;
@@ -95,8 +193,8 @@ class _AnimatedMiningGridVisualLayerState
   /// Rig cells eligible to swing for the current (or deferred) sequence, with
   /// the target/tier they had when the impact was detected. Unlimited strikes
   /// carry a null drain and render no damage label.
-  final Map<MiningGridCell, _StrikeSnapshot> _strikingRigs = {};
-  final Map<MiningGridCell, _StrikeSnapshot> _pendingStrikingRigs = {};
+  final Map<MiningGridCell, MiningStrikeSnapshot> _strikingRigs = {};
+  final Map<MiningGridCell, MiningStrikeSnapshot> _pendingStrikingRigs = {};
 
   /// Counts settled-failed precache attempts the family has recovered from.
   /// Keys every deposit frame [Image]: a mounted Image stays subscribed to
@@ -218,7 +316,7 @@ class _AnimatedMiningGridVisualLayerState
 
   void _fireImpact(
     Set<MiningDepositDefinition> exhaust,
-    Map<MiningGridCell, _StrikeSnapshot> strikes,
+    Map<MiningGridCell, MiningStrikeSnapshot> strikes,
   ) {
     _impactContactHandled = false;
     _impactController.forward(from: 0);
@@ -233,7 +331,7 @@ class _AnimatedMiningGridVisualLayerState
   void _deferImpact(
     int sequence,
     Set<MiningDepositDefinition> exhaust,
-    Map<MiningGridCell, _StrikeSnapshot> strikes,
+    Map<MiningGridCell, MiningStrikeSnapshot> strikes,
   ) {
     _impactContactHandled = true;
     _pendingImpactSequence = sequence;
@@ -304,58 +402,9 @@ class _AnimatedMiningGridVisualLayerState
   }
 
   /// Eligibility for one foreground impact sequence, derived only from the
-  /// previous and current views: a rig present in both, on a mine that was
-  /// working in the previous view. Unlimited production requires actual cargo
-  /// growth; finite production requires an actual HP decrease, which includes
-  /// the positive-to-zero final strike.
-  ({
-    Set<MiningDepositDefinition> exhaust,
-    Map<MiningGridCell, _StrikeSnapshot> strikes,
-  })
-  _impactEligibility(MineSiteView oldView) {
-    final oldDeposits = {
-      for (final deposit in oldView.deposits) deposit.definition: deposit,
-    };
-    final newDeposits = {
-      for (final deposit in widget.view.deposits) deposit.definition: deposit,
-    };
-    final oldRigs = {for (final rig in oldView.rigs) rig.placement.cell: rig};
-    final cargoGrew = widget.view.cargo > oldView.cargo;
-    final exhaust = <MiningDepositDefinition>{};
-    final strikes = <MiningGridCell, _StrikeSnapshot>{};
-    for (final rig in widget.view.rigs) {
-      final oldRig = oldRigs[rig.placement.cell];
-      if (oldRig == null || oldRig.placement.tier != rig.placement.tier) {
-        continue;
-      }
-      final oldDeposit = oldDeposits[rig.target];
-      final newDeposit = newDeposits[rig.target];
-      if (oldDeposit == null || newDeposit == null) continue;
-      if (newDeposit.maxHp == null) {
-        if (!cargoGrew) continue;
-        strikes[rig.placement.cell] = (
-          target: rig.target,
-          tier: rig.placement.tier,
-          drainPerSecond: null,
-        );
-        continue;
-      }
-      final oldHp = oldDeposit.remainingHp;
-      final newHp = newDeposit.remainingHp;
-      // Null is full for a finite mine; a dry previous view cannot strike
-      // until a later productive tick after refill.
-      if (oldHp == null || newHp == null || oldHp <= 0 || newHp >= oldHp) {
-        continue;
-      }
-      strikes[rig.placement.cell] = (
-        target: rig.target,
-        tier: rig.placement.tier,
-        drainPerSecond: rig.drainPerSecond,
-      );
-      if (newHp == 0) exhaust.add(rig.target);
-    }
-    return (exhaust: exhaust, strikes: strikes);
-  }
+  /// previous and current views via [planMiningImpact].
+  MiningImpactPlan _impactEligibility(MineSiteView oldView) =>
+      planMiningImpact(previous: oldView, current: widget.view);
 
   /// Drops snapshot entries whose rig was recalled, replaced or moved and
   /// exhaust beats whose mine refilled. A new impact sequence replaces both
@@ -364,7 +413,7 @@ class _AnimatedMiningGridVisualLayerState
     final liveRigs = {
       for (final rig in widget.view.rigs) rig.placement.cell: rig.placement,
     };
-    void pruneStrikes(Map<MiningGridCell, _StrikeSnapshot> snapshot) {
+    void pruneStrikes(Map<MiningGridCell, MiningStrikeSnapshot> snapshot) {
       snapshot.removeWhere((cell, strike) {
         final placement = liveRigs[cell];
         return placement == null || placement.tier != strike.tier;
@@ -385,30 +434,32 @@ class _AnimatedMiningGridVisualLayerState
     );
   }
 
+  /// Stops every active/deferred strike and returns to the resting frame. Used
+  /// for an empty rig set and for a background transition (impact epoch).
+  void _invalidateImpacts() {
+    _impactContactHandled = true;
+    _impactController.stop();
+    _impactController.value = 1;
+    _exhaustDeposits.clear();
+    _strikingRigs.clear();
+    _pendingExhaustDeposits.clear();
+    _pendingStrikingRigs.clear();
+    _pendingImpactSequence = null;
+    _deferTimer?.cancel();
+    _deferTimer = null;
+  }
+
   @override
   void didUpdateWidget(AnimatedMiningGridVisualLayer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.view.rigs.isEmpty) {
-      _impactContactHandled = true;
-      _impactController.stop();
-      _impactController.value = 1;
-      _exhaustDeposits.clear();
-      _strikingRigs.clear();
-      _pendingExhaustDeposits.clear();
-      _pendingStrikingRigs.clear();
-      _pendingImpactSequence = null;
-      _deferTimer?.cancel();
-      _deferTimer = null;
+    if (widget.impactEpoch != oldWidget.impactEpoch) {
+      _invalidateImpacts();
+    } else if (widget.view.rigs.isEmpty) {
+      _invalidateImpacts();
     } else if (widget.impactSequence != oldWidget.impactSequence) {
       final eligibility = _impactEligibility(oldWidget.view);
       if (eligibility.exhaust.isEmpty && eligibility.strikes.isEmpty) {
-        _pendingImpactSequence = null;
-        _pendingExhaustDeposits.clear();
-        _pendingStrikingRigs.clear();
-        _exhaustDeposits.clear();
-        _strikingRigs.clear();
-        _impactController.stop();
-        _impactController.value = 1;
+        _invalidateImpacts();
       } else if (_framesReady) {
         _fireImpact(eligibility.exhaust, eligibility.strikes);
       } else {
@@ -463,8 +514,8 @@ class _AnimatedMiningGridVisualLayerState
   Widget? _damageLabel(MineSiteRigView rig, double cell) {
     if (!_impactContactHandled) return null;
     final strike = _strikingRigs[rig.placement.cell];
-    final drain = strike?.drainPerSecond;
-    if (strike == null || drain == null) return null;
+    final damage = strike?.damage;
+    if (strike == null || damage == null) return null;
     final t = _t;
     if (t < .46 || t >= 1.0) return null;
     final tail = (t - .46) / .54;
@@ -504,7 +555,7 @@ class _AnimatedMiningGridVisualLayerState
         child: Opacity(
           opacity: (1 - tail).clamp(0.0, 1.0),
           child: Text(
-            '-${_formatDrain(drain)}',
+            '-${_formatDamage(damage)}',
             textAlign: TextAlign.center,
             // Scene-space chrome like the chip it clears: text scale must not
             // grow the label past the fixed clearance above the chip band.
@@ -521,9 +572,9 @@ class _AnimatedMiningGridVisualLayerState
     );
   }
 
-  String _formatDrain(double drain) => drain == drain.roundToDouble()
-      ? drain.toStringAsFixed(0)
-      : drain.toStringAsFixed(1);
+  String _formatDamage(double damage) => damage == damage.roundToDouble()
+      ? damage.toStringAsFixed(0)
+      : damage.toStringAsFixed(1);
 
   @override
   Widget build(BuildContext context) {
