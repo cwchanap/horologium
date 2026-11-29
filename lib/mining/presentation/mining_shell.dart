@@ -973,6 +973,7 @@ class _MiningShellState extends State<MiningShell>
     OfflineProductionSummary? second,
   ) => mergeOfflineProductionSummaries(first, second);
 
+  @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _lifecycleEpoch++;
     switch (state) {

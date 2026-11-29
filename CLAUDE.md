@@ -28,7 +28,9 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
   UTC window over every unlocked planet, applies technology and rig effects,
   advances between depletion, refill, and cargo-full boundaries, and reports
   per-planet production plus flat full-site IDs without reading Flutter or
-  device state. The kernel interprets existing rate/limit doubles using their
+  device state. One pure per-site advance routine owns per-mine HP, two-hour
+  refill deadlines, and shared cargo; `projectTimeToFull` calls the same
+  routine. The kernel interprets existing rate/limit doubles using their
   shortest decimal text and integrates exact elapsed time, HP, and cargo.
   Positive durations stay exact; only the reported UTC timestamp is ceiled.
 - `MiningSaveRepository` exclusively owns the mining-save SharedPreferences
@@ -42,23 +44,39 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
 - A non-null `MiningVisuals.depositFramesFor` result identifies an approved animated mining site; other sites use the static layer. An animated site's transient shell-owned `impactSequence` presents passive one-second deterministic production; animation is not an economy clock.
 - `MiningController`, `MiningSimulation`, `MineSiteView`, and `_displayState` remain authoritative. User-initiated mutations may publish their accrued state immediately and do not fabricate mining impacts.
 - Animated-site robot/deposit animation never calls the controller or persists animation/variant state. Cold-load/resume production is never replayed as historical strikes.
-- Real HP comes from the simulation and save. The old animated-site cosmetic
-  HP stays presentation-only until the visual task removes it; animation never
-  mutates or persists real HP.
+- Real HP comes from the simulation and save. Animation derives strikes and
+  dry art from real per-deposit view deltas, never mutates or persists HP, and
+  never replays offline history. Displayed damage is presentation feedback
+  apportioned from observed loss, not simulation state.
+- Mine Site renders real HP/slot/countdown chrome only for surveyed finite
+  deposits; unlimited deposits expose true slot fractions but never HP or
+  damage. Dry deposits keep rubble art with a bounded DRY countdown and IDLE
+  rig badges, and the shell shows a noninteractive idle hint strip. Site Deck
+  cards add a compact dry/idle warning, and an all-dry staffed card stays
+  operational. All of that is presentation state, never persisted.
+- All ten deposits at each of the fifteen authored sites are unlimited (null
+  authored max HP), so the shipped build never shows HP, damage, EXHAUSTED,
+  refill timers, or idle rigs. Finite HP exists only through
+  `MiningContentRegistry.stellarMining(maxMineHp: ...)` in tests. HPA-1244 owns
+  authored HP, progression use of `everExhausted`, and live finite-state
+  browser verification; do not add runtime flags or player settings here.
 - Add an animated site only with an approved frame family and a new `depositFramesFor` case; there is no visual registry.
 
 Mine Site is a native vertical scroll over a deterministic 8×22 grid.
 Each site derives ten 1×1/2×2/3×3/4×4 deposits in four Surveying-gated bands
 from its site ID; geometry is not persisted. Rigs occupy one cell and mine
-their unique orthogonally adjacent resource. Placement needs a free unique
-perimeter cell and a free slot (capacity is the deposit width). Sites remain
-capped at four rigs. Static perimeter geometry is cached with content,
-placement legality stays centralized
-in mining_grid.dart, and production remains aggregate/deterministic in
-MiningSimulation. Animated sites share one visual layer and only mined resources
-participate in its per-frame animation builder. An invalid persisted placement
-resets the complete mining save through the existing recovery boundary; there is
-no migration.
+their unique orthogonally adjacent deposit; each deposit's rigs work in
+parallel with every other deposit and all cargo shares one site pool.
+Placement needs a free unique perimeter cell, a free site slot (four per
+site), and a free deposit slot (the deposit's width, 1–4). Occupied slots
+include rigs on a dry deposit; a dry deposit stays a legal target when a slot
+is free, and its rig idles until refill. Static perimeter geometry is cached
+with content, placement legality stays centralized in mining_grid.dart, and
+production is per-deposit and deterministic in MiningSimulation. Animated
+sites share one visual layer and only mined resources participate in its
+per-frame animation builder. An invalid persisted placement resets the
+complete mining save through the existing recovery boundary; there is no
+migration.
 
 - old rigByNode saves intentionally recover fresh through the invalid-save boundary
 - `_displayNotifier` remains a shell rebuild channel for live modal HUDs, not state ownership
@@ -85,8 +103,10 @@ one flat map containing all fifteen authored `MiningSiteId` values. `docks` is
 a separate map from each of the five authored `MiningPlanetId` values to four
 `DockBayId` slots. Each site has exactly `unlocked`, `commissioned`,
 `storedAmount`, `rigPlacements`, `mines`, and `accrualRemainders`. `mines` is
-in authored deposit order; null HP is full or unlimited. Each dock stores a
-`RigTier` or null.
+exactly ten entries in authored deposit order, each with `remainingHp`,
+`refillAtUtc`, and `everExhausted`. Null HP means full or unlimited against the
+authored max; zero HP requires a UTC deadline and `everExhausted` true;
+nonzero or null HP has no deadline. Each dock stores a `RigTier` or null.
 
 - Missing data creates and persists a fresh initial state.
 - Malformed, incompatible, and pre-release mining data clean-reset to a fresh
@@ -100,6 +120,17 @@ in authored deposit order; null HP is full or unlimited. Each dock stores a
   and checkpoints; sale clears cargo only, refill clears that mine's HP.
   Reproject cargo against capacity after deploy, recall, upgrade or Logistics
   without changing the exact amount. Recall tests the exact cargo.
+- Locked sites and every site on a locked planet must stay pristine before HP
+  normalization, and relaunch drops all mine progress with the rest of the run.
+- A finite mine refills exactly two hours after depletion, on real UTC, even
+  while away, unstaffed, or with full storage. Refill clears HP to null and the
+  deadline but keeps `everExhausted`. Selling cargo never heals HP, and deploy,
+  recall, and upgrade never reset HP or history.
+- Remainder size is deliberately unbounded: valid transitions can grow
+  denominator digits without a fixed cap. Crafted or very long-lived local
+  saves can stall the UI while reducing and validating huge rationals. This is
+  parked risk of the approved exact-accrual contract; do not cap, round, or
+  drop remainders without an explicit contract change.
 - Canonical exact cargo round-trips untouched. Without a remainder, the reader
   still clamps over-capacity cargo after applying saved Logistics.
 - Legacy preference keys are ignored and never interpreted as mining state.
@@ -130,7 +161,11 @@ the single rig-price formula (planet `rigSpawnCost` × 2^tier index), shared
 by the controller, fleet dock, and journey. `spawnRig(tier:)` buys exactly
 the requested tier into the first free dock bay and defaults to T1;
 `upgradePlacedRig` raises a placed rig one tier in its cell by consuming a
-same-tier dock rig under the shared `rigMergeFailure` rule. Each site's
+same-tier dock rig under the shared `rigMergeFailure` rule. Every deployed
+rig, including one on a dry mine, counts toward capacity; only rigs on an
+unlimited or positive-HP mine contribute rate, in original placement order.
+Full storage keeps the nominal working rate but stops production and HP
+drain. Each site's
 `baseCapacity` is its base rate times `MiningContentRegistry.storageWindow`
 (2 hours), so storage holds two hours of base production; Logistics extends
 that window and Extraction shortens it. Offline accrual is capped at a fixed
@@ -150,6 +185,15 @@ user must sell before recalling. The shell's foreground timer refreshes the
 controller once per second; initialization/lifecycle accrual remains
 clock-based and deterministic. The offline-return sheet only surfaces for an
 away interval of at least five minutes; shorter absences accrue silently.
+
+`SiteMetrics` is the shared instantaneous read model: rate over working rigs,
+capacity over all deployed rigs, and `dryMineCount`/`idleRigCount` (dry mines
+count even without rigs; full storage is not idleness). Straight-line
+time-to-full is gone: `MiningSimulation.projectTimeToFull` runs the same site
+event routine from `lastAccruedAtUtc` and gives up beyond the 24-hour offline
+horizon. Only Site Deck cards and `nextStorageFull` call it, and
+`nextStorageFull` alone drives the single storage alert. There is no dry-mine
+notification; an unfillable-in-24h site shows no FULL IN and arms no alert.
 
 Resource identity is the exhaustive `ResourceType` enum in
 `lib/game/resources/resource_type.dart`. Use enum keys and exhaustive switches;
@@ -204,11 +248,18 @@ flutter build web
 flutter build ios --simulator --debug
 ```
 
+CI pins Flutter 3.47.4 (`.github/workflows/flutter_ci.yml`). Pixel golden
+baselines are Linux-only and generated and verified with that pinned SDK; the
+host SDK may differ by renderer revision. Run the golden file in the pinned
+environment and never regenerate baselines with the host SDK. Normal
+widget/layout assertions stay active on macOS and Chrome.
+
 The public-action journey is
 `test/integration/merge_mining_journey_test.dart`; it must initialize a fresh
 save and use only controller actions to merge, commission, sell, research,
 unlock, travel, reward, and reload through Io Frontier — the final authored
 planet — then relaunch and replay a complete, faster second run through Io
-again.
+again. Run both existing visit cadences (2h and 6h) with their timing bands
+unchanged.
 
 `AGENTS.md` is the repository-relative symlink to this guidance file.
