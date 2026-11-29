@@ -3606,9 +3606,21 @@ void main() {
     },
   );
 
-  testWidgets(
-    'zero-ore resume segments still add their elapsed time to the report',
-    (tester) async {
+  for (final (name, firstAway, totalAway, capped) in const [
+    (
+      'zero-ore resume segments still add their elapsed time to the report',
+      Duration(minutes: 4),
+      '6m',
+      false,
+    ),
+    (
+      'a merged report shows the per-window cap, not total time accrued',
+      Duration(hours: 30),
+      '30h 02m',
+      true,
+    ),
+  ]) {
+    testWidgets(name, (tester) async {
       final clock = TestClock(_start);
       final repository = DelayedMiningSaveRepository();
       await repository.save(deployedLandingState(_start, cargo: 3510));
@@ -3619,8 +3631,8 @@ void main() {
       await tester.pump();
       await repository.saveStarted.future;
 
-      // Stale resume: four minutes fill the remaining cargo.
-      clock.now = clock.now.add(const Duration(minutes: 4));
+      // The interrupted resume fills the remaining cargo.
+      clock.now = clock.now.add(firstAway);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pump();
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
@@ -3645,7 +3657,13 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       expect(find.byKey(const Key('offline-return-sheet')), findsOneWidget);
-      expect(find.text('Away\n6m'), findsOneWidget);
+      expect(find.text('Away\n$totalAway'), findsOneWidget);
+      final cap = find.byKey(const Key('offline-return-cap'));
+      if (capped) {
+        expect(tester.widget<Text>(cap).data, 'Capped at 24h 00m.');
+      } else {
+        expect(cap, findsNothing);
+      }
       expect(
         shellHandles(
           tester,
@@ -3653,8 +3671,8 @@ void main() {
         3600,
         reason: 'the full-storage segment must not replay stored ore',
       );
-    },
-  );
+    });
+  }
 
   testWidgets(
     'an inactive resume queued behind a slow save leaves the hidden window '
