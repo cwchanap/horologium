@@ -1185,6 +1185,17 @@ class _MiningGridMapState extends State<MiningGridMap> {
     final exhausted = deposit.isExhausted;
     final countdown = _refillCountdown(deposit.refillsIn);
     final keySuffix = _depositKey(definition);
+    // Keep the slot fraction inside the authored footprint but move it to the
+    // opposite corner when the deposit reaches the depth rail's target column,
+    // so the rail cannot mask the label at a normal band frame.
+    final slotRight =
+        _sceneLeft +
+        (definition.x + definition.size) * miningGridCellSize * _sceneScale;
+    final railLeft =
+        MediaQuery.sizeOf(context).width -
+        widget.railRight -
+        _depthRailTargetSize;
+    final slotAtLeft = slotRight > railLeft;
     return Positioned(
       key: Key('mining-deposit-chrome-$keySuffix'),
       left: definition.x * miningGridCellSize,
@@ -1200,7 +1211,8 @@ class _MiningGridMapState extends State<MiningGridMap> {
               children: [
                 Positioned(
                   top: 0,
-                  right: 0,
+                  left: slotAtLeft ? 0 : null,
+                  right: slotAtLeft ? null : 0,
                   child: Text(
                     compact
                         ? '${deposit.minerCount}/${deposit.slotCount}'
