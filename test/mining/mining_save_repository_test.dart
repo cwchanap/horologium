@@ -1,14 +1,18 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:horologium/mining/mining_amount.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/mining_save_repository.dart';
 import 'package:horologium/mining/mining_state.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
 import '../support/mining_content_fixtures.dart';
 import '../support/mining_grid_fixtures.dart';
+import '../support/rejecting_shared_preferences_store.dart';
 
 final _content = MiningContentRegistry.stellarMining();
 final _landingSite = _content.site(MiningSiteId.landingBasin);
@@ -222,6 +226,139 @@ void main() {
   final now = DateTime.utc(2026, 8, 27, 12);
 
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  group('rejected platform writes stay out of the process cache', () {
+    late RejectingSharedPreferencesStore store;
+
+    setUp(() {
+      store = RejectingSharedPreferencesStore();
+      SharedPreferencesStorePlatform.instance = store;
+    });
+
+    Future<(MiningSave, MiningSave)> seedPriorSave({
+      required bool throwOnReject,
+    }) async {
+      final initial = MiningSave.initial(nowUtc: now);
+      await MiningSaveRepository().save(initial);
+      store
+        ..rejectWrites = true
+        ..rejectThrows = throwOnReject;
+      return (initial, initial.copyWith(cash: 75));
+    }
+
+    test('a false rejection exposes the prior save to a later load', () async {
+      final (initial, candidate) = await seedPriorSave(throwOnReject: false);
+
+      await expectLater(
+        MiningSaveRepository().save(candidate),
+        throwsA(isA<StateError>()),
+      );
+
+      final loaded = await MiningSaveRepository().load(nowUtc: now);
+      expect(loaded.wasMissing, isFalse);
+      expect(loaded.recoveredFromInvalidSave, isFalse);
+      expect(loaded.state, initial);
+      expect(loaded.state.cash, 100);
+    });
+
+    test('a thrown rejection exposes the prior save to a later load', () async {
+      final (initial, candidate) = await seedPriorSave(throwOnReject: true);
+
+      await expectLater(
+        MiningSaveRepository().save(candidate),
+        throwsA(isA<StateError>()),
+      );
+
+      final loaded = await MiningSaveRepository().load(nowUtc: now);
+      expect(loaded.wasMissing, isFalse);
+      expect(loaded.recoveredFromInvalidSave, isFalse);
+      expect(loaded.state, initial);
+    });
+
+    test('a rejected first save leaves the key missing', () async {
+      store.rejectWrites = true;
+      final initial = MiningSave.initial(nowUtc: now);
+
+      await expectLater(
+        MiningSaveRepository().save(initial),
+        throwsA(isA<StateError>()),
+      );
+
+      final loaded = await MiningSaveRepository().load(nowUtc: now);
+      expect(loaded.wasMissing, isTrue);
+      expect(loaded.recoveredFromInvalidSave, isFalse);
+      expect(loaded.state, initial);
+    });
+
+    test('a newer successful write survives an older rejected one', () async {
+      final initial = MiningSave.initial(nowUtc: now);
+      final olderRepository = MiningSaveRepository();
+      await olderRepository.save(initial);
+
+      store
+        ..rejectWrites = true
+        ..rejectGate = Completer<bool>();
+      final older = olderRepository.save(initial.copyWith(cash: 75));
+      await store.writeStarted.future;
+
+      store.rejectWrites = false;
+      final newer = initial.copyWith(cash: 50, relaunchCount: 2);
+      await MiningSaveRepository().save(newer);
+
+      store.rejectGate!.complete(false);
+      await expectLater(older, throwsA(isA<StateError>()));
+
+      final loaded = await MiningSaveRepository().load(nowUtc: now);
+      expect(loaded.state, newer);
+    });
+  });
+
+  group('invalid remainders are rejected before exact parsing', () {
+    final huge = '${'9' * 100000}/1';
+
+    setUp(() {
+      SharedPreferences.setMockInitialValues({});
+      MiningAmount.debugRemainderParseCount = 0;
+    });
+
+    test('a locked-site remainder never reaches BigInt parsing', () async {
+      final raw = _rawDocument(nowUtc: now);
+      final sites = raw['sites']! as Map<String, Object?>;
+      final locked =
+          sites[MiningSiteId.carbonRidge.name]! as Map<String, Object?>;
+      locked['accrualRemainders'] = {
+        'cargo': huge,
+        'hp': {'0': huge},
+      };
+      SharedPreferences.setMockInitialValues({
+        MiningSaveRepository.saveKey: jsonEncode(raw),
+      });
+
+      final result = await MiningSaveRepository().load(nowUtc: now);
+
+      expect(result.recoveredFromInvalidSave, isTrue);
+      expect(MiningAmount.debugRemainderParseCount, 0);
+    });
+
+    test('an unlimited-mine remainder never reaches BigInt parsing', () async {
+      final raw = _rawDocument(nowUtc: now);
+      final sites = raw['sites']! as Map<String, Object?>;
+      final landing =
+          sites[MiningSiteId.landingBasin.name]! as Map<String, Object?>;
+      landing['accrualRemainders'] = {
+        'cargo': null,
+        'hp': {'0': huge},
+      };
+      SharedPreferences.setMockInitialValues({
+        MiningSaveRepository.saveKey: jsonEncode(raw),
+      });
+
+      final result = await MiningSaveRepository().load(nowUtc: now);
+
+      expect(result.recoveredFromInvalidSave, isTrue);
+      expect(MiningAmount.debugRemainderParseCount, 0);
+    });
+  });
 
   group('hasSave presence', () {
     test('empty preferences report no mining save', () async {

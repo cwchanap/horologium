@@ -9,8 +9,10 @@ import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/mining_save_repository.dart';
 import 'package:horologium/mining/mining_state.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
 import '../support/mining_content_fixtures.dart';
+import '../support/rejecting_shared_preferences_store.dart';
 
 final _content = MiningContentRegistry.stellarMining();
 final _landingSite = _content.site(MiningSiteId.landingBasin);
@@ -2681,5 +2683,46 @@ void main() {
         MineProgress.pristineList,
       );
     });
+  });
+
+  group('rejected platform writes', () {
+    late RejectingSharedPreferencesStore store;
+
+    setUp(() {
+      store = RejectingSharedPreferencesStore();
+      SharedPreferencesStorePlatform.instance = store;
+    });
+
+    test(
+      'a rejected spawn never leaks its candidate to a later load',
+      () async {
+        final start = clock.now;
+        final repository = MiningSaveRepository(content: finiteMineContent);
+        final seed = deployedLandingBasinState(start);
+        await repository.save(seed);
+        final controller = MiningController(
+          content: finiteMineContent,
+          repository: repository,
+          nowUtc: clock.call,
+        );
+        await controller.initialize();
+
+        clock.now = start.add(const Duration(seconds: 20));
+        store.rejectWrites = true;
+
+        await expectLater(controller.spawnRig(), throwsStateError);
+
+        expect(controller.state.cash, 100);
+        final loaded = await MiningSaveRepository(
+          content: finiteMineContent,
+        ).load(nowUtc: clock.now);
+        expect(loaded.recoveredFromInvalidSave, isFalse);
+        expect(loaded.state, seed);
+        expect(
+          loaded.state.sites[MiningSiteId.landingBasin]!.mines[0].remainingHp,
+          isNull,
+        );
+      },
+    );
   });
 }
