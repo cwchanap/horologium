@@ -604,6 +604,58 @@ void main() {
       );
     });
 
+    test('a pre-write snapshot never confirms a kept rejection', () async {
+      final initial = MiningSave.initial(nowUtc: now);
+      await store.writeExternally(storedKey(), jsonEncode(initial.toJson()));
+
+      // The first write's pre-write snapshot fails, so no baseline is
+      // confirmed; its rejection still publishes 75 to the adapter's memory.
+      store
+        ..publishBeforeCommit = true
+        ..rejectWrites = true
+        ..failGetAllCount = 1;
+      await expectLater(
+        MiningSaveRepository().save(initial.copyWith(cash: 75)),
+        throwsA(isA<StateError>()),
+      );
+
+      // The next attempt's pre-write snapshot observes that kept 75. A
+      // snapshot of an unconfirmed candidate confirms nothing, and this
+      // rejection publishes nothing.
+      store
+        ..publishBeforeCommit = false
+        ..rejectThrows = true;
+      await expectLater(
+        MiningSaveRepository().save(initial.copyWith(cash: 50)),
+        throwsA(isA<StateError>()),
+      );
+      expect(
+        await storedRaw(),
+        jsonEncode(initial.copyWith(cash: 75).toJson()),
+      );
+
+      // Unavailable, not the 75 the store kept or the 100 on disk.
+      await expectLater(
+        MiningSaveRepository().load(nowUtc: now),
+        throwsA(isA<StateError>()),
+      );
+      await expectLater(
+        MiningSaveRepository().hasSave(),
+        throwsA(isA<StateError>()),
+      );
+
+      // A confirmed observation resolves it.
+      store
+        ..rejectWrites = false
+        ..rejectThrows = false;
+      final confirmed = initial.copyWith(cash: 90);
+      await MiningSaveRepository().save(confirmed);
+      final loaded = await MiningSaveRepository().load(nowUtc: now);
+      expect(loaded.recoveredFromInvalidSave, isFalse);
+      expect(loaded.state, confirmed);
+      expect(await MiningSaveRepository().hasSave(), isTrue);
+    });
+
     test(
       'a malformed unrelated preference cannot break the mining load',
       () async {

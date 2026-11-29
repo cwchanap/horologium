@@ -7,7 +7,6 @@ import 'package:horologium/mining/mining_amount.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/mining_state.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 import 'package:shared_preferences_platform_interface/types.dart';
 
@@ -114,10 +113,12 @@ class MiningSaveRepository {
       final store = SharedPreferencesStorePlatform.instance;
       _trackStore(store);
       if (!_confirmedKnown) await _rememberStoredRaw(store);
-      final prefs = await SharedPreferences.getInstance();
       bool saved;
       try {
-        saved = await prefs.setString(saveKey, encoded);
+        // Write through the same platform store the reads use. The legacy
+        // SharedPreferences cache would first read the whole map, which a
+        // malformed unrelated preference can fail, blocking gameplay writes.
+        saved = await store.setValue('String', _storeKey, encoded);
       } catch (_) {
         _unconfirmedRaws.add(encoded);
         rethrow;
@@ -150,16 +151,22 @@ class MiningSaveRepository {
       if (_confirmedKnown) return _confirmedRaw;
       rethrow;
     }
-    if (_unconfirmedRaws.contains(raw)) {
-      // With no baseline to fall back on the store has confirmed nothing,
-      // which is unavailable storage, not a missing save.
-      if (_confirmedKnown) return _confirmedRaw;
-      throw StateError('Mining save storage is unavailable.');
-    }
+    if (_observeStoredRaw(raw)) return raw;
+    // With no baseline to fall back on the store has confirmed nothing,
+    // which is unavailable storage, not a missing save.
+    if (_confirmedKnown) return _confirmedRaw;
+    throw StateError('Mining save storage is unavailable.');
+  }
+
+  /// Records [raw] as confirmed unless a write did not get it confirmed. Reads
+  /// and the pre-write snapshot both answer through this rule, so neither can
+  /// confirm a rejection the store kept.
+  bool _observeStoredRaw(Object? raw) {
+    if (_unconfirmedRaws.contains(raw)) return false;
     _confirmedRaw = raw;
     _confirmedKnown = true;
     _unconfirmedRaws.clear();
-    return raw;
+    return true;
   }
 
   /// The mining key as the store reports it, read with a key allowlist so that
@@ -183,11 +190,11 @@ class MiningSaveRepository {
   }
 
   /// Records what the backend held before the first write of this process, so
-  /// a rejected first write still reports the real save presence.
+  /// a rejected first write still reports the real save presence. A store that
+  /// still reports a candidate no write confirmed confirms nothing.
   Future<void> _rememberStoredRaw(SharedPreferencesStorePlatform store) async {
     try {
-      _confirmedRaw = await _readStoredRaw(store);
-      _confirmedKnown = true;
+      _observeStoredRaw(await _readStoredRaw(store));
     } catch (_) {
       // Nothing to confirm; the write still reports its own outcome.
     }

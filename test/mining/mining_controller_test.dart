@@ -2724,5 +2724,45 @@ void main() {
         );
       },
     );
+    test(
+      'a first mutation persists after a scoped load of a corrupt store',
+      () async {
+        final start = clock.now;
+        final seed = deployedLandingBasinState(start);
+        // A fresh process finds the committed save plus a corrupt encoded
+        // string list another plugin wrote. The legacy whole-map read cannot
+        // decode that list, so only the scoped mining read can start.
+        await store.writeExternally(
+          'flutter.${MiningSaveRepository.saveKey}',
+          jsonEncode(seed.toJson()),
+        );
+        await store.writeExternally(
+          'flutter.someOtherPlugin.encodedList',
+          '${RejectingSharedPreferencesStore.jsonListPrefix}{not a list',
+        );
+        await expectLater(store.getAll(), throwsFormatException);
+
+        final controller = MiningController(
+          content: MiningContentRegistry.stellarMining(),
+          repository: MiningSaveRepository(),
+          nowUtc: clock.call,
+        );
+        await controller.initialize();
+        expect(controller.recoveredFromInvalidSave, isFalse);
+
+        clock.now = start.add(const Duration(seconds: 20));
+        final spawned = await controller.spawnRig();
+        expect(spawned.isSuccess, isTrue);
+
+        final persisted = await MiningSaveRepository().load(nowUtc: clock.now);
+        expect(persisted.wasMissing, isFalse);
+        expect(persisted.recoveredFromInvalidSave, isFalse);
+        expect(persisted.state.cash, controller.state.cash);
+        expect(
+          persisted.state.docks[MiningPlanetId.homeworld]![DockBayId.b1],
+          RigTier.t1,
+        );
+      },
+    );
   });
 }
