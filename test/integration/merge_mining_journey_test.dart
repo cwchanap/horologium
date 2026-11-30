@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:horologium/mining/mining_amount.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_controller.dart';
 import 'package:horologium/mining/mining_grid.dart';
@@ -132,7 +133,9 @@ class JourneyPlayer {
       content.effectiveSiteRate(id, rigs, tech.extraction) * step.inSeconds,
       content.effectiveSiteCapacity(id, rigs, tech.logistics),
     );
-    return content.cargoValue(id, units, state.relaunchCount);
+    return content
+        .cargoValue(id, MiningAmount.decimal(units), state.relaunchCount)
+        .toDouble();
   }
 
   Iterable<MiningSiteDefinition> get _producingSites => [

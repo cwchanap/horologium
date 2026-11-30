@@ -396,7 +396,11 @@ class StellarMapView {
           capacity: metrics.capacity,
           rate: metrics.rate,
           projectedValue: content
-              .cargoValue(site.id, progress.storedAmount, state.relaunchCount)
+              .cargoValue(
+                site.id,
+                progress.exactStoredAmount,
+                state.relaunchCount,
+              )
               .floor(),
         ),
       );

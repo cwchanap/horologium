@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:horologium/game/resources/resource_type.dart';
+import 'package:horologium/mining/mining_amount.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_controller.dart';
 import 'package:horologium/mining/mining_grid.dart';
@@ -1669,6 +1670,71 @@ void main() {
         expect(controller.state.lastAccruedAtUtc, clock.now);
       },
     );
+
+    test('sale prices exact platinum cargo without binary rounding', () async {
+      final controller = await controllerOver(
+        MiningSaveRepository(),
+        seed: seededSave(
+          clock.now,
+          cash: 1000,
+          technology: const TechnologyLevels(surveying: 5),
+          unlockedPlanets: MiningPlanetId.values.take(4).toSet(),
+          activePlanet: MiningPlanetId.ceresFrontier,
+          sites: sitesFor(
+            landing: site(unlocked: true),
+            frozen: site(unlocked: true),
+            ochre: site(unlocked: true),
+            nickel: site(unlocked: true),
+            platinum: site(
+              unlocked: true,
+              commissioned: true,
+              rigs: siteRig(
+                firstPerimeterCell(MiningSiteId.platinumRift),
+                RigTier.t1,
+              ),
+            ),
+          ),
+        ),
+      );
+      clock.now = clock.now.add(const Duration(seconds: 21));
+
+      final result = await controller.sellAllCargo();
+
+      expect(result.isSuccess, isTrue);
+      expect(result.sold, {ResourceType.platinum: 9.45});
+      expect(result.revenue, 1701);
+      expect(controller.state.cash, 2701);
+    });
+
+    test('sale includes exact cargo remainders', () async {
+      final controller = await controllerOver(
+        MiningSaveRepository(),
+        seed: seededSave(
+          clock.now,
+          cash: 1000,
+          sites: sitesFor(
+            landing: site(unlocked: true),
+            carbon:
+                site(
+                  unlocked: true,
+                  commissioned: true,
+                  storedAmount: 0.3333333333333333,
+                  rigs: siteRig(carbonCell, RigTier.t1),
+                ).copyWith(
+                  cargoRemainder: MiningAmount.readRemainder(
+                    '1/25000000000000000',
+                  ),
+                ),
+          ),
+        ),
+      );
+
+      final result = await controller.sellAllCargo();
+
+      expect(result.isSuccess, isTrue);
+      expect(result.revenue, 1);
+      expect(controller.state.cash, 1001);
+    });
 
     test(
       'sale clears every unlocked planet and floors each planet separately',

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:horologium/game/resources/resource_type.dart';
+import 'package:horologium/mining/mining_amount.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_grid.dart';
 
@@ -129,11 +130,18 @@ void main() {
     expect(MiningContentRegistry.mineRefillDuration, const Duration(hours: 2));
   });
 
-  test('cargoValue applies the relaunch multiplier unrounded', () {
+  test('cargoValue applies the exact relaunch multiplier unrounded', () {
     final content = MiningContentRegistry.stellarMining();
+    final ten = MiningAmount.integer(10);
 
-    expect(content.cargoValue(MiningSiteId.landingBasin, 10, 0), 40.0);
-    expect(content.cargoValue(MiningSiteId.landingBasin, 10, 2), 80.0);
+    expect(
+      content.cargoValue(MiningSiteId.landingBasin, ten, 0),
+      MiningAmount.integer(40),
+    );
+    expect(
+      content.cargoValue(MiningSiteId.landingBasin, ten, 2),
+      MiningAmount.integer(80),
+    );
   });
 
   test('formats sale multiplier with up to two trimmed decimals', () {

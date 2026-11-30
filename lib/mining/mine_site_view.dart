@@ -378,7 +378,11 @@ class MineSiteView {
       cargo: progress.storedAmount,
       projectedSale: active
           ? content
-                .cargoValue(siteId, progress.storedAmount, state.relaunchCount)
+                .cargoValue(
+                  siteId,
+                  progress.exactStoredAmount,
+                  state.relaunchCount,
+                )
                 .floor()
           : 0,
       activePlanetCargo: activePlanetCargo,

@@ -313,7 +313,11 @@ class SiteDeckView {
             )
           : null;
       final siteProjectedValue = content
-          .cargoValue(definition.id, progress.storedAmount, state.relaunchCount)
+          .cargoValue(
+            definition.id,
+            progress.exactStoredAmount,
+            state.relaunchCount,
+          )
           .floor();
       final unlockDisabledReason = isBusy
           ? 'Finishing previous action…'
