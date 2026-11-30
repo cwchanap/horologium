@@ -2299,6 +2299,35 @@ void main() {
       expect(ordinary.site.mines[1].refillAtUtc, isNull);
       expect(ordinary.site.storedAmount, greaterThan(progress.storedAmount));
     });
+
+    test('projection-only mode leaves full storage unchanged', () {
+      final state = eventState(
+        now: start,
+        rigs: [eventRig(0, RigTier.t1)],
+        storedAmount: 3600,
+        mines: {
+          0: MineProgress(
+            remainingHp: 0,
+            refillAtUtc: start.add(const Duration(hours: 1)),
+            everExhausted: true,
+          ),
+        },
+      );
+      final progress = eventSite(state);
+
+      final result = MiningSimulation(_eventContent).advanceSite(
+        site: _eventSite,
+        progress: progress,
+        technology: state.technology,
+        fromUtc: start,
+        toUtc: start.add(MiningContentRegistry.offlineAccrualCap),
+        projectionOnly: true,
+      );
+
+      expect(result.firstFullAtUtc, isNull);
+      expect(result.site, same(progress));
+      expect(result.produced, 0);
+    });
   });
 
   group('accrual equivalence and caps', () {
