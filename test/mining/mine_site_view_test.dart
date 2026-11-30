@@ -660,6 +660,60 @@ void main() {
       expect(view.canSell, isTrue);
     });
 
+    test('an overdue extreme deadline is never a positive wrapped wait', () {
+      final view = viewFor(
+        stateWith(
+          landing: progress(
+            commissioned: true,
+            rigs: rig,
+            mines: minesWith(
+              rigDepositIndex,
+              MineProgress(
+                remainingHp: 0,
+                refillAtUtc: DateTime.utc(-271821, 4, 20),
+                everExhausted: true,
+              ),
+            ),
+          ),
+        ),
+        registry: finiteContent,
+      );
+
+      final deposit = view.deposits.singleWhere(
+        (deposit) => deposit.definition == _landingRigTarget,
+      );
+      expect(deposit.refillsIn, Duration.zero);
+      expect(deposit.refillWaitExceedsDuration, isFalse);
+    });
+
+    test('a future span outside Duration range is explicit and saturated', () {
+      final state = stateWith(
+        landing: progress(
+          commissioned: true,
+          rigs: rig,
+          mines: minesWith(
+            rigDepositIndex,
+            MineProgress(
+              remainingHp: 0,
+              refillAtUtc: DateTime.utc(275760, 9, 13),
+              everExhausted: true,
+            ),
+          ),
+        ),
+      ).copyWith(lastAccruedAtUtc: DateTime.utc(-271821, 4, 20));
+      final view = viewFor(state, registry: finiteContent);
+
+      final deposit = view.deposits.singleWhere(
+        (deposit) => deposit.definition == _landingRigTarget,
+      );
+      expect(
+        deposit.refillsIn,
+        const Duration(microseconds: 0x7fffffffffffffff),
+      );
+      expect(deposit.refillWaitExceedsDuration, isTrue);
+      expect(deposit.refillAtUtc, DateTime.utc(275760, 9, 13));
+    });
+
     test('clamps a due refill countdown at zero', () {
       final view = viewFor(
         stateWith(

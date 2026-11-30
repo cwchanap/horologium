@@ -112,7 +112,7 @@ class MiningSaveRepository {
     return _writeQueue.enqueue(() async {
       final store = SharedPreferencesStorePlatform.instance;
       _trackStore(store);
-      if (!_confirmedKnown) await _rememberStoredRaw(store);
+      await _rememberStoredRaw(store);
       bool saved;
       try {
         // Write through the same platform store the reads use. The legacy
@@ -436,17 +436,29 @@ class MiningSaveRepository {
       if (remaindersRaw != null && (!unlocked || !planetUnlocked)) {
         throw FormatException('locked site ${id.name} cannot have remainders');
       }
-      final remainders = _decodeRemainders(remaindersRaw, definition);
+      final rigPlacements = _decodeRigPlacements(
+        siteRaw['rigPlacements'],
+        definition,
+        technology,
+      );
+      final deployedRigs = rigPlacements
+          .map((placement) => placement.tier)
+          .toList();
+      final capacity = content.effectiveSiteCapacity(
+        id,
+        deployedRigs,
+        logistics,
+      );
+      final remainders = _decodeRemainders(
+        remaindersRaw,
+        definition,
+        cargoAllowed: capacity > 0,
+      );
       final mines = _decodeMines(
         siteRaw['mines'],
         definition,
         mustBePristine: !unlocked || !planetUnlocked,
         hpRemainders: remainders?.hp,
-      );
-      final rigPlacements = _decodeRigPlacements(
-        siteRaw['rigPlacements'],
-        definition,
-        technology,
       );
       if (!unlocked &&
           (commissioned ||
@@ -456,14 +468,6 @@ class MiningSaveRepository {
         throw FormatException('locked site ${id.name} must be pristine');
       }
 
-      final deployedRigs = rigPlacements
-          .map((placement) => placement.tier)
-          .toList();
-      final capacity = content.effectiveSiteCapacity(
-        id,
-        deployedRigs,
-        logistics,
-      );
       final normalizedStored = math.min(storedAmount.toDouble(), capacity);
       final cargoRemainder = remainders?.cargo;
       if (cargoRemainder != null) {
@@ -491,8 +495,9 @@ class MiningSaveRepository {
 
   ({MiningAmount? cargo, Map<int, MiningAmount> hp})? _decodeRemainders(
     Object? raw,
-    MiningSiteDefinition definition,
-  ) {
+    MiningSiteDefinition definition, {
+    required bool cargoAllowed,
+  }) {
     if (raw == null) return null;
     if (raw is! Map<String, Object?> ||
         !hasExactKeys(raw, const {'cargo', 'hp'}) ||
@@ -528,6 +533,12 @@ class MiningSaveRepository {
       hpTokens[index] = value;
     }
     final cargoRaw = raw['cargo'];
+    if (!cargoAllowed && cargoRaw != null) {
+      throw FormatException(
+        'site ${definition.id.name} cannot have a cargo remainder without '
+        'cargo capacity',
+      );
+    }
     final cargo = cargoRaw == null
         ? null
         : MiningAmount.readRemainder(cargoRaw);
