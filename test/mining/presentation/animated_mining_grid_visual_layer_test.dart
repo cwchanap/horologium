@@ -1515,6 +1515,37 @@ void main() {
       }, skip: kIsWeb);
     }
 
+    testWidgets('a final strike label stays above the idle badge', (
+      tester,
+    ) async {
+      await warmDepositFrames(tester, MiningDepositFrames.gold);
+      await _pumpLayer(
+        tester,
+        content: _finiteContent,
+        mines: _mines({_minedIndex: 10}),
+        impactSequence: 0,
+      );
+      await _pumpLayer(
+        tester,
+        content: _finiteContent,
+        mines: _mines({_minedIndex: 0}),
+        impactSequence: 1,
+      );
+
+      await tester.pump(const Duration(milliseconds: 470));
+      for (var step = 0; step < 5; step++) {
+        await tester.pump(const Duration(milliseconds: 80));
+      }
+      final label = find.byKey(_damageKey(_defaultCell));
+      expect(label, findsOneWidget);
+      final idleBadgeTop = (_defaultCell.y + 1) * miningGridCellSize - 15;
+      expect(
+        tester.getRect(label).bottom,
+        lessThanOrEqualTo(idleBadgeTop),
+        reason: 'the final strike number must not cover the IDLE badge',
+      );
+    }, skip: kIsWeb);
+
     testWidgets('damage labels are gone at timeline end', (tester) async {
       await warmDepositFrames(tester, MiningDepositFrames.gold);
       await _pumpLayer(
@@ -1552,6 +1583,20 @@ void main() {
         impactSequence: 1,
       );
       await tester.pump(const Duration(milliseconds: 200));
+      expect(find.byKey(_damageKey(_defaultCell)), findsNothing);
+      expect({
+        for (var f = 1; f <= 4; f++) MiningDepositFrames.gold.idle(f),
+      }, contains(_depositAsset(tester)));
+
+      await tester.runAsync(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 240));
+      expect({
+        for (var f = 1; f <= 4; f++) MiningDepositFrames.gold.idle(f),
+      }, contains(_depositAsset(tester)));
+      await tester.pump(const Duration(milliseconds: 230));
       expect(find.byKey(_damageKey(_defaultCell)), findsNothing);
       expect({
         for (var f = 1; f <= 4; f++) MiningDepositFrames.gold.idle(f),

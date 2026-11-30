@@ -553,14 +553,16 @@ class _PrototypeSiteCard extends StatelessWidget {
                                 const _AvailableSiteMetrics(),
                               if (warning.isNotEmpty) ...[
                                 const SizedBox(height: 4),
-                                Text(
-                                  warning,
-                                  key: Key(
-                                    'site-card-${card.id.name}-dry-warning',
+                                ExcludeSemantics(
+                                  child: Text(
+                                    warning,
+                                    key: Key(
+                                      'site-card-${card.id.name}-dry-warning',
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: _siteCardWarningStyle,
                                   ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: _siteCardWarningStyle,
                                 ),
                               ],
                             ],
@@ -950,6 +952,47 @@ double _siteCardWarningTextHeight(TextScaler textScaler, TextStyle? baseStyle) {
   return height;
 }
 
+/// Added height of [warning] above the landscape card's two-line status.
+double _landscapeWarningReserve(
+  String warning,
+  String status,
+  TextScaler textScaler,
+  TextStyle? baseStyle,
+) {
+  if (warning.isEmpty) return 0;
+  final base = baseStyle ?? const TextStyle();
+  final warningStyle = base.merge(_siteCardWarningStyle);
+  final statusStyle = base.merge(
+    const TextStyle(
+      color: MiningTheme.secondaryText,
+      fontSize: 11,
+      fontWeight: FontWeight.w700,
+    ),
+  );
+  final statusPainter = TextPainter(
+    text: TextSpan(text: status, style: statusStyle),
+    maxLines: 2,
+    textDirection: TextDirection.ltr,
+    textScaler: textScaler,
+  )..layout();
+  final combinedPainter = TextPainter(
+    text: TextSpan(
+      children: [
+        TextSpan(text: warning, style: warningStyle),
+        const TextSpan(text: '\n'),
+        TextSpan(text: status, style: statusStyle),
+      ],
+    ),
+    maxLines: 3,
+    textDirection: TextDirection.ltr,
+    textScaler: textScaler,
+  )..layout();
+  final reserve = math.max(0.0, combinedPainter.height - statusPainter.height);
+  statusPainter.dispose();
+  combinedPainter.dispose();
+  return reserve;
+}
+
 /// One card-label helper owns the `FULL` overlay: a cargo-full operational
 /// card reads FULL in portrait semantics, landscape semantics, and the
 /// landscape state chip, while chip/border color still comes from
@@ -1058,16 +1101,13 @@ class _SiteCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final stateLabel = _siteCardLabel(card);
     final warning = _siteCardWarning(card);
-    // A separate warning row reserves its own height above the two-line
-    // status and below the lifted title/gauge. Only dry cards grow.
-    final warningReserve = warning.isEmpty ? 0.0 : 22.0;
-    final artHeight =
-        (MediaQuery.sizeOf(context).height < 500
-            ? 148.0
-            : card.isUnlocked
-            ? 196.0
-            : 128.0) +
-        warningReserve;
+    final warningTextScaler = MediaQuery.textScalerOf(context);
+    final warningBaseStyle = Theme.of(context).textTheme.bodyMedium;
+    final artBaseHeight = MediaQuery.sizeOf(context).height < 500
+        ? 148.0
+        : card.isUnlocked
+        ? 196.0
+        : 128.0;
     final silhouette =
         MiningContentRegistry.resourceSilhouettes[card.definition.resource];
     final status = !card.isUnlocked
@@ -1083,6 +1123,13 @@ class _SiteCard extends StatelessWidget {
         ? 'IDLE'
         : '${card.rate.toStringAsFixed(2)}/s  ·  ${formatMiningUnits(card.cargo)} / ${formatMiningUnits(card.capacity)}'
               '${card.timeToFull == null ? '' : '\nFULL IN ${formatMiningDuration(card.timeToFull!).toUpperCase()}'}';
+    final warningReserve = _landscapeWarningReserve(
+      warning,
+      status,
+      warningTextScaler,
+      warningBaseStyle,
+    );
+    final artHeight = artBaseHeight + warningReserve;
     return Semantics(
       container: true,
       label: _siteCardSemantics(card),
@@ -1215,12 +1262,16 @@ class _SiteCard extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           if (warning.isNotEmpty)
-                            Text(
-                              warning,
-                              key: Key('site-card-${card.id.name}-dry-warning'),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: _siteCardWarningStyle,
+                            ExcludeSemantics(
+                              child: Text(
+                                warning,
+                                key: Key(
+                                  'site-card-${card.id.name}-dry-warning',
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: _siteCardWarningStyle,
+                              ),
                             ),
                           Text(
                             status,

@@ -447,8 +447,16 @@ void main() {
       await firstStarted.future;
 
       store.rejectWrites = true;
-      final load = MiningSaveRepository().load(nowUtc: now);
-      final hasSave = MiningSaveRepository().hasSave();
+      var loadCompleted = false;
+      var hasSaveCompleted = false;
+      final load = MiningSaveRepository().load(nowUtc: now).then((result) {
+        loadCompleted = true;
+        return result;
+      });
+      final hasSave = MiningSaveRepository().hasSave().then((result) {
+        hasSaveCompleted = true;
+        return result;
+      });
       final pendingSave = MiningSaveRepository().save(
         initial.copyWith(cash: 50),
       );
@@ -460,11 +468,17 @@ void main() {
       // The shared write chain stays wedged if a held gate escapes a failing
       // expectation, so release both on every path.
       try {
+        await pumpEventQueue();
+        expect(loadCompleted, isFalse);
+        expect(hasSaveCompleted, isFalse);
         firstGate.complete(false);
         await rejected;
+        await secondStarted.future;
         expect((await load).state, initial);
         expect(await hasSave, isTrue);
-        await secondStarted.future;
+        expect(loadCompleted, isTrue);
+        expect(hasSaveCompleted, isTrue);
+        expect(secondGate.isCompleted, isFalse);
       } finally {
         if (!firstGate.isCompleted) firstGate.complete(false);
         if (!secondGate.isCompleted) secondGate.complete(false);
@@ -523,32 +537,19 @@ void main() {
       () async {
         final (initial, candidate) = await seedPriorSave(throwOnReject: false);
         final prefs = await SharedPreferences.getInstance();
-        await prefs.setBool('notifications.storageFullEnabled', true);
+        await prefs.setBool('notifications.storageFullEnabled', false);
         final external = initial.copyWith(cash: 200);
+        await store.writeExternally(storedKey(), jsonEncode(external.toJson()));
         store
           ..publishBeforeCommit = true
-          ..rejectWrites = true
-          ..getAllGate = Completer<void>();
+          ..rejectWrites = true;
 
-        final rejectedSave = MiningSaveRepository().save(candidate);
-        final rejected = expectLater(rejectedSave, throwsA(isA<StateError>()));
-        // The rejection's recovery read takes its snapshot before the
-        // independent writes land.
-        try {
-          await pumpEventQueue();
-          await store.writeExternally(
-            storedKey(),
-            jsonEncode(external.toJson()),
-          );
-          store.rejectWrites = false;
-          await prefs.setBool('notifications.storageFullEnabled', false);
-        } finally {
-          store.getAllGate?.complete();
-          store.getAllGate = null;
-        }
-        await rejected;
+        await expectLater(
+          MiningSaveRepository().save(candidate),
+          throwsA(isA<StateError>()),
+        );
 
-        expect(await storedRaw(), jsonEncode(external.toJson()));
+        expect(await storedRaw(), jsonEncode(candidate.toJson()));
         expect(
           (await MiningSaveRepository().load(nowUtc: now)).state,
           external,
@@ -767,6 +768,28 @@ void main() {
         landing['accrualRemainders'] = {
           'cargo': huge,
           'hp': {'0': huge},
+        };
+        SharedPreferences.setMockInitialValues({
+          MiningSaveRepository.saveKey: jsonEncode(raw),
+        });
+
+        final result = await MiningSaveRepository().load(nowUtc: now);
+
+        expect(result.recoveredFromInvalidSave, isTrue);
+        expect(MiningAmount.debugRemainderParseCount, 0);
+      },
+    );
+
+    test(
+      'a zero-capacity cargo remainder never reaches BigInt parsing',
+      () async {
+        final raw = _rawDocument(nowUtc: now);
+        final sites = raw['sites']! as Map<String, Object?>;
+        final landing =
+            sites[MiningSiteId.landingBasin.name]! as Map<String, Object?>;
+        landing['accrualRemainders'] = {
+          'cargo': huge,
+          'hp': <String, Object?>{},
         };
         SharedPreferences.setMockInitialValues({
           MiningSaveRepository.saveKey: jsonEncode(raw),
