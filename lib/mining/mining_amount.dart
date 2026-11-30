@@ -99,6 +99,12 @@ final class MiningAmount implements Comparable<MiningAmount> {
 
   int ceil() => ((_n + _d - _one) ~/ _d).toInt();
 
+  int floor() {
+    var quotient = _n ~/ _d;
+    if (_n.isNegative && _n % _d != BigInt.zero) quotient -= _one;
+    return quotient.toInt();
+  }
+
   double toDouble() {
     if (_d == _one && _n.bitLength <= 53) return _n.toDouble();
     if (isZero) return 0;
