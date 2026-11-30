@@ -159,7 +159,7 @@ class MiningSimulation {
       technology.logistics,
     );
     if (progress.storedAmount >= capacity) {
-      if (!hasRefillInWindow) {
+      if (!hasRefillInWindow || projectionOnly) {
         return SiteAdvanceResult(site: progress, produced: 0);
       }
       return SiteAdvanceResult(
