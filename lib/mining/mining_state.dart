@@ -341,14 +341,14 @@ class MiningSave {
   );
 
   /// Floored cash value of selling every stored cargo on [planet]: sums
-  /// unrounded per-site [MiningContentRegistry.cargoValue] over the planet's
-  /// authored sites, then floors once.
+  /// unrounded exact per-site [MiningContentRegistry.cargoValue] over the
+  /// planet's authored sites, then floors once.
   int saleValue(MiningContentRegistry content, MiningPlanetId planet) {
-    var total = 0.0;
+    var total = MiningAmount.zero;
     for (final definition in content.planet(planet).sites) {
       total += content.cargoValue(
         definition.id,
-        sites[definition.id]!.storedAmount,
+        sites[definition.id]!.exactStoredAmount,
         relaunchCount,
       );
     }

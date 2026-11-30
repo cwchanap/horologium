@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:horologium/game/resources/resource_type.dart';
+import 'package:horologium/mining/mining_amount.dart';
 import 'package:horologium/mining/mining_grid.dart';
 
 enum MiningPlanetId {
@@ -796,10 +797,21 @@ class MiningContentRegistry {
   /// Last authored planet; mastering it enables Relaunch.
   MiningPlanetId get finalPlanetId => MiningPlanetId.values.last;
 
-  /// Unrounded sale value of [amount] units stored at [site] under
+  /// Unrounded exact sale value of [amount] units stored at [site] under
   /// [relaunchCount]. Callers floor aggregates once, not this value.
-  double cargoValue(MiningSiteId site, double amount, int relaunchCount) =>
-      amount * this.site(site).saleValuePerUnit * saleMultiplier(relaunchCount);
+  MiningAmount cargoValue(
+    MiningSiteId site,
+    MiningAmount amount,
+    int relaunchCount,
+  ) {
+    final multiplier =
+        MiningAmount.integer(1) +
+        MiningAmount.decimal(relaunchSaleBonus) *
+            MiningAmount.integer(relaunchCount);
+    return amount *
+        MiningAmount.integer(this.site(site).saleValuePerUnit) *
+        multiplier;
+  }
 
   int rigCost(MiningPlanetId id, RigTier tier) =>
       planet(id).rigSpawnCost * (1 << tier.index);
