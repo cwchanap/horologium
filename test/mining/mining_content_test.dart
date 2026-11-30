@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:horologium/game/resources/resource_type.dart';
@@ -60,10 +61,13 @@ void main() {
     }
   });
 
-  test('formats the maximum Duration without integer overflow', () {
+  test('formats the maximum exact Duration without integer overflow', () {
+    final microseconds = kIsWeb
+        ? 0x1fffffffffffff
+        : int.parse('9223372036854775807');
     expect(
-      formatMiningDuration(const Duration(microseconds: 0x7fffffffffffffff)),
-      '2562047788h 01m',
+      formatMiningDuration(Duration(microseconds: microseconds)),
+      kIsWeb ? '2501999h 48m' : '2562047788h 01m',
     );
   });
 
