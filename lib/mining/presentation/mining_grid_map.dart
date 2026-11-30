@@ -1479,9 +1479,12 @@ class _MiningGridMapState extends State<MiningGridMap> {
     );
   }
 
-  String _formatHp(double value) => value == value.roundToDouble()
-      ? value.toStringAsFixed(0)
-      : value.toStringAsFixed(1);
+  String _formatHp(double value) {
+    if (value > 0 && value < .1) return '<0.1';
+    return value == value.roundToDouble()
+        ? value.toStringAsFixed(0)
+        : value.toStringAsFixed(1);
+  }
 
   String _refillCountdown(Duration? refillsIn) {
     if (refillsIn == null) return 'SOON';

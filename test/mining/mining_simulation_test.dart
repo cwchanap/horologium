@@ -1375,10 +1375,11 @@ void main() {
           MiningSave base,
           SiteProgress initial,
           Duration total,
-          Duration step,
-        ) {
+          Duration step, {
+          required DateTime startAt,
+        }) {
           var progress = initial;
-          var cursor = start;
+          var cursor = startAt;
           final count = total.inMicroseconds ~/ step.inMicroseconds;
           for (var index = 0; index < count; index++) {
             progress = kernel
@@ -1439,6 +1440,7 @@ void main() {
             initial,
             const Duration(hours: 10),
             const Duration(seconds: 1),
+            startAt: start,
           );
           final warm = kernel
               .advanceSite(
@@ -1456,6 +1458,7 @@ void main() {
             warm,
             const Duration(seconds: 10),
             const Duration(milliseconds: 50),
+            startAt: start.add(const Duration(seconds: 35990)),
           );
           var irregular = saveWith(base, initial, start);
           var i = 0;
@@ -1474,12 +1477,28 @@ void main() {
             }
           }
 
-          for (final outcome in [
+          final outcomes = [
             direct,
             oneSecond,
             fiftyMillis,
             eventSite(irregular),
-          ]) {
+          ];
+          final deadlines = [
+            for (final outcome in outcomes) outcome.mines[0].refillAtUtc,
+          ];
+          if (extraHp == 0) {
+            final first = deadlines.first;
+            expect(first, isNotNull);
+            for (final deadline in deadlines) {
+              expect(deadline, isNotNull);
+              expect(
+                deadline!.difference(first!).inMicroseconds.abs(),
+                lessThanOrEqualTo(1000),
+                reason: 'partitioned tie deadlines $deadline and $first',
+              );
+            }
+          }
+          for (final outcome in outcomes) {
             expect(outcome.storedAmount, capacity);
             final mine = outcome.mines[0];
             expect(mine.everExhausted, extraHp == 0);
@@ -1487,6 +1506,7 @@ void main() {
             if (extraHp == 0) {
               expect(mine.remainingHp, 0);
             } else {
+              expect(mine.refillAtUtc, isNull);
               expect(mine.remainingHp, closeTo(extraHp, 1e-9));
             }
             expectCanonicalMines(saveWith(base, outcome, end), content);
@@ -2688,12 +2708,11 @@ void main() {
     });
 
     test('a depletion just inside the maximum saturates its deadline', () {
-      final anchor = maxUtc
-          .subtract(const Duration(hours: 2))
-          .add(const Duration(microseconds: 1));
+      final anchor = maxUtc.subtract(const Duration(hours: 2, microseconds: 1));
+      final dryAt = maxUtc.subtract(const Duration(microseconds: 1));
       final content = MiningContentRegistry.stellarMining(
         maxMineHp: const {
-          MiningSiteId.landingBasin: {0: 36000},
+          MiningSiteId.landingBasin: {0: 72000},
         },
       );
       final state = eventState(
@@ -2701,17 +2720,27 @@ void main() {
         rigs: [eventRig(0, RigTier.t1)],
         logistics: 5,
       );
+      final kernel = MiningSimulation(content);
+      final definition = content.site(MiningSiteId.landingBasin);
 
-      final result = MiningSimulation(content).advanceSite(
-        site: content.site(MiningSiteId.landingBasin),
+      final depleted = kernel.advanceSite(
+        site: definition,
         progress: eventSite(state),
         technology: state.technology,
         fromUtc: anchor,
+        toUtc: dryAt,
+      );
+      expect(depleted.site.mines[0].remainingHp, 0);
+      expect(depleted.site.mines[0].refillAtUtc, maxUtc);
+      expect(depleted.site.mines[0].everExhausted, isTrue);
+
+      final result = kernel.advanceSite(
+        site: definition,
+        progress: depleted.site,
+        technology: state.technology,
+        fromUtc: dryAt,
         toUtc: maxUtc,
       );
-
-      // The mine dries one microsecond before the maximum, so its refill
-      // deadline saturates there and the site terminates at the boundary.
       expect(result.site.mines[0].remainingHp, isNull);
       expect(result.site.mines[0].refillAtUtc, isNull);
       expect(result.site.mines[0].everExhausted, isTrue);
@@ -2769,6 +2798,7 @@ void main() {
       final backwards = MiningSimulation(_content).accrue(futureState, minUtc);
       expect(backwards.state, futureState);
       expect(backwards.summary.elapsedAway, Duration.zero);
+      expect(backwards.summary.totalProduced, 0);
 
       // A forward jump across the whole range is one capped window, not a
       // negative span that skips accrual. The VM wraps that difference into a
@@ -2788,6 +2818,12 @@ void main() {
       );
       expect(forward.summary.wasOfflineCapped, isTrue);
       expect(forward.state.lastAccruedAtUtc, maxUtc);
+      expect(
+        forward.state.sites[MiningSiteId.landingBasin]!.storedAmount,
+        3600,
+      );
+      expect(forward.summary.produced[ResourceType.gold], 3600);
+      expect(forward.summary.totalProduced, 3600);
     });
   });
 }

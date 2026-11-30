@@ -2295,6 +2295,21 @@ void main() {
           final position = _scrollPosition(tester);
           position.jumpTo(position.maxScrollExtent);
           await tester.pump();
+          final rightSuffix =
+              '${_rightPocket.x}-${_rightPocket.y}-${_rightPocket.size}';
+          final viewport = Offset.zero & const Size(390, 730);
+          for (final key in [
+            Key('mining-deposit-slots-$rightSuffix'),
+            Key('mining-deposit-hp-$rightSuffix'),
+          ]) {
+            final finder = find.byKey(key);
+            expect(finder, findsOneWidget);
+            expect(
+              tester.getRect(finder).overlaps(viewport),
+              isTrue,
+              reason: '$key must be visible at maximum scroll',
+            );
+          }
           _expectSlotLabelsSafe(
             tester,
             size: const Size(390, 730),
@@ -4427,10 +4442,10 @@ void main() {
         matching: find.byType(Image),
       ),
     );
-    expect(
-      (image.image as AssetImage).assetName,
-      isNot(MiningDepositFrames.gold.stage(4)),
-    );
+    expect({
+      for (var frame = 1; frame <= 4; frame++)
+        MiningDepositFrames.gold.idle(frame),
+    }, contains((image.image as AssetImage).assetName));
   });
 
   for (final size in const [Size(360, 640), Size(874, 402)]) {
@@ -4539,6 +4554,38 @@ void main() {
       },
     );
   }
+
+  testWidgets('landscape HUD starts below the idle hint in a safe area', (
+    tester,
+  ) async {
+    final leftCell = _cellForDeposit(_leftPocket);
+    final state = _stateWith(
+      landing: _progress(
+        commissioned: true,
+        mines: _mineStates({
+          _leftPocketIndex: 0,
+        }, refillAtUtc: _start.add(const Duration(hours: 1))),
+        rigs: [MiningRigPlacement(tier: RigTier.t1, cell: leftCell)],
+      ),
+    );
+    await _pumpMineSite(
+      tester,
+      size: const Size(874, 402),
+      padding: const EdgeInsets.only(top: 60),
+      view: _siteView(state, content: _finiteContent),
+      dock: _dockView(state),
+    );
+
+    final hint = tester.getRect(find.byKey(const Key('mine-site-idle-hint')));
+    for (final key in const ['mining-cash-chip', 'mine-site-cargo']) {
+      final chrome = tester.getRect(find.byKey(Key(key)));
+      expect(
+        chrome.top,
+        greaterThanOrEqualTo(hint.bottom),
+        reason: '$key $chrome overlaps idle hint $hint',
+      );
+    }
+  });
 
   testWidgets('never shows the idle hint on the unlimited build', (
     tester,

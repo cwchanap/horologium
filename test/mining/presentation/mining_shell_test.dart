@@ -2371,6 +2371,7 @@ void main() {
           content: content,
           repository: repository,
           viewport: size,
+          useViewSafeArea: true,
         );
 
         final enter = find.byKey(const Key('site-card-landingBasin-enter'));
@@ -2384,6 +2385,9 @@ void main() {
         await tester.tap(find.byKey(const Key('mine-site-sell')));
         await tester.pump(const Duration(milliseconds: 300));
         expect(_resultPanel, findsOneWidget);
+        final panelRect = tester.getRect(_resultPanel);
+        expect(panelRect.width, greaterThan(0));
+        expect(panelRect.height, greaterThan(0));
 
         expectPanelClearOf(tester, hint);
         for (final key in const [
@@ -3616,7 +3620,7 @@ void main() {
     (
       'a merged report shows the per-window cap, not total time accrued',
       Duration(hours: 30),
-      '30h 02m',
+      '24h 02m',
       true,
     ),
   ]) {
@@ -3657,10 +3661,10 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       expect(find.byKey(const Key('offline-return-sheet')), findsOneWidget);
-      expect(find.text('Away\n$totalAway'), findsOneWidget);
+      expect(find.text('Credited\n$totalAway'), findsOneWidget);
       final cap = find.byKey(const Key('offline-return-cap'));
       if (capped) {
-        expect(tester.widget<Text>(cap).data, 'Capped at 24h 00m.');
+        expect(tester.widget<Text>(cap).data, 'Capped at 24h 00m per window.');
       } else {
         expect(cap, findsNothing);
       }
@@ -3711,7 +3715,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.byKey(const Key('offline-return-sheet')), findsOneWidget);
-      expect(find.text('Away\n6m'), findsOneWidget);
+      expect(find.text('Credited\n6m'), findsOneWidget);
       expect(
         shellHandles(
           tester,
@@ -3824,7 +3828,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.byKey(const Key('offline-return-sheet')), findsOneWidget);
-      expect(find.text('Away\n7m'), findsOneWidget);
+      expect(find.text('Credited\n7m'), findsOneWidget);
       expect(
         shellHandles(
           tester,
@@ -3948,13 +3952,17 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pump();
       await tester.pump();
+      final resumedCargo = shellHandles(
+        tester,
+      ).controller.state.sites[MiningSiteId.landingBasin]!.storedAmount;
+      expect(resumedCargo, greaterThan(cargoWhileHidden));
       clock.now = clock.now.add(const Duration(seconds: 1));
       await tester.pump(const Duration(seconds: 1));
       expect(
         shellHandles(
           tester,
         ).controller.state.sites[MiningSiteId.landingBasin]!.storedAmount,
-        greaterThan(cargoWhileHidden),
+        closeTo(resumedCargo + 0.5, 1e-9),
       );
     },
   );

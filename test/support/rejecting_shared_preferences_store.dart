@@ -92,7 +92,8 @@ class RejectingSharedPreferencesStore extends SharedPreferencesStorePlatform {
       if (value is String && value.startsWith(jsonListPrefix)) {
         return (jsonDecode(value.substring(jsonListPrefix.length))
                 as List<Object?>)
-            .cast<String>();
+            .cast<String>()
+            .toList();
       }
       return value;
     });

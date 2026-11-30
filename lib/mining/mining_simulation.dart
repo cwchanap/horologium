@@ -86,10 +86,6 @@ class SiteAdvanceResult {
 }
 
 final _microsPerSecond = MiningAmount.integer(Duration.microsecondsPerSecond);
-// Preserve authored ties despite last-place noise in the double inputs/rate.
-// Apply 10 ps only at a reached fill, never to include a future fill/refill
-// or to advance a cursor. This is independent of the caller's partition.
-final _fillTieMicros = MiningAmount.decimal(1e-5);
 
 /// Dart's last representable UTC instant. No later timestamp can exist, so a
 /// projection horizon or refill deadline that would pass it saturates here;
@@ -276,7 +272,7 @@ class MiningSimulation {
       for (final entry in drainRates.entries) {
         final i = entry.key;
         final dryAt = depletion[i]!;
-        if (dryAt == cursor || (filled && dryAt - cursor <= _fillTieMicros)) {
+        if (dryAt == cursor) {
           hp[i] = MiningAmount.zero;
           mines[i] = mines[i].copyWith(
             remainingHp: 0,

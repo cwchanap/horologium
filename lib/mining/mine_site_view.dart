@@ -14,6 +14,7 @@ class MineSiteDepositView {
     required this.remainingHp,
     required this.refillAtUtc,
     required this.refillsIn,
+    required this.refillWaitExceedsDuration,
   });
   final MiningDepositDefinition definition;
   final int minerCount;
@@ -34,8 +35,13 @@ class MineSiteDepositView {
 
   /// Wait from the saved accrual anchor until [refillAtUtc], clamped at zero;
   /// null unless [isExhausted]. Derived from the save timestamp, never from a
-  /// forward production projection.
+  /// forward production projection. A future span outside Duration's range is
+  /// saturated and marked by [refillWaitExceedsDuration].
   final Duration? refillsIn;
+
+  /// Whether [refillsIn] is saturated because the deadline span exceeds the
+  /// positive Duration range.
+  final bool refillWaitExceedsDuration;
 
   bool get isExhausted => remainingHp == 0;
 }
@@ -274,7 +280,16 @@ class MineSiteView {
           maxHp: layout.maxHp[index],
           remainingHp: layout.remainingHp[index],
           refillAtUtc: progress.mines[index].refillAtUtc,
-          refillsIn: _refillsIn(progress.mines[index].refillAtUtc, anchor),
+          refillsIn: _refillWait(
+            progress.mines[index].refillAtUtc,
+            anchor,
+          )?.duration,
+          refillWaitExceedsDuration:
+              _refillWait(
+                progress.mines[index].refillAtUtc,
+                anchor,
+              )?.exceedsDuration ??
+              false,
         ),
     ]);
 
@@ -400,8 +415,23 @@ class MineSiteView {
   }
 }
 
-Duration? _refillsIn(DateTime? deadline, DateTime anchor) {
+({Duration duration, bool exceedsDuration})? _refillWait(
+  DateTime? deadline,
+  DateTime anchor,
+) {
   if (deadline == null) return null;
-  final remaining = deadline.difference(anchor);
-  return remaining.isNegative ? Duration.zero : remaining;
+  if (!deadline.isAfter(anchor)) {
+    return (duration: Duration.zero, exceedsDuration: false);
+  }
+  const maxDurationMicros = 0x7fffffffffffffff;
+  final spanMicros =
+      BigInt.from(deadline.microsecondsSinceEpoch) -
+      BigInt.from(anchor.microsecondsSinceEpoch);
+  if (spanMicros > BigInt.from(maxDurationMicros)) {
+    return (
+      duration: const Duration(microseconds: maxDurationMicros),
+      exceedsDuration: true,
+    );
+  }
+  return (duration: deadline.difference(anchor), exceedsDuration: false);
 }

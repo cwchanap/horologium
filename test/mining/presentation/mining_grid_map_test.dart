@@ -2543,10 +2543,10 @@ void main() {
     );
     expect(idle.overlaps(chip), isFalse);
     expect(idle.top, greaterThanOrEqualTo(chip.bottom));
-    expect(
-      idle.bottom,
-      lessThanOrEqualTo((rigCell.y + 1) * miningGridCellSize - 1),
-    );
+    final rigCellBottom =
+        _surfaceRect(tester).top +
+        (rigCell.y + 1) * miningGridCellSize * _sceneScale(tester);
+    expect(idle.bottom, lessThanOrEqualTo(rigCellBottom));
     expect(hp.overlaps(chip), isFalse);
 
     // The IDLE badge never becomes an extra hit target or semantics node.
@@ -2586,6 +2586,28 @@ void main() {
     semantics.dispose();
   });
 
+  testWidgets('positive HP that rounds to zero reads as a lower bound', (
+    tester,
+  ) async {
+    final view = _view(
+      MiningSiteId.landingBasin,
+      content: _finiteContent,
+      mines: minesAt({0: .01}),
+    );
+    await _pumpMap(tester, view, (_) {});
+
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('mining-deposit-hp-0-20-1')),
+        matching: find.text('<0.1/40'),
+      ),
+      findsOneWidget,
+    );
+    final semantics = tester.ensureSemantics();
+    expect(find.bySemanticsLabel(RegExp(r'HP <0\.1 of 40\.')), findsOneWidget);
+    semantics.dispose();
+  });
+
   testWidgets('passes taps through the shared deposit chrome', (tester) async {
     final taps = <MiningGridCell>[];
     final view = _view(
@@ -2604,7 +2626,7 @@ void main() {
     );
     await tester.tapAt(hp.center);
     await tester.pump();
-    expect(taps, isNotEmpty);
+    expect(taps, orderedEquals(const [MiningGridCell(0, 20)]));
   });
 }
 

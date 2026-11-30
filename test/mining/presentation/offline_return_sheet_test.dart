@@ -161,7 +161,7 @@ void main() {
 
     final heading = tester.widget<RichText>(
       find.descendant(
-        of: find.textContaining('Away'),
+        of: find.textContaining('Credited'),
         matching: find.byType(RichText),
       ),
     );
@@ -216,8 +216,8 @@ void main() {
     expect(tester.getRect(report).top, 52);
     expect(tester.getRect(report).left, 421);
     expect(tester.getRect(button).bottom, lessThanOrEqualTo(402));
-    expect(find.text('Away\n30h 00m'), findsOneWidget);
-    expect(find.text('Capped at 24h 00m.'), findsOneWidget);
+    expect(find.text('Credited\n24h 00m'), findsOneWidget);
+    expect(find.text('Capped at 24h 00m per window.'), findsOneWidget);
     expect(find.textContaining('Logistics'), findsNothing);
     expect(
       tester.getRect(find.byKey(const Key('offline-return-cap'))).bottom,
@@ -521,9 +521,7 @@ void main() {
     });
   }
 
-  testWidgets('shows the full time away and the capped duration', (
-    tester,
-  ) async {
+  testWidgets('shows credited time and the per-window cap', (tester) async {
     final content = MiningContentRegistry.stellarMining();
     const summary = OfflineProductionSummary(
       elapsedAway: Duration(hours: 30),
@@ -550,8 +548,8 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.text('Away\n30h 00m'), findsOneWidget);
-    expect(find.text('Capped at 24h 00m.'), findsOneWidget);
+    expect(find.text('Credited\n24h 00m'), findsOneWidget);
+    expect(find.text('Capped at 24h 00m per window.'), findsOneWidget);
   });
 
   testWidgets('renders large hauls as whole separated units', (tester) async {
@@ -579,7 +577,7 @@ void main() {
     );
     await tester.pump();
     expect(find.text('+12,960'), findsOneWidget);
-    expect(find.text('Away\n2h 00m'), findsOneWidget);
+    expect(find.text('Credited\n2h 00m'), findsOneWidget);
   });
 
   testWidgets('keeps the continue action reachable at phone text scale', (

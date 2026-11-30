@@ -185,6 +185,16 @@ class _MineSiteScreenState extends State<MineSiteScreen> {
           textScaler: textScaler,
           baseStyle: ambientTextStyle,
         );
+        final idleHintBottom = idleRigCount == 0
+            ? 0.0
+            : pad.top +
+                  _idleHintTop +
+                  mineSiteIdleHintHeight(textScaler, ambientTextStyle);
+        double landscapeChromeTop(double baseTop) => idleRigCount == 0
+            ? baseTop
+            : math.max(baseTop, idleHintBottom + _idleHintGap);
+        final landscapeCashTop = landscapeChromeTop(_landscapeCashChipTop);
+        final landscapeCargoTop = landscapeChromeTop(_landscapeCargoTop);
         final sellTop = landscape
             ? 0.0
             : portraitMineSellTop(
@@ -208,10 +218,7 @@ class _MineSiteScreenState extends State<MineSiteScreen> {
         final viewportInsets = landscape
             ? EdgeInsets.fromLTRB(
                 pad.left,
-                math.max(
-                  pad.top,
-                  _landscapeCargoTop + _landscapeCargoSize + topChromeShift,
-                ),
+                math.max(pad.top, landscapeCargoTop + _landscapeCargoSize),
                 _landscapeCargoRight + _landscapeCargoSize,
                 math.max(
                   pad.bottom +
@@ -258,6 +265,7 @@ class _MineSiteScreenState extends State<MineSiteScreen> {
                   portraitTopInset: pad.top,
                   viewportInsets: viewportInsets,
                   topChromeShift: topChromeShift,
+                  landscapeCargoTop: landscapeCargoTop,
                   cashChipHitKey: _cashChipHitKey,
                   cargoGaugeHitKey: _cargoGaugeHitKey,
                 ),
@@ -308,7 +316,7 @@ class _MineSiteScreenState extends State<MineSiteScreen> {
                 ),
               if (landscape) ...[
                 Positioned(
-                  top: _landscapeCashChipTop + topChromeShift,
+                  top: landscapeCashTop,
                   left: pad.left,
                   child: MiningCashChip(
                     key: _cashChipHitKey,
@@ -416,6 +424,7 @@ class _CavernScene extends StatelessWidget {
     this.portraitTopInset = 0,
     this.viewportInsets = EdgeInsets.zero,
     this.topChromeShift = 0,
+    this.landscapeCargoTop = _landscapeCargoTop,
     required this.cashChipHitKey,
     required this.cargoGaugeHitKey,
   });
@@ -431,6 +440,7 @@ class _CavernScene extends StatelessWidget {
   final double portraitTopInset;
   final EdgeInsets viewportInsets;
   final double topChromeShift;
+  final double landscapeCargoTop;
   final GlobalKey cashChipHitKey;
   final GlobalKey cargoGaugeHitKey;
 
@@ -465,9 +475,7 @@ class _CavernScene extends StatelessWidget {
                 railTop: landscape
                     ? math.max(
                         padding.top,
-                        _landscapeCargoTop +
-                            _landscapeCargoSize +
-                            topChromeShift,
+                        landscapeCargoTop + _landscapeCargoSize,
                       )
                     : padding.top +
                           _portraitCargoTop +
@@ -487,7 +495,7 @@ class _CavernScene extends StatelessWidget {
             ),
             Positioned(
               top: landscape
-                  ? _landscapeCargoTop + topChromeShift
+                  ? landscapeCargoTop
                   : _portraitCargoTop + portraitTopInset + topChromeShift,
               right: landscape ? _landscapeCargoRight : _portraitCargoRight,
               child: KeyedSubtree(

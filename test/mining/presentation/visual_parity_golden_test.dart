@@ -298,7 +298,10 @@ void _expectReadoutsClearOfFixedChrome(WidgetTester tester, Size size) {
   for (final element in readouts.evaluate()) {
     final box = element.renderObject;
     if (box is! RenderBox || !box.hasSize) continue;
-    final rect = box.localToGlobal(Offset.zero) & box.size;
+    final rect = MatrixUtils.transformRect(
+      box.getTransformTo(null),
+      Offset.zero & box.size,
+    );
     if (rect.bottom <= 0 || rect.top >= size.height) continue;
     for (final (key, blocked) in chrome) {
       expect(

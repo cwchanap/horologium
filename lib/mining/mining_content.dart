@@ -148,9 +148,9 @@ String formatMiningUnits(double amount) {
 String formatMiningDuration(Duration duration) {
   if (duration <= Duration.zero) return '0m';
   if (duration < const Duration(minutes: 1)) return '<1m';
-  final minutes =
-      (duration.inMicroseconds + Duration.microsecondsPerMinute - 1) ~/
-      Duration.microsecondsPerMinute;
+  final quotient = duration.inMicroseconds ~/ Duration.microsecondsPerMinute;
+  final remainder = duration.inMicroseconds % Duration.microsecondsPerMinute;
+  final minutes = quotient + (remainder == 0 ? 0 : 1);
   if (minutes < 60) return '${minutes}m';
   return '${minutes ~/ 60}h ${(minutes % 60).toString().padLeft(2, '0')}m';
 }
@@ -278,7 +278,10 @@ class MiningContentRegistry {
   }) : planets = Map.unmodifiable(planets),
        _maxMineHp = Map.unmodifiable({
          for (final entry in maxMineHp.entries)
-           entry.key: Map<int, double>.unmodifiable(entry.value),
+           entry.key: Map<int, double>.unmodifiable({
+             for (final hp in entry.value.entries)
+               hp.key: _authoredDecimal(hp.value),
+           }),
        });
 
   static const int mineGridWidth = 8;
@@ -813,6 +816,11 @@ class MiningContentRegistry {
         multiplier;
   }
 
+  // Authored decimal coefficients are rounded back out of binary noise so
+  // exact event arithmetic sees the intended decimal value.
+  static double _authoredDecimal(double value) =>
+      double.parse(value.toStringAsPrecision(15));
+
   int rigCost(MiningPlanetId id, RigTier tier) =>
       planet(id).rigSpawnCost * (1 << tier.index);
 
@@ -824,10 +832,11 @@ class MiningContentRegistry {
     MiningSiteId id,
     Iterable<RigTier> rigs,
     int extraction,
-  ) =>
-      site(id).baseRatePerSecond *
-      rigs.fold<double>(0, (sum, tier) => sum + rigRateMultiplier(tier)) *
-      extractionRateMultipliers[extraction];
+  ) => _authoredDecimal(
+    site(id).baseRatePerSecond *
+        rigs.fold<double>(0, (sum, tier) => sum + rigRateMultiplier(tier)) *
+        extractionRateMultipliers[extraction],
+  );
 
   double effectiveSiteCapacity(
     MiningSiteId id,

@@ -533,9 +533,10 @@ class _AnimatedMiningGridVisualLayerState
     // fraction and the strike number readable at once.
     final drift = widget.reducedMotion ? 0.0 : tail * 10;
     final left = rig.placement.cell.x * cell + (cell - 48) / 2;
+    final bottomLimit = (rig.placement.cell.y + 1) * cell - 14;
     final top = math.min(
       rig.placement.cell.y * cell + miningRigChipClearance + 4 + drift,
-      (rig.placement.cell.y + 1) * cell - 14,
+      rig.isIdle ? bottomLimit - 15 : bottomLimit,
     );
     return Positioned(
       key: Key(

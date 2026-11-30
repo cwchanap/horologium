@@ -60,6 +60,23 @@ void main() {
     }
   });
 
+  test('formats the maximum Duration without integer overflow', () {
+    expect(
+      formatMiningDuration(const Duration(microseconds: 0x7fffffffffffffff)),
+      '2562047788h 01m',
+    );
+  });
+
+  test('authored finite mine HP retains its intended decimal value', () {
+    final content = MiningContentRegistry.stellarMining(
+      maxMineHp: const {
+        MiningSiteId.landingBasin: {0: 0.00015000000000000001},
+      },
+    );
+
+    expect(content.maxMineHp(MiningSiteId.landingBasin, 0), .00015);
+  });
+
   test('scales sale multiplier by one half per relaunch', () {
     expect(MiningContentRegistry.saleMultiplier(0), 1.0);
     expect(MiningContentRegistry.saleMultiplier(1), 1.5);
