@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/mining_state.dart';
@@ -415,6 +416,10 @@ class MineSiteView {
   }
 }
 
+final int _maxExactDurationMicros = kIsWeb
+    ? 0x1fffffffffffff
+    : int.parse('9223372036854775807');
+
 ({Duration duration, bool exceedsDuration})? _refillWait(
   DateTime? deadline,
   DateTime anchor,
@@ -423,15 +428,17 @@ class MineSiteView {
   if (!deadline.isAfter(anchor)) {
     return (duration: Duration.zero, exceedsDuration: false);
   }
-  const maxDurationMicros = 0x7fffffffffffffff;
   final spanMicros =
       BigInt.from(deadline.microsecondsSinceEpoch) -
       BigInt.from(anchor.microsecondsSinceEpoch);
-  if (spanMicros > BigInt.from(maxDurationMicros)) {
+  if (spanMicros > BigInt.from(_maxExactDurationMicros)) {
     return (
-      duration: const Duration(microseconds: maxDurationMicros),
+      duration: Duration(microseconds: _maxExactDurationMicros),
       exceedsDuration: true,
     );
   }
-  return (duration: deadline.difference(anchor), exceedsDuration: false);
+  return (
+    duration: Duration(microseconds: spanMicros.toInt()),
+    exceedsDuration: false,
+  );
 }

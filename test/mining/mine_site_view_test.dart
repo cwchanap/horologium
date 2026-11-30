@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:horologium/mining/mine_site_view.dart';
 import 'package:horologium/mining/mining_content.dart';
@@ -708,7 +709,11 @@ void main() {
       );
       expect(
         deposit.refillsIn,
-        const Duration(microseconds: 0x7fffffffffffffff),
+        Duration(
+          microseconds: kIsWeb
+              ? 0x1fffffffffffff
+              : int.parse('9223372036854775807'),
+        ),
       );
       expect(deposit.refillWaitExceedsDuration, isTrue);
       expect(deposit.refillAtUtc, DateTime.utc(275760, 9, 13));
