@@ -97,7 +97,11 @@ final class MiningAmount implements Comparable<MiningAmount> {
   @override
   String toString() => '$_n/$_d';
 
-  int ceil() => ((_n + _d - _one) ~/ _d).toInt();
+  int ceil() {
+    var quotient = _n ~/ _d;
+    if (!_n.isNegative && _n % _d != BigInt.zero) quotient += _one;
+    return quotient.toInt();
+  }
 
   int floor() {
     var quotient = _n ~/ _d;

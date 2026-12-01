@@ -143,6 +143,7 @@ void main() {
       [10.0, 15.0, 22.5, 32.5, 45.0],
     );
     expect(content.mineDrainPerSecond(RigTier.t1, 1), 11.0);
+    expect(content.mineDrainPerSecond(RigTier.t3, 1), 24.75);
     expect(content.mineDrainPerSecond(RigTier.t3, 5), 45.0);
     expect(content.mineDrainPerSecond(RigTier.t5, 5), 90.0);
   });

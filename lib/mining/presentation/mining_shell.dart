@@ -168,6 +168,7 @@ class _MiningShellState extends State<MiningShell>
   int _messageSequence = 0;
   Timer? _messageTimer;
   bool _initialized = false;
+  bool _initializationFailed = false;
   // Set by the first paused/hidden event and cleared on resume: the only
   // reliable record that the app truly left the foreground, since a real
   // device also emits inactive on its way back to resumed.
@@ -219,9 +220,17 @@ class _MiningShellState extends State<MiningShell>
   }
 
   Future<void> _initialize() async {
-    await _audioManager.loadPrefs();
-    await _storageAlerts.loadPrefs();
-    await _controller.initialize();
+    try {
+      await _audioManager.loadPrefs();
+      await _storageAlerts.loadPrefs();
+      await _controller.initialize();
+    } catch (error, stackTrace) {
+      if (kDebugMode) {
+        debugPrint('Mining initialization failed: $error\n$stackTrace');
+      }
+      if (mounted) setState(() => _initializationFailed = true);
+      return;
+    }
     final pendingReturnSummary = _controller.takePendingReturnSummary();
     if (!mounted) return;
     // Any pending alert from a previous run is stale now: the player is in
@@ -250,6 +259,11 @@ class _MiningShellState extends State<MiningShell>
         if (mounted) unawaited(_showOfflineReturn(pendingReturnSummary));
       });
     }
+  }
+
+  void _retryInitialization() {
+    setState(() => _initializationFailed = false);
+    unawaited(_initialize());
   }
 
   void _startRefreshTimer() {
@@ -951,6 +965,12 @@ class _MiningShellState extends State<MiningShell>
         );
       }
       _refreshPresentation(announceCargo: false);
+      // Inactive can still mean visible (a system dialog or shade), and the
+      // paused event that preceded this resume already cancelled the timer.
+      if (WidgetsBinding.instance.lifecycleState ==
+          AppLifecycleState.inactive) {
+        _startRefreshTimer();
+      }
       return;
     }
     _refreshPresentation(announceCargo: false);
@@ -1248,7 +1268,7 @@ class _MiningShellState extends State<MiningShell>
         if (leftWidth > 0) {
           final leftTopLimit = math.max(
             pad.top + 8,
-            portraitMineBackBottom(pad.top) + 8,
+            portraitMineBackBottom(pad.top, idleShift) + 8,
           );
           final leftBottomLimit =
               portraitMineDockTop(media.size.height, pad.bottom) - 8;
@@ -1351,9 +1371,18 @@ class _MiningShellState extends State<MiningShell>
       progress: _displayState.sites[siteId]!,
       technology: _displayState.technology,
     );
-    return mineSiteIdleHintShift(
+    if (media.orientation == Orientation.portrait) {
+      return mineSiteIdleHintShift(
+        idleRigCount: metrics.idleRigCount,
+        textScaler: media.textScaler,
+        baseStyle: Theme.of(context).textTheme.bodyMedium,
+      );
+    }
+    return mineSiteLandscapeIdleChromeShift(
       idleRigCount: metrics.idleRigCount,
       textScaler: media.textScaler,
+      topInset: media.padding.top,
+      baseTop: landscapeMineTopChromeTop,
       baseStyle: Theme.of(context).textTheme.bodyMedium,
     );
   }
@@ -1396,11 +1425,32 @@ class _MiningShellState extends State<MiningShell>
         color: Color(0xFF07111E),
         child: SafeArea(
           child: Center(
-            child: Semantics(
-              liveRegion: true,
-              label: 'Loading mining operation',
-              child: CircularProgressIndicator(color: Colors.cyanAccent),
-            ),
+            child: _initializationFailed
+                ? Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text(
+                        'Mining storage is unavailable.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: MiningTheme.primaryText,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      OutlinedButton(
+                        key: const Key('mining-shell-retry'),
+                        onPressed: _retryInitialization,
+                        child: const Text('Retry'),
+                      ),
+                    ],
+                  )
+                : Semantics(
+                    liveRegion: true,
+                    label: 'Loading mining operation',
+                    child: CircularProgressIndicator(color: Colors.cyanAccent),
+                  ),
           ),
         ),
       );

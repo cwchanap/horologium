@@ -7,6 +7,9 @@ import 'package:horologium/mining/mining_save_repository.dart';
 import 'package:horologium/mining/mining_state.dart';
 import 'package:horologium/mining/presentation/mining_shell.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
+
+import 'support/rejecting_shared_preferences_store.dart';
 
 const _menuViewports = [Size(360, 640), Size(430, 932)];
 final _validMiningSave = jsonEncode(
@@ -26,8 +29,12 @@ Future<void> pumpMenu(
   Map<String, Object> preferences = const {},
   bool disableAnimations = false,
   Duration settle = const Duration(seconds: 3),
+  SharedPreferencesStorePlatform? storePlatform,
 }) async {
   SharedPreferences.setMockInitialValues(preferences);
+  if (storePlatform != null) {
+    SharedPreferencesStorePlatform.instance = storePlatform;
+  }
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = viewport;
   addTearDown(() {
@@ -101,6 +108,30 @@ void main() {
       expectMiningOnlyLanding(tester, 'CONTINUE MINING');
     });
   }
+
+  testWidgets('a failed save check retries instead of starting mining', (
+    tester,
+  ) async {
+    final store = RejectingSharedPreferencesStore(
+      initial: {'flutter.${MiningSaveRepository.saveKey}': _validMiningSave},
+    )..failGetAllCount = 1;
+    addTearDown(() => SharedPreferences.setMockInitialValues({}));
+
+    await pumpMenu(tester, _menuViewports.first, storePlatform: store);
+
+    expect(find.text('RETRY SAVE CHECK'), findsOneWidget);
+    expect(find.text('START MINING'), findsNothing);
+    expect(find.text('CONTINUE MINING'), findsNothing);
+
+    await tester.tap(find.text('RETRY SAVE CHECK'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.text('CONTINUE MINING'), findsOneWidget);
+    expect(find.text('START MINING'), findsNothing);
+    expect(find.text('RETRY SAVE CHECK'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('the primary mining CTA opens MiningShell', (tester) async {
     await pumpMenu(tester, _menuViewports.first);

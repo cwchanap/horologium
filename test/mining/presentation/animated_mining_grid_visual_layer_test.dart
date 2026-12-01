@@ -425,13 +425,13 @@ void main() {
       await _pumpLayer(
         tester,
         content: _twoFiniteContent,
-        mines: _mines({_minedIndex: 10, _unminedIndex: 40}),
+        mines: _mines({_minedIndex: 10, _unminedIndex: 80}),
         rigs: rigs,
       );
       await _pumpLayer(
         tester,
         content: _twoFiniteContent,
-        mines: _mines({_minedIndex: 0, _unminedIndex: 30}),
+        mines: _mines({_minedIndex: 0, _unminedIndex: 70}),
         rigs: rigs,
         impactSequence: 1,
       );
@@ -445,6 +445,49 @@ void main() {
       await tester.pump(const Duration(milliseconds: 230));
       expect(_damageText(tester, _defaultCell), '-10');
       expect(_damageText(tester, otherCell), '-10');
+    });
+
+    testWidgets('a damaged strike keeps its damage stage instead of hit art', (
+      tester,
+    ) async {
+      useControlledFrames();
+      await _pumpLayer(
+        tester,
+        content: _finiteContent,
+        mines: _mines({_minedIndex: 30}),
+      );
+      await _pumpLayer(
+        tester,
+        content: _finiteContent,
+        mines: _mines({_minedIndex: 20}),
+        impactSequence: 1,
+      );
+
+      await tester.pump(const Duration(milliseconds: 240));
+      expect(_depositAsset(tester), MiningDepositFrames.gold.stage(2));
+    });
+
+    testWidgets('a stage-4 exhaust never flashes the stage-3 beat', (
+      tester,
+    ) async {
+      useControlledFrames();
+      await _pumpLayer(
+        tester,
+        content: _finiteContent,
+        mines: _mines({_minedIndex: 9}),
+      );
+      await _pumpLayer(
+        tester,
+        content: _finiteContent,
+        mines: _mines({_minedIndex: 0}),
+        impactSequence: 1,
+      );
+
+      expect(_depositAsset(tester), MiningDepositFrames.gold.stage(4));
+      await tester.pump(const Duration(milliseconds: 240));
+      expect(_depositAsset(tester), MiningDepositFrames.gold.stage(4));
+      await tester.pump(const Duration(milliseconds: 230));
+      expect(_depositAsset(tester), MiningDepositFrames.gold.stage(4));
     });
 
     testWidgets('a replaced rig rests while its neighbour keeps swinging', (

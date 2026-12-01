@@ -34,8 +34,9 @@ const double _portraitDockBottom = 100;
 const double _portraitDockHeight = FleetDock.horizontalHeight;
 const double _portraitSellDockGap = 8;
 const double _portraitNavHeight = MiningNavigationBar.height;
-const double _landscapeCashChipTop = 52;
-const double _landscapeCargoTop = 52;
+const double landscapeMineTopChromeTop = 52;
+const double _landscapeCashChipTop = landscapeMineTopChromeTop;
+const double _landscapeCargoTop = landscapeMineTopChromeTop;
 const double _landscapeCargoRight = 14;
 const double _landscapeCargoSize = 74;
 const double _landscapeToolbarLeft = 12;
@@ -93,6 +94,22 @@ double mineSiteIdleHintShift({
 }) => idleRigCount == 0
     ? 0
     : mineSiteIdleHintHeight(textScaler, baseStyle) + _idleHintGap;
+
+/// Extra height landscape chrome actually moves for the idle strip. The
+/// strip usually ends above the baseline chrome, so reserving its whole height
+/// would overstate the collision.
+double mineSiteLandscapeIdleChromeShift({
+  required int idleRigCount,
+  required TextScaler textScaler,
+  required double topInset,
+  required double baseTop,
+  TextStyle? baseStyle,
+}) {
+  if (idleRigCount == 0) return 0;
+  final stripBottom =
+      topInset + _idleHintTop + mineSiteIdleHintHeight(textScaler, baseStyle);
+  return math.max(0, stripBottom + _idleHintGap - baseTop);
+}
 
 const TextStyle _idleHintStyle = TextStyle(
   color: MiningTheme.warning,
@@ -372,7 +389,7 @@ class _MineSiteScreenState extends State<MineSiteScreen> {
                   child: MiningCashChip(key: _cashChipHitKey, cash: cash),
                 ),
                 Positioned(
-                  top: _portraitBackTop + pad.top,
+                  top: _portraitBackTop + pad.top + topChromeShift,
                   left: _portraitBackLeft,
                   child: _MineChromeButton(
                     key: const Key('mine-site-back'),
@@ -908,8 +925,8 @@ double portraitMineDockTop(double height, double bottomInset) =>
 /// Bottom edge of the portrait back chrome button. Shared with MiningShell
 /// so the result panel's portrait fallback starts below it — and below the
 /// cash chip, which always ends higher (54 + 46 < 146 + 48).
-double portraitMineBackBottom(double topInset) =>
-    topInset + _portraitBackTop + _MineChromeButton.height;
+double portraitMineBackBottom(double topInset, [double idleShift = 0]) =>
+    topInset + _portraitBackTop + idleShift + _MineChromeButton.height;
 
 /// Bottom edge of the landscape cargo gauge, which pins to the cavern's
 /// right edge — inside the strip the pass-through result panel steps into.

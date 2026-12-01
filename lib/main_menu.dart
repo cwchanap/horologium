@@ -176,13 +176,18 @@ class _MainMenuState extends State<MainMenu> with TickerProviderStateMixin {
                               child: FutureBuilder<bool>(
                                 future: _hasSaveFuture,
                                 builder: (context, snapshot) {
-                                  final label = snapshot.data == true
+                                  final saveCheckFailed = snapshot.hasError;
+                                  final label = saveCheckFailed
+                                      ? 'RETRY SAVE CHECK'
+                                      : snapshot.data == true
                                       ? 'CONTINUE MINING'
                                       : 'START MINING';
                                   return _buildMenuButton(
                                     label,
                                     Icons.precision_manufacturing,
-                                    _openMiningShell,
+                                    saveCheckFailed
+                                        ? _retrySaveCheck
+                                        : _openMiningShell,
                                   );
                                 },
                               ),
@@ -258,6 +263,12 @@ class _MainMenuState extends State<MainMenu> with TickerProviderStateMixin {
         ),
       ),
     );
+  }
+
+  void _retrySaveCheck() {
+    setState(() {
+      _hasSaveFuture = MiningSaveRepository().hasSave();
+    });
   }
 
   Future<void> _openMiningShell() async {

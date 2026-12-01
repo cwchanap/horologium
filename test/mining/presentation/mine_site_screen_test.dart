@@ -4555,6 +4555,36 @@ void main() {
     );
   }
 
+  testWidgets('portrait large text keeps the cash chip clear of Back', (
+    tester,
+  ) async {
+    final leftCell = _cellForDeposit(_leftPocket);
+    final state = _stateWith(
+      landing: _progress(
+        commissioned: true,
+        mines: _mineStates({
+          _leftPocketIndex: 0,
+        }, refillAtUtc: _start.add(const Duration(hours: 1))),
+        rigs: [MiningRigPlacement(tier: RigTier.t1, cell: leftCell)],
+      ),
+    );
+    await _pumpMineSite(
+      tester,
+      size: const Size(360, 640),
+      textScale: 2.5,
+      view: _siteView(state, content: _finiteContent),
+      dock: _dockView(state),
+    );
+
+    // Fixed-height hex and dock controls overflow at this accessibility scale;
+    // this regression isolates the cash/back collision being tested here.
+    while (tester.takeException() != null) {}
+
+    final cash = tester.getRect(find.byKey(const Key('mining-cash-chip')));
+    final back = tester.getRect(find.byKey(const Key('mine-site-back')));
+    expect(cash.overlaps(back), isFalse, reason: 'cash $cash Back $back');
+  });
+
   testWidgets('landscape HUD starts below the idle hint in a safe area', (
     tester,
   ) async {
