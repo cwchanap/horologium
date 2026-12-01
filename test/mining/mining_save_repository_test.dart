@@ -1383,6 +1383,55 @@ void main() {
     });
 
     test(
+      'canonicalizes full large exact integer and double.maxFinite mine HP',
+      () async {
+        final content = MiningContentRegistry.stellarMining(
+          maxMineHp: const {
+            MiningSiteId.landingBasin: {
+              0: 36028797018963968.0,
+              1: double.maxFinite,
+              2: 36028797018963968.0,
+            },
+          },
+        );
+        final repository = MiningSaveRepository(content: content);
+        final raw = _rawWithMine(
+          _rawWithMine(
+            _rawWithMine(_rawDocument(nowUtc: now), {
+              'remainingHp': 36028797018963968.0,
+              'refillAtUtc': null,
+              'everExhausted': false,
+            }, index: 0),
+            {
+              'remainingHp': double.maxFinite,
+              'refillAtUtc': null,
+              'everExhausted': false,
+            },
+            index: 1,
+          ),
+          {
+            'remainingHp': 18014398509481984.0,
+            'refillAtUtc': null,
+            'everExhausted': false,
+          },
+          index: 2,
+        );
+
+        final loaded = await loadRaw(raw, repository: repository);
+        expect(loaded.recoveredFromInvalidSave, isFalse);
+        final mines = loaded.state.sites[MiningSiteId.landingBasin]!.mines;
+        expect(mines[0].remainingHp, isNull);
+        expect(mines[1].remainingHp, isNull);
+        expect(mines[2].remainingHp, 18014398509481984.0);
+
+        await repository.save(loaded.state);
+        final reloaded = await repository.load(nowUtc: now);
+        expect(reloaded.recoveredFromInvalidSave, isFalse);
+        expect(reloaded.state, loaded.state);
+      },
+    );
+
+    test(
       'missing and pre-mines saves recover to a fresh pristine save',
       () async {
         final missingRepository = finiteRepository();

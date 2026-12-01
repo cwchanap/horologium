@@ -818,9 +818,15 @@ class MiningContentRegistry {
   }
 
   // Authored decimal coefficients are rounded back out of binary noise so
-  // exact event arithmetic sees the intended decimal value.
-  static double _authoredDecimal(double value) =>
-      double.parse(value.toStringAsPrecision(15));
+  // exact event arithmetic sees the intended decimal value, without altering
+  // exact integers (such as 2^55) or overflowing finite extremes.
+  static double _authoredDecimal(double value) {
+    if (!value.isFinite || value == value.truncateToDouble()) {
+      return value;
+    }
+    final rounded = double.parse(value.toStringAsPrecision(15));
+    return rounded.isFinite ? rounded : value;
+  }
 
   int rigCost(MiningPlanetId id, RigTier tier) =>
       planet(id).rigSpawnCost * (1 << tier.index);

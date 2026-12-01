@@ -81,6 +81,31 @@ void main() {
     expect(content.maxMineHp(MiningSiteId.landingBasin, 0), .00015);
   });
 
+  test(
+    'authored finite mine HP preserves large exact integers and double.maxFinite',
+    () {
+      final content = MiningContentRegistry.stellarMining(
+        maxMineHp: const {
+          MiningSiteId.landingBasin: {
+            0: 36028797018963968.0,
+            1: 9007199254740991.0,
+            2: double.maxFinite,
+          },
+        },
+      );
+
+      expect(
+        content.maxMineHp(MiningSiteId.landingBasin, 0),
+        36028797018963968.0,
+      );
+      expect(
+        content.maxMineHp(MiningSiteId.landingBasin, 1),
+        9007199254740991.0,
+      );
+      expect(content.maxMineHp(MiningSiteId.landingBasin, 2), double.maxFinite);
+    },
+  );
+
   test('scales sale multiplier by one half per relaunch', () {
     expect(MiningContentRegistry.saleMultiplier(0), 1.0);
     expect(MiningContentRegistry.saleMultiplier(1), 1.5);
