@@ -786,8 +786,9 @@ class MiningContentRegistry {
   }
 
   /// HP drained per second by one rig on a finite mine.
-  double mineDrainPerSecond(RigTier tier, int extraction) =>
-      10 * rigRateMultiplier(tier) * extractionRateMultipliers[extraction];
+  double mineDrainPerSecond(RigTier tier, int extraction) => _authoredDecimal(
+    10 * rigRateMultiplier(tier) * extractionRateMultipliers[extraction],
+  );
 
   MiningSiteDefinition site(MiningSiteId id) => planets.values
       .expand((planet) => planet.sites)

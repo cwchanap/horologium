@@ -14,7 +14,7 @@ import 'package:shared_preferences_platform_interface/types.dart';
 /// order and a rejection can never repair its cache under a newer write.
 /// Reads wait for pending writes through the same chain.
 final _writeQueue = SerialTaskQueue(
-  (Object error) => debugPrint('Mining save write failed: $error'),
+  (Object error) => debugPrint('Mining save storage operation failed: $error'),
 );
 
 /// The mining key as the platform store holds it. The legacy plugin prefixes
