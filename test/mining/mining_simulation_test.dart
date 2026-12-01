@@ -920,6 +920,73 @@ void main() {
       await expectRepositoryRoundTrip(both.state);
     });
 
+    test(
+      'logistics capacity uses authored decimals on a fill-depletion tie',
+      () async {
+        final tieContent = MiningContentRegistry.stellarMining(
+          maxMineHp: const {
+            MiningSiteId.carbonRidge: {0: 82800},
+          },
+        );
+        final tieSite = tieContent.site(MiningSiteId.carbonRidge);
+        final tieCapacity = tieContent.effectiveSiteCapacity(
+          MiningSiteId.carbonRidge,
+          const [RigTier.t1],
+          1,
+        );
+        expect(tieCapacity, 6210);
+        final tieCell = firstPlayableCell(tieSite);
+        final tieBase = MiningSave.initial(nowUtc: start);
+        final tieState = tieBase.copyWith(
+          technology: const TechnologyLevels(extraction: 0, logistics: 1),
+          sites: {
+            ...tieBase.sites,
+            MiningSiteId.carbonRidge: progress(
+              rigs: placements([(tieCell, RigTier.t1)]),
+            ),
+          },
+        );
+        MineProgress tieMine(MiningSave state) =>
+            state.sites[MiningSiteId.carbonRidge]!.mines[0];
+
+        final tieSimulation = MiningSimulation(tieContent);
+        final almost = tieSimulation.accrue(
+          tieState,
+          start.add(const Duration(seconds: 8279)),
+        );
+        expect(
+          almost.state.sites[MiningSiteId.carbonRidge]!.storedAmount,
+          closeTo(6209.25, 1e-9),
+        );
+        expect(tieMine(almost.state).remainingHp, 10);
+        expect(tieMine(almost.state).everExhausted, isFalse);
+        expect(almost.summary.fullSites, isEmpty);
+
+        final both = tieSimulation.accrue(
+          tieState,
+          start.add(const Duration(seconds: 8280)),
+        );
+        expect(both.state.sites[MiningSiteId.carbonRidge]!.storedAmount, 6210);
+        expect(tieMine(both.state).remainingHp, 0);
+        expect(
+          tieMine(both.state).refillAtUtc,
+          start.add(const Duration(seconds: 8280, hours: 2)),
+        );
+        expect(tieMine(both.state).everExhausted, isTrue);
+        expect(both.summary.produced[ResourceType.coal], 6210);
+        expect(both.summary.fullSites, contains(MiningSiteId.carbonRidge));
+        SharedPreferences.setMockInitialValues({});
+        final tieRepository = MiningSaveRepository(content: tieContent);
+        await tieRepository.save(both.state);
+        final tieLoaded = await tieRepository.load(
+          nowUtc: both.state.lastAccruedAtUtc,
+        );
+        expect(tieLoaded.wasMissing, isFalse);
+        expect(tieLoaded.recoveredFromInvalidSave, isFalse);
+        expect(tieLoaded.state, both.state);
+      },
+    );
+
     test('simultaneous depletions and refills process together', () async {
       final simultaneousContent = MiningContentRegistry.stellarMining(
         maxMineHp: const {
@@ -1988,12 +2055,12 @@ void main() {
       },
     );
 
-    test('idle full cargo keeps the actual authored double capacity', () async {
+    test('idle full cargo keeps the exact authored capacity', () async {
       final state = stateWithLandingRigs(
         now: start,
         logistics: 1,
         rigs: [eventRig(0, RigTier.t2)],
-        storedAmount: 6209.999999999999,
+        storedAmount: 6210,
       );
       final idle = simulation.accrue(
         state,
