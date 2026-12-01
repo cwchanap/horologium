@@ -486,6 +486,7 @@ class _CavernScene extends StatelessWidget {
                 onMiningImpact: onMiningImpact,
                 onGridCellTap: onGridCellTap,
                 viewportInsets: viewportInsets,
+                topChromeShift: topChromeShift,
                 cashChipHitKey: cashChipHitKey,
                 cargoGaugeHitKey: cargoGaugeHitKey,
                 cavernWidth: constraints.maxWidth,
@@ -561,6 +562,7 @@ class _MineCavern extends StatelessWidget {
     this.onMiningImpact,
     required this.onGridCellTap,
     this.viewportInsets = EdgeInsets.zero,
+    this.topChromeShift = 0,
     required this.cashChipHitKey,
     required this.cargoGaugeHitKey,
     this.cavernWidth = 0,
@@ -578,6 +580,7 @@ class _MineCavern extends StatelessWidget {
   final VoidCallback? onMiningImpact;
   final ValueChanged<MiningGridCell> onGridCellTap;
   final EdgeInsets viewportInsets;
+  final double topChromeShift;
   final GlobalKey cashChipHitKey;
   final GlobalKey cargoGaugeHitKey;
   final double cavernWidth;
@@ -620,7 +623,9 @@ class _MineCavern extends StatelessWidget {
                 ? null
                 : Rect.fromLTWH(
                     _portraitBackLeft,
-                    _portraitBackTop + MediaQuery.paddingOf(context).top,
+                    _portraitBackTop +
+                        MediaQuery.paddingOf(context).top +
+                        topChromeShift,
                     _portraitBackWidth,
                     _MineChromeButton.height,
                   ),
