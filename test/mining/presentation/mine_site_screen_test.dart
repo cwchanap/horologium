@@ -4555,6 +4555,34 @@ void main() {
     );
   }
 
+  testWidgets('moves the placement Back clearance with the idle hint shift', (
+    tester,
+  ) async {
+    final leftCell = _cellForDeposit(_leftPocket);
+    final state = _stateWith(
+      landing: _progress(
+        commissioned: true,
+        mines: _mineStates({
+          _leftPocketIndex: 0,
+        }, refillAtUtc: _start.add(const Duration(hours: 1))),
+        rigs: [MiningRigPlacement(tier: RigTier.t1, cell: leftCell)],
+      ),
+    );
+    await _pumpMineSite(
+      tester,
+      size: const Size(390, 640),
+      view: _siteView(state, content: _finiteContent),
+      dock: _dockView(state),
+    );
+
+    final back = tester.getRect(find.byKey(const Key('mine-site-back')));
+    final hitRect = tester
+        .widget<MiningGridMap>(find.byType(MiningGridMap))
+        .upperHudHitRect;
+    expect(hitRect, isNotNull);
+    expect(hitRect!.top, back.top, reason: 'hit rect $hitRect Back $back');
+  });
+
   testWidgets('portrait large text keeps the cash chip clear of Back', (
     tester,
   ) async {
