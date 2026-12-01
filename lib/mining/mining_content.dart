@@ -843,10 +843,11 @@ class MiningContentRegistry {
     MiningSiteId id,
     Iterable<RigTier> rigs,
     int logistics,
-  ) =>
-      site(id).baseCapacity *
-      rigs.fold<double>(0, (sum, tier) => sum + rigCapacityMultiplier(tier)) *
-      logisticsCapacityMultipliers[logistics];
+  ) => _authoredDecimal(
+    site(id).baseCapacity *
+        rigs.fold<double>(0, (sum, tier) => sum + rigCapacityMultiplier(tier)) *
+        logisticsCapacityMultipliers[logistics],
+  );
 
   /// Planet mastery: every site on [planetId] is commissioned. Takes only
   /// site ids so content never imports mining state.
