@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -38,6 +39,18 @@ class FailingMiningSaveRepository extends MiningSaveRepository {
   Future<void> save(MiningSave state) async {
     if (failSaves) throw Exception('storage unavailable');
     await super.save(state);
+  }
+}
+
+class FlakyLoadMiningSaveRepository extends MiningSaveRepository {
+  var failLoads = true;
+  var loadCount = 0;
+
+  @override
+  Future<MiningLoadResult> load({required DateTime nowUtc}) {
+    loadCount++;
+    if (failLoads) throw StateError('storage unavailable');
+    return super.load(nowUtc: nowUtc);
   }
 }
 
@@ -3096,6 +3109,39 @@ void main() {
     expect(audioManager.musicEnabled, isFalse);
   });
 
+  testWidgets('a failed initial load retries without resetting the save', (
+    tester,
+  ) async {
+    final saved = deployedLandingState(_start, cargo: 12);
+    SharedPreferences.setMockInitialValues({
+      MiningSaveRepository.saveKey: jsonEncode(saved.toJson()),
+    });
+    final repository = FlakyLoadMiningSaveRepository();
+
+    await pumpShell(tester, repository: repository);
+
+    expect(find.text('Mining storage is unavailable.'), findsOneWidget);
+    expect(find.byKey(const Key('mining-shell-retry')), findsOneWidget);
+    expect(find.byKey(const Key('site-deck-scroll')), findsNothing);
+    expect(repository.loadCount, 1);
+
+    repository.failLoads = false;
+    await tester.tap(find.byKey(const Key('mining-shell-retry')));
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    expect(repository.loadCount, 2);
+    expect(find.byKey(const Key('site-deck-scroll')), findsOneWidget);
+    expect(find.text('Mining storage is unavailable.'), findsNothing);
+    final landing = shellHandles(
+      tester,
+    ).controller.state.sites[MiningSiteId.landingBasin]!;
+    expect(landing.storedAmount, 12);
+    expect(landing.rigPlacements, hasLength(1));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('pre-initialization renders no enabled mining actions', (
     tester,
   ) async {
@@ -3237,6 +3283,38 @@ void main() {
       );
     },
   );
+
+  testWidgets('a resume superseded by inactive restarts the foreground timer', (
+    tester,
+  ) async {
+    final clock = TestClock(_start);
+    final repository = CountingMiningSaveRepository();
+    await repository.save(deployedLandingState(_start));
+    await pumpShell(tester, repository: repository, clock: clock);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+    await tester.pump();
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    final accrued = shellHandles(
+      tester,
+    ).controller.state.sites[MiningSiteId.landingBasin]!.storedAmount;
+
+    clock.now = _start.add(const Duration(seconds: 2));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(
+      shellHandles(
+        tester,
+      ).controller.state.sites[MiningSiteId.landingBasin]!.storedAmount,
+      greaterThan(accrued),
+    );
+  });
 
   testWidgets(
     'backgrounding during initialization does not start the refresh timer',

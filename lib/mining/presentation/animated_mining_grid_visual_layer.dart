@@ -32,10 +32,24 @@ class MiningStrikeSnapshot {
 
 /// Presentation-only result of diffing two site views for one impact sequence.
 class MiningImpactPlan {
-  const MiningImpactPlan({required this.exhaust, required this.strikes});
+  const MiningImpactPlan({
+    required this.exhaust,
+    required this.exhaustStartStages,
+    required this.strikes,
+  });
 
   final Set<MiningDepositDefinition> exhaust;
+  final Map<MiningDepositDefinition, int> exhaustStartStages;
   final Map<MiningGridCell, MiningStrikeSnapshot> strikes;
+}
+
+int _stageForHp(double? maxHp, double? remainingHp) {
+  if (maxHp == null || remainingHp == null || maxHp <= 0) return 1;
+  final fraction = (remainingHp / maxHp).clamp(0.0, 1.0);
+  if (fraction >= .75) return 1;
+  if (fraction >= .5) return 2;
+  if (fraction >= .25) return 3;
+  return 4;
 }
 
 /// Derives one impact sequence from the previous and current views only: a rig
@@ -58,6 +72,7 @@ MiningImpactPlan planMiningImpact({
   final oldRigs = {for (final rig in previous.rigs) rig.placement.cell: rig};
   final cargoGrew = current.cargo > previous.cargo;
   final exhaust = <MiningDepositDefinition>{};
+  final exhaustStartStages = <MiningDepositDefinition, int>{};
   final strikes = <MiningGridCell, MiningStrikeSnapshot>{};
 
   /// Previous working drain per finite deposit, used to split actual HP loss.
@@ -111,9 +126,16 @@ MiningImpactPlan planMiningImpact({
       tier: rig.placement.tier,
       damage: (oldHp - newHp) * share,
     );
-    if (newHp == 0) exhaust.add(rig.target);
+    if (newHp == 0) {
+      exhaust.add(rig.target);
+      exhaustStartStages[rig.target] = _stageForHp(oldDeposit.maxHp, oldHp);
+    }
   }
-  return MiningImpactPlan(exhaust: exhaust, strikes: strikes);
+  return MiningImpactPlan(
+    exhaust: exhaust,
+    exhaustStartStages: exhaustStartStages,
+    strikes: strikes,
+  );
 }
 
 /// HPA-451 authored art/animation for an animated mine site grid, drawn from
@@ -198,6 +220,8 @@ class _AnimatedMiningGridVisualLayerState
   /// still renders its stage-4 plate from real HP.
   final Set<MiningDepositDefinition> _exhaustDeposits = {};
   final Set<MiningDepositDefinition> _pendingExhaustDeposits = {};
+  final Map<MiningDepositDefinition, int> _exhaustStartStages = {};
+  final Map<MiningDepositDefinition, int> _pendingExhaustStartStages = {};
 
   /// Rig cells eligible to swing for the current (or deferred) sequence, with
   /// the target/tier they had when the impact was detected. Unlimited strikes
@@ -325,6 +349,7 @@ class _AnimatedMiningGridVisualLayerState
 
   void _fireImpact(
     Set<MiningDepositDefinition> exhaust,
+    Map<MiningDepositDefinition, int> exhaustStartStages,
     Map<MiningGridCell, MiningStrikeSnapshot> strikes,
   ) {
     _impactContactHandled = false;
@@ -332,6 +357,9 @@ class _AnimatedMiningGridVisualLayerState
     _exhaustDeposits
       ..clear()
       ..addAll(exhaust);
+    _exhaustStartStages
+      ..clear()
+      ..addAll(exhaustStartStages);
     _strikingRigs
       ..clear()
       ..addAll(strikes);
@@ -340,6 +368,7 @@ class _AnimatedMiningGridVisualLayerState
   void _deferImpact(
     int sequence,
     Set<MiningDepositDefinition> exhaust,
+    Map<MiningDepositDefinition, int> exhaustStartStages,
     Map<MiningGridCell, MiningStrikeSnapshot> strikes,
   ) {
     _impactContactHandled = true;
@@ -347,6 +376,9 @@ class _AnimatedMiningGridVisualLayerState
     _pendingExhaustDeposits
       ..clear()
       ..addAll(exhaust);
+    _pendingExhaustStartStages
+      ..clear()
+      ..addAll(exhaustStartStages);
     _pendingStrikingRigs
       ..clear()
       ..addAll(strikes);
@@ -354,6 +386,7 @@ class _AnimatedMiningGridVisualLayerState
     // plate shows while the finite hit/exhaust frames finish decoding. Only
     // the forward that drives through those frames waits for decode.
     _exhaustDeposits.clear();
+    _exhaustStartStages.clear();
     _strikingRigs.clear();
     _impactController.value = 0;
     _deferTimer?.cancel();
@@ -367,6 +400,7 @@ class _AnimatedMiningGridVisualLayerState
       _deferTimer = null;
       _pendingImpactSequence = null;
       _pendingExhaustDeposits.clear();
+      _pendingExhaustStartStages.clear();
       _pendingStrikingRigs.clear();
       _impactController.value = 1;
     });
@@ -399,15 +433,18 @@ class _AnimatedMiningGridVisualLayerState
     _pendingImpactSequence = null;
     if (widget.impactSequence != pending || widget.view.rigs.isEmpty) {
       _pendingExhaustDeposits.clear();
+      _pendingExhaustStartStages.clear();
       _pendingStrikingRigs.clear();
       return;
     }
     final exhaust = {..._pendingExhaustDeposits};
+    final exhaustStartStages = {..._pendingExhaustStartStages};
     final strikes = {..._pendingStrikingRigs};
     _pendingExhaustDeposits.clear();
+    _pendingExhaustStartStages.clear();
     _pendingStrikingRigs.clear();
     if (exhaust.isEmpty && strikes.isEmpty) return;
-    _fireImpact(exhaust, strikes);
+    _fireImpact(exhaust, exhaustStartStages, strikes);
   }
 
   /// Eligibility for one foreground impact sequence, derived only from the
@@ -438,8 +475,14 @@ class _AnimatedMiningGridVisualLayerState
     _exhaustDeposits.removeWhere(
       (definition) => !dryDeposits.contains(definition),
     );
+    _exhaustStartStages.removeWhere(
+      (definition, _) => !dryDeposits.contains(definition),
+    );
     _pendingExhaustDeposits.removeWhere(
       (definition) => !dryDeposits.contains(definition),
+    );
+    _pendingExhaustStartStages.removeWhere(
+      (definition, _) => !dryDeposits.contains(definition),
     );
   }
 
@@ -450,8 +493,10 @@ class _AnimatedMiningGridVisualLayerState
     _impactController.stop();
     _impactController.value = 1;
     _exhaustDeposits.clear();
+    _exhaustStartStages.clear();
     _strikingRigs.clear();
     _pendingExhaustDeposits.clear();
+    _pendingExhaustStartStages.clear();
     _pendingStrikingRigs.clear();
     _pendingImpactSequence = null;
     _deferTimer?.cancel();
@@ -470,11 +515,16 @@ class _AnimatedMiningGridVisualLayerState
       if (eligibility.exhaust.isEmpty && eligibility.strikes.isEmpty) {
         _invalidateImpacts();
       } else if (_effectiveFramesReady) {
-        _fireImpact(eligibility.exhaust, eligibility.strikes);
+        _fireImpact(
+          eligibility.exhaust,
+          eligibility.exhaustStartStages,
+          eligibility.strikes,
+        );
       } else {
         _deferImpact(
           widget.impactSequence,
           eligibility.exhaust,
+          eligibility.exhaustStartStages,
           eligibility.strikes,
         );
       }
@@ -682,7 +732,11 @@ class _AnimatedMiningGridVisualLayerState
       return widget.frames.stage(stage);
     }
     if (_exhaustDeposits.contains(deposit.definition)) {
-      if (t < .24) return widget.frames.stage(3);
+      final startStage = _exhaustStartStages[deposit.definition] ?? 3;
+      if (t < .24) return widget.frames.stage(startStage);
+      // The authored beat rebuilds stage 3 into stage 4. A deposit already at
+      // stage 4 must not flash healthier intermediate art.
+      if (startStage >= 4) return widget.frames.stage(4);
       if (t < .64) {
         final frame = ((t - .24) * 10).floor().clamp(0, 3).toInt() + 1;
         return widget.frames.exhaust(frame);
@@ -692,7 +746,7 @@ class _AnimatedMiningGridVisualLayerState
     final striking = _strikingRigs.values.any(
       (strike) => strike.target == deposit.definition,
     );
-    if (striking && t >= .24 && t < .49) {
+    if (striking && stage == 1 && t >= .24 && t < .49) {
       final frame = ((t - .24) * 12).floor().clamp(0, 2).toInt() + 1;
       return widget.frames.hit(frame);
     }
@@ -705,16 +759,8 @@ class _AnimatedMiningGridVisualLayerState
 
   /// Authored art stage from real effective HP: a full mine is stage 1 and a
   /// dry one is stage 4. Unlimited mines have no HP and stay healthy.
-  int _stageForDeposit(MineSiteDepositView deposit) {
-    final maxHp = deposit.maxHp;
-    final remainingHp = deposit.remainingHp;
-    if (maxHp == null || remainingHp == null || maxHp <= 0) return 1;
-    final fraction = (remainingHp / maxHp).clamp(0.0, 1.0);
-    if (fraction >= .75) return 1;
-    if (fraction >= .5) return 2;
-    if (fraction >= .25) return 3;
-    return 4;
-  }
+  int _stageForDeposit(MineSiteDepositView deposit) =>
+      _stageForHp(deposit.maxHp, deposit.remainingHp);
 
   void _syncIdleController() {
     final shouldAnimate =
