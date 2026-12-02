@@ -7,6 +7,7 @@ import 'package:horologium/mining/mining_amount.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/mining_state.dart';
+import 'package:horologium/mining/site_mining_layout.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 import 'package:shared_preferences_platform_interface/types.dart';
 
@@ -439,14 +440,10 @@ class MiningSaveRepository {
       final rigPlacements = _decodeRigPlacements(
         siteRaw['rigPlacements'],
         definition,
-        technology,
       );
-      final deployedRigs = rigPlacements
-          .map((placement) => placement.tier)
-          .toList();
       final capacity = content.effectiveSiteCapacity(
         id,
-        deployedRigs,
+        miningRigContributions(site: definition, placements: rigPlacements),
         logistics,
       );
       final remainders = _decodeRemainders(
@@ -740,7 +737,6 @@ class MiningSaveRepository {
   List<MiningRigPlacement> _decodeRigPlacements(
     Object? raw,
     MiningSiteDefinition definition,
-    TechnologyLevels technology,
   ) {
     if (raw is! List<Object?>) {
       throw FormatException(
@@ -790,7 +786,9 @@ class MiningSaveRepository {
         deposits: definition.deposits,
         occupiedRigCells: decoded.map((placement) => placement.cell),
         candidate: cell,
-        surveyingLevel: technology.surveying,
+        // Structural validation always sees every band; the depth/history
+        // rules decode the derived openBands next.
+        openBands: MiningBand.values.length,
         maxRigCount: MiningContentRegistry.maxDeployedRigsPerSite,
       );
       if (!result.isAllowed) {

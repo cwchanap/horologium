@@ -1669,9 +1669,9 @@ void main() {
   testWidgets('fits frontier spawn costs inside the Spawn hex', (tester) async {
     for (final (planet, site, cost) in const [
       (MiningPlanetId.lunarFrontier, MiningSiteId.frozenBasin, '40,000'),
-      (MiningPlanetId.marsFrontier, MiningSiteId.ochreBasin, '4.00M'),
-      (MiningPlanetId.ceresFrontier, MiningSiteId.nickelShoals, '7.50M'),
-      (MiningPlanetId.ioFrontier, MiningSiteId.sulfurFlats, '22.50M'),
+      (MiningPlanetId.marsFrontier, MiningSiteId.ochreBasin, '1.00M'),
+      (MiningPlanetId.ceresFrontier, MiningSiteId.nickelShoals, '3.00M'),
+      (MiningPlanetId.ioFrontier, MiningSiteId.sulfurFlats, '8.00M'),
     ]) {
       final initial = MiningSave.initial(nowUtc: _start);
       final state = initial.copyWith(

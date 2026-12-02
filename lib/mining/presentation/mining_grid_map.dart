@@ -233,13 +233,11 @@ class _MiningGridMapState extends State<MiningGridMap> {
   Iterable<MineSiteDepositView> _depositsIn(MiningBand band) =>
       widget.view.deposits.where((deposit) => _bandOf(deposit) == band);
 
-  bool _isBandOpen(MiningBand band) =>
-      _depositsIn(band).every((deposit) => deposit.isSurveyed);
+  // Footprint equals band index + 1, so the open-depth count is the one band
+  // predicate shared with the grid evaluator and decoder.
+  bool _isBandOpen(MiningBand band) => band.footprint <= widget.view.openBands;
 
-  int _bandRequirement(MiningBand band) =>
-      _depositsIn(band).first.definition.requiredSurveyingLevel;
-
-  /// Highest fully surveyed band: Motherlode on the all-5 late sites.
+  /// Highest open band.
   MiningBand _highestOpenBand() {
     for (final band in MiningBand.values.reversed) {
       if (_depositsIn(band).isNotEmpty && _isBandOpen(band)) return band;
@@ -625,8 +623,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
                       if (!open) ...[
                         const SizedBox(height: 4),
                         Text(
-                          'Surveying ${_bandRequirement(band)} opens the '
-                          '${band.label.toLowerCase()}',
+                          widget.view.bandLockMessage(band),
                           key: Key('mining-band-lock-${band.name}'),
                           style: const TextStyle(
                             color: MiningTheme.warning,
@@ -774,8 +771,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
     final open = _isBandOpen(band);
     final label = open
         ? 'Jump to ${band.label} band'
-        : 'Jump to ${band.label} band. '
-              'Requires Surveying ${_bandRequirement(band)}.';
+        : 'Jump to ${band.label} band. ${widget.view.bandLockMessage(band)}';
     return Semantics(
       key: Key('mining-depth-rail-${band.name}'),
       container: true,
@@ -979,7 +975,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
                                         clipBehavior: Clip.none,
                                         children: [
                                           for (final deposit in view.deposits)
-                                            if (deposit.isSurveyed)
+                                            if (deposit.isOpen)
                                               _depositChrome(
                                                 deposit,
                                                 railGeometry,
@@ -1168,13 +1164,13 @@ class _MiningGridMapState extends State<MiningGridMap> {
     final resource = MiningContentRegistry
         .resourceSilhouettes[widget.view.definition.resource]!
         .name;
-    final locked = deposit.isSurveyed
+    final locked = deposit.isOpen
         ? ''
-        : ' Requires Surveying ${definition.requiredSurveyingLevel}.';
+        : ' ${widget.view.bandLockMessage(bandForDeposit(definition))}';
     final freeSlots = deposit.slotCount - deposit.minerCount;
     final maxHp = deposit.maxHp;
     final remainingHp = deposit.remainingHp;
-    final hp = !deposit.isSurveyed || maxHp == null || remainingHp == null
+    final hp = !deposit.isOpen || maxHp == null || remainingHp == null
         ? ''
         : deposit.isExhausted
         ? ' Exhausted, refills in '
@@ -1202,7 +1198,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
     return '$base$idle${reason == null ? '' : ' $reason'}';
   }
 
-  /// Shared HP/slot/refill chrome for one surveyed deposit, bounded by the
+  /// Shared HP/slot/refill chrome for one open deposit, bounded by the
   /// authored footprint. Depleted and damaged state reads identically on
   /// static and animated sites because both layers sit below this stack.
   Widget _depositChrome(
@@ -1210,7 +1206,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
     _RailGeometry railGeometry,
   ) {
     final definition = deposit.definition;
-    if (!deposit.isSurveyed) return const SizedBox.shrink();
+    if (!deposit.isOpen) return const SizedBox.shrink();
     final compact = definition.size == 1;
     final maxHp = deposit.maxHp;
     final remainingHp = deposit.remainingHp;
@@ -1568,9 +1564,9 @@ class _StaticMiningGridVisualLayer extends StatelessWidget {
                   fit: BoxFit.contain,
                   errorBuilder: (context, error, stackTrace) =>
                       const SizedBox(),
-                  // Unsurveyed art dims so locked resources read differently
-                  // from surveyed peers without floating lock badges.
-                  opacity: deposit.isSurveyed
+                  // Closed-band art dims so locked resources read differently
+                  // from open peers without floating lock badges.
+                  opacity: deposit.isOpen
                       ? null
                       : const AlwaysStoppedAnimation(.62),
                 );

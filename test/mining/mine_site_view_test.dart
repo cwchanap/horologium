@@ -14,10 +14,10 @@ final _frozenSite = MiningContentRegistry.stellarMining().site(
   MiningSiteId.frozenBasin,
 );
 
-/// A legal Landing Basin deploy cell at Surveying 0.
+/// A legal Landing Basin pocket deploy cell.
 final _landingRigCell = firstPlayableCell(_landingSite);
 
-/// A legal Frozen Basin deploy cell at Surveying 3.
+/// A legal Frozen Basin pocket deploy cell.
 final _frozenRigCell = firstPlayableCell(_frozenSite);
 
 /// The resource mined from [_landingRigCell]: the surveyed target whose
@@ -27,11 +27,11 @@ final _landingRigTarget = uniqueAdjacentDeposit(
   cell: _landingRigCell,
 )!;
 
-/// The authored deposit gated at [level] with unique perimeter slots.
-MiningDepositDefinition _depositAt(MiningSiteDefinition site, int level) =>
+/// The first authored deposit in an unauthored band.
+MiningDepositDefinition _depositInBand(MiningSiteDefinition site, int size) =>
     site.deposits.firstWhere(
       (deposit) =>
-          deposit.requiredSurveyingLevel == level &&
+          deposit.size == size &&
           site.perimeterCellsByDeposit[deposit]!.isNotEmpty,
     );
 
@@ -119,20 +119,23 @@ void main() {
     );
 
     expect(view.isUnlocked, isTrue);
-    expect(view.surveyingLevel, 0);
+    expect(view.openBands, 1);
     expect(view.deployableCells, deployableMiningCells(site).toSet());
 
-    // Inside the Surveying-2 resource.
-    final lockedDeposit = _depositAt(site, 2);
+    // Inside the still-locked seam band.
+    final lockedDeposit = _depositInBand(site, 2);
     expect(
       view
           .gridTapOutcome(MiningGridCell(lockedDeposit.x, lockedDeposit.y))
           .message,
-      'Requires Surveying 2.',
+      'Exhaust 2 pockets to dig deeper · 0/2',
     );
-    // Adjacent to the Surveying-1 resource.
-    final lockedCell = site.perimeterCellsByDeposit[_depositAt(site, 1)]!.first;
-    expect(view.gridTapOutcome(lockedCell).message, 'Requires Surveying 1.');
+    // Adjacent to the still-locked seam band.
+    final lockedCell = site.perimeterCellsByDeposit[lockedDeposit]!.first;
+    expect(
+      view.gridTapOutcome(lockedCell).message,
+      'Exhaust 2 pockets to dig deeper · 0/2',
+    );
     expect(
       view.gridTapOutcome(_landingClearCell).message,
       'Place the rig next to a resource.',
@@ -182,8 +185,8 @@ void main() {
       ),
     );
 
-    expect(view.rate, 0.5);
-    expect(view.capacity, 3600);
+    expect(view.rate, 0.125);
+    expect(view.capacity, 900);
     expect(view.cargo, 10);
     expect(view.projectedSale, 40);
     expect(view.sale.projectedValue, 40);
@@ -293,7 +296,7 @@ void main() {
     );
   });
 
-  test('surveyed deposit tap reports the surveying requirement first', () {
+  test('locked deposit tap reports the band requirement first', () {
     final view = viewFor(
       stateWith(frozen: progress(unlocked: true, commissioned: true)).copyWith(
         unlockedPlanetIds: {
@@ -306,14 +309,14 @@ void main() {
       selectedBayId: DockBayId.b1,
     );
 
-    // A resource gated above Surveying 0 is locked; a cell inside it surfaces
-    // the requirement before any other outcome.
-    final lockedDeposit = _depositAt(_frozenSite, 5);
+    // A deeper band is locked; a cell inside it surfaces the band requirement
+    // before any other outcome.
+    final lockedDeposit = _depositInBand(_frozenSite, 2);
     expect(
       view
           .gridTapOutcome(MiningGridCell(lockedDeposit.x, lockedDeposit.y))
           .message,
-      'Requires Surveying 5.',
+      'Exhaust 2 pockets to dig deeper · 0/2',
     );
   });
 
@@ -385,20 +388,15 @@ void main() {
     final cells = site.perimeterCellsByDeposit[target]!.toList();
     expect(cells.length, greaterThanOrEqualTo(2));
 
-    final state =
-        stateWith(
-          landing: progress(
-            commissioned: true,
-            rigs: [
-              MiningRigPlacement(tier: RigTier.t2, cell: cells[0]),
-              MiningRigPlacement(tier: RigTier.t1, cell: cells[1]),
-            ],
-          ),
-        ).copyWith(
-          technology: TechnologyLevels(
-            surveying: target.requiredSurveyingLevel,
-          ),
-        );
+    final state = stateWith(
+      landing: progress(
+        commissioned: true,
+        rigs: [
+          MiningRigPlacement(tier: RigTier.t2, cell: cells[0]),
+          MiningRigPlacement(tier: RigTier.t1, cell: cells[1]),
+        ],
+      ),
+    );
     final view = viewFor(state);
 
     expect(view.rigs[0].target, target);
@@ -418,11 +416,11 @@ void main() {
       );
     }
     final locked = view.deposits.singleWhere(
-      (deposit) => deposit.definition == _depositAt(site, 2),
+      (deposit) => deposit.definition == _depositInBand(site, 3),
     );
     expect(locked.minerCount, 0);
     expect(locked.slotCount, locked.definition.capacity);
-    expect(locked.isSurveyed, isFalse);
+    expect(locked.isOpen, isFalse);
   });
 
   test('occupied and deposit cells block deployment with grid copy', () {
@@ -621,8 +619,8 @@ void main() {
       final rigView = view.rigAt(_landingRigCell)!;
       expect(rigView.isIdle, isFalse);
       expect(rigView.drainPerSecond, 10);
-      expect(view.rate, 0.5);
-      expect(view.capacity, 3600);
+      expect(view.rate, 0.125);
+      expect(view.capacity, 900);
     });
 
     test('projects a dry mine deadline, idle rig and zero drain', () {
@@ -657,7 +655,7 @@ void main() {
       expect(rigView.isIdle, isTrue);
       expect(rigView.drainPerSecond, 0);
       expect(view.rate, 0);
-      expect(view.capacity, 3600);
+      expect(view.capacity, 900);
       expect(view.canSell, isTrue);
     });
 
@@ -748,6 +746,7 @@ void main() {
     test('projects unlimited mines without fake HP or drain', () {
       final view = viewFor(
         stateWith(landing: progress(commissioned: true, rigs: rig)),
+        registry: MiningContentRegistry.stellarMining(maxMineHp: const {}),
       );
 
       final deposit = view.deposits.singleWhere(
@@ -759,7 +758,7 @@ void main() {
       expect(deposit.refillsIn, isNull);
       expect(view.rigAt(_landingRigCell)!.isIdle, isFalse);
       expect(view.rigAt(_landingRigCell)!.drainPerSecond, isNull);
-      expect(view.rate, 0.5);
+      expect(view.rate, 0.125);
     });
   });
 

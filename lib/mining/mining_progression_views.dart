@@ -143,10 +143,6 @@ class TechnologySheetView {
                 state.sites[site.id]?.unlocked != true)
               site.name,
         ];
-        final deposits = planet.sites
-            .expand((site) => site.deposits)
-            .where((deposit) => deposit.requiredSurveyingLevel == level)
-            .length;
         MiningPlanetDefinition? frontier;
         for (final candidate in content.planets.values) {
           if (!state.unlockedPlanetIds.contains(candidate.id) &&
@@ -158,22 +154,16 @@ class TechnologySheetView {
         if (isNext) {
           return [
             for (final name in sites) 'Reveals $name',
-            if (deposits > 0)
-              'Surveys $deposits new ${planet.name} '
-                  '${deposits == 1 ? 'deposit' : 'deposits'}',
             if (frontier != null) 'Needed for ${frontier.name}',
-            if (sites.isEmpty && deposits == 0 && frontier == null)
-              'No new ${planet.name} deposits',
+            if (sites.isEmpty && frontier == null)
+              'No new site or frontier at this level',
           ].join(' · ');
         }
         return [
           for (final name in sites) '$name revealed',
-          if (deposits > 0)
-            'Surveys $deposits ${planet.name} '
-                '${deposits == 1 ? 'deposit' : 'deposits'}',
           if (frontier != null) 'Permits ${frontier.name}',
-          if (sites.isEmpty && deposits == 0 && frontier == null)
-            'No ${planet.name} deposits',
+          if (sites.isEmpty && frontier == null)
+            'No site or frontier at this level',
         ].join(' · ');
     }
   }

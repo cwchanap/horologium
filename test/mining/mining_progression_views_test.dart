@@ -191,10 +191,9 @@ void main() {
         final surveying = view.track(TechnologyTrack.surveying);
         expect(
           surveying.currentEffect,
-          'Carbon Ridge revealed · Granite Crater revealed · '
-          'Surveys 15 Homeworld deposits',
+          'Carbon Ridge revealed · Granite Crater revealed',
         );
-        expect(surveying.nextEffect, 'Surveys 8 new Homeworld deposits');
+        expect(surveying.nextEffect, 'No new site or frontier at this level');
       },
     );
 
@@ -207,11 +206,8 @@ void main() {
         content: content,
       );
       final surveying = view.track(TechnologyTrack.surveying);
-      expect(surveying.currentEffect, 'Surveys 5 Homeworld deposits');
-      expect(
-        surveying.nextEffect,
-        'Surveys 2 new Homeworld deposits · Needed for Lunar Frontier',
-      );
+      expect(surveying.currentEffect, 'No site or frontier at this level');
+      expect(surveying.nextEffect, 'Needed for Lunar Frontier');
     });
 
     test(
@@ -230,14 +226,8 @@ void main() {
           state: lunar,
           content: content,
         ).track(TechnologyTrack.surveying);
-        expect(
-          surveying.currentEffect,
-          'Frozen Basin revealed · Surveys 7 Lunar Frontier deposits',
-        );
-        expect(
-          surveying.nextEffect,
-          'Reveals Titanium Highlands · Surveys 9 new Lunar Frontier deposits',
-        );
+        expect(surveying.currentEffect, 'Frozen Basin revealed');
+        expect(surveying.nextEffect, 'Reveals Titanium Highlands');
 
         final siteUnlocked = TechnologySheetView.from(
           state: lunar.copyWith(
@@ -248,7 +238,7 @@ void main() {
           ),
           content: content,
         ).track(TechnologyTrack.surveying);
-        expect(siteUnlocked.currentEffect, 'Surveys 7 Lunar Frontier deposits');
+        expect(siteUnlocked.currentEffect, 'No site or frontier at this level');
       },
     );
 
@@ -262,7 +252,7 @@ void main() {
       );
       expect(
         view.track(TechnologyTrack.surveying).nextEffect,
-        'No new Homeworld deposits',
+        'No new site or frontier at this level',
       );
     });
 
@@ -283,7 +273,7 @@ void main() {
       final surveying = view.track(TechnologyTrack.surveying);
       expect(surveying.isMaxLevel, isTrue);
       expect(surveying.nextEffect, isNull);
-      expect(surveying.currentEffect, 'Surveys 30 Io Frontier deposits');
+      expect(surveying.currentEffect, 'No site or frontier at this level');
     });
 
     test('isBusy disables track purchase and explains the pending wait', () {
@@ -545,7 +535,7 @@ void main() {
       expect(mars.hasRequiredMastery, isTrue);
       expect(mars.requiredSurveyingLevel, 5);
       expect(mars.hasSurveying, isTrue);
-      expect(mars.unlockCashCost, 16000000);
+      expect(mars.unlockCashCost, 10000000);
       expect(mars.hasCash, isTrue);
       expect(mars.canUnlock, isTrue);
     });
@@ -600,7 +590,7 @@ void main() {
       expect(mars.canUnlock, isFalse);
       expect(
         mars.requirements
-            .singleWhere((requirement) => requirement.label == '16.00M cash')
+            .singleWhere((requirement) => requirement.label == '10.00M cash')
             .isSatisfied,
         isTrue,
       );
@@ -675,10 +665,10 @@ void main() {
       final indicator = homeworld.siteIndicator(MiningSiteId.landingBasin);
       expect(indicator.state, MiningSiteCardState.operational);
       expect(indicator.rate, 0);
-      expect(indicator.capacity, 3600);
+      expect(indicator.capacity, 900);
       expect(indicator.cargo, 10);
       expect(homeworld.rate, 0);
-      expect(homeworld.capacity, 3600);
+      expect(homeworld.capacity, 900);
     });
 
     test(
@@ -805,7 +795,7 @@ void main() {
       expect(mars.requirements.map((requirement) => requirement.label), [
         'Lunar Frontier sites 3/3',
         'Surveying 5',
-        '16.00M cash',
+        '10.00M cash',
       ]);
       expect(mars.requirements.map((requirement) => requirement.isSatisfied), [
         true,

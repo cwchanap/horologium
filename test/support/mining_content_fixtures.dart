@@ -1,15 +1,16 @@
 import 'package:horologium/mining/mining_content.dart';
 
-/// Finite-HP content for persistence and controller tests. Landing Basin's
-/// first three pockets have 100, 50 and 25 HP; Carbon Ridge's first pocket and
-/// Frozen Basin's first pocket have 100 and 80. Every other authored mine
-/// remains unlimited.
+/// Finite-HP content for persistence and controller tests, in each planet's
+/// damage unit. Landing Basin's first three pockets have 100, 50 and 25 HP;
+/// Carbon Ridge's first pocket has 100 HP and Frozen Basin's first pocket has
+/// 800 (an 8 s T1 clear at Lunar's 100 damage/s). Supplying this map replaces
+/// the authored table, so every other mine stays unlimited.
 final MiningContentRegistry finiteMineContent =
     MiningContentRegistry.stellarMining(
       maxMineHp: const {
         MiningSiteId.landingBasin: {0: 100, 1: 50, 2: 25},
         MiningSiteId.carbonRidge: {0: 100},
-        MiningSiteId.frozenBasin: {0: 80},
+        MiningSiteId.frozenBasin: {0: 800},
       },
     );
 

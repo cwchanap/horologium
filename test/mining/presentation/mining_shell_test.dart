@@ -4164,7 +4164,7 @@ void main() {
       final clock = TestClock(_start);
       final content = MiningContentRegistry.stellarMining();
       final capacity = content.effectiveSiteCapacity(MiningSiteId.frozenBasin, [
-        RigTier.t1,
+        (tier: RigTier.t1, depositSize: 1),
       ], 0);
       final repository = CountingMiningSaveRepository();
       await repository.save(

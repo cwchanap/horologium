@@ -347,7 +347,7 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.descendant(of: mars, matching: find.text('16.00M')),
+      find.descendant(of: mars, matching: find.text('10.00M')),
       findsOneWidget,
     );
     expect(
@@ -403,7 +403,7 @@ void main() {
     expect(
       find.descendant(
         of: mars,
-        matching: find.bySemanticsLabel(RegExp(r'^16\.00M cash, satisfied')),
+        matching: find.bySemanticsLabel(RegExp(r'^10\.00M cash, satisfied')),
       ),
       findsOneWidget,
     );
@@ -446,7 +446,7 @@ void main() {
             .getRect(find.descendant(of: mars, matching: find.text('LV 5')))
             .bottom,
         tester
-            .getRect(find.descendant(of: mars, matching: find.text('16.00M')))
+            .getRect(find.descendant(of: mars, matching: find.text('10.00M')))
             .bottom,
         tester
             .getRect(
