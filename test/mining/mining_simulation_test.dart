@@ -937,7 +937,7 @@ void main() {
           const [(tier: RigTier.t1, depositSize: 1)],
           1,
         );
-        expect(tieCapacity, 6210);
+        expect(tieCapacity, 1552.5);
         final tieCell = firstPlayableCell(tieSite);
         final tieBase = MiningSave.initial(nowUtc: start);
         final tieState = tieBase.copyWith(
@@ -953,13 +953,23 @@ void main() {
             state.sites[MiningSiteId.carbonRidge]!.mines[0];
 
         final tieSimulation = MiningSimulation(tieContent);
+        expect(
+          tieSimulation.projectTimeToFull(
+            site: tieSite,
+            progress: tieState.sites[MiningSiteId.carbonRidge]!,
+            technology: tieState.technology,
+            anchorUtc: start,
+          ),
+          const Duration(seconds: 8280),
+          reason: 'weighted projection agrees with the fill/depletion tie',
+        );
         final almost = tieSimulation.accrue(
           tieState,
           start.add(const Duration(seconds: 8279)),
         );
         expect(
           almost.state.sites[MiningSiteId.carbonRidge]!.storedAmount,
-          closeTo(6209.25, 1e-9),
+          closeTo(1552.3125, 1e-9),
         );
         expect(tieMine(almost.state).remainingHp, 10);
         expect(tieMine(almost.state).everExhausted, isFalse);
@@ -969,14 +979,17 @@ void main() {
           tieState,
           start.add(const Duration(seconds: 8280)),
         );
-        expect(both.state.sites[MiningSiteId.carbonRidge]!.storedAmount, 6210);
+        expect(
+          both.state.sites[MiningSiteId.carbonRidge]!.storedAmount,
+          1552.5,
+        );
         expect(tieMine(both.state).remainingHp, 0);
         expect(
           tieMine(both.state).refillAtUtc,
           start.add(const Duration(seconds: 8280, hours: 2)),
         );
         expect(tieMine(both.state).everExhausted, isTrue);
-        expect(both.summary.produced[ResourceType.coal], 6210);
+        expect(both.summary.produced[ResourceType.coal], 1552.5);
         expect(both.summary.fullSites, contains(MiningSiteId.carbonRidge));
         SharedPreferences.setMockInitialValues({});
         final tieRepository = MiningSaveRepository(content: tieContent);

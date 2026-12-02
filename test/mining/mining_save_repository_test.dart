@@ -7,6 +7,7 @@ import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/mining_save_repository.dart';
 import 'package:horologium/mining/mining_state.dart';
+import 'package:horologium/mining/site_mining_layout.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
@@ -31,6 +32,24 @@ final _carbonRidgeRigCell = firstPlayableCell(
 final _frozenBasinRigCell = firstPlayableCell(
   _content.site(MiningSiteId.frozenBasin),
 );
+
+/// Refilled exhaustion history for the first two authored mines of every band
+/// shallower than [targetFootprint], so a fixture may legally place at that
+/// depth.
+List<MineProgress> minesOpenedThrough(int targetFootprint) {
+  final mines = [...MineProgress.pristineList];
+  for (final band in MiningBand.values) {
+    if (band.footprint >= targetFootprint) break;
+    final indices = [
+      for (var index = 0; index < _landingSite.deposits.length; index++)
+        if (bandForDeposit(_landingSite.deposits[index]) == band) index,
+    ];
+    for (final index in indices.take(2)) {
+      mines[index] = const MineProgress(everExhausted: true);
+    }
+  }
+  return mines;
+}
 
 MiningSave _progressedState(DateTime now) {
   final initial = MiningSave.initial(nowUtc: now);
@@ -2084,7 +2103,8 @@ void main() {
           ...initial.sites,
           MiningSiteId.landingBasin: initial.sites[MiningSiteId.landingBasin]!
               .copyWith(
-                commissioned: true,
+                commissioned: false,
+                mines: minesOpenedThrough(2),
                 rigPlacements: [
                   MiningRigPlacement(tier: RigTier.t1, cell: cells[0]),
                   MiningRigPlacement(tier: RigTier.t2, cell: cells[1]),
@@ -2099,8 +2119,16 @@ void main() {
 
       expect(loaded.state, state);
       expect(loaded.recoveredFromInvalidSave, isFalse);
-      final placement =
-          loaded.state.sites[MiningSiteId.landingBasin]!.rigPlacements.first;
+      final loadedLanding = loaded.state.sites[MiningSiteId.landingBasin]!;
+      expect(
+        SiteMiningLayout.of(
+          content: _content,
+          site: site,
+          progress: loadedLanding,
+        ).openBands,
+        greaterThanOrEqualTo(2),
+      );
+      final placement = loadedLanding.rigPlacements.first;
       expect(
         uniqueAdjacentDeposit(deposits: site.deposits, cell: placement.cell),
         target,
@@ -2144,7 +2172,8 @@ void main() {
             ...initial.sites,
             MiningSiteId.landingBasin: initial.sites[MiningSiteId.landingBasin]!
                 .copyWith(
-                  commissioned: true,
+                  commissioned: false,
+                  mines: minesOpenedThrough(size),
                   rigPlacements: [
                     MiningRigPlacement(tier: RigTier.t1, cell: cell),
                   ],
@@ -2158,6 +2187,15 @@ void main() {
 
         expect(loaded.recoveredFromInvalidSave, isFalse, reason: 'size $size');
         expect(loaded.state, state, reason: 'size $size');
+        expect(
+          SiteMiningLayout.of(
+            content: _content,
+            site: _landingSite,
+            progress: loaded.state.sites[MiningSiteId.landingBasin]!,
+          ).openBands,
+          greaterThanOrEqualTo(size),
+          reason: 'size $size target band must be open',
+        );
       }
     });
 

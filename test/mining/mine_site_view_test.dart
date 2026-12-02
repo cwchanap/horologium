@@ -390,7 +390,16 @@ void main() {
 
     final state = stateWith(
       landing: progress(
-        commissioned: true,
+        mines: [
+          for (
+            var index = 0;
+            index < MiningContentRegistry.minesPerSite;
+            index++
+          )
+            index < 2
+                ? const MineProgress(everExhausted: true)
+                : const MineProgress(),
+        ],
         rigs: [
           MiningRigPlacement(tier: RigTier.t2, cell: cells[0]),
           MiningRigPlacement(tier: RigTier.t1, cell: cells[1]),
@@ -399,11 +408,13 @@ void main() {
     );
     final view = viewFor(state);
 
+    expect(view.openBands, 2);
     expect(view.rigs[0].target, target);
     expect(view.rigs[1].target, target);
     final depositView = view.deposits.singleWhere(
       (deposit) => deposit.definition == target,
     );
+    expect(depositView.isOpen, isTrue);
     expect(depositView.minerCount, 2);
     expect(depositView.slotCount, target.capacity);
     expect(depositView.slotCount, 2);
@@ -745,7 +756,7 @@ void main() {
 
     test('projects unlimited mines without fake HP or drain', () {
       final view = viewFor(
-        stateWith(landing: progress(commissioned: true, rigs: rig)),
+        stateWith(landing: progress(rigs: rig)),
         registry: MiningContentRegistry.stellarMining(maxMineHp: const {}),
       );
 

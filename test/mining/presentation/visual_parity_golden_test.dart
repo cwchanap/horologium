@@ -16,7 +16,6 @@ import 'package:horologium/mining/presentation/site_deck_screen.dart';
 import 'package:horologium/mining/presentation/stellar_map_screen.dart';
 import 'package:horologium/mining/site_deck_view.dart';
 
-import '../../support/mining_grid_fixtures.dart';
 import '../../support/mining_visual_frames.dart';
 
 final _content = MiningContentRegistry.stellarMining();
@@ -69,15 +68,14 @@ final _finiteContent = MiningContentRegistry.stellarMining(
 
 /// A legal perimeter cell directly below [deposit] at [offset] cells from its
 /// left edge, so the rig and its readout stay in one unobstructed row band.
+/// Reads the cached perimeter, so deeper bands work before the fixture opens
+/// them through exhaustion history.
 MiningGridCell _cellBelow(
   MiningSiteDefinition site,
   MiningDepositDefinition deposit,
   int offset,
-) => deployableMiningCells(site).firstWhere(
-  (cell) =>
-      cell.y == deposit.y + deposit.size &&
-      cell.x == deposit.x + offset &&
-      uniqueAdjacentDeposit(deposits: site.deposits, cell: cell) == deposit,
+) => site.perimeterCellsByDeposit[deposit]!.firstWhere(
+  (cell) => cell.y == deposit.y + deposit.size && cell.x == deposit.x + offset,
 );
 
 /// A legal perimeter cell directly above [deposit] at [offset] cells from its
@@ -86,11 +84,8 @@ MiningGridCell _cellAbove(
   MiningSiteDefinition site,
   MiningDepositDefinition deposit,
   int offset,
-) => deployableMiningCells(site).firstWhere(
-  (cell) =>
-      cell.y == deposit.y - 1 &&
-      cell.x == deposit.x + offset &&
-      uniqueAdjacentDeposit(deposits: site.deposits, cell: cell) == deposit,
+) => site.perimeterCellsByDeposit[deposit]!.firstWhere(
+  (cell) => cell.y == deposit.y - 1 && cell.x == deposit.x + offset,
 );
 
 List<MiningRigPlacement> get _pocketRigs => [
@@ -133,16 +128,23 @@ MiningSave _finiteState({
   required double cargo,
   required List<MiningRigPlacement> rigs,
   DateTime? refillAt,
+  bool commissioned = false,
+  Set<int> exhaustedHistory = const {},
 }) {
+  final mines = _mines(remainingHp, refillAt);
+  for (final index in exhaustedHistory) {
+    if (remainingHp.containsKey(index)) continue;
+    mines[index] = const MineProgress(everExhausted: true);
+  }
   final initial = MiningSave.initial(nowUtc: _now);
   return initial.copyWith(
     sites: {
       ...initial.sites,
       siteId: initial.sites[siteId]!.copyWith(
         unlocked: true,
-        commissioned: true,
+        commissioned: commissioned,
         storedAmount: cargo,
-        mines: _mines(remainingHp, refillAt),
+        mines: mines,
         rigPlacements: rigs,
       ),
     },
@@ -424,6 +426,10 @@ void main() {
         },
         cargo: 100,
         rigs: _seamRigs,
+        exhaustedHistory: {
+          _deposits.indexOf(_landingPocketA),
+          _deposits.indexOf(_landingPocketB),
+        },
       ),
       content: _finiteContent,
     );
@@ -440,6 +446,10 @@ void main() {
         },
         cargo: 100,
         rigs: _seamRigs,
+        exhaustedHistory: {
+          _deposits.indexOf(_landingPocketA),
+          _deposits.indexOf(_landingPocketB),
+        },
       ),
       content: _finiteContent,
       impactSequence: 1,

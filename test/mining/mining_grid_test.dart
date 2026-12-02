@@ -85,12 +85,13 @@ void main() {
       target: locked,
     ).toList();
 
+    // Fill both seam slots first: the band lock must win over mineAtCapacity.
     final result = evaluateMiningPlacement(
       gridWidth: 8,
       gridHeight: 8,
       deposits: const [locked],
-      occupiedRigCells: [cells.first],
-      candidate: cells[1],
+      occupiedRigCells: [cells[0], cells[1]],
+      candidate: cells[2],
       openBands: 1,
       maxRigCount: 10,
     );
