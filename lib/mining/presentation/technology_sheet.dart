@@ -314,7 +314,7 @@ class _TechnologySheetState extends State<TechnologySheet> {
                       child: Text(
                         track.isGateSatisfied
                             ? track.gateSiteName!
-                            : 'Commission ${track.gateSiteName}',
+                            : 'Unlock ${track.gateSiteName}',
                         style: TextStyle(
                           fontSize: 10,
                           color: track.isGateSatisfied

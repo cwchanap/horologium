@@ -25,7 +25,13 @@ import '../../support/test_fonts.dart';
 final _start = DateTime.utc(2026, 8, 26, 12);
 final _content = MiningContentRegistry.stellarMining();
 final _landingDefinition = _content.site(MiningSiteId.landingBasin);
-final _landingRigCells = deployableMiningCells(_landingDefinition);
+
+/// Legal rig cells with pockets and seams open, preserving the authored seam
+/// geometry the screen tests exercise.
+final _landingRigCells = deployableMiningCells(
+  _landingDefinition,
+  openBands: 2,
+);
 
 /// Two Surveying-0 pockets with finite authored HP: the left and right edge
 /// 1x1 deposits that the map must fit HP/countdown chrome inside.
@@ -44,7 +50,10 @@ final _finiteContent = MiningContentRegistry.stellarMining(
 );
 
 MiningGridCell _cellForDeposit(MiningDepositDefinition deposit) =>
-    _landingRigCells.firstWhere(
+    deployableMiningCells(
+      _landingDefinition,
+      openBands: deposit.size,
+    ).firstWhere(
       (cell) =>
           uniqueAdjacentDeposit(
             deposits: _landingDefinition.deposits,
@@ -56,17 +65,28 @@ MiningGridCell _cellForDeposit(MiningDepositDefinition deposit) =>
 List<MineProgress> _mineStates(
   Map<int, double> remainingHp, {
   DateTime? refillAtUtc,
+  Set<int> exhausted = const {},
 }) {
   final mines = [...MineProgress.pristineList];
-  for (final entry in remainingHp.entries) {
-    mines[entry.key] = MineProgress(
-      remainingHp: entry.value,
-      refillAtUtc: entry.value == 0 ? refillAtUtc : null,
-      everExhausted: entry.value == 0,
+  for (var index = 0; index < mines.length; index++) {
+    final remaining = remainingHp[index];
+    final everExhausted = remaining == 0 || exhausted.contains(index);
+    if (remaining == null && !everExhausted) continue;
+    mines[index] = MineProgress(
+      remainingHp: remaining,
+      refillAtUtc: remaining == 0 ? refillAtUtc : null,
+      everExhausted: everExhausted,
     );
   }
   return mines;
 }
+
+/// Refilled history opening every band: the minimum legal state for a
+/// commissioned site.
+final _motherlodeHistory = _mineStates({}, exhausted: {0, 1, 4, 5, 7, 8});
+
+/// Refilled history opening pockets and seams only.
+final _seamsHistory = _mineStates({}, exhausted: {0, 1});
 
 SiteProgress _progress({
   bool unlocked = true,
@@ -79,7 +99,9 @@ SiteProgress _progress({
   commissioned: commissioned,
   storedAmount: storedAmount,
   rigPlacements: rigs,
-  mines: mines,
+  // Commissioning requires an open Motherlode; a fresh uncommissioned site
+  // keeps only pockets open.
+  mines: mines ?? (commissioned ? _motherlodeHistory : null),
 );
 
 MiningSave _stateWith({SiteProgress? landing, int? cash}) {
@@ -103,12 +125,10 @@ MiningSave _stateWithTwoSites({
       ...initial.sites,
       MiningSiteId.landingBasin: _progress(
         unlocked: true,
-        commissioned: true,
         storedAmount: landingCargo,
       ),
       MiningSiteId.carbonRidge: _progress(
         unlocked: true,
-        commissioned: true,
         storedAmount: carbonCargo,
       ),
     },
@@ -528,7 +548,7 @@ void main() {
       await warmDepositFrames(tester, MiningDepositFrames.gold);
       final state = _stateWith(
         landing: _progress(
-          commissioned: true,
+          mines: _mineStates({4: 3600}, exhausted: {0, 1}),
           rigs: [
             MiningRigPlacement(tier: RigTier.t1, cell: _landingRigCells.first),
           ],
@@ -558,7 +578,7 @@ void main() {
         view: _siteView(
           _stateWith(
             landing: _progress(
-              commissioned: true,
+              mines: _mineStates({4: 3500}, exhausted: {0, 1}),
               storedAmount: 10,
               rigs: [
                 MiningRigPlacement(
@@ -817,7 +837,7 @@ void main() {
   ) async {
     final state = _stateWith(
       landing: _progress(
-        commissioned: true,
+        mines: _seamsHistory,
         rigs: [
           MiningRigPlacement(tier: RigTier.t1, cell: _landingRigCells.first),
         ],
@@ -1070,7 +1090,7 @@ void main() {
     (tester) async {
       final state = _stateWith(
         landing: _progress(
-          commissioned: true,
+          mines: _seamsHistory,
           storedAmount: 6000,
           rigs: [
             MiningRigPlacement(tier: RigTier.t1, cell: _landingRigCells.first),
@@ -1227,35 +1247,36 @@ void main() {
   testWidgets('locked resources stay legible without repeated lock badges', (
     tester,
   ) async {
-    // At Surveying 0 most of Landing Basin's authored bands are locked. The map
-    // must not repeat a floating badge per locked resource; the dimmed
-    // resources keep their Surveying requirement in semantics instead.
-    final state = _stateWith(landing: _progress(commissioned: true));
+    // A fresh site exposes only pockets: most of Landing Basin's authored
+    // bands are locked. The map must not repeat a floating badge per locked
+    // resource; the dimmed resources keep their band requirement in semantics
+    // instead.
+    final state = _stateWith(landing: _progress());
     await _pumpMineSite(tester, view: _siteView(state), dock: _dockView(state));
 
     expect(find.text('Surveying 1'), findsNothing);
     expect(find.text('Surveying 2'), findsNothing);
+    _scrollPosition(tester).jumpTo(0);
+    await tester.pump();
     // Each locked 3x3 lode keeps its own requirement label; the two lodes are
     // separate semantics nodes rather than one merged map node.
     expect(
       find.bySemanticsLabel(
         RegExp(
-          r'resource \d+x\d+, 0 miners, \d+ of \d+ slots '
-          r'free\. Requires Surveying 1\.',
+          r'resource \d+x\d+, 0 miners, \d+ of \d+ slots free\. '
+          r'Exhaust 2 seams to dig deeper · 0/2',
         ),
       ),
       findsNWidgets(2),
     );
-    _scrollPosition(tester).jumpTo(0);
-    await tester.pump();
     expect(
       find.bySemanticsLabel(
         RegExp(
-          r'resource \d+x\d+, 0 miners, \d+ of \d+ slots '
-          r'free\. Requires Surveying 2\.',
+          r'resource \d+x\d+, 0 miners, \d+ of \d+ slots free\. '
+          r'Exhaust 2 lodes to dig deeper · 0/2',
         ),
       ),
-      findsWidgets,
+      findsOneWidget,
     );
   });
 
@@ -1846,7 +1867,7 @@ void main() {
       final state = _stateWith(
         cash: 412,
         landing: _progress(
-          commissioned: true,
+          mines: _seamsHistory,
           rigs: const [
             MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(7, 21)),
           ],
@@ -2103,7 +2124,7 @@ void main() {
     (tester) async {
       final state = _stateWith(
         landing: _progress(
-          commissioned: true,
+          mines: _seamsHistory,
           rigs: const [
             MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(7, 21)),
           ],
@@ -2181,7 +2202,7 @@ void main() {
   ) async {
     final state = _stateWith(
       landing: _progress(
-        commissioned: true,
+        mines: _seamsHistory,
         rigs: const [
           MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(0, 21)),
           MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(2, 19)),
@@ -2229,7 +2250,7 @@ void main() {
     (tester) async {
       final state = _stateWith(
         landing: _progress(
-          commissioned: true,
+          mines: _seamsHistory,
           rigs: const [
             MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(7, 21)),
           ],
@@ -2333,7 +2354,7 @@ void main() {
       final state = _stateWith(
         cash: 412,
         landing: _progress(
-          commissioned: true,
+          mines: _seamsHistory,
           rigs: const [
             MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(7, 21)),
           ],
@@ -2384,7 +2405,7 @@ void main() {
       final state = _stateWith(
         cash: 412,
         landing: _progress(
-          commissioned: true,
+          mines: _seamsHistory,
           rigs: const [
             MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(7, 21)),
           ],
@@ -2422,7 +2443,7 @@ void main() {
     // row shares the upper chrome band, so its first target must not become
     // a Back tap.
     var backed = false;
-    final state = _stateWith(landing: _progress(commissioned: true));
+    final state = _stateWith(landing: _progress());
     await _pumpMineSite(
       tester,
       size: const Size(390, 530),
@@ -2911,7 +2932,7 @@ void main() {
     // 590x390 landscape at Surveying 0: the bottom-placement adjustment is
     // meaningless for the locked Lodes band, but it used to scroll the label
     // row — including the touch player's only Surveying copy — offscreen.
-    final state = _stateWith(landing: _progress(commissioned: true));
+    final state = _stateWith(landing: _progress());
     await _pumpMineSite(
       tester,
       size: const Size(590, 390),
@@ -2941,7 +2962,7 @@ void main() {
     // 390x640 portrait uses the compact horizontal rail at the same top edge
     // as the locked-band label frame. The jump must keep the Surveying copy
     // visible instead of parking its centre under a rail target.
-    final state = _stateWith(landing: _progress(commissioned: true));
+    final state = _stateWith(landing: _progress());
     await _pumpMineSite(
       tester,
       size: const Size(390, 640),
@@ -3536,15 +3557,16 @@ void main() {
     final topPadding = tester
         .getRect(find.byKey(const Key('mine-site-cargo')))
         .bottom;
-    // The preferred Seams label target would thread the right-column
-    // placement centres through the vertical rail. The jump uses the nearest
-    // collision-free gap instead while keeping the band framed.
-    expect(_scrollPosition(tester).pixels, closeTo(602.875, .5));
+    // The fresh pockets label target is clamped to the maximum extent.
+    expect(_scrollPosition(tester).pixels, closeTo(671.5, .5));
 
-    // A fresh entry at Surveying 5 frames the all-open Motherlode instead.
+    // A commissioned site's open Motherlode frames row zero instead.
     await tester.pumpWidget(const SizedBox.shrink());
     final surveyed = state.copyWith(
-      technology: const TechnologyLevels(surveying: 5),
+      sites: {
+        ...state.sites,
+        MiningSiteId.landingBasin: _progress(commissioned: true),
+      },
     );
     await _pumpMineSite(
       tester,
@@ -3793,7 +3815,7 @@ void main() {
   testWidgets('band labels and lock chips are non-interactive overlays', (
     tester,
   ) async {
-    final state = _stateWith(landing: _progress(commissioned: true));
+    final state = _stateWith(landing: _progress());
     await _pumpMineSite(tester, view: _siteView(state), dock: _dockView(state));
 
     for (final band in MiningBand.values) {
@@ -4233,7 +4255,6 @@ void main() {
       final rightCell = _cellForDeposit(_rightPocket);
       final state = _stateWith(
         landing: _progress(
-          commissioned: true,
           storedAmount: 10,
           mines: _mineStates({_leftPocketIndex: 30, _rightPocketIndex: 40}),
           rigs: [
@@ -4293,15 +4314,15 @@ void main() {
             .data,
         '1/1',
       );
-      // A surveyed unlimited seam keeps real slots and no HP.
+      // An unlimited open pocket keeps real slots and no HP.
       expect(
         tester
-            .widget<Text>(find.byKey(const Key('mining-deposit-slots-0-15-2')))
+            .widget<Text>(find.byKey(const Key('mining-deposit-slots-2-20-1')))
             .data,
-        'RIGS 0/2',
+        '0/1',
       );
-      expect(find.byKey(const Key('mining-deposit-hp-0-15-2')), findsNothing);
-      expect(find.text('1.0/s'), findsOneWidget);
+      expect(find.byKey(const Key('mining-deposit-hp-2-20-1')), findsNothing);
+      expect(find.text('0.3/s'), findsOneWidget);
       expect(find.byKey(const Key('mine-site-idle-hint')), findsNothing);
     },
   );
@@ -4314,7 +4335,6 @@ void main() {
       final rightCell = _cellForDeposit(_rightPocket);
       final state = _stateWith(
         landing: _progress(
-          commissioned: true,
           storedAmount: 10,
           mines: _mineStates({
             _leftPocketIndex: 0,
@@ -4348,7 +4368,7 @@ void main() {
       expect(find.text('0/40'), findsOneWidget);
       expect(find.text('DRY 1H 05M'), findsOneWidget);
       expect(find.text('40/40'), findsOneWidget);
-      expect(find.text('0.5/s'), findsOneWidget);
+      expect(find.text('0.1/s'), findsOneWidget);
       expect(
         find.bySemanticsLabel(RegExp(r'Idle until the mine refills\.')),
         findsOneWidget,
@@ -4362,7 +4382,6 @@ void main() {
       // Selling cargo does not heal the dry mine.
       final sold = _stateWith(
         landing: _progress(
-          commissioned: true,
           storedAmount: 0,
           mines: _mineStates({
             _leftPocketIndex: 0,
@@ -4392,7 +4411,6 @@ void main() {
     final rightCell = _cellForDeposit(_rightPocket);
     final dry = _stateWith(
       landing: _progress(
-        commissioned: true,
         mines: _mineStates({
           _leftPocketIndex: 0,
           _rightPocketIndex: 40,
@@ -4413,7 +4431,6 @@ void main() {
 
     final refilled = _stateWith(
       landing: _progress(
-        commissioned: true,
         mines: _mineStates({_leftPocketIndex: 40, _rightPocketIndex: 40}),
         rigs: [
           MiningRigPlacement(tier: RigTier.t1, cell: leftCell),

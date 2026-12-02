@@ -75,6 +75,19 @@ final _finiteContent = MiningContentRegistry.stellarMining(
 );
 
 final _carbonCell = firstPlayableCell(_content.site(MiningSiteId.carbonRidge));
+
+/// Landing Basin's authored Motherlode cell; an unlimited Motherlode rig
+/// keeps the historical full-tier 0.50/s and 3,600 capacity.
+final _motherlodeCell = () {
+  final site = _content.site(MiningSiteId.landingBasin);
+  return site.perimeterCellsByDeposit[site.deposits.last]!.first;
+}();
+
+/// Refilled history opening every band, including the Motherlode.
+List<MineProgress> _openMotherlodeHistory() => [
+  for (var index = 0; index < MiningContentRegistry.minesPerSite; index++)
+    MineProgress(everExhausted: const {0, 1, 4, 5, 7, 8}.contains(index)),
+];
 final _landingPocketCell = _landingCells.firstWhere(
   (cell) =>
       uniqueAdjacentDeposit(
@@ -143,13 +156,14 @@ MiningSave _lunarState() => _stateWith(
   },
 );
 
-/// Landing Basin with one T1 rig: rate 0.50/s, capacity 3,600. Stored at
-/// capacity makes the card cargo-full.
+/// Landing Basin with one T1 rig on the Motherlode: rate 0.50/s, capacity
+/// 3,600. Stored at capacity makes the card cargo-full.
 SiteProgress _fullLandingBasin() => _progress(
   unlocked: true,
   commissioned: true,
   storedAmount: 3600,
-  rigs: [MiningRigPlacement(tier: RigTier.t1, cell: _landingCells[0])],
+  mines: _openMotherlodeHistory(),
+  rigs: [MiningRigPlacement(tier: RigTier.t1, cell: _motherlodeCell)],
 );
 
 Future<void> _pumpDeck(
@@ -718,7 +732,8 @@ void main() {
           unlocked: true,
           commissioned: true,
           storedAmount: 1800,
-          rigs: [MiningRigPlacement(tier: RigTier.t1, cell: _landingCells[0])],
+          mines: _openMotherlodeHistory(),
+          rigs: [MiningRigPlacement(tier: RigTier.t1, cell: _motherlodeCell)],
         ),
       },
     );
@@ -753,7 +768,8 @@ void main() {
           unlocked: true,
           commissioned: true,
           storedAmount: 1800,
-          rigs: [MiningRigPlacement(tier: RigTier.t1, cell: _landingCells[0])],
+          mines: _openMotherlodeHistory(),
+          rigs: [MiningRigPlacement(tier: RigTier.t1, cell: _motherlodeCell)],
         ),
       },
     );
@@ -776,9 +792,8 @@ void main() {
             unlocked: true,
             commissioned: true,
             storedAmount: stored,
-            rigs: [
-              MiningRigPlacement(tier: RigTier.t1, cell: _landingCells[0]),
-            ],
+            mines: _openMotherlodeHistory(),
+            rigs: [MiningRigPlacement(tier: RigTier.t1, cell: _motherlodeCell)],
           ),
         },
       );
@@ -819,6 +834,26 @@ void main() {
       findsOneWidget,
       reason: 'Full status keeps rate and cargo numbers plus recovery copy.',
     );
+  });
+
+  testWidgets('landscape ONLINE counts staffed sites before commissioning', (
+    tester,
+  ) async {
+    final state = _stateWith(
+      sites: {
+        MiningSiteId.landingBasin: _progress(
+          unlocked: true,
+          rigs: [
+            MiningRigPlacement(tier: RigTier.t1, cell: _landingCells.first),
+          ],
+        ),
+        MiningSiteId.carbonRidge: _progress(unlocked: true, commissioned: true),
+      },
+    );
+    await _pumpDeck(tester, view: _deckView(state), size: const Size(874, 402));
+
+    expect(find.textContaining('1/3 ONLINE'), findsOneWidget);
+    expect(find.textContaining('2/3 ONLINE'), findsNothing);
   });
 
   testWidgets('emits one sale callback per site-deck-sell tap', (tester) async {
@@ -1552,7 +1587,7 @@ void main() {
       );
       expect(find.text('1 MINE DRY - 1 RIG IDLE'), findsOneWidget);
       expect(
-        find.text('0.00/s  ·  100.0 / 3,600\nFULL IN 2H 57M'),
+        find.text('0.00/s  ·  100.0 / 900.0\nFULL IN 2H 47M'),
         findsOneWidget,
         reason: 'zero rate keeps actual cargo/capacity and a real FULL IN',
       );
@@ -1573,7 +1608,7 @@ void main() {
           MiningSiteId.landingBasin: _progress(
             unlocked: true,
             commissioned: true,
-            storedAmount: 3600,
+            storedAmount: 900,
             mines: _mineStates({
               _leftPocketIndex: 0,
             }, refillAtUtc: _start.add(const Duration(hours: 1))),
@@ -1600,7 +1635,7 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.text('FULL · 0.00/s · 3,600 / 3,600\nSELL TO RESUME'),
+        find.text('FULL · 0.00/s · 900.0 / 900.0\nSELL TO RESUME'),
         findsOneWidget,
       );
       expect(find.text('1 MINE DRY - 1 RIG IDLE'), findsOneWidget);

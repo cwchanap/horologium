@@ -868,16 +868,23 @@ class _MiningShellState extends State<MiningShell>
       _refreshPresentation();
       if (result.isSuccess) {
         unawaited(HapticFeedback.lightImpact());
-        // First commissioning also covers planet mastery and the Io completion
-        // reward.
+        // Production needs no permission: the first staffed site is enough to
+        // start filling storage, and the one-time preference owns the rest.
+        final firstPlacement = _controller.state.sites.entries.any(
+          (entry) =>
+              entry.value.rigPlacements.isNotEmpty &&
+              before.sites[entry.key]!.rigPlacements.isEmpty,
+        );
+        if (firstPlacement) {
+          unawaited(_storageAlerts.requestPermissionOnce());
+        }
+        // First commissioning covers planet mastery and the Io completion
+        // reward; it stays independent of the notification permission.
         final commissioned = _controller.state.sites.entries.any(
           (entry) =>
               entry.value.commissioned &&
               !before.sites[entry.key]!.commissioned,
         );
-        if (commissioned) {
-          unawaited(_storageAlerts.requestPermissionOnce());
-        }
         unawaited(
           _audioManager.playSound(commissioned ? GameSound.milestone : sound),
         );

@@ -47,61 +47,42 @@ void main() {
   final now = DateTime.utc(2026, 8, 18, 12);
 
   group('TechnologySheetView', () {
-    test(
-      'exposes level, effects, cost, commissioned gate, and affordability',
-      () {
-        final view = TechnologySheetView.from(
-          state: stateWith(
-            now: now,
-            cash: 500,
-            sites: {
-              MiningSiteId.landingBasin: progress(
-                unlocked: true,
-                commissioned: true,
-              ),
-            },
-          ),
-          content: content,
-        );
-        final extraction = view.track(TechnologyTrack.extraction);
-        expect(extraction.level, 0);
-        expect(extraction.currentEffect, 'Mining rate ×1.00');
-        expect(extraction.nextEffect, 'Mining rate ×1.10');
-        expect(extraction.cost, 300);
-        expect(extraction.gateSiteName, 'Landing Basin');
-        expect(extraction.isGateSatisfied, isTrue);
-        expect(extraction.isAffordable, isTrue);
-        expect(extraction.canPurchase, isTrue);
-        expect(extraction.disabledReason, isNull);
-      },
-    );
-
-    test('uncommissioned gate blocks purchase even with cash', () {
+    test('exposes level, effects, cost, unlocked gate, and affordability', () {
       final view = TechnologySheetView.from(
         state: stateWith(now: now, cash: 500),
         content: content,
       );
       final extraction = view.track(TechnologyTrack.extraction);
-      expect(extraction.isGateSatisfied, isFalse);
-      expect(extraction.canPurchase, isFalse);
-      expect(
-        extraction.disabledReason,
-        'Commission the Landing Basin site first.',
-      );
+      expect(extraction.level, 0);
+      expect(extraction.currentEffect, 'Mining rate ×1.00');
+      expect(extraction.nextEffect, 'Mining rate ×1.10');
+      expect(extraction.cost, 300);
+      expect(extraction.gateSiteName, 'Landing Basin');
+      // A fresh Landing Basin is unlocked but never commissioned.
+      expect(extraction.isGateSatisfied, isTrue);
+      expect(extraction.isAffordable, isTrue);
+      expect(extraction.canPurchase, isTrue);
+      expect(extraction.disabledReason, isNull);
     });
 
-    test('insufficient cash blocks purchase when gate is commissioned', () {
+    test('a locked gate blocks purchase and names its unlock step', () {
       final view = TechnologySheetView.from(
         state: stateWith(
           now: now,
-          cash: 200,
-          sites: {
-            MiningSiteId.landingBasin: progress(
-              unlocked: true,
-              commissioned: true,
-            ),
-          },
+          cash: 800,
+          technology: const TechnologyLevels(extraction: 1),
         ),
+        content: content,
+      );
+      final extraction = view.track(TechnologyTrack.extraction);
+      expect(extraction.isGateSatisfied, isFalse);
+      expect(extraction.canPurchase, isFalse);
+      expect(extraction.disabledReason, 'Unlock the Carbon Ridge site first.');
+    });
+
+    test('insufficient cash blocks purchase when the gate is unlocked', () {
+      final view = TechnologySheetView.from(
+        state: stateWith(now: now, cash: 200),
         content: content,
       );
       final extraction = view.track(TechnologyTrack.extraction);
@@ -116,12 +97,7 @@ void main() {
           now: now,
           cash: 800,
           technology: const TechnologyLevels(extraction: 1),
-          sites: {
-            MiningSiteId.carbonRidge: progress(
-              unlocked: true,
-              commissioned: true,
-            ),
-          },
+          sites: {MiningSiteId.carbonRidge: progress(unlocked: true)},
         ),
         content: content,
       );
@@ -241,6 +217,28 @@ void main() {
         expect(siteUnlocked.currentEffect, 'No site or frontier at this level');
       },
     );
+
+    test('Homeworld Surveying 1 and 2 describe no new site or frontier', () {
+      final levelOne = TechnologySheetView.from(
+        state: stateWith(
+          now: now,
+          technology: const TechnologyLevels(surveying: 1),
+        ),
+        content: content,
+      ).track(TechnologyTrack.surveying);
+      expect(levelOne.currentEffect, 'No site or frontier at this level');
+      expect(levelOne.nextEffect, 'No new site or frontier at this level');
+
+      final levelTwo = TechnologySheetView.from(
+        state: stateWith(
+          now: now,
+          technology: const TechnologyLevels(surveying: 2),
+        ),
+        content: content,
+      ).track(TechnologyTrack.surveying);
+      expect(levelTwo.currentEffect, 'No site or frontier at this level');
+      expect(levelTwo.nextEffect, 'Needed for Lunar Frontier');
+    });
 
     test('surveying effect admits when a level adds nothing on the planet', () {
       final view = TechnologySheetView.from(
