@@ -492,11 +492,10 @@ class MiningSaveRepository {
       // Depth comes from the decoded exhaustion history. The validated
       // placement targets are reused for both checks, so no second spatial
       // evaluation runs here.
-      final openBands = SiteMiningLayout.of(
-        content: content,
+      final openBands = SiteMiningLayout.openBandsOf(
         site: definition,
         progress: progress,
-      ).openBands;
+      );
       for (final contribution in contributions) {
         if (!isMiningBandOpen(
           footprint: contribution.depositSize,
@@ -518,7 +517,7 @@ class MiningSaveRepository {
               footprint: definition.deposits[index].size,
               openBands: openBands,
             ) &&
-            !decodedMines.pristineEligible[index]) {
+            !decodedMines.pristine[index]) {
           throw FormatException(
             'site ${id.name} mine $index is closed but not pristine',
           );
@@ -597,7 +596,7 @@ class MiningSaveRepository {
     return (cargo: cargo, hp: hp);
   }
 
-  ({List<MineProgress> mines, List<bool> pristineEligible}) _decodeMines(
+  ({List<MineProgress> mines, List<bool> pristine}) _decodeMines(
     Object? raw,
     MiningSiteDefinition definition, {
     required bool mustBePristine,
@@ -614,7 +613,7 @@ class MiningSaveRepository {
     }
 
     final decoded = <MineProgress>[];
-    final pristineEligible = <bool>[];
+    final pristine = <bool>[];
     for (var index = 0; index < raw.length; index++) {
       final mine = _decodeMine(
         raw[index],
@@ -627,32 +626,15 @@ class MiningSaveRepository {
           'locked',
         );
       }
-      // Recorded before normalization: a supplied HP at or above the authored
-      // max is still full and therefore eligible in a closed band.
-      pristineEligible.add(_isPristineEligible(mine, definition, index));
+      // Captured before normalization: closed bands accept only the canonical
+      // null-HP pristine form, exactly like MineProgress.isPristine.
+      pristine.add(mine.isPristine);
       decoded.add(_normalizeMine(mine, definition, index));
     }
     return (
       mines: List<MineProgress>.unmodifiable(decoded),
-      pristineEligible: pristineEligible,
+      pristine: pristine,
     );
-  }
-
-  /// Whether a decoded mine would be pristine once the full/over-max canonical
-  /// form is applied. Closed bands use this before `_normalizeMine` discards
-  /// the supplied full HP value.
-  bool _isPristineEligible(
-    MineProgress mine,
-    MiningSiteDefinition definition,
-    int index,
-  ) {
-    final maxHp = content.maxMineHp(definition.id, index);
-    if (maxHp == null) return mine.isPristine;
-    final remainingHp = mine.remainingHp;
-    return !mine.everExhausted &&
-        mine.refillAtUtc == null &&
-        mine.hpRemainder == null &&
-        (remainingHp == null || remainingHp >= maxHp);
   }
 
   MineProgress _decodeMine(

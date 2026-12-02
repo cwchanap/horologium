@@ -985,22 +985,23 @@ void main() {
       }
     });
 
-    test('accepts a full HP mine in a closed band as pristine', () async {
-      final expected = stateWithLanding(
-        landing(
-          mines: [...MineProgress.pristineList]
-            ..[4] = const MineProgress(remainingHp: 3600),
-        ),
-      );
+    test(
+      'rejects numeric HP in a closed band even at the authored max',
+      () async {
+        for (final closedHp in [3600.0, 7200.0]) {
+          final loaded = await load(
+            stateWithLanding(
+              landing(
+                mines: [...MineProgress.pristineList]
+                  ..[4] = MineProgress(remainingHp: closedHp),
+              ),
+            ),
+          );
 
-      final loaded = await load(expected);
-
-      expect(loaded.recoveredFromInvalidSave, isFalse);
-      expect(
-        loaded.state.sites[MiningSiteId.landingBasin]!.mines[4],
-        const MineProgress(),
-      );
-    });
+          expect(loaded.recoveredFromInvalidSave, isTrue, reason: '$closedHp');
+        }
+      },
+    );
 
     test('rejects commissioning without an open Motherlode', () async {
       final loaded = await load(
