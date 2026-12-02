@@ -52,22 +52,24 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
   strikes and displayed damage apportion observed per-deposit view deltas as
   presentation feedback; animation never mutates or persists HP and never
   replays offline history.
-- Mine Site renders real HP/slot/countdown chrome only for surveyed finite
+- Mine Site renders real HP/slot/countdown chrome only for open finite
   deposits; unlimited deposits expose true slot fractions but never HP or
   damage. Dry deposits keep rubble art with a bounded DRY countdown and IDLE
   rig badges, and the shell shows a noninteractive idle hint strip. Site Deck
   cards add a compact dry/idle warning, and an all-dry staffed card stays
   operational. All of that is presentation state, never persisted.
-- All ten deposits at each of the fifteen authored sites are unlimited (null
-  authored max HP), so the shipped build never shows HP, damage, EXHAUSTED,
-  refill timers, or idle rigs. Finite HP exists only through
-  `MiningContentRegistry.stellarMining(maxMineHp: ...)` in tests. HPA-1244 owns
-  authored HP, progression use of `everExhausted`, and live finite-state
-  browser verification; do not add runtime flags or player settings here.
+- Every site authors a finite pocket HP and per-planet T1 damage in the same
+  player-visible unit: nine finite pocket/seam/lode deposits (×1/×4/×16) and
+  one unlimited Motherlode. Depth opens from distinct exhaustion history, not
+  Surveying. Omit `stellarMining(maxMineHp: ...)` for production content; a
+  supplied map replaces the whole table, and `const {}` is a pocket-only
+  unlimited mechanics fixture. HPA-1244 owns the remaining progression, save
+  and presentation wiring plus live finite-state browser verification; do not
+  add runtime flags or player settings here.
 - Add an animated site only with an approved frame family and a new `depositFramesFor` case; there is no visual registry.
 
 Mine Site is a native vertical scroll over a deterministic 8×22 grid.
-Each site derives ten 1×1/2×2/3×3/4×4 deposits in four Surveying-gated bands
+Each site derives ten 1×1/2×2/3×3/4×4 deposits in four depth-gated bands
 from its site ID; geometry is not persisted. Rigs occupy one cell and mine
 their unique orthogonally adjacent deposit; each deposit's rigs work in
 parallel with every other deposit and all cargo shares one site pool.

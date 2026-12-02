@@ -78,7 +78,7 @@ PlanetMasteredCard _finalCard({
 
 /// The real projected successor gates after mastering Lunar Frontier:
 /// `StellarMapView` supplies `Lunar Frontier sites 3/3`, `Surveying 5`, and
-/// `16.00M cash` for the Mars card. No invented short labels.
+/// `10.00M cash` for the Mars card. No invented short labels.
 PlanetMasteredCard _projectedLaterCard({
   VoidCallback? onContinue,
   VoidCallback? onOpenMap,
@@ -1305,7 +1305,7 @@ void main() {
       _expectGate(
         tester,
         index: 2,
-        label: '16.00M cash',
+        label: '10.00M cash',
         satisfied: false,
         currentValue: '100',
       );
@@ -1586,7 +1586,7 @@ void main() {
             _expectGate(
               tester,
               index: 2,
-              label: '16.00M cash',
+              label: '10.00M cash',
               satisfied: false,
               currentValue: '100',
             );
@@ -2084,7 +2084,7 @@ void main() {
                   [
                     ('Lunar Frontier mastered', null),
                     ('Surveying 5', 'now LV 3'),
-                    ('16.00M cash', '100'),
+                    ('10.00M cash', '100'),
                   ],
                 ),
                 (

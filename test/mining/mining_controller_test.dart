@@ -9,6 +9,7 @@ import 'package:horologium/mining/mining_controller.dart';
 import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/mining_save_repository.dart';
 import 'package:horologium/mining/mining_state.dart';
+import 'package:horologium/mining/site_mining_layout.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
@@ -18,18 +19,18 @@ import '../support/rejecting_shared_preferences_store.dart';
 final _content = MiningContentRegistry.stellarMining();
 final _landingSite = _content.site(MiningSiteId.landingBasin);
 
-/// Cached perimeter cells of the first Landing Basin progression resource
-/// (Surveying 0). Multi-robot: several rigs may share one resource.
+/// Cached perimeter cells of the first Landing Basin pocket. Multi-robot:
+/// several rigs may share one resource.
 final _firstResourceCells = _landingSite
     .perimeterCellsByDeposit[_landingSite.deposits.first]!
     .toList();
 
-/// The authored Surveying-1 resource: its perimeter is legal only once
-/// Surveying 1 is researched.
+/// A first-seam perimeter cell: legal only after two pockets have been
+/// exhausted.
 final _lockedCell = _landingSite
     .perimeterCellsByDeposit[_landingSite.deposits.firstWhere(
       (deposit) =>
-          deposit.requiredSurveyingLevel == 1 &&
+          deposit.size == 2 &&
           _landingSite.perimeterCellsByDeposit[deposit]!.isNotEmpty,
     )]!
     .first;
@@ -1038,7 +1039,7 @@ void main() {
             MiningSiteId.landingBasin,
             _lockedCell,
           )).message,
-          'Requires Surveying 1.',
+          'Exhaust 2 pockets to dig deeper · 0/2',
         );
       },
     );
@@ -2580,8 +2581,9 @@ void main() {
       expect(
         finiteMineContent.effectiveSiteCapacity(
           landing,
-          controller.state.sites[landing]!.rigPlacements.map(
-            (placement) => placement.tier,
+          miningRigContributions(
+            site: finiteMineContent.site(landing),
+            placements: controller.state.sites[landing]!.rigPlacements,
           ),
           0,
         ),

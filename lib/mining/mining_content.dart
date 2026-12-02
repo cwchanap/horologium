@@ -32,8 +32,7 @@ enum MiningSiteId {
 enum DockBayId { b1, b2, b3, b4 }
 
 /// Progression-ordered mine bands. Each band's mines share one footprint and
-/// one `_surveyingProgressionLevels` step; the label row is a full-width empty
-/// gutter above each band.
+/// one depth step; the label row is a full-width empty gutter above each band.
 enum MiningBand {
   pockets(label: 'Pockets', labelRow: 18, footprint: 1),
   seams(label: 'Seams', labelRow: 13, footprint: 2),
@@ -63,6 +62,11 @@ MiningBand bandForDeposit(MiningDepositDefinition deposit) =>
     };
 
 enum RigTier { t1, t2, t3, t4, t5 }
+
+/// One deployed rig's contribution to its site: the tier and the size of the
+/// unique adjacent deposit it mines. Weights are size/4, so a Motherlode
+/// (size 4) rig contributes exactly the old tier-only rate and capacity.
+typedef MiningRigContribution = ({RigTier tier, int depositSize});
 
 String? rigMergeFailure(RigTier source, RigTier target) {
   if (source != target) return 'Rigs must be the same tier.';
@@ -185,22 +189,12 @@ const _mineBandGeometry = <MiningBand, List<({int x, int y, int size})>>{
   MiningBand.motherlode: [(x: 2, y: 2, size: 4)],
 };
 
-const _surveyingProgressionLevels = <MiningSiteId, List<int>>{
-  MiningSiteId.landingBasin: [0, 0, 1, 2],
-  MiningSiteId.carbonRidge: [0, 1, 2, 3],
-  MiningSiteId.graniteCrater: [0, 1, 2, 3],
-  MiningSiteId.frozenBasin: [3, 3, 4, 5],
-  MiningSiteId.titaniumHighlands: [4, 4, 5, 5],
-  MiningSiteId.heliumMare: [5, 5, 5, 5],
-  MiningSiteId.ochreBasin: [5, 5, 5, 5],
-  MiningSiteId.silicaDunes: [5, 5, 5, 5],
-  MiningSiteId.cobaltChasm: [5, 5, 5, 5],
-  MiningSiteId.nickelShoals: [5, 5, 5, 5],
-  MiningSiteId.platinumRift: [5, 5, 5, 5],
-  MiningSiteId.iridiumSpire: [5, 5, 5, 5],
-  MiningSiteId.sulfurFlats: [5, 5, 5, 5],
-  MiningSiteId.cinnabarVents: [5, 5, 5, 5],
-  MiningSiteId.osmiumCaldera: [5, 5, 5, 5],
+/// Finite HP multiples over a planet's pocket HP; the Motherlode is absent
+/// because it is unlimited.
+const _mineHpMultiplierByBand = <MiningBand, double>{
+  MiningBand.pockets: 1,
+  MiningBand.seams: 4,
+  MiningBand.lodes: 16,
 };
 
 Map<MiningDepositDefinition, Set<MiningGridCell>> _perimeterCellsByDeposit({
@@ -219,19 +213,11 @@ Map<MiningDepositDefinition, Set<MiningGridCell>> _perimeterCellsByDeposit({
     ),
 });
 
-List<MiningDepositDefinition> _bandedResourceField(MiningSiteId siteId) {
-  final progressionLevels = _surveyingProgressionLevels[siteId]!;
-  return List.unmodifiable([
-    for (final band in MiningBand.values)
-      for (final mine in _mineBandGeometry[band]!)
-        MiningDepositDefinition(
-          x: mine.x,
-          y: mine.y,
-          size: mine.size,
-          requiredSurveyingLevel: progressionLevels[band.index],
-        ),
-  ]);
-}
+List<MiningDepositDefinition> _bandedResourceField() => List.unmodifiable([
+  for (final band in MiningBand.values)
+    for (final mine in _mineBandGeometry[band]!)
+      MiningDepositDefinition(x: mine.x, y: mine.y, size: mine.size),
+]);
 
 /// Built-in Material-icon silhouette for a resource: distinct icon, display
 /// name, and color per [ResourceType], so no PNG assets are needed.
@@ -258,6 +244,8 @@ class MiningPlanetDefinition {
     required this.masteryRewardCash,
     required this.rigSpawnCost,
     required this.planetAsset,
+    required this.minePocketHp,
+    required this.t1DamagePerSecond,
   }) : sites = List.unmodifiable(sites);
 
   final MiningPlanetId id;
@@ -269,20 +257,42 @@ class MiningPlanetDefinition {
   final int masteryRewardCash;
   final int rigSpawnCost;
   final String planetAsset;
+
+  /// Authored pocket HP in the player-visible damage unit. Seams are x4 and
+  /// lodes x16; Motherlodes are unlimited.
+  final double minePocketHp;
+
+  /// Base T1 HP drained per second in the same unit at Extraction 0.
+  final double t1DamagePerSecond;
 }
 
 class MiningContentRegistry {
   MiningContentRegistry._(
     Map<MiningPlanetId, MiningPlanetDefinition> planets, {
-    Map<MiningSiteId, Map<int, double>> maxMineHp = const {},
+    Map<MiningSiteId, Map<int, double>>? maxMineHp,
   }) : planets = Map.unmodifiable(planets),
        _maxMineHp = Map.unmodifiable({
-         for (final entry in maxMineHp.entries)
+         for (final entry in (maxMineHp ?? _productionMineHp(planets)).entries)
            entry.key: Map<int, double>.unmodifiable({
              for (final hp in entry.value.entries)
                hp.key: _authoredDecimal(hp.value),
            }),
        });
+
+  /// Authored finite HP per site: x1/x4/x16 over the planet's pocket HP for
+  /// pockets/seams/lodes, with every Motherlode unlimited.
+  static Map<MiningSiteId, Map<int, double>> _productionMineHp(
+    Map<MiningPlanetId, MiningPlanetDefinition> planets,
+  ) => {
+    for (final planet in planets.values)
+      for (final site in planet.sites)
+        site.id: {
+          for (final (index, deposit) in site.deposits.indexed)
+            if (_mineHpMultiplierByBand[bandForDeposit(deposit)]
+                case final multiplier?)
+              index: planet.minePocketHp * multiplier,
+        },
+  };
 
   static const int mineGridWidth = 8;
   static const int mineGridHeight = 22;
@@ -425,15 +435,19 @@ class MiningContentRegistry {
 
   static final MiningContentRegistry _stellar = _buildStellarMining();
 
-  /// The shipped registry, or a test-only copy with finite authored mine HP
-  /// keyed by site and deposit index. The default remains all unlimited.
+  /// The shipped registry with production finite pocket/seam/lode HP.
+  ///
+  /// A non-null [maxMineHp] replaces the entire authored HP table, keyed by
+  /// site and deposit index, so fixtures can stay unlimited (`const {}`) or
+  /// declare their own finite mines. Fixture HP is in that planet's damage
+  /// unit. Callers that want production numbers must omit the argument.
   factory MiningContentRegistry.stellarMining({
-    Map<MiningSiteId, Map<int, double>> maxMineHp = const {},
+    Map<MiningSiteId, Map<int, double>>? maxMineHp,
   }) =>
-      maxMineHp.isEmpty ? _stellar : _buildStellarMining(maxMineHp: maxMineHp);
+      maxMineHp == null ? _stellar : _buildStellarMining(maxMineHp: maxMineHp);
 
   static MiningContentRegistry _buildStellarMining({
-    Map<MiningSiteId, Map<int, double>> maxMineHp = const {},
+    Map<MiningSiteId, Map<int, double>>? maxMineHp,
   }) => MiningContentRegistry._({
     MiningPlanetId.homeworld: MiningPlanetDefinition(
       id: MiningPlanetId.homeworld,
@@ -444,6 +458,8 @@ class MiningContentRegistry {
       masteryRewardCash: 0,
       rigSpawnCost: 25,
       planetAsset: 'assets/images/mining/planets/homeworld.png',
+      minePocketHp: 900,
+      t1DamagePerSecond: 10,
       sites: [
         MiningSiteDefinition(
           id: MiningSiteId.landingBasin,
@@ -457,7 +473,7 @@ class MiningContentRegistry {
           saleValuePerUnit: 4,
           gridWidth: mineGridWidth,
           gridHeight: mineGridHeight,
-          deposits: _bandedResourceField(MiningSiteId.landingBasin),
+          deposits: _bandedResourceField(),
           cavernAsset: 'assets/images/mining/caverns/gold.png',
           depositAsset: 'assets/images/mining/nodes/gold.png',
           cardAsset: 'assets/images/mining/sites/landing_basin.png',
@@ -474,7 +490,7 @@ class MiningContentRegistry {
           saleValuePerUnit: 3,
           gridWidth: mineGridWidth,
           gridHeight: mineGridHeight,
-          deposits: _bandedResourceField(MiningSiteId.carbonRidge),
+          deposits: _bandedResourceField(),
           cavernAsset: 'assets/images/mining/caverns/coal.png',
           depositAsset: 'assets/images/mining/nodes/coal.png',
           cardAsset: 'assets/images/mining/sites/carbon_ridge.png',
@@ -491,7 +507,7 @@ class MiningContentRegistry {
           saleValuePerUnit: 5,
           gridWidth: mineGridWidth,
           gridHeight: mineGridHeight,
-          deposits: _bandedResourceField(MiningSiteId.graniteCrater),
+          deposits: _bandedResourceField(),
           cavernAsset: 'assets/images/mining/caverns/stone.png',
           depositAsset: 'assets/images/mining/nodes/stone.png',
           cardAsset: 'assets/images/mining/sites/granite_crater.png',
@@ -507,6 +523,8 @@ class MiningContentRegistry {
       masteryRewardCash: 0,
       rigSpawnCost: 40000,
       planetAsset: 'assets/images/mining/planets/lunar_frontier.png',
+      minePocketHp: 720000,
+      t1DamagePerSecond: 100,
       sites: [
         MiningSiteDefinition(
           id: MiningSiteId.frozenBasin,
@@ -520,7 +538,7 @@ class MiningContentRegistry {
           saleValuePerUnit: 6,
           gridWidth: mineGridWidth,
           gridHeight: mineGridHeight,
-          deposits: _bandedResourceField(MiningSiteId.frozenBasin),
+          deposits: _bandedResourceField(),
           cavernAsset: 'assets/images/mining/caverns/water_ice.png',
           depositAsset: 'assets/images/mining/nodes/water_ice.png',
           cardAsset: 'assets/images/mining/caverns/water_ice.png',
@@ -537,7 +555,7 @@ class MiningContentRegistry {
           saleValuePerUnit: 12,
           gridWidth: mineGridWidth,
           gridHeight: mineGridHeight,
-          deposits: _bandedResourceField(MiningSiteId.titaniumHighlands),
+          deposits: _bandedResourceField(),
           cavernAsset: 'assets/images/mining/caverns/titanium_ore.png',
           depositAsset: 'assets/images/mining/nodes/titanium_ore.png',
           cardAsset: 'assets/images/mining/caverns/titanium_ore.png',
@@ -554,7 +572,7 @@ class MiningContentRegistry {
           saleValuePerUnit: 30,
           gridWidth: mineGridWidth,
           gridHeight: mineGridHeight,
-          deposits: _bandedResourceField(MiningSiteId.heliumMare),
+          deposits: _bandedResourceField(),
           cavernAsset: 'assets/images/mining/caverns/helium_3.png',
           depositAsset: 'assets/images/mining/nodes/helium_3.png',
           cardAsset: 'assets/images/mining/caverns/helium_3.png',
@@ -566,10 +584,12 @@ class MiningContentRegistry {
       name: 'Mars Frontier',
       unlockRequiredMasteryPlanetId: MiningPlanetId.lunarFrontier,
       unlockRequiredSurveyingLevel: 5,
-      unlockCashCost: 16000000,
+      unlockCashCost: 10000000,
       masteryRewardCash: 0,
-      rigSpawnCost: 4000000,
+      rigSpawnCost: 1000000,
       planetAsset: 'assets/images/mining/planets/mars_frontier.png',
+      minePocketHp: 9000000,
+      t1DamagePerSecond: 1000,
       sites: [
         MiningSiteDefinition(
           id: MiningSiteId.ochreBasin,
@@ -583,7 +603,7 @@ class MiningContentRegistry {
           saleValuePerUnit: 32,
           gridWidth: mineGridWidth,
           gridHeight: mineGridHeight,
-          deposits: _bandedResourceField(MiningSiteId.ochreBasin),
+          deposits: _bandedResourceField(),
           cavernAsset: 'assets/images/mining/caverns/iron_ore.png',
           depositAsset: 'assets/images/mining/nodes/iron_ore.png',
           cardAsset: 'assets/images/mining/caverns/iron_ore.png',
@@ -595,7 +615,7 @@ class MiningContentRegistry {
           id: MiningSiteId.silicaDunes,
           name: 'Silica Dunes',
           resource: ResourceType.silica,
-          unlockCost: 10000000,
+          unlockCost: 6000000,
           requiredSite: MiningSiteId.ochreBasin,
           requiredSurveyingLevel: 5,
           baseRatePerSecond: 0.55,
@@ -603,7 +623,7 @@ class MiningContentRegistry {
           saleValuePerUnit: 55,
           gridWidth: mineGridWidth,
           gridHeight: mineGridHeight,
-          deposits: _bandedResourceField(MiningSiteId.silicaDunes),
+          deposits: _bandedResourceField(),
           cavernAsset: 'assets/images/mining/caverns/silica.png',
           depositAsset: 'assets/images/mining/nodes/silica.png',
           cardAsset: 'assets/images/mining/caverns/silica.png',
@@ -615,7 +635,7 @@ class MiningContentRegistry {
           id: MiningSiteId.cobaltChasm,
           name: 'Cobalt Chasm',
           resource: ResourceType.cobaltOre,
-          unlockCost: 25000000,
+          unlockCost: 15000000,
           requiredSite: MiningSiteId.silicaDunes,
           requiredSurveyingLevel: 5,
           baseRatePerSecond: 0.35,
@@ -623,7 +643,7 @@ class MiningContentRegistry {
           saleValuePerUnit: 110,
           gridWidth: mineGridWidth,
           gridHeight: mineGridHeight,
-          deposits: _bandedResourceField(MiningSiteId.cobaltChasm),
+          deposits: _bandedResourceField(),
           cavernAsset: 'assets/images/mining/caverns/cobalt_ore.png',
           depositAsset: 'assets/images/mining/nodes/cobalt_ore.png',
           cardAsset: 'assets/images/mining/caverns/cobalt_ore.png',
@@ -640,8 +660,10 @@ class MiningContentRegistry {
       unlockRequiredSurveyingLevel: 5,
       unlockCashCost: 30000000,
       masteryRewardCash: 0,
-      rigSpawnCost: 7500000,
+      rigSpawnCost: 3000000,
       planetAsset: 'assets/images/mining/planets/ceres_frontier.png',
+      minePocketHp: 144000000,
+      t1DamagePerSecond: 10000,
       sites: [
         MiningSiteDefinition(
           id: MiningSiteId.nickelShoals,
@@ -655,7 +677,7 @@ class MiningContentRegistry {
           saleValuePerUnit: 100,
           gridWidth: mineGridWidth,
           gridHeight: mineGridHeight,
-          deposits: _bandedResourceField(MiningSiteId.nickelShoals),
+          deposits: _bandedResourceField(),
           cavernAsset: 'assets/images/mining/caverns/nickel_ore.png',
           depositAsset: 'assets/images/mining/nodes/nickel_ore.png',
           cardAsset: 'assets/images/mining/caverns/nickel_ore.png',
@@ -674,7 +696,7 @@ class MiningContentRegistry {
           saleValuePerUnit: 180,
           gridWidth: mineGridWidth,
           gridHeight: mineGridHeight,
-          deposits: _bandedResourceField(MiningSiteId.platinumRift),
+          deposits: _bandedResourceField(),
           cavernAsset: 'assets/images/mining/caverns/platinum.png',
           depositAsset: 'assets/images/mining/nodes/platinum.png',
           cardAsset: 'assets/images/mining/caverns/platinum.png',
@@ -694,7 +716,7 @@ class MiningContentRegistry {
           saleValuePerUnit: 350,
           gridWidth: mineGridWidth,
           gridHeight: mineGridHeight,
-          deposits: _bandedResourceField(MiningSiteId.iridiumSpire),
+          deposits: _bandedResourceField(),
           cavernAsset: 'assets/images/mining/caverns/iridium.png',
           depositAsset: 'assets/images/mining/nodes/iridium.png',
           cardAsset: 'assets/images/mining/caverns/iridium.png',
@@ -711,8 +733,10 @@ class MiningContentRegistry {
       unlockRequiredSurveyingLevel: 5,
       unlockCashCost: _ioUnlockCashCost,
       masteryRewardCash: _ioUnlockCashCost,
-      rigSpawnCost: 22500000,
+      rigSpawnCost: 8000000,
       planetAsset: 'assets/images/mining/planets/io_frontier.png',
+      minePocketHp: 3600000000,
+      t1DamagePerSecond: 100000,
       sites: [
         MiningSiteDefinition(
           id: MiningSiteId.sulfurFlats,
@@ -726,7 +750,7 @@ class MiningContentRegistry {
           saleValuePerUnit: 300,
           gridWidth: mineGridWidth,
           gridHeight: mineGridHeight,
-          deposits: _bandedResourceField(MiningSiteId.sulfurFlats),
+          deposits: _bandedResourceField(),
           cavernAsset: 'assets/images/mining/caverns/sulfur.png',
           depositAsset: 'assets/images/mining/nodes/sulfur.png',
           cardAsset: 'assets/images/mining/caverns/sulfur.png',
@@ -745,7 +769,7 @@ class MiningContentRegistry {
           saleValuePerUnit: 550,
           gridWidth: mineGridWidth,
           gridHeight: mineGridHeight,
-          deposits: _bandedResourceField(MiningSiteId.cinnabarVents),
+          deposits: _bandedResourceField(),
           cavernAsset: 'assets/images/mining/caverns/cinnabar.png',
           depositAsset: 'assets/images/mining/nodes/cinnabar.png',
           cardAsset: 'assets/images/mining/caverns/cinnabar.png',
@@ -764,7 +788,7 @@ class MiningContentRegistry {
           saleValuePerUnit: 1050,
           gridWidth: mineGridWidth,
           gridHeight: mineGridHeight,
-          deposits: _bandedResourceField(MiningSiteId.osmiumCaldera),
+          deposits: _bandedResourceField(),
           cavernAsset: 'assets/images/mining/caverns/osmium.png',
           depositAsset: 'assets/images/mining/nodes/osmium.png',
           cardAsset: 'assets/images/mining/caverns/osmium.png',
@@ -785,9 +809,16 @@ class MiningContentRegistry {
     return maxHp;
   }
 
-  /// HP drained per second by one rig on a finite mine.
-  double mineDrainPerSecond(RigTier tier, int extraction) => _authoredDecimal(
-    10 * rigRateMultiplier(tier) * extractionRateMultipliers[extraction],
+  /// HP drained per second by one rig on a finite mine on [planetId], in the
+  /// same player-visible damage unit as the authored HP.
+  double mineDrainPerSecond(
+    MiningPlanetId planetId,
+    RigTier tier,
+    int extraction,
+  ) => _authoredDecimal(
+    planet(planetId).t1DamagePerSecond *
+        rigRateMultiplier(tier) *
+        extractionRateMultipliers[extraction],
   );
 
   MiningSiteDefinition site(MiningSiteId id) => planets.values
@@ -835,23 +866,36 @@ class MiningContentRegistry {
 
   double rigCapacityMultiplier(RigTier tier) => capacityMultipliers[tier.index];
 
+  /// Rate of [rigs] on [id]: base rate × Extraction × each rig's tier rate
+  /// multiplier × its deposit-size weight (size/4). The single placement-aware
+  /// calculation behind every runtime rate.
   double effectiveSiteRate(
     MiningSiteId id,
-    Iterable<RigTier> rigs,
+    Iterable<MiningRigContribution> rigs,
     int extraction,
   ) => _authoredDecimal(
     site(id).baseRatePerSecond *
-        rigs.fold<double>(0, (sum, tier) => sum + rigRateMultiplier(tier)) *
+        rigs.fold<double>(
+          0,
+          (sum, rig) => sum + rigRateMultiplier(rig.tier) * rig.depositSize / 4,
+        ) *
         extractionRateMultipliers[extraction],
   );
 
+  /// Capacity of [rigs] on [id]: base capacity × Logistics × each rig's tier
+  /// capacity multiplier × its deposit-size weight (size/4). Dry rigs stay in
+  /// this list; only rate callers drop them.
   double effectiveSiteCapacity(
     MiningSiteId id,
-    Iterable<RigTier> rigs,
+    Iterable<MiningRigContribution> rigs,
     int logistics,
   ) => _authoredDecimal(
     site(id).baseCapacity *
-        rigs.fold<double>(0, (sum, tier) => sum + rigCapacityMultiplier(tier)) *
+        rigs.fold<double>(
+          0,
+          (sum, rig) =>
+              sum + rigCapacityMultiplier(rig.tier) * rig.depositSize / 4,
+        ) *
         logisticsCapacityMultipliers[logistics],
   );
 
