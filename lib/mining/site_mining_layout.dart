@@ -57,6 +57,17 @@ class SiteMiningLayout {
           null => -1,
         },
     ];
+    // Reuse the one mapping for contributions: no second adjacency pass.
+    final rigContributions = [
+      for (var index = 0; index < progress.rigPlacements.length; index++)
+        (
+          tier: progress.rigPlacements[index].tier,
+          depositSize: switch (rigMineIndex[index]) {
+            final mineIndex when mineIndex >= 0 => deposits[mineIndex].size,
+            _ => 0,
+          },
+        ),
+    ];
     final exhaustedCounts = <MiningBand, int>{
       for (final band in MiningBand.values) band: 0,
     };
@@ -77,10 +88,7 @@ class SiteMiningLayout {
     }
     return SiteMiningLayout._(
       rigMineIndex: rigMineIndex,
-      rigContributions: miningRigContributions(
-        site: site,
-        placements: progress.rigPlacements,
-      ),
+      rigContributions: rigContributions,
       maxHp: maxHp,
       remainingHp: [
         for (var index = 0; index < deposits.length; index++)

@@ -135,16 +135,25 @@ List<MiningRigPlacement> placements({RigTier? n1, RigTier? n2}) => [
   if (n2 != null) MiningRigPlacement(tier: n2, cell: n2Cell),
 ];
 
+/// Refilled history for the two authored mines in each band below the
+/// Motherlode: the minimum legal state for a commissioned site.
+List<MineProgress> commissionedMines() => [
+  for (var index = 0; index < MiningContentRegistry.minesPerSite; index++)
+    MineProgress(everExhausted: const {0, 1, 4, 5, 7, 8}.contains(index)),
+];
+
 SiteProgress site({
   bool unlocked = false,
   bool commissioned = false,
   double storedAmount = 0,
   List<MiningRigPlacement> rigs = const [],
+  List<MineProgress>? mines,
 }) => SiteProgress(
   unlocked: unlocked,
   commissioned: commissioned,
   storedAmount: storedAmount,
   rigPlacements: rigs,
+  mines: mines ?? (commissioned ? commissionedMines() : null),
 );
 
 MiningSave seededSave(
@@ -319,10 +328,19 @@ void main() {
     const id = MiningSiteId.landingBasin;
     final content = MiningContentRegistry.stellarMining(
       maxMineHp: const {
-        id: {0: 123000, 1: 123000},
+        id: {0: 123000, 1: 123000, 4: 1, 5: 1, 7: 1, 8: 1},
       },
     );
     final repository = MiningSaveRepository(content: content);
+    final seed = MiningSave.initial(nowUtc: clock.now);
+    await repository.save(
+      seed.copyWith(
+        sites: {
+          ...seed.sites,
+          id: seed.sites[id]!.copyWith(mines: commissionedMines()),
+        },
+      ),
+    );
     Future<MiningController> loadController() async {
       final controller = MiningController(
         content: content,
@@ -432,7 +450,7 @@ void main() {
 
       expect(
         controller.state.sites[MiningSiteId.landingBasin]!.storedAmount,
-        5.0,
+        1.25,
       );
       expect(repository.saveCount, savesBefore);
     });
@@ -943,7 +961,7 @@ void main() {
             docks: docksFor(
               homeworld: dock(b1: RigTier.t1, b2: RigTier.t1),
             ),
-            sites: sitesFor(landing: site(unlocked: true)),
+            sites: sitesFor(landing: site(unlocked: true, commissioned: true)),
           ),
         );
 
@@ -1008,11 +1026,7 @@ void main() {
             ),
             sites: sitesFor(
               frozen: site(unlocked: true),
-              landing: site(
-                unlocked: true,
-                commissioned: true,
-                rigs: placements(n1: RigTier.t1),
-              ),
+              landing: site(unlocked: true, rigs: placements(n1: RigTier.t1)),
             ),
           ),
         );
@@ -1111,7 +1125,7 @@ void main() {
         for (final above in [true, false]) {
           final raw = landingWithTwoT1RigsAndCargo(
             clock.now,
-            storedAmount: 3600,
+            storedAmount: 900,
           ).toJson();
           final sites = raw['sites']! as Map<String, Object?>;
           final landing = sites[id.name]! as Map<String, Object?>;
@@ -1129,11 +1143,11 @@ void main() {
             nowUtc: clock.call,
           );
           await controller.initialize();
-          expect(controller.state.sites[id]!.storedAmount, 3600);
+          expect(controller.state.sites[id]!.storedAmount, 900);
           final recalled = await controller.recallRig(id, n2Cell);
           expect(recalled.isSuccess, !above);
           if (!above) {
-            expect(controller.state.sites[id]!.storedAmount, lessThan(3600));
+            expect(controller.state.sites[id]!.storedAmount, lessThan(900));
             final loaded = await repo.load(nowUtc: clock.now);
             expect(loaded.recoveredFromInvalidSave, isFalse);
             expect(loaded.state, controller.state);
@@ -1141,7 +1155,7 @@ void main() {
               (await controller.deployRig(DockBayId.b1, id, n2Cell)).isSuccess,
               isTrue,
             );
-            expect(controller.state.sites[id]!.storedAmount, 3600);
+            expect(controller.state.sites[id]!.storedAmount, 900);
             expect(
               (await repo.load(nowUtc: clock.now)).state,
               controller.state,
@@ -1287,7 +1301,7 @@ void main() {
       expect(landing.rigPlacements, [
         MiningRigPlacement(tier: RigTier.t3, cell: n1Cell),
       ]);
-      expect(landing.storedAmount, 5007.5);
+      expect(landing.storedAmount, 1350);
       expect(controller.state.docks[MiningPlanetId.homeworld], {
         DockBayId.b1: RigTier.t4,
         DockBayId.b2: null,
@@ -1306,7 +1320,7 @@ void main() {
       expect(reloadedLanding.rigPlacements, [
         MiningRigPlacement(tier: RigTier.t3, cell: n1Cell),
       ]);
-      expect(reloadedLanding.storedAmount, 5007.5);
+      expect(reloadedLanding.storedAmount, 1350);
     });
 
     test('upgrade ignores recall capacity and dock-full rules', () async {
@@ -1336,7 +1350,7 @@ void main() {
         MiningRigPlacement(tier: RigTier.t2, cell: n1Cell),
         MiningRigPlacement(tier: RigTier.t1, cell: n2Cell),
       ]);
-      expect(landing.storedAmount, 6000);
+      expect(landing.storedAmount, 1800);
       expect(controller.state.docks[MiningPlanetId.homeworld], {
         DockBayId.b1: null,
         DockBayId.b2: RigTier.t2,
@@ -1662,11 +1676,11 @@ void main() {
         expect(controller.state.activePlanetId, MiningPlanetId.homeworld);
         expect(
           controller.state.sites[MiningSiteId.landingBasin]!.storedAmount,
-          5,
+          1.25,
         );
         expect(
           controller.state.sites[MiningSiteId.frozenBasin]!.storedAmount,
-          10,
+          2.5,
         );
         expect(controller.state.lastAccruedAtUtc, clock.now);
       },
@@ -1702,9 +1716,9 @@ void main() {
       final result = await controller.sellAllCargo();
 
       expect(result.isSuccess, isTrue);
-      expect(result.sold, {ResourceType.platinum: 9.45});
-      expect(result.revenue, 1701);
-      expect(controller.state.cash, 2701);
+      expect(result.sold, {ResourceType.platinum: 2.3625});
+      expect(result.revenue, 425);
+      expect(controller.state.cash, 1425);
     });
 
     test('sale includes exact cargo remainders', () async {
@@ -2207,7 +2221,7 @@ void main() {
       expect(raw['cash'], 100);
       expect(raw['lastAccruedAtUtc'], clock.now.toIso8601String());
       final landing = (raw['sites']! as Map<String, Object?>)['landingBasin'];
-      expect((landing! as Map<String, Object?>)['storedAmount'], 5.0);
+      expect((landing! as Map<String, Object?>)['storedAmount'], 1.25);
     });
 
     test('resume returns the pending summary only once', () async {
@@ -2219,7 +2233,7 @@ void main() {
 
       final summary = await controller.resume();
 
-      expect(summary!.produced[ResourceType.gold], 5.0);
+      expect(summary!.produced[ResourceType.gold], 1.25);
       expect(await controller.resume(), isNull);
     });
 
@@ -2376,7 +2390,7 @@ void main() {
       'sale, recall, upgrade and reload keep mine list order and values',
       () async {
         final deadline = clock.now.add(const Duration(hours: 1));
-        final mines = [...MineProgress.pristineList];
+        final mines = commissionedMines();
         mines[0] = const MineProgress(remainingHp: 60, everExhausted: true);
         mines[1] = MineProgress(
           remainingHp: 0,
@@ -2449,7 +2463,7 @@ void main() {
     );
 
     test('relaunch resets every mine to the pristine list', () async {
-      final mines = [...MineProgress.pristineList];
+      final mines = commissionedMines();
       mines[0] = const MineProgress(remainingHp: 60, everExhausted: true);
       final mastery = seededSave(
         clock.now,
@@ -2470,8 +2484,8 @@ void main() {
         },
       );
       final controller = await controllerOver(
-        MiningSaveRepository(content: finiteMineContent),
-        content: finiteMineContent,
+        MiningSaveRepository(),
+        content: _content,
         seed: seed,
       );
       expect(
@@ -2499,7 +2513,9 @@ void main() {
         seed: seededSave(
           clock.now,
           docks: docksFor(homeworld: dock()),
-          sites: sitesFor(landing: site(unlocked: true)),
+          sites: sitesFor(
+            landing: site(unlocked: true, mines: commissionedMines()),
+          ),
         ),
       );
       final landing = MiningSiteId.landingBasin;
@@ -2520,7 +2536,7 @@ void main() {
       clock.now = clock.now.add(const Duration(seconds: 10));
       controller.refresh();
       var progress = controller.state.sites[landing]!;
-      expect(progress.storedAmount, 10);
+      expect(progress.storedAmount, 2.5);
       expect(progress.mines[0].remainingHp, 0);
       expect(progress.mines[0].everExhausted, isTrue);
       final refillAt = progress.mines[0].refillAtUtc;
@@ -2529,7 +2545,7 @@ void main() {
 
       final sale = await controller.sellAllCargo();
       expect(sale.isSuccess, isTrue);
-      expect(sale.revenue, 40);
+      expect(sale.revenue, 10);
       expect(controller.state.sites[landing]!.storedAmount, 0);
       expect(controller.state.sites[landing]!.mines[0].remainingHp, 0);
       expect(controller.state.sites[landing]!.mines[0].refillAtUtc, refillAt);
@@ -2562,7 +2578,7 @@ void main() {
       );
       expect(upgrade.isSuccess, isTrue);
       progress = controller.state.sites[landing]!;
-      expect(progress.storedAmount, 0.5);
+      expect(progress.storedAmount, 0.125);
       expect(
         progress.rigPlacements
             .singleWhere((placement) => placement.cell == n3Cell)
@@ -2573,11 +2589,11 @@ void main() {
 
       clock.now = clock.now.add(const Duration(seconds: 1));
       controller.refresh();
-      expect(controller.state.sites[landing]!.storedAmount, 1.25);
+      expect(controller.state.sites[landing]!.storedAmount, 0.3125);
 
       clock.now = clock.now.add(const Duration(seconds: 2));
       await controller.checkpoint();
-      expect(controller.state.sites[landing]!.storedAmount, 2.75);
+      expect(controller.state.sites[landing]!.storedAmount, 0.6875);
       expect(
         finiteMineContent.effectiveSiteCapacity(
           landing,
@@ -2587,7 +2603,7 @@ void main() {
           ),
           0,
         ),
-        9000,
+        2250,
       );
 
       final reloaded = MiningController(
@@ -2599,7 +2615,7 @@ void main() {
       expect(reloaded.recoveredFromInvalidSave, isFalse);
       expect(reloaded.state, controller.state);
       progress = reloaded.state.sites[landing]!;
-      expect(progress.storedAmount, 2.75);
+      expect(progress.storedAmount, 0.6875);
       expect(progress.mines[0].remainingHp, 0);
       expect(progress.mines[0].refillAtUtc, refillAt);
       expect(progress.mines[0].everExhausted, isTrue);
@@ -2614,7 +2630,10 @@ void main() {
       final summary = await reloaded.resume();
       expect(summary, isNotNull);
       progress = reloaded.state.sites[landing]!;
-      expect(progress.storedAmount, closeTo(2.75 + 0.75 * idleSeconds, 1e-9));
+      expect(
+        progress.storedAmount,
+        closeTo(0.6875 + 0.1875 * idleSeconds, 1e-9),
+      );
       expect(progress.mines[0].remainingHp, isNull);
       expect(progress.mines[0].refillAtUtc, isNull);
       expect(progress.mines[0].everExhausted, isTrue);
@@ -2625,7 +2644,7 @@ void main() {
       progress = reloaded.state.sites[landing]!;
       expect(
         progress.storedAmount,
-        closeTo(2.75 + 0.75 * idleSeconds + 1.25, 1e-9),
+        closeTo(0.6875 + 0.1875 * idleSeconds + 0.3125, 1e-9),
       );
       expect(progress.mines[0].remainingHp, 90);
       expect(progress.mines[0].everExhausted, isTrue);
@@ -2658,7 +2677,7 @@ void main() {
         expect(research.isSuccess, isTrue);
         expect(
           controller.state.sites[MiningSiteId.landingBasin]!.storedAmount,
-          0.5,
+          0.125,
         );
         expect(controller.state.technology.extraction, 1);
 
@@ -2666,7 +2685,7 @@ void main() {
         controller.refresh();
         expect(
           controller.state.sites[MiningSiteId.landingBasin]!.storedAmount,
-          closeTo(1.05, 1e-9),
+          closeTo(0.2625, 1e-9),
         );
       },
     );
@@ -2685,7 +2704,7 @@ void main() {
           sites: sitesFor(
             landing: SiteProgress(
               unlocked: true,
-              commissioned: true,
+              commissioned: false,
               storedAmount: 0,
               rigPlacements: [
                 MiningRigPlacement(tier: RigTier.t1, cell: n1Cell),

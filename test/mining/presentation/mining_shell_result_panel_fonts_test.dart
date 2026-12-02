@@ -167,6 +167,7 @@ void main() {
           MiningSiteId.landingBasin: base.sites[MiningSiteId.landingBasin]!
               .copyWith(
                 commissioned: true,
+                mines: commissionedMineHistory(),
                 storedAmount: 10,
                 rigPlacements: [
                   MiningRigPlacement(tier: RigTier.t1, cell: deployCell),
@@ -479,6 +480,7 @@ void main() {
           MiningSiteId.landingBasin: base.sites[MiningSiteId.landingBasin]!
               .copyWith(
                 commissioned: true,
+                mines: commissionedMineHistory(),
                 storedAmount: 10,
                 rigPlacements: [
                   MiningRigPlacement(tier: RigTier.t1, cell: deployCell),

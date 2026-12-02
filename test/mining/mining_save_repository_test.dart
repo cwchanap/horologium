@@ -70,7 +70,7 @@ MiningSave _progressedState(DateTime now) {
   docks[MiningPlanetId.lunarFrontier]![DockBayId.b2] = RigTier.t2;
 
   sites[MiningSiteId.landingBasin] = sites[MiningSiteId.landingBasin]!.copyWith(
-    commissioned: true,
+    commissioned: false,
     storedAmount: 80,
     rigPlacements: [
       MiningRigPlacement(tier: RigTier.t1, cell: _landingRigCell),
@@ -78,7 +78,7 @@ MiningSave _progressedState(DateTime now) {
   );
   sites[MiningSiteId.carbonRidge] = sites[MiningSiteId.carbonRidge]!.copyWith(
     unlocked: true,
-    commissioned: true,
+    commissioned: false,
     storedAmount: 40,
     rigPlacements: [
       MiningRigPlacement(tier: RigTier.t1, cell: _carbonRidgeRigCell),
@@ -86,7 +86,7 @@ MiningSave _progressedState(DateTime now) {
   );
   sites[MiningSiteId.frozenBasin] = sites[MiningSiteId.frozenBasin]!.copyWith(
     unlocked: true,
-    commissioned: true,
+    commissioned: false,
     storedAmount: 60,
     rigPlacements: [
       MiningRigPlacement(tier: RigTier.t2, cell: _frozenBasinRigCell),
@@ -857,6 +857,237 @@ void main() {
     });
   });
 
+  group('depth and commissioning invariants', () {
+    final seamCell =
+        _landingSite.perimeterCellsByDeposit[_landingSite.deposits[4]]!.first;
+    final motherlodeCell =
+        _landingSite.perimeterCellsByDeposit[_landingSite.deposits[9]]!.first;
+
+    MiningSave stateWithLanding(SiteProgress landing) {
+      final initial = MiningSave.initial(nowUtc: now);
+      return initial.copyWith(
+        sites: {...initial.sites, MiningSiteId.landingBasin: landing},
+      );
+    }
+
+    SiteProgress landing({
+      bool unlocked = true,
+      bool commissioned = false,
+      double storedAmount = 0,
+      List<MiningRigPlacement> rigs = const [],
+      List<MineProgress>? mines,
+    }) => SiteProgress(
+      unlocked: unlocked,
+      commissioned: commissioned,
+      storedAmount: storedAmount,
+      rigPlacements: rigs,
+      mines: mines,
+    );
+
+    Future<MiningLoadResult> load(MiningSave state) {
+      SharedPreferences.setMockInitialValues({
+        MiningSaveRepository.saveKey: jsonEncode(state.toJson()),
+      });
+      return MiningSaveRepository().load(nowUtc: now);
+    }
+
+    test('uncommissioned staffed site round-trips unchanged', () async {
+      final expected = stateWithLanding(
+        landing(
+          rigs: [MiningRigPlacement(tier: RigTier.t1, cell: _landingRigCell)],
+        ),
+      );
+
+      final loaded = await load(expected);
+
+      expect(loaded.recoveredFromInvalidSave, isFalse);
+      expect(loaded.state, expected);
+    });
+
+    test(
+      'commissioned empty site with an open Motherlode round-trips',
+      () async {
+        final expected = stateWithLanding(
+          landing(commissioned: true, mines: minesOpenedThrough(4)),
+        );
+
+        final loaded = await load(expected);
+
+        expect(loaded.recoveredFromInvalidSave, isFalse);
+        expect(loaded.state, expected);
+        expect(
+          SiteMiningLayout.of(
+            content: _content,
+            site: _landingSite,
+            progress: loaded.state.sites[MiningSiteId.landingBasin]!,
+          ).openBands,
+          4,
+        );
+      },
+    );
+
+    test('capacity is weighted over the decoded placement targets', () async {
+      final mixed = stateWithLanding(
+        landing(
+          storedAmount: 2000,
+          rigs: [
+            MiningRigPlacement(tier: RigTier.t1, cell: _landingRigCell),
+            MiningRigPlacement(tier: RigTier.t1, cell: seamCell),
+          ],
+          mines: minesOpenedThrough(2),
+        ),
+      );
+      final loaded = await load(mixed);
+      expect(loaded.recoveredFromInvalidSave, isFalse);
+      expect(loaded.state.sites[MiningSiteId.landingBasin]!.storedAmount, 2000);
+
+      final over = await load(
+        stateWithLanding(
+          landing(
+            storedAmount: 3000,
+            rigs: [
+              MiningRigPlacement(tier: RigTier.t1, cell: _landingRigCell),
+              MiningRigPlacement(tier: RigTier.t1, cell: seamCell),
+            ],
+            mines: minesOpenedThrough(2),
+          ),
+        ),
+      );
+      expect(over.recoveredFromInvalidSave, isFalse);
+      expect(over.state.sites[MiningSiteId.landingBasin]!.storedAmount, 2700);
+    });
+
+    test('rejects a placement into a closed depth band', () async {
+      final loaded = await load(
+        stateWithLanding(
+          landing(
+            rigs: [MiningRigPlacement(tier: RigTier.t1, cell: seamCell)],
+          ),
+        ),
+      );
+
+      expect(loaded.recoveredFromInvalidSave, isTrue);
+    });
+
+    test('rejects history or partial HP in a closed band', () async {
+      for (final closedSeam in [
+        const MineProgress(everExhausted: true),
+        const MineProgress(remainingHp: 100),
+        const MineProgress(remainingHp: 3600, everExhausted: true),
+      ]) {
+        final loaded = await load(
+          stateWithLanding(
+            landing(mines: [...MineProgress.pristineList]..[4] = closedSeam),
+          ),
+        );
+
+        expect(loaded.recoveredFromInvalidSave, isTrue, reason: '$closedSeam');
+      }
+    });
+
+    test('accepts a full HP mine in a closed band as pristine', () async {
+      final expected = stateWithLanding(
+        landing(
+          mines: [...MineProgress.pristineList]
+            ..[4] = const MineProgress(remainingHp: 3600),
+        ),
+      );
+
+      final loaded = await load(expected);
+
+      expect(loaded.recoveredFromInvalidSave, isFalse);
+      expect(
+        loaded.state.sites[MiningSiteId.landingBasin]!.mines[4],
+        const MineProgress(),
+      );
+    });
+
+    test('rejects commissioning without an open Motherlode', () async {
+      final loaded = await load(
+        stateWithLanding(
+          landing(
+            commissioned: true,
+            rigs: [MiningRigPlacement(tier: RigTier.t1, cell: _landingRigCell)],
+          ),
+        ),
+      );
+
+      expect(loaded.recoveredFromInvalidSave, isTrue);
+    });
+
+    test('rejects a Motherlode placement without commissioning', () async {
+      final loaded = await load(
+        stateWithLanding(
+          landing(
+            rigs: [MiningRigPlacement(tier: RigTier.t1, cell: motherlodeCell)],
+            mines: minesOpenedThrough(4),
+          ),
+        ),
+      );
+
+      expect(loaded.recoveredFromInvalidSave, isTrue);
+    });
+
+    test('accepts a commissioned Motherlode placement', () async {
+      final expected = stateWithLanding(
+        landing(
+          commissioned: true,
+          rigs: [MiningRigPlacement(tier: RigTier.t1, cell: motherlodeCell)],
+          mines: minesOpenedThrough(4),
+        ),
+      );
+
+      final loaded = await load(expected);
+
+      expect(loaded.recoveredFromInvalidSave, isFalse);
+      expect(loaded.state, expected);
+    });
+
+    test('rejects a closed-band history on a locked site', () async {
+      final pristineRaw = _rawDocument(nowUtc: now);
+      SharedPreferences.setMockInitialValues({
+        MiningSaveRepository.saveKey: jsonEncode(pristineRaw),
+      });
+      final pristine = await MiningSaveRepository().load(nowUtc: now);
+      expect(pristine.recoveredFromInvalidSave, isFalse);
+
+      final raw = _rawDocument(nowUtc: now);
+      final sites = raw['sites']! as Map<String, Object?>;
+      final locked =
+          sites[MiningSiteId.carbonRidge.name]! as Map<String, Object?>;
+      final mines = List<Object?>.from(locked['mines']! as List<Object?>);
+      mines[4] = const <String, Object?>{
+        'remainingHp': null,
+        'refillAtUtc': null,
+        'everExhausted': true,
+      };
+      locked['mines'] = mines;
+
+      SharedPreferences.setMockInitialValues({
+        MiningSaveRepository.saveKey: jsonEncode(raw),
+      });
+      final rejected = await MiningSaveRepository().load(nowUtc: now);
+      expect(rejected.recoveredFromInvalidSave, isTrue);
+    });
+
+    test(
+      'a fresh relaunch save keeps its count and no depth history',
+      () async {
+        final expected = MiningSave.initial(nowUtc: now, relaunchCount: 2);
+
+        final loaded = await load(expected);
+
+        expect(loaded.recoveredFromInvalidSave, isFalse);
+        expect(loaded.state.relaunchCount, 2);
+        expect(loaded.state, expected);
+        expect(
+          loaded.state.sites[MiningSiteId.landingBasin]!.mines,
+          MineProgress.pristineList,
+        );
+      },
+    );
+  });
+
   group('hasSave presence', () {
     test('empty preferences report no mining save', () async {
       expect(await MiningSaveRepository().hasSave(), isFalse);
@@ -948,7 +1179,7 @@ void main() {
           MiningSiteId.nickelShoals: initial.sites[MiningSiteId.nickelShoals]!
               .copyWith(
                 unlocked: true,
-                commissioned: true,
+                commissioned: false,
                 storedAmount: 120,
                 rigPlacements: [
                   MiningRigPlacement(
@@ -1081,7 +1312,6 @@ void main() {
           ...initial.sites,
           MiningSiteId.landingBasin: initial.sites[MiningSiteId.landingBasin]!
               .copyWith(
-                commissioned: true,
                 storedAmount: 4000,
                 rigPlacements: [
                   MiningRigPlacement(tier: RigTier.t1, cell: _landingRigCell),
@@ -1099,34 +1329,46 @@ void main() {
       expect(result.state.sites[MiningSiteId.landingBasin]!.storedAmount, 900);
     });
 
-    test('four deployed T1 pocket rigs preserve cargo below 3,600', () async {
-      final initial = MiningSave.initial(nowUtc: now);
-      final state = initial.copyWith(
-        technology: const TechnologyLevels(surveying: 3),
-        sites: {
-          ...initial.sites,
-          MiningSiteId.landingBasin: initial.sites[MiningSiteId.landingBasin]!
-              .copyWith(
-                commissioned: true,
-                storedAmount: 14399,
-                rigPlacements: [
-                  for (final cell in deployableMiningCells(
-                    _landingSite,
-                  ).take(4))
-                    MiningRigPlacement(tier: RigTier.t1, cell: cell),
-                ],
-              ),
-        },
-      );
-      SharedPreferences.setMockInitialValues({
-        MiningSaveRepository.saveKey: jsonEncode(state.toJson()),
-      });
+    test(
+      'four deployed T1 pocket rigs preserve 3,599 and clamp above it',
+      () async {
+        for (final (stored, expected) in [
+          (3599.0, 3599.0),
+          (14399.0, 3600.0),
+        ]) {
+          final initial = MiningSave.initial(nowUtc: now);
+          final state = initial.copyWith(
+            technology: const TechnologyLevels(surveying: 3),
+            sites: {
+              ...initial.sites,
+              MiningSiteId.landingBasin: initial
+                  .sites[MiningSiteId.landingBasin]!
+                  .copyWith(
+                    storedAmount: stored,
+                    rigPlacements: [
+                      for (final cell in deployableMiningCells(
+                        _landingSite,
+                      ).take(4))
+                        MiningRigPlacement(tier: RigTier.t1, cell: cell),
+                    ],
+                  ),
+            },
+          );
+          SharedPreferences.setMockInitialValues({
+            MiningSaveRepository.saveKey: jsonEncode(state.toJson()),
+          });
 
-      final result = await MiningSaveRepository().load(nowUtc: now);
+          final result = await MiningSaveRepository().load(nowUtc: now);
 
-      expect(result.recoveredFromInvalidSave, isFalse);
-      expect(result.state.sites[MiningSiteId.landingBasin]!.storedAmount, 3600);
-    });
+          expect(result.recoveredFromInvalidSave, isFalse, reason: '$stored');
+          expect(
+            result.state.sites[MiningSiteId.landingBasin]!.storedAmount,
+            expected,
+            reason: '$stored',
+          );
+        }
+      },
+    );
   });
 
   group('mine progress decoding', () {
@@ -2025,7 +2267,7 @@ void main() {
               sites[MiningSiteId.landingBasin.name]! as Map<String, Object?>,
             )
             ..['unlocked'] = true
-            ..['commissioned'] = true
+            ..['commissioned'] = false
             ..['rigPlacements'] = placements;
       sites[MiningSiteId.landingBasin.name] = landing;
       raw['technology'] = technology;
