@@ -154,7 +154,10 @@ void main() {
 
       expect(goal.kind, MiningGoalKind.commissionSite);
       expect(goal.title, 'Reach the Landing Basin Motherlode');
-      expect(goal.detail, 'Exhaust 2 more pockets: deploy a rig there.');
+      expect(
+        goal.detail,
+        'Exhaust 2 more pockets: deploy a rig on an unexhausted pocket.',
+      );
       expect(
         goal.target,
         const MiningGoalTarget.mineSite(MiningSiteId.landingBasin),
@@ -203,7 +206,8 @@ void main() {
       expect(goal.title, 'Reach the Landing Basin Motherlode');
       expect(
         goal.detail,
-        'Exhaust 2 more seams: recall a rig and deploy it on a seam.',
+        'Exhaust 2 more seams: recall a rig and deploy it on an unexhausted '
+        'seam.',
       );
       expect(goal.isCashGated, isFalse);
     });
@@ -230,7 +234,10 @@ void main() {
 
       // The docked rig is placed on the next unexhausted pocket instead of
       // waiting for the already-counted mine to refill.
-      expect(goal.detail, 'Exhaust 1 more pocket: deploy a rig there.');
+      expect(
+        goal.detail,
+        'Exhaust 1 more pocket: deploy a rig on an unexhausted pocket.',
+      );
       expect(goal.isCashGated, isFalse);
     });
 
@@ -249,7 +256,8 @@ void main() {
 
       expect(
         goal.detail,
-        'Exhaust 2 more seams: recall a rig and deploy it on a seam.',
+        'Exhaust 2 more seams: recall a rig and deploy it on an unexhausted '
+        'seam.',
       );
       expect(goal.isCashGated, isFalse);
     });
@@ -308,7 +316,8 @@ void main() {
       // Recalling the pocket rig leaves exactly 900 weighted capacity.
       expect(
         goal.detail,
-        'Exhaust 2 more seams: sell cargo, then recall a rig to a seam.',
+        'Exhaust 2 more seams: sell cargo, then recall a rig to an '
+        'unexhausted seam.',
       );
       expect(goal.isCashGated, isFalse);
     });
@@ -352,20 +361,28 @@ void main() {
       expect(goal.isCashGated, isFalse);
     });
 
-    test('one exhausted seam names the remaining seam in the deploy goal', () {
-      final goal = _goal(
-        _stateWith(
-          docks: {MiningPlanetId.homeworld: _dock(RigTier.t1)},
-          sites: {
-            MiningSiteId.landingBasin: _progress(
-              unlocked: true,
-              mines: _exhausted({0, 1, 4}),
-            ),
-          },
-        ),
+    test('one exhausted seam names an unexhausted seam in the deploy goal', () {
+      final state = _stateWith(
+        docks: {MiningPlanetId.homeworld: _dock(RigTier.t1)},
+        sites: {
+          MiningSiteId.landingBasin: _progress(
+            unlocked: true,
+            mines: _exhausted({0, 1, 4}),
+          ),
+        },
       );
+      // The counted seam is refilled (full HP) but cannot open depth again.
+      final countedSeam = state.sites[MiningSiteId.landingBasin]!.mines[4];
+      expect(countedSeam.everExhausted, isTrue);
+      expect(countedSeam.remainingHp, isNull);
 
-      expect(goal.detail, 'Exhaust 1 more seam: deploy a rig there.');
+      final goal = _goal(state);
+
+      expect(
+        goal.detail,
+        'Exhaust 1 more seam: deploy a rig on an unexhausted seam.',
+      );
+      expect(goal.detail, contains('unexhausted'));
       expect(goal.detail, isNot(contains('beside a resource')));
       expect(goal.isCashGated, isFalse);
     });
@@ -450,7 +467,7 @@ void main() {
       expect(
         goal.detail,
         'Exhaust 2 more pockets: recall a rig from another site and deploy '
-        'it on a pocket.',
+        'it on an unexhausted pocket.',
       );
       expect(goal.isCashGated, isFalse);
     });
@@ -513,7 +530,7 @@ void main() {
         expect(
           goal.detail,
           'Exhaust 2 more pockets: spawn a rig for 25 cash, then deploy it '
-          'there.',
+          'on an unexhausted pocket.',
         );
         expect(goal.cashCost, 25);
         expect(goal.progress, closeTo(0.4, 1e-9));
@@ -540,7 +557,57 @@ void main() {
       expect(
         goal.detail,
         'Exhaust 2 more pockets: spawn a rig for 25 cash, then deploy it '
-        'there.',
+        'on an unexhausted pocket.',
+      );
+    });
+
+    test('a gated spawn funded by another planet\'s cargo keeps the depth '
+        'instruction', () {
+      final mars = _content.planet(MiningPlanetId.marsFrontier);
+      final state = _stateWith(
+        // Mars T1 is 1,000,000: 400,000 cash plus 700,000 cargo is enough.
+        cash: 400_000,
+        technology: const TechnologyLevels(surveying: 5),
+        unlockedPlanetIds: {
+          MiningPlanetId.homeworld,
+          MiningPlanetId.lunarFrontier,
+          MiningPlanetId.marsFrontier,
+        },
+        activePlanetId: MiningPlanetId.marsFrontier,
+        docks: {MiningPlanetId.marsFrontier: _dock()},
+        sites: {
+          ..._commissionedSites(_homeworldSites),
+          ..._commissionedSites(_lunarSites),
+          // The inactive Homeworld crew is still producing saleable cargo.
+          MiningSiteId.landingBasin: _commissioned().copyWith(
+            storedAmount: 10,
+            rigPlacements: [_rigAt(_mineCell(4))],
+          ),
+          MiningSiteId.ochreBasin: _progress(unlocked: true),
+        },
+      );
+      expect(mars.rigSpawnCost, 1_000_000);
+      expect(state.sites[MiningSiteId.ochreBasin]!.rigPlacements, isEmpty);
+      expect(
+        state.docks[MiningPlanetId.marsFrontier]!.values.whereType<RigTier>(),
+        isEmpty,
+      );
+
+      final goal = _goal(state, sellableValue: 700_000);
+
+      expect(goal.kind, MiningGoalKind.commissionSite);
+      expect(goal.title, 'Reach the Ochre Basin Motherlode');
+      expect(goal.cashCost, mars.rigSpawnCost);
+      expect(goal.sellWouldAfford, isTrue);
+      expect(goal.isReady, isFalse);
+      expect(
+        goal.detail,
+        'Exhaust 2 more pockets: sell cargo to spawn a rig, then deploy on '
+        'an unexhausted pocket.',
+      );
+      expect(
+        goal.target,
+        const MiningGoalTarget.mineSite(MiningSiteId.ochreBasin),
       );
     });
 
@@ -992,7 +1059,7 @@ void main() {
       expect(
         _goal(MiningSave.initial(nowUtc: _now)).semanticsLabel,
         'Next goal: Reach the Landing Basin Motherlode. '
-        'Exhaust 2 more pockets: deploy a rig there.',
+        'Exhaust 2 more pockets: deploy a rig on an unexhausted pocket.',
       );
     });
 
