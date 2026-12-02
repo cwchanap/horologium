@@ -349,7 +349,9 @@ class _GoalLadder {
       return _plain(
         kind: MiningGoalKind.commissionSite,
         title: title,
-        detail: withCount('deploy a rig there.'),
+        detail: withCount(
+          'deploy a rig on an unexhausted ${_singularBand(previousBand)}.',
+        ),
         target: target,
         rewardCash: rewardCash,
       );
@@ -364,7 +366,7 @@ class _GoalLadder {
               site: site,
               progress: progress,
               planetId: planetId,
-              destination: 'a ${_singularBand(previousBand)}',
+              destination: 'an unexhausted ${_singularBand(previousBand)}',
               deferToAnotherSite: false,
             ),
           ),
@@ -379,7 +381,9 @@ class _GoalLadder {
       return _plain(
         kind: MiningGoalKind.commissionSite,
         title: title,
-        detail: withCount('deploy a rig there.'),
+        detail: withCount(
+          'deploy a rig on an unexhausted ${_singularBand(previousBand)}.',
+        ),
         target: target,
         rewardCash: rewardCash,
       );
@@ -394,7 +398,7 @@ class _GoalLadder {
               site: site,
               progress: progress,
               planetId: planetId,
-              destination: 'a ${_singularBand(previousBand)}',
+              destination: 'an unexhausted ${_singularBand(previousBand)}',
               deferToAnotherSite: true,
             ),
           ),
@@ -408,7 +412,11 @@ class _GoalLadder {
       title: title,
       target: target,
       prefix: 'Exhaust $remaining more $moreLabel: ',
-      deployDetail: 'then deploy it there.',
+      deployDetail:
+          'then deploy it on an unexhausted ${_singularBand(previousBand)}.',
+      sellDetail:
+          'Exhaust $remaining more $moreLabel: sell cargo to spawn a rig, '
+          'then deploy on an unexhausted ${_singularBand(previousBand)}.',
       rewardCash: rewardCash,
     );
   }
@@ -577,6 +585,7 @@ class _GoalLadder {
     required String deployDetail,
     required int? rewardCash,
     String prefix = '',
+    String? sellDetail,
   }) {
     final spawnAction =
         'Spawn a rig for ${formatMiningCash(planet.rigSpawnCost)} cash, '
@@ -590,6 +599,7 @@ class _GoalLadder {
       cost: planet.rigSpawnCost,
       defaultDetail: spawnDetail,
       readyDetail: spawnDetail,
+      sellDetail: sellDetail,
       target: target,
       rewardCash: rewardCash,
     );
@@ -622,6 +632,7 @@ class _GoalLadder {
     required String readyDetail,
     required MiningGoalTarget target,
     int? rewardCash,
+    String? sellDetail,
   }) {
     final ready = state.cash >= cost;
     final sellWouldAfford = !ready && state.cash + sellableValue >= cost;
@@ -631,7 +642,7 @@ class _GoalLadder {
       detail: ready
           ? readyDetail
           : sellWouldAfford
-          ? 'Sell cargo to afford it.'
+          ? sellDetail ?? 'Sell cargo to afford it.'
           : defaultDetail,
       target: target,
       cash: state.cash,
