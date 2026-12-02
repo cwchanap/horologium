@@ -12,7 +12,7 @@ import 'package:horologium/mining/presentation/mining_next_goal_strip.dart';
 const _commissionGoal = MiningNextGoalView(
   kind: MiningGoalKind.commissionSite,
   title: 'Reach the Landing Basin Motherlode',
-  detail: 'Deploy a rig beside a resource.',
+  detail: 'Exhaust 2 more pockets: deploy a rig there.',
   target: MiningGoalTarget.mineSite(MiningSiteId.landingBasin),
   cash: 100,
 );
@@ -78,7 +78,10 @@ void main() {
       find.textContaining('Reach the Landing Basin Motherlode'),
       findsOneWidget,
     );
-    expect(find.text('Deploy a rig beside a resource.'), findsOneWidget);
+    expect(
+      find.text('Exhaust 2 more pockets: deploy a rig there.'),
+      findsOneWidget,
+    );
     expect(find.byKey(const Key('next-goal-cash')), findsNothing);
     expect(find.byKey(const Key('next-goal-progress-track')), findsNothing);
   });
@@ -117,7 +120,7 @@ void main() {
     expect(
       node.label,
       'Next goal: Reach the Landing Basin Motherlode. '
-      'Deploy a rig beside a resource.',
+      'Exhaust 2 more pockets: deploy a rig there.',
     );
     expect(node.flagsCollection.isButton, isTrue);
     expect(node.hasAction(SemanticsAction.tap), isTrue);
