@@ -1,18 +1,44 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:horologium/mining/mining_content.dart';
+import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/mining_state.dart';
 import 'package:horologium/mining/next_goal_view.dart';
+
+import '../support/mining_grid_fixtures.dart';
 
 final _content = MiningContentRegistry.stellarMining();
 final _now = DateTime.utc(2026, 10, 15, 12);
 
-SiteProgress _progress({bool unlocked = false, bool commissioned = false}) =>
-    SiteProgress(
-      unlocked: unlocked,
-      commissioned: commissioned,
-      storedAmount: 0,
-      rigPlacements: const [],
+/// Refilled history for two distinct mines in every band below the
+/// Motherlode: the minimum legal state for an open Motherlode.
+List<MineProgress> _openMotherlodeHistory() => [
+  for (var index = 0; index < MiningContentRegistry.minesPerSite; index++)
+    MineProgress(everExhausted: const {0, 1, 4, 5, 7, 8}.contains(index)),
+];
+
+/// First row-major legal pocket cell of [siteId].
+MiningGridCell _pocketCell(MiningSiteId siteId) =>
+    firstPlayableCell(_content.site(siteId));
+
+/// A staffed [siteId] progress: one T1 on the site's first pocket cell.
+SiteProgress _staffed(MiningSiteId siteId, {List<MineProgress>? mines}) =>
+    _progress(unlocked: true, mines: mines).copyWith(
+      rigPlacements: [
+        MiningRigPlacement(tier: RigTier.t1, cell: _pocketCell(siteId)),
+      ],
     );
+
+SiteProgress _progress({
+  bool unlocked = false,
+  bool commissioned = false,
+  List<MineProgress>? mines,
+}) => SiteProgress(
+  unlocked: unlocked,
+  commissioned: commissioned,
+  storedAmount: 0,
+  rigPlacements: const [],
+  mines: mines,
+);
 
 SiteProgress _commissioned() => _progress(unlocked: true, commissioned: true);
 
@@ -82,11 +108,11 @@ MiningSave _homeworldMastered({int cash = 0, int surveying = 0}) => _stateWith(
 
 void main() {
   group('MiningNextGoalView ladder', () {
-    test('fresh save commissions Landing Basin', () {
+    test('fresh save guides the first Motherlode with a dock rig', () {
       final goal = _goal(MiningSave.initial(nowUtc: _now));
 
       expect(goal.kind, MiningGoalKind.commissionSite);
-      expect(goal.title, 'Commission Landing Basin');
+      expect(goal.title, 'Reach the Landing Basin Motherlode');
       expect(goal.detail, 'Deploy a rig beside a resource.');
       expect(
         goal.target,
@@ -98,28 +124,111 @@ void main() {
       expect(goal.cashLabel, isNull);
     });
 
-    test('an empty dock makes commissioning cash-gated on a spawn', () {
+    test('an empty dock keeps a staffed site digging', () {
       final goal = _goal(
         _stateWith(
-          cash: 10,
           docks: {MiningPlanetId.homeworld: _dock()},
           sites: {
-            MiningSiteId.landingBasin: _commissioned(),
-            MiningSiteId.carbonRidge: _progress(unlocked: true),
+            MiningSiteId.landingBasin: _staffed(
+              MiningSiteId.landingBasin,
+              mines: [
+                for (
+                  var index = 0;
+                  index < MiningContentRegistry.minesPerSite;
+                  index++
+                )
+                  MineProgress(everExhausted: index < 2),
+              ],
+            ),
           },
         ),
       );
 
-      expect(goal.kind, MiningGoalKind.commissionSite);
-      expect(goal.title, 'Commission Carbon Ridge');
-      expect(goal.detail, 'Spawn a rig for 25 cash, then deploy it.');
-      expect(goal.cashCost, 25);
-      expect(goal.progress, closeTo(0.4, 1e-9));
+      expect(goal.title, 'Reach the Landing Basin Motherlode');
+      expect(goal.detail, 'Exhaust 2 more seams to open the lodes.');
+      expect(goal.isCashGated, isFalse);
       expect(
         goal.target,
-        const MiningGoalTarget.mineSite(MiningSiteId.carbonRidge),
+        const MiningGoalTarget.mineSite(MiningSiteId.landingBasin),
       );
     });
+
+    test('an unstaffed site guides recall when another site has rigs', () {
+      final goal = _goal(
+        _stateWith(
+          docks: {MiningPlanetId.homeworld: _dock()},
+          sites: {
+            MiningSiteId.landingBasin: _progress(unlocked: true),
+            MiningSiteId.carbonRidge: _staffed(MiningSiteId.carbonRidge),
+          },
+        ),
+      );
+
+      expect(goal.title, 'Reach the Landing Basin Motherlode');
+      expect(goal.detail, 'Recall a rig from another site and deploy it here.');
+      expect(goal.isCashGated, isFalse);
+    });
+
+    test('the last Io Motherlode keeps its reward hint with an empty dock', () {
+      final goal = _goal(
+        _stateWith(
+          technology: const TechnologyLevels(surveying: 5),
+          unlockedPlanetIds: MiningPlanetId.values.toSet(),
+          activePlanetId: MiningPlanetId.ioFrontier,
+          docks: {MiningPlanetId.ioFrontier: _dock()},
+          sites: {
+            ..._commissionedSites(_homeworldSites),
+            ..._commissionedSites(_lunarSites),
+            ..._commissionedSites(_marsSites),
+            ..._commissionedSites(_ceresSites),
+            MiningSiteId.sulfurFlats: _commissioned(),
+            MiningSiteId.cinnabarVents: _commissioned(),
+            MiningSiteId.osmiumCaldera: _staffed(
+              MiningSiteId.osmiumCaldera,
+              mines: _openMotherlodeHistory(),
+            ),
+          },
+        ),
+      );
+
+      expect(goal.title, 'Reach the Osmium Caldera Motherlode');
+      expect(
+        goal.detail,
+        'Recall a rig and deploy it on the Motherlode. '
+        'Last Io Frontier site: mastery pays +90.00M cash.',
+      );
+      expect(goal.isCashGated, isFalse);
+      expect(
+        goal.target,
+        const MiningGoalTarget.mineSite(MiningSiteId.osmiumCaldera),
+      );
+    });
+
+    test(
+      'a planet with no rigs makes the Motherlode cash-gated on a spawn',
+      () {
+        final goal = _goal(
+          _stateWith(
+            cash: 10,
+            docks: {MiningPlanetId.homeworld: _dock()},
+            sites: {
+              MiningSiteId.landingBasin: _commissioned(),
+              MiningSiteId.carbonRidge: _progress(unlocked: true),
+            },
+          ),
+        );
+
+        expect(goal.kind, MiningGoalKind.commissionSite);
+        expect(goal.title, 'Reach the Carbon Ridge Motherlode');
+        expect(goal.detail, 'Spawn a rig for 25 cash, then deploy it.');
+        expect(goal.cashCost, 25);
+        expect(goal.progress, closeTo(0.4, 1e-9));
+        expect(
+          goal.target,
+          const MiningGoalTarget.mineSite(MiningSiteId.carbonRidge),
+        );
+      },
+    );
 
     test('a ready spawn keeps the spawn instruction', () {
       final goal = _goal(
@@ -285,13 +394,16 @@ void main() {
             ..._commissionedSites(_lunarSites),
             MiningSiteId.ochreBasin: _commissioned(),
             MiningSiteId.silicaDunes: _commissioned(),
-            MiningSiteId.cobaltChasm: _progress(unlocked: true),
+            MiningSiteId.cobaltChasm: _progress(
+              unlocked: true,
+              mines: _openMotherlodeHistory(),
+            ),
           },
         ),
       );
 
-      expect(goal.title, 'Commission Cobalt Chasm');
-      expect(goal.detail, 'Deploy a rig beside a resource.');
+      expect(goal.title, 'Reach the Cobalt Chasm Motherlode');
+      expect(goal.detail, 'Deploy a rig on the Motherlode.');
     });
 
     test('Mars mastery points at the Ceres unlock', () {
@@ -370,7 +482,7 @@ void main() {
 
       expect(
         ceresGoal({MiningSiteId.nickelShoals: _progress(unlocked: true)}).title,
-        'Commission Nickel Shoals',
+        'Reach the Nickel Shoals Motherlode',
       );
       expect(
         ceresGoal({MiningSiteId.nickelShoals: _commissioned()}).title,
@@ -404,7 +516,7 @@ void main() {
 
       expect(
         ioGoal({MiningSiteId.sulfurFlats: _progress(unlocked: true)}).title,
-        'Commission Sulfur Flats',
+        'Reach the Sulfur Flats Motherlode',
       );
       expect(
         ioGoal({MiningSiteId.sulfurFlats: _commissioned()}).title,
@@ -432,13 +544,16 @@ void main() {
             ..._commissionedSites(_marsSites),
             MiningSiteId.nickelShoals: _commissioned(),
             MiningSiteId.platinumRift: _commissioned(),
-            MiningSiteId.iridiumSpire: _progress(unlocked: true),
+            MiningSiteId.iridiumSpire: _progress(
+              unlocked: true,
+              mines: _openMotherlodeHistory(),
+            ),
           },
         ),
       );
 
-      expect(goal.title, 'Commission Iridium Spire');
-      expect(goal.detail, 'Deploy a rig beside a resource.');
+      expect(goal.title, 'Reach the Iridium Spire Motherlode');
+      expect(goal.detail, 'Deploy a rig on the Motherlode.');
     });
 
     test('the last Io site names the completion reward', () {
@@ -455,13 +570,20 @@ void main() {
             ..._commissionedSites(_ceresSites),
             MiningSiteId.sulfurFlats: _commissioned(),
             MiningSiteId.cinnabarVents: _commissioned(),
-            MiningSiteId.osmiumCaldera: _progress(unlocked: true),
+            MiningSiteId.osmiumCaldera: _progress(
+              unlocked: true,
+              mines: _openMotherlodeHistory(),
+            ),
           },
         ),
       );
 
-      expect(goal.title, 'Commission Osmium Caldera');
-      expect(goal.detail, 'Last Io Frontier site: mastery pays +90.00M cash.');
+      expect(goal.title, 'Reach the Osmium Caldera Motherlode');
+      expect(
+        goal.detail,
+        'Deploy a rig on the Motherlode. '
+        'Last Io Frontier site: mastery pays +90.00M cash.',
+      );
     });
 
     test(
@@ -498,10 +620,10 @@ void main() {
       expect(goal.target, const MiningGoalTarget.stellarMap());
     });
 
-    test('an uncommissioned Surveying gate falls back to commissioning it', () {
+    test('a locked Surveying gate falls back to its unlock-site goal', () {
       // Inconsistent on purpose: only Lunar Frontier is unlocked, so the
-      // Titanium Highlands Surveying rung meets an uncommissioned Landing
-      // Basin gate. Authored play cannot reach this state.
+      // Titanium Highlands Surveying rung meets a locked Landing Basin gate.
+      // Authored play cannot reach this state.
       final goal = _goal(
         _stateWith(
           cash: 5_000,
@@ -509,18 +631,16 @@ void main() {
           activePlanetId: MiningPlanetId.lunarFrontier,
           docks: {MiningPlanetId.homeworld: _dock(RigTier.t1)},
           sites: {
-            MiningSiteId.landingBasin: _progress(unlocked: true),
+            MiningSiteId.landingBasin: _progress(),
             MiningSiteId.frozenBasin: _commissioned(),
           },
         ),
       );
 
-      expect(goal.kind, MiningGoalKind.commissionSite);
-      expect(goal.title, 'Commission Landing Basin');
-      expect(
-        goal.target,
-        const MiningGoalTarget.mineSite(MiningSiteId.landingBasin),
-      );
+      expect(goal.kind, MiningGoalKind.unlockSite);
+      expect(goal.title, 'Unlock Landing Basin');
+      expect(goal.detail, 'Ready: unlock it on its site card.');
+      expect(goal.target, const MiningGoalTarget.none());
     });
 
     test('semantics label reads title, detail, and cash progress', () {
@@ -538,7 +658,8 @@ void main() {
       );
       expect(
         _goal(MiningSave.initial(nowUtc: _now)).semanticsLabel,
-        'Next goal: Commission Landing Basin. Deploy a rig beside a resource.',
+        'Next goal: Reach the Landing Basin Motherlode. '
+        'Deploy a rig beside a resource.',
       );
     });
 

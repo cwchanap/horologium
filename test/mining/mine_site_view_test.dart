@@ -357,6 +357,52 @@ void main() {
     },
   );
 
+  test('mixed-band recall affordance uses the exact weighted capacity', () {
+    final site = content.site(MiningSiteId.landingBasin);
+    final seam = site.deposits.firstWhere((deposit) => deposit.size == 2);
+    final seamCell = site.perimeterCellsByDeposit[seam]!.first;
+    final pocketCell = site.perimeterCellsByDeposit[site.deposits.first]!
+        .firstWhere((cell) => cell != _landingRigCell);
+    final mines = [
+      for (var index = 0; index < MiningContentRegistry.minesPerSite; index++)
+        MineProgress(everExhausted: index < 2),
+    ];
+
+    MineSiteView blockedView(double cargo) => viewFor(
+      stateWith(
+        landing: progress(
+          storedAmount: cargo,
+          rigs: [
+            MiningRigPlacement(tier: RigTier.t1, cell: seamCell),
+            MiningRigPlacement(tier: RigTier.t1, cell: pocketCell),
+          ],
+          mines: mines,
+        ),
+      ),
+    );
+
+    // Seam T1 capacity 1,800 + pocket T1 capacity 900; recalling the seam
+    // leaves the exact 900 pocket capacity.
+    final blocked = blockedView(901);
+    expect(blocked.openBands, 2);
+    expect(blocked.capacity, 2700);
+    expect(blocked.rigAt(seamCell)!.canRecall, isFalse);
+    expect(
+      blocked.rigAt(seamCell)!.disabledReason,
+      'Sell cargo before recalling this rig.',
+    );
+    expect(
+      blocked.gridTapOutcome(seamCell).action,
+      MineSiteGridTapAction.blocked,
+    );
+
+    // Selling clears cargo only; the same rig is then recallable and the
+    // freed capacity is the weighted one.
+    final sold = blockedView(0);
+    expect(sold.rigAt(seamCell)!.canRecall, isTrue);
+    expect(sold.gridTapOutcome(seamCell).action, MineSiteGridTapAction.recall);
+  });
+
   test('blocks recall while the dock has no empty bay', () {
     final initial = MiningSave.initial(nowUtc: DateTime.utc(2026, 8, 26));
     final state = initial.copyWith(

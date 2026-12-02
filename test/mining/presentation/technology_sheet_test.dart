@@ -42,13 +42,13 @@ TechnologySheetView _view() => const TechnologySheetView(
       isGateSatisfied: false,
       isAffordable: true,
       isMaxLevel: false,
-      disabledReason: 'Commission the Landing Basin site first.',
+      disabledReason: 'Unlock the Landing Basin site first.',
     ),
     TechnologyTrackView(
       track: TechnologyTrack.surveying,
       name: 'Surveying',
       level: 5,
-      currentEffect: '9 of 9 sites revealable',
+      currentEffect: 'No site or frontier at this level',
       nextEffect: null,
       cost: null,
       gateSiteName: null,
@@ -149,10 +149,10 @@ void main() {
       expect(find.text('×1.10'), findsOneWidget);
       await tester.tap(find.byKey(const Key('technology-track-logistics')));
       await tester.pump();
-      expect(find.text('Commission Landing Basin'), findsOneWidget);
+      expect(find.text('Unlock Landing Basin'), findsOneWidget);
       await tester.tap(find.byKey(const Key('technology-track-surveying')));
       await tester.pump();
-      expect(find.text('9 of 9 sites revealable'), findsOneWidget);
+      expect(find.text('No site or frontier at this level'), findsOneWidget);
       expect(find.text('Max Level'), findsOneWidget);
 
       expect(tester.takeException(), isNull);
@@ -231,7 +231,7 @@ void main() {
         const Key('mining-technology-buy-logistics'),
       );
       expect(logistics.hitTestable(), findsOneWidget);
-      expect(find.text('Commission Landing Basin'), findsOneWidget);
+      expect(find.text('Unlock Landing Basin'), findsOneWidget);
       expect(
         tester.getRect(logistics).bottom,
         lessThanOrEqualTo(viewport.height),
@@ -532,7 +532,7 @@ void main() {
     await tester.tap(find.byKey(const Key('technology-node-logistics-1')));
     await tester.pump();
     expect(selectionCalls, 1);
-    expect(find.text('Commission Landing Basin'), findsOneWidget);
+    expect(find.text('Unlock Landing Basin'), findsOneWidget);
 
     // Re-tapping a node on the already-selected track stays quiet.
     await tester.tap(find.byKey(const Key('technology-node-logistics-2')));
@@ -574,7 +574,7 @@ void main() {
       find.byKey(const Key('mining-technology-buy-surveying')),
       findsOneWidget,
     );
-    expect(find.text('9 of 9 sites revealable'), findsOneWidget);
+    expect(find.text('No site or frontier at this level'), findsOneWidget);
     expect(
       find.byKey(const Key('mining-technology-buy-extraction')),
       findsNothing,
@@ -582,7 +582,7 @@ void main() {
 
     await tester.tap(find.byKey(const Key('technology-track-logistics')));
     await tester.pump();
-    expect(find.text('Commission Landing Basin'), findsOneWidget);
+    expect(find.text('Unlock Landing Basin'), findsOneWidget);
   });
 
   testWidgets('keeps its selected track when the view updates live', (
@@ -612,7 +612,7 @@ void main() {
 
     await tester.tap(find.byKey(const Key('technology-track-logistics')));
     await tester.pump();
-    expect(find.text('Commission Landing Basin'), findsOneWidget);
+    expect(find.text('Unlock Landing Basin'), findsOneWidget);
 
     live.value = TechnologySheetView(
       tracks: [

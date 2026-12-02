@@ -1,5 +1,6 @@
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_state.dart';
+import 'package:horologium/mining/site_mining_layout.dart';
 
 enum MiningGoalKind {
   commissionSite,
@@ -159,20 +160,11 @@ class _GoalLadder {
     final site = planet.sites.firstWhere(
       (site) => !commissioned.contains(site.id),
     );
-    if (state.sites[site.id]!.unlocked) return _commission(site);
+    if (state.sites[site.id]!.unlocked) return _motherlode(site);
     if (state.technology.surveying < site.requiredSurveyingLevel) {
       return _surveying(neededFor: site.name);
     }
-    // requiredSite is not re-checked: the walk already passed every earlier
-    // site, and a content-invariant test pins that requiredSite precedes it.
-    return _cashGoal(
-      kind: MiningGoalKind.unlockSite,
-      title: 'Unlock ${site.name}',
-      cost: site.unlockCost,
-      defaultDetail: 'Unlock it on its site card.',
-      readyDetail: 'Ready: unlock it on its site card.',
-      target: const MiningGoalTarget.none(),
-    );
+    return _unlockSite(site);
   }
 
   MiningNextGoalView nextPlanet(MiningPlanetId planetId) {
@@ -200,18 +192,70 @@ class _GoalLadder {
     target: const MiningGoalTarget.stellarMap(),
   );
 
-  MiningNextGoalView _commission(MiningSiteDefinition site) {
+  /// The existing unlock-site step, shared by the ladder and by the defensive
+  /// Surveying-gate fallback.
+  MiningNextGoalView _unlockSite(MiningSiteDefinition site) => _cashGoal(
+    kind: MiningGoalKind.unlockSite,
+    title: 'Unlock ${site.name}',
+    cost: site.unlockCost,
+    defaultDetail: 'Unlock it on its site card.',
+    readyDetail: 'Ready: unlock it on its site card.',
+    target: const MiningGoalTarget.none(),
+  );
+
+  /// The next step toward [site]'s Motherlode. A spent site keeps digging
+  /// with its own crew even when the dock is empty; only a planet with no
+  /// rigs left at all falls back to a spawn cost.
+  MiningNextGoalView _motherlode(MiningSiteDefinition site) {
     final planetId = content.planetForSite(site.id);
     final planet = content.planet(planetId);
-    final title = 'Commission ${site.name}';
-    final target = MiningGoalTarget.mineSite(site.id);
-    final dockEmpty = state.docks[planetId]!.values.every(
-      (tier) => tier == null,
+    final progress = state.sites[site.id]!;
+    final layout = SiteMiningLayout.of(
+      content: content,
+      site: site,
+      progress: progress,
     );
-    if (dockEmpty) {
+    final title = 'Reach the ${site.name} Motherlode';
+    final target = MiningGoalTarget.mineSite(site.id);
+    final motherlodeOpen = layout.openBands == MiningBand.values.length;
+    final hasDockRig = state.docks[planetId]!.values.any(
+      (tier) => tier != null,
+    );
+    final siteStaffed = progress.rigPlacements.isNotEmpty;
+    final planetStaffed = planet.sites.any(
+      (candidate) => state.sites[candidate.id]!.rigPlacements.isNotEmpty,
+    );
+    final isFinalSite =
+        planet.sites
+            .where((candidate) => !commissioned.contains(candidate.id))
+            .length ==
+        1;
+    // The reward is never the next action: keep it beside the instruction.
+    final reward = motherlodeOpen && isFinalSite && planet.masteryRewardCash > 0
+        ? ' Last ${planet.name} site: mastery pays '
+              '+${formatMiningCash(planet.masteryRewardCash)} cash.'
+        : '';
+
+    if (motherlodeOpen) {
+      if (hasDockRig) {
+        return _plain(
+          kind: MiningGoalKind.commissionSite,
+          title: title,
+          detail: 'Deploy a rig on the Motherlode.$reward',
+          target: target,
+        );
+      }
+      if (planetStaffed) {
+        return _plain(
+          kind: MiningGoalKind.commissionSite,
+          title: title,
+          detail: 'Recall a rig and deploy it on the Motherlode.$reward',
+          target: target,
+        );
+      }
       final spawnDetail =
           'Spawn a rig for ${formatMiningCash(planet.rigSpawnCost)} cash, '
-          'then deploy it.';
+          'then deploy it on the Motherlode.$reward';
       return _cashGoal(
         kind: MiningGoalKind.commissionSite,
         title: title,
@@ -221,16 +265,46 @@ class _GoalLadder {
         target: target,
       );
     }
-    final remaining = planet.sites
-        .where((candidate) => !commissioned.contains(candidate.id))
-        .length;
-    return _plain(
+
+    final lockedBand = MiningBand.values[layout.openBands];
+    final previousBand = MiningBand.values[layout.openBands - 1];
+    final remaining = (2 - layout.exhaustedCounts[previousBand]!).clamp(0, 2);
+    final digDetail =
+        'Exhaust $remaining more ${previousBand.label.toLowerCase()} '
+        'to open the ${lockedBand.label.toLowerCase()}.';
+    if (siteStaffed) {
+      return _plain(
+        kind: MiningGoalKind.commissionSite,
+        title: title,
+        detail: digDetail,
+        target: target,
+      );
+    }
+    if (hasDockRig) {
+      return _plain(
+        kind: MiningGoalKind.commissionSite,
+        title: title,
+        detail: 'Deploy a rig beside a resource.',
+        target: target,
+      );
+    }
+    if (planetStaffed) {
+      return _plain(
+        kind: MiningGoalKind.commissionSite,
+        title: title,
+        detail: 'Recall a rig from another site and deploy it here.',
+        target: target,
+      );
+    }
+    final spawnDetail =
+        'Spawn a rig for ${formatMiningCash(planet.rigSpawnCost)} cash, '
+        'then deploy it.';
+    return _cashGoal(
       kind: MiningGoalKind.commissionSite,
       title: title,
-      detail: remaining == 1 && planet.masteryRewardCash > 0
-          ? 'Last ${planet.name} site: mastery pays '
-                '+${formatMiningCash(planet.masteryRewardCash)} cash.'
-          : 'Deploy a rig beside a resource.',
+      cost: planet.rigSpawnCost,
+      defaultDetail: spawnDetail,
+      readyDetail: spawnDetail,
       target: target,
     );
   }
@@ -239,8 +313,11 @@ class _GoalLadder {
     final level = state.technology.surveying;
     final gate = MiningContentRegistry.technologySiteGates[level];
     // Unreachable with authored content (every gate precedes what it
-    // unlocks); kept so an inconsistent state still names a valid step.
-    if (!commissioned.contains(gate)) return _commission(content.site(gate));
+    // unlocks); kept so an inconsistent state still names a valid step. A
+    // locked gate must never navigate to a locked Mine Site.
+    if (state.sites[gate]?.unlocked != true) {
+      return _unlockSite(content.site(gate));
+    }
     return _cashGoal(
       kind: MiningGoalKind.researchSurveying,
       title: 'Research Surveying ${level + 1}',

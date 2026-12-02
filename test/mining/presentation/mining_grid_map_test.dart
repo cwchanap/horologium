@@ -23,21 +23,34 @@ final _start = DateTime.utc(2026, 8, 26, 12);
 /// 7 (the left 3x3), so HP chrome and real drain exist without changing the
 /// shipped content.
 final _finiteContent = MiningContentRegistry.stellarMining(
+  // Finite in every band so depth history never sits on an unlimited mine.
   maxMineHp: {
-    MiningSiteId.landingBasin: {0: 40, 3: 40, 7: 120},
+    MiningSiteId.landingBasin: {
+      0: 40,
+      1: 900,
+      3: 40,
+      4: 3600,
+      5: 3600,
+      7: 120,
+      8: 14400,
+    },
   },
 );
 
 List<MineProgress> minesAt(
   Map<int, double> remainingHp, {
   DateTime? refillAtUtc,
+  Set<int> exhausted = const {},
 }) {
   final mines = [...MineProgress.pristineList];
-  for (final entry in remainingHp.entries) {
-    mines[entry.key] = MineProgress(
-      remainingHp: entry.value,
-      refillAtUtc: entry.value == 0 ? refillAtUtc : null,
-      everExhausted: entry.value == 0,
+  for (var index = 0; index < mines.length; index++) {
+    final remaining = remainingHp[index];
+    final everExhausted = remaining == 0 || exhausted.contains(index);
+    if (remaining == null && !everExhausted) continue;
+    mines[index] = MineProgress(
+      remainingHp: remaining,
+      refillAtUtc: remaining == 0 ? refillAtUtc : null,
+      everExhausted: everExhausted,
     );
   }
   return mines;
@@ -447,12 +460,12 @@ void main() {
         reason: band.name,
       );
     }
-    // Landing Basin is 0,0,1,2: pockets and seams are open, lodes and the
-    // Motherlode each show exactly one Surveying chip.
-    expect(find.text('Surveying 1 opens the lodes'), findsOneWidget);
-    expect(find.text('Surveying 2 opens the motherlode'), findsOneWidget);
-    expect(find.text('Surveying 0 opens the pockets'), findsNothing);
-    expect(find.text('Surveying 0 opens the seams'), findsNothing);
+    // A fresh Landing Basin exposes only pockets: each closed band names the
+    // band that must be exhausted to open it.
+    expect(find.text('Exhaust 2 pockets to dig deeper · 0/2'), findsOneWidget);
+    expect(find.text('Exhaust 2 seams to dig deeper · 0/2'), findsOneWidget);
+    expect(find.text('Exhaust 2 lodes to dig deeper · 0/2'), findsOneWidget);
+    expect(find.text('Unlock this site first.'), findsNothing);
   });
 
   testWidgets('tap outside any interaction still resolves a grid cell', (
@@ -474,6 +487,7 @@ void main() {
       tester,
       _view(
         MiningSiteId.landingBasin,
+        mines: minesAt({}, exhausted: {0, 1}),
         rigs: const [
           MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(0, 14)),
         ],
@@ -535,7 +549,7 @@ void main() {
       tester,
       _view(
         MiningSiteId.landingBasin,
-        surveying: 1,
+        mines: minesAt({}, exhausted: {0, 1, 4, 5}),
         selectedBayId: DockBayId.b1,
       ),
       taps.add,
@@ -544,7 +558,7 @@ void main() {
     // A legal cell in view owns its exact action; a cell scrolled out of the
     // viewport exposes none until the map scrolls it back into view.
     const offscreen = MiningGridCell(7, 21);
-    final inView = find.semantics.byLabel('Place T1 rig at (3,10).');
+    final inView = find.semantics.byLabel('Place T1 rig at (0,8).');
     expect(inView, findsOneWidget);
     tester.semantics.performAction(inView, SemanticsAction.tap);
     expect(find.semantics.byLabel('Place T1 rig at (7,21).'), findsNothing);
@@ -554,9 +568,9 @@ void main() {
     final revealed = find.semantics.byLabel('Place T1 rig at (7,21).');
     expect(revealed, findsOneWidget);
     tester.semantics.performAction(revealed, SemanticsAction.tap);
-    expect(taps, const [MiningGridCell(3, 10), MiningGridCell(7, 21)]);
+    expect(taps, const [MiningGridCell(0, 8), MiningGridCell(7, 21)]);
 
-    // A legal but Surveying-locked Motherlode cell has no deploy action.
+    // A legal but band-locked Motherlode cell has no deploy action.
     expect(find.bySemanticsLabel('Place T1 rig at (2,1).'), findsNothing);
     handle.dispose();
   });
@@ -569,7 +583,7 @@ void main() {
       tester,
       _view(
         MiningSiteId.landingBasin,
-        surveying: 1,
+        mines: minesAt({}, exhausted: {0, 1, 4, 5}),
         selectedBayId: DockBayId.b1,
       ),
       (_) {},
@@ -578,10 +592,10 @@ void main() {
     );
     await tester.pump(); // let the initial frame and overlay settle
 
-    const cell = MiningGridCell(3, 10);
+    const cell = MiningGridCell(0, 8);
     void expectAligned() {
       final node = tester.getSemantics(
-        find.byKey(const Key('mining-deploy-cell-3-10')),
+        find.byKey(const Key('mining-deploy-cell-0-8')),
       );
       final global = MatrixUtils.transformRect(node.transform!, node.rect);
       // A hit area must not inherit the scene's FittedBox scale; that scale
@@ -842,7 +856,11 @@ void main() {
     final handle = tester.ensureSemantics();
     await _pumpMap(
       tester,
-      _view(MiningSiteId.landingBasin, selectedBayId: DockBayId.b1),
+      _view(
+        MiningSiteId.landingBasin,
+        selectedBayId: DockBayId.b1,
+        mines: minesAt({}, exhausted: {0, 1}),
+      ),
       (_) {},
       size: const Size(390, 844),
       viewportInsets: const EdgeInsets.fromLTRB(58, 134, 96, 303.5),
@@ -936,6 +954,7 @@ void main() {
       tester,
       _view(
         MiningSiteId.landingBasin,
+        mines: minesAt({}, exhausted: {0, 1}),
         rigs: const [
           MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(0, 14)),
         ],
@@ -951,15 +970,15 @@ void main() {
       ),
       findsOneWidget,
     );
-    // Locked bands keep their Surveying requirement in semantics while they
+    // Locked bands keep their exhaustion requirement in semantics while they
     // are visible; scroll each band into view before reading its label.
     _position(tester).jumpTo(450);
     await tester.pump();
     expect(
       find.bySemanticsLabel(
         RegExp(
-          r'Gold resource 3x3, 0 miners, 3 of 3 slots '
-          r'free\. Requires Surveying 1\.',
+          r'Gold resource 3x3, 0 miners, 3 of 3 slots free\. '
+          r'Exhaust 2 seams to dig deeper · 0/2',
         ),
       ),
       findsWidgets,
@@ -969,8 +988,8 @@ void main() {
     expect(
       find.bySemanticsLabel(
         RegExp(
-          r'Gold resource 4x4, 0 miners, 4 of 4 slots '
-          r'free\. Requires Surveying 2\.',
+          r'Gold resource 4x4, 0 miners, 4 of 4 slots free\. '
+          r'Exhaust 2 lodes to dig deeper · 0/2',
         ),
       ),
       findsOneWidget,
@@ -1005,7 +1024,7 @@ void main() {
     expect(_position(tester).pixels, closeTo(expected, .5));
   });
 
-  testWidgets('frames once and never reframes on a Surveying purchase', (
+  testWidgets('frames once and never reframes when a band opens', (
     tester,
   ) async {
     const insets = EdgeInsets.fromLTRB(58, 100, 96, 196);
@@ -1018,12 +1037,15 @@ void main() {
     );
     final framed = _position(tester).pixels;
 
-    // The locked lodes band is exposed on the rail and the label row.
+    // The locked seam band is exposed on the rail and the label row.
     final semantics = tester.ensureSemantics();
     expect(
-      find.bySemanticsLabel('Jump to Lodes band. Requires Surveying 1.'),
+      find.bySemanticsLabel(
+        'Jump to Seams band. Exhaust 2 pockets to dig deeper · 0/2',
+      ),
       findsOneWidget,
     );
+    expect(find.byKey(const Key('mining-band-lock-seams')), findsOneWidget);
     expect(find.byKey(const Key('mining-band-lock-lodes')), findsOneWidget);
 
     // The entry frame sits at the maximum extent here; jump in range toward
@@ -1033,26 +1055,33 @@ void main() {
     final scrolled = _position(tester).pixels;
     expect(scrolled, isNot(framed));
 
-    // The same site key rebuilds with a newly opened lode band; the rail
+    // The same site key rebuilds after two distinct pockets dried; the rail
     // updates but the player's scroll position stays put.
     await _pumpMap(
       tester,
-      _view(MiningSiteId.landingBasin, surveying: 1),
+      _view(MiningSiteId.landingBasin, mines: minesAt({}, exhausted: {0, 1})),
       (_) {},
       size: const Size(390, 844),
       viewportInsets: insets,
     );
     expect(_position(tester).pixels, scrolled);
-    expect(find.text('Surveying 1 opens the lodes'), findsNothing);
-    expect(find.text('Surveying 2 opens the motherlode'), findsOneWidget);
-    expect(find.byKey(const Key('mining-band-lock-lodes')), findsNothing);
+    expect(find.byKey(const Key('mining-band-lock-seams')), findsNothing);
+    expect(find.byKey(const Key('mining-band-lock-lodes')), findsOneWidget);
     expect(
       find.byKey(const Key('mining-band-lock-motherlode')),
       findsOneWidget,
     );
-    expect(find.bySemanticsLabel('Jump to Lodes band'), findsOneWidget);
+    expect(find.bySemanticsLabel('Jump to Seams band'), findsOneWidget);
     expect(
-      find.bySemanticsLabel('Jump to Motherlode band. Requires Surveying 2.'),
+      find.bySemanticsLabel(
+        'Jump to Lodes band. Exhaust 2 seams to dig deeper · 0/2',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.bySemanticsLabel(
+        'Jump to Motherlode band. Exhaust 2 lodes to dig deeper · 0/2',
+      ),
       findsOneWidget,
     );
     semantics.dispose();
@@ -1282,6 +1311,7 @@ void main() {
       tester,
       _view(
         MiningSiteId.landingBasin,
+        mines: minesAt({}, exhausted: {0, 1}),
         rigs: const [
           MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(0, 14)),
         ],
@@ -1595,8 +1625,9 @@ void main() {
     );
 
     // The scaling ancestor must not scale the rail collision rects in map
-    // coordinates: the jump target is the same as the unscaled 430x423 case.
-    expect(_position(tester).pixels, closeTo(710.375, .5));
+    // coordinates: the fresh-site pocket frame is the same as the unscaled
+    // 430x423 case.
+    expect(_position(tester).pixels, closeTo(859.5, .5));
   });
 
   testWidgets('keeps deposit semantics only while they are visible', (
@@ -1660,18 +1691,24 @@ void main() {
       greaterThan(_mapRect(tester).left),
       reason: 'the overscan must have room to remain visible in the viewport',
     );
+    // Walk only the chain between the art and the scene surface: the outer
+    // scroll view necessarily clips, while nothing inside the scene may clip
+    // the deposit's overscan.
+    final clippedAncestors = <Widget>[];
+    tester.element(edgeDeposit).visitAncestorElements((element) {
+      final widget = element.widget;
+      if ((widget is Stack && widget.clipBehavior != Clip.none) ||
+          (widget is ClipRect && widget.clipBehavior != Clip.none) ||
+          (widget is ClipRRect && widget.clipBehavior != Clip.none) ||
+          (widget is ClipPath && widget.clipBehavior != Clip.none)) {
+        clippedAncestors.add(widget);
+      }
+      return widget.key != const Key('mining-grid-surface');
+    });
     expect(
-      find.descendant(
-        of: find.byKey(const Key('mining-grid-surface')),
-        matching: find.byWidgetPredicate(
-          (widget) =>
-              (widget is Stack && widget.clipBehavior != Clip.none) ||
-              (widget is ClipRect && widget.clipBehavior != Clip.none) ||
-              (widget is ClipRRect && widget.clipBehavior != Clip.none) ||
-              (widget is ClipPath && widget.clipBehavior != Clip.none),
-        ),
-      ),
-      findsNothing,
+      clippedAncestors,
+      isEmpty,
+      reason: 'the deposit overscan must reach the scene edge unclipped',
     );
 
     // Image loading and canvas capture never complete on the browser test
@@ -1752,11 +1789,15 @@ void main() {
     }
     expect(find.bySemanticsLabel('Jump to Pockets band'), findsOneWidget);
     expect(
-      find.bySemanticsLabel('Jump to Lodes band. Requires Surveying 1.'),
+      find.bySemanticsLabel(
+        'Jump to Lodes band. Exhaust 2 seams to dig deeper · 0/2',
+      ),
       findsOneWidget,
     );
     expect(
-      find.bySemanticsLabel('Jump to Motherlode band. Requires Surveying 2.'),
+      find.bySemanticsLabel(
+        'Jump to Motherlode band. Exhaust 2 lodes to dig deeper · 0/2',
+      ),
       findsOneWidget,
     );
 
@@ -1853,24 +1894,26 @@ void main() {
 
     final scale = 430 / miningGridSceneWidth;
     final maxExtent = _position(tester).maxScrollExtent;
-    final seamsTarget = MiningBand.seams.labelRow * 56 * scale;
-    expect(seamsTarget, lessThan(maxExtent), reason: 'target must be clear');
-    // The raw label target would leave the upper right Seams centre inside a
-    // vertical rail target. The nearest collision-free gap is 1dp above the
-    // Seams rail button, while the label remains visible at the top edge.
-    expect(_position(tester).pixels, closeTo(710.375, .5));
+    final pocketsTarget = MiningBand.pockets.labelRow * 56 * scale;
+    expect(pocketsTarget, greaterThan(0), reason: 'target must be clear');
+    // The fresh site frames its only open band (pockets), staying inside the
+    // maximum extent.
+    expect(_position(tester).pixels, lessThanOrEqualTo(maxExtent + .5));
     expect(
-      tester.getRect(find.byKey(const Key('mining-band-label-seams'))).bottom,
+      tester.getRect(find.byKey(const Key('mining-band-label-pockets'))).bottom,
       greaterThan(0),
       reason: 'the label row must remain visible',
     );
 
-    // The Motherlode prefers row 0 once Surveying opens it, but must scroll
-    // far enough to lift its bottom placement row (row 6) out of the bottom
+    // The Motherlode prefers row 0 once digging opens it, but must scroll far
+    // enough to lift its bottom placement row (row 6) out of the bottom
     // clearance. A locked band instead keeps its requirement label visible.
     await _pumpMap(
       tester,
-      _view(MiningSiteId.landingBasin, surveying: 2),
+      _view(
+        MiningSiteId.landingBasin,
+        mines: minesAt({}, exhausted: {0, 1, 4, 5, 7, 8}),
+      ),
       (_) {},
       size: const Size(430, 423),
       viewportInsets: insets,
@@ -2093,11 +2136,15 @@ void main() {
     // The horizontal arrangement keeps the same semantic and keyboard path.
     final handle = tester.ensureSemantics();
     expect(
-      find.bySemanticsLabel('Jump to Lodes band. Requires Surveying 1.'),
+      find.bySemanticsLabel(
+        'Jump to Lodes band. Exhaust 2 seams to dig deeper · 0/2',
+      ),
       findsOneWidget,
     );
     expect(
-      find.bySemanticsLabel('Jump to Motherlode band. Requires Surveying 2.'),
+      find.bySemanticsLabel(
+        'Jump to Motherlode band. Exhaust 2 lodes to dig deeper · 0/2',
+      ),
       findsOneWidget,
     );
     // The target widgets are the same shared focusable button used by the
@@ -2311,7 +2358,7 @@ void main() {
     final view = _view(
       MiningSiteId.landingBasin,
       content: _finiteContent,
-      surveying: 2,
+      mines: minesAt({}, exhausted: {0, 1, 4, 5}),
       rigs: const [
         MiningRigPlacement(tier: RigTier.t1, cell: oneByOneRig),
         MiningRigPlacement(tier: RigTier.t1, cell: threeByThreeRig),
@@ -2422,8 +2469,7 @@ void main() {
     final view = _view(
       MiningSiteId.landingBasin,
       content: _finiteContent,
-      mines: minesAt({0: 30}),
-      surveying: 2,
+      mines: minesAt({0: 30}, exhausted: {0, 1, 4, 5, 7, 8}),
       rigs: const [
         MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(0, 19)),
       ],

@@ -205,7 +205,7 @@ class StorageAlerts {
     if (!value) await cancel();
   }
 
-  /// First-commission automatic prompt, guarded by enabled and supported.
+  /// First-placement automatic prompt, guarded by enabled and supported.
   /// Asks at most once ever; the attempt is recorded even when denied.
   Future<void> requestPermissionOnce() async {
     if (_platform == null || !_enabled || _permissionAsked) return;

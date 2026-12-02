@@ -70,7 +70,9 @@ class SiteDeckScreen extends StatelessWidget {
                     child: MiningHud(
                       planetName: view.planetName,
                       cash: cash,
-                      commissionedSites: view.commissionedCount,
+                      operationalSites: view.sites
+                          .where((card) => card.isOperational)
+                          .length,
                       totalSites: view.siteCount,
                       cargo: view.totalCargo,
                       capacity: view.totalCapacity,
