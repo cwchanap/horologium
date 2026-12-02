@@ -13,7 +13,6 @@ import 'package:horologium/mining/presentation/mining_shell.dart';
 
 import '../../support/fake_background_music_player.dart';
 import '../../support/fake_storage_alert_platform.dart';
-import '../../support/mining_grid_fixtures.dart';
 
 class CountingMiningSaveRepository extends MiningSaveRepository {
   CountingMiningSaveRepository({super.content});
@@ -38,13 +37,19 @@ class TestClock {
 const Size miningShellTestViewport = Size(360, 640);
 final DateTime miningShellTestStart = DateTime.utc(2026, 8, 26, 12);
 
-/// Legal deploy cell for each planet's last authored site, whose deploy
-/// masters that planet on the near-mastery fixtures.
-final MiningGridCell graniteCraterDeployCell = deployableMiningCells(
-  MiningContentRegistry.stellarMining().site(MiningSiteId.graniteCrater),
-).first;
-final MiningGridCell osmiumDeployCell = firstPlayableCell(
-  MiningContentRegistry.stellarMining().site(MiningSiteId.osmiumCaldera),
+/// First perimeter cell of a site's authored Motherlode. Deploying there is
+/// the arrival that commissions a site, so it masters the near-mastery
+/// fixtures' last site.
+MiningGridCell motherlodeDeployCell(MiningSiteId siteId) {
+  final site = MiningContentRegistry.stellarMining().site(siteId);
+  return site.perimeterCellsByDeposit[site.deposits.last]!.first;
+}
+
+final MiningGridCell graniteCraterDeployCell = motherlodeDeployCell(
+  MiningSiteId.graniteCrater,
+);
+final MiningGridCell osmiumDeployCell = motherlodeDeployCell(
+  MiningSiteId.osmiumCaldera,
 );
 
 /// Refilled history for the two authored mines in each band below the

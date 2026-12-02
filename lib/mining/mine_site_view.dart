@@ -183,7 +183,11 @@ class MineSiteView {
     final containing = definition.deposits
         .where((deposit) => deposit.contains(cell))
         .toList(growable: false);
-    if (containing.length == 1 && containing.single.size > openBands) {
+    if (containing.length == 1 &&
+        !isMiningBandOpen(
+          footprint: containing.single.size,
+          openBands: openBands,
+        )) {
       return MineSiteGridTapOutcome.blocked(
         bandLockMessage(bandForDeposit(containing.single)),
       );
@@ -286,7 +290,10 @@ class MineSiteView {
           definition: definition.deposits[index],
           minerCount: minerCountByDeposit[definition.deposits[index]] ?? 0,
           slotCount: definition.deposits[index].capacity,
-          isOpen: definition.deposits[index].size <= layout.openBands,
+          isOpen: isMiningBandOpen(
+            footprint: definition.deposits[index].size,
+            openBands: layout.openBands,
+          ),
           maxHp: layout.maxHp[index],
           remainingHp: layout.remainingHp[index],
           refillAtUtc: progress.mines[index].refillAtUtc,
@@ -367,7 +374,10 @@ class MineSiteView {
     final candidateCells = canDeployAnywhere
         ? <MiningGridCell>{
             for (final deposit in definition.deposits)
-              if (deposit.size <= layout.openBands)
+              if (isMiningBandOpen(
+                footprint: deposit.size,
+                openBands: layout.openBands,
+              ))
                 ...definition.perimeterCellsByDeposit[deposit]!,
           }
         : const <MiningGridCell>{};

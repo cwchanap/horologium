@@ -8,7 +8,7 @@ class MiningHud extends StatelessWidget {
     super.key,
     required this.planetName,
     required this.cash,
-    required this.commissionedSites,
+    required this.operationalSites,
     required this.totalSites,
     required this.cargo,
     required this.capacity,
@@ -18,7 +18,9 @@ class MiningHud extends StatelessWidget {
 
   final String planetName;
   final int cash;
-  final int commissionedSites;
+
+  /// Unlocked and staffed sites: production is online before mastery.
+  final int operationalSites;
   final int totalSites;
   final double cargo;
   final double capacity;
@@ -51,7 +53,7 @@ class MiningHud extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  '$commissionedSites/$totalSites ONLINE  ·  ${rate.toStringAsFixed(2)}/s',
+                  '$operationalSites/$totalSites ONLINE  ·  ${rate.toStringAsFixed(2)}/s',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(

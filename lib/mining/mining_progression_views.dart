@@ -81,7 +81,9 @@ class TechnologySheetView {
     }
 
     final gateSite = MiningContentRegistry.technologySiteGates[level];
-    final gateSatisfied = state.sites[gateSite]?.commissioned == true;
+    // Digging starts production before commissioning: the gate is unlocking
+    // the site, not mastering it.
+    final gateSatisfied = state.sites[gateSite]?.unlocked == true;
     final cost = MiningContentRegistry.technologyCosts[level];
     final affordable = state.cash >= cost;
 
@@ -99,7 +101,7 @@ class TechnologySheetView {
       disabledReason: isBusy
           ? 'Finishing previous action…'
           : !gateSatisfied
-          ? 'Commission the ${content.site(gateSite).name} site first.'
+          ? 'Unlock the ${content.site(gateSite).name} site first.'
           : !affordable
           ? 'Need ${formatMiningCash(cost)} cash.'
           : null,

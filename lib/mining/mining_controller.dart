@@ -307,6 +307,7 @@ class MiningController {
       );
     }
 
+    final placedTarget = placement.target!;
     final docks = <MiningPlanetId, Map<DockBayId, RigTier?>>{
       for (final entry in candidate.state.docks.entries)
         entry.key: <DockBayId, RigTier?>{...entry.value},
@@ -314,7 +315,11 @@ class MiningController {
     docks[planetId]![sourceBay] = null;
     final sites = <MiningSiteId, SiteProgress>{...candidate.state.sites};
     final deployed = progress.copyWith(
-      commissioned: true,
+      // Digging starts production; commissioning is reserved for arriving on
+      // the Motherlode and never reverts on a later recall.
+      commissioned:
+          progress.commissioned ||
+          bandForDeposit(placedTarget) == MiningBand.motherlode,
       rigPlacements: [
         ...progress.rigPlacements,
         MiningRigPlacement(tier: sourceTier, cell: cell),
@@ -489,9 +494,9 @@ class MiningController {
       return const MiningActionResult.failure('Technology is at max level.');
     }
     final gateSite = MiningContentRegistry.technologySiteGates[currentLevel];
-    if (!candidate.state.sites[gateSite]!.commissioned) {
+    if (!candidate.state.sites[gateSite]!.unlocked) {
       return MiningActionResult.failure(
-        'Commission the ${content.site(gateSite).name} site first.',
+        'Unlock the ${content.site(gateSite).name} site first.',
       );
     }
     final cost = MiningContentRegistry.technologyCosts[currentLevel];
