@@ -1692,7 +1692,7 @@ void main() {
       (MiningPlanetId.lunarFrontier, MiningSiteId.frozenBasin, '40,000'),
       (MiningPlanetId.marsFrontier, MiningSiteId.ochreBasin, '1.00M'),
       (MiningPlanetId.ceresFrontier, MiningSiteId.nickelShoals, '3.00M'),
-      (MiningPlanetId.ioFrontier, MiningSiteId.sulfurFlats, '8.00M'),
+      (MiningPlanetId.ioFrontier, MiningSiteId.sulfurFlats, '4.00M'),
     ]) {
       final initial = MiningSave.initial(nowUtc: _start);
       final state = initial.copyWith(
