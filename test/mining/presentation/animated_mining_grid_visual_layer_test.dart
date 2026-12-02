@@ -9,6 +9,7 @@ import 'package:horologium/mining/mining_state.dart';
 import 'package:horologium/mining/presentation/animated_mining_grid_visual_layer.dart';
 import 'package:horologium/mining/presentation/mining_grid_map.dart';
 import 'package:horologium/mining/presentation/mining_visuals.dart';
+import 'package:horologium/mining/site_mining_layout.dart';
 
 import '../../support/mining_grid_fixtures.dart';
 import '../../support/mining_visual_frames.dart';
@@ -147,6 +148,23 @@ List<MineProgress> _mines(Map<int, double> remainingHp) {
   return mines;
 }
 
+/// Refilled exhaustion history for the first two authored mines of every band
+/// before [openBands]; derives the indices from the authored band order.
+List<MineProgress> _openedBandMines(MiningSiteDefinition site, int openBands) {
+  final mines = [...MineProgress.pristineList];
+  for (var band = 1; band < openBands; band++) {
+    final previous = MiningBand.values[band - 1];
+    final indices = [
+      for (var index = 0; index < site.deposits.length; index++)
+        if (bandForDeposit(site.deposits[index]) == previous) index,
+    ];
+    for (final index in indices.take(2)) {
+      mines[index] = const MineProgress(everExhausted: true);
+    }
+  }
+  return mines;
+}
+
 MineSiteView _view({
   RigTier rigTier = RigTier.t1,
   MiningGridCell? cell,
@@ -164,14 +182,10 @@ MineSiteView _view({
     else if (withRig)
       MiningRigPlacement(tier: rigTier, cell: cell ?? _defaultCell),
   ];
-  // Opening a band requires two distinct exhaustion histories in the band
-  // before it; the visual fixture states carry exactly that valid history so
-  // deeper deposits keep rendering.
-  final mineList = [...MineProgress.pristineList];
-  for (var band = 1; band < openBands; band++) {
-    mineList[4 * (band - 1)] = const MineProgress(everExhausted: true);
-    mineList[4 * (band - 1) + 1] = const MineProgress(everExhausted: true);
-  }
+  final mineList = _openedBandMines(
+    registry.site(MiningSiteId.landingBasin),
+    openBands,
+  );
   if (mines != null) {
     for (var index = 0; index < mines.length; index++) {
       mineList[index] = mines[index];
@@ -184,7 +198,7 @@ MineSiteView _view({
       MiningSiteId.landingBasin: initial.sites[MiningSiteId.landingBasin]!
           .copyWith(
             unlocked: true,
-            commissioned: true,
+            commissioned: false,
             storedAmount: storedAmount,
             rigPlacements: placements,
             mines: mineList,
@@ -339,6 +353,35 @@ void main() {
     imageCache.clear();
     imageCache.clearLiveImages();
   });
+
+  test(
+    'fixture opens the authored prerequisite mines, never the Motherlode',
+    () {
+      final mines = _openedBandMines(_landing, 4);
+      expect(
+        [
+          for (var index = 0; index < mines.length; index++)
+            if (mines[index].everExhausted) index,
+        ],
+        [0, 1, 4, 5, 7, 8],
+      );
+      expect(mines[9].isPristine, isTrue);
+      expect(
+        SiteMiningLayout.of(
+          content: _content,
+          site: _landing,
+          progress: SiteProgress(
+            unlocked: true,
+            commissioned: false,
+            storedAmount: 0,
+            rigPlacements: const [],
+            mines: mines,
+          ),
+        ).openBands,
+        4,
+      );
+    },
+  );
 
   group('impact planning (cross-platform)', () {
     test('one mine exhausts while its neighbour keeps hitting', () {
