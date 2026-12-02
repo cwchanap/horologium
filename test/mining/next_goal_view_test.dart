@@ -20,6 +20,29 @@ List<MineProgress> _openMotherlodeHistory() => [
 MiningGridCell _pocketCell(MiningSiteId siteId) =>
     firstPlayableCell(_content.site(siteId));
 
+/// First perimeter cell of the authored deposit at [mineIndex].
+MiningGridCell _mineCell(
+  int mineIndex, {
+  MiningSiteId siteId = MiningSiteId.landingBasin,
+}) {
+  final site = _content.site(siteId);
+  return site.perimeterCellsByDeposit[site.deposits[mineIndex]]!.first;
+}
+
+MiningRigPlacement _rig(
+  int mineIndex, {
+  RigTier tier = RigTier.t1,
+  MiningSiteId siteId = MiningSiteId.landingBasin,
+}) => MiningRigPlacement(
+  tier: tier,
+  cell: _mineCell(mineIndex, siteId: siteId),
+);
+
+List<MineProgress> _exhausted(Iterable<int> indices) => [
+  for (var index = 0; index < MiningContentRegistry.minesPerSite; index++)
+    MineProgress(everExhausted: indices.contains(index)),
+];
+
 /// A staffed [siteId] progress: one T1 on the site's first pocket cell.
 SiteProgress _staffed(MiningSiteId siteId, {List<MineProgress>? mines}) =>
     _progress(unlocked: true, mines: mines).copyWith(
@@ -40,7 +63,11 @@ SiteProgress _progress({
   mines: mines,
 );
 
-SiteProgress _commissioned() => _progress(unlocked: true, commissioned: true);
+SiteProgress _commissioned() => _progress(
+  unlocked: true,
+  commissioned: true,
+  mines: _openMotherlodeHistory(),
+);
 
 Map<MiningSiteId, SiteProgress> _commissionedSites(
   Iterable<MiningSiteId> ids,
@@ -124,22 +151,15 @@ void main() {
       expect(goal.cashLabel, isNull);
     });
 
-    test('an empty dock keeps a staffed site digging', () {
+    test('a rig digging the prerequisite band keeps the exhaustion goal', () {
       final goal = _goal(
         _stateWith(
           docks: {MiningPlanetId.homeworld: _dock()},
           sites: {
-            MiningSiteId.landingBasin: _staffed(
-              MiningSiteId.landingBasin,
-              mines: [
-                for (
-                  var index = 0;
-                  index < MiningContentRegistry.minesPerSite;
-                  index++
-                )
-                  MineProgress(everExhausted: index < 2),
-              ],
-            ),
+            MiningSiteId.landingBasin: _progress(
+              unlocked: true,
+              mines: _exhausted({0, 1}),
+            ).copyWith(rigPlacements: [_rig(4)]),
           },
         ),
       );
@@ -151,6 +171,141 @@ void main() {
         goal.target,
         const MiningGoalTarget.mineSite(MiningSiteId.landingBasin),
       );
+    });
+
+    test('a rig below the prerequisite band is told to move', () {
+      final goal = _goal(
+        _stateWith(
+          docks: {MiningPlanetId.homeworld: _dock()},
+          sites: {
+            MiningSiteId.landingBasin: _progress(
+              unlocked: true,
+              mines: _exhausted({0, 1}),
+            ).copyWith(rigPlacements: [_rig(0)]),
+          },
+        ),
+      );
+
+      expect(goal.title, 'Reach the Landing Basin Motherlode');
+      expect(goal.detail, 'Recall a rig and deploy it on a seam.');
+      expect(goal.isCashGated, isFalse);
+    });
+
+    test('an idle rig on an exhausted needed mine is not digging', () {
+      final goal = _goal(
+        _stateWith(
+          docks: {MiningPlanetId.homeworld: _dock(RigTier.t1)},
+          sites: {
+            MiningSiteId.landingBasin: _progress(
+              unlocked: true,
+              mines: [
+                MineProgress(
+                  remainingHp: 0,
+                  refillAtUtc: _now.add(const Duration(hours: 1)),
+                  everExhausted: true,
+                ),
+                ..._exhausted({}).skip(1),
+              ],
+            ).copyWith(rigPlacements: [_rig(0)]),
+          },
+        ),
+      );
+
+      // The docked rig is placed on the next unexhausted pocket instead of
+      // waiting for the already-counted mine to refill.
+      expect(goal.detail, 'Deploy a rig beside a resource.');
+      expect(goal.isCashGated, isFalse);
+    });
+
+    test('a full site with a docked rig recalls before it can deploy', () {
+      final goal = _goal(
+        _stateWith(
+          docks: {MiningPlanetId.homeworld: _dock(RigTier.t1)},
+          sites: {
+            MiningSiteId.landingBasin: _progress(
+              unlocked: true,
+              mines: _exhausted({0, 1}),
+            ).copyWith(rigPlacements: [_rig(0), _rig(1), _rig(2), _rig(3)]),
+          },
+        ),
+      );
+
+      expect(goal.detail, 'Recall a rig and deploy it on a seam.');
+      expect(goal.isCashGated, isFalse);
+    });
+
+    test('a full site already digging keeps the exhaustion goal', () {
+      final goal = _goal(
+        _stateWith(
+          docks: {MiningPlanetId.homeworld: _dock(RigTier.t1)},
+          sites: {
+            MiningSiteId.landingBasin: _progress(
+              unlocked: true,
+              mines: _exhausted({0, 1}),
+            ).copyWith(rigPlacements: [_rig(4), _rig(4), _rig(5), _rig(5)]),
+          },
+        ),
+      );
+
+      expect(goal.detail, 'Exhaust 2 more seams to open the lodes.');
+      expect(goal.isCashGated, isFalse);
+    });
+
+    test('exact cargo blocks the recall move until it is sold', () {
+      final goal = _goal(
+        _stateWith(
+          docks: {MiningPlanetId.homeworld: _dock()},
+          sites: {
+            MiningSiteId.landingBasin: _progress(
+              unlocked: true,
+              mines: _exhausted({0, 1}),
+            ).copyWith(storedAmount: 901, rigPlacements: [_rig(0)]),
+          },
+        ),
+      );
+
+      // Recalling the pocket rig leaves exactly 900 weighted capacity.
+      expect(goal.detail, 'Sell cargo, then recall a rig to a seam.');
+      expect(goal.isCashGated, isFalse);
+    });
+
+    test('a full open Motherlode site recalls rather than deploying', () {
+      final goal = _goal(
+        _stateWith(
+          docks: {MiningPlanetId.homeworld: _dock(RigTier.t1)},
+          sites: {
+            MiningSiteId.landingBasin: _progress(
+              unlocked: true,
+              mines: _openMotherlodeHistory(),
+            ).copyWith(rigPlacements: [_rig(4), _rig(5), _rig(7), _rig(8)]),
+          },
+        ),
+      );
+
+      expect(goal.detail, 'Recall a rig and deploy it on the Motherlode.');
+      expect(goal.isCashGated, isFalse);
+    });
+
+    test('exact cargo blocks the Motherlode recall until it is sold', () {
+      final goal = _goal(
+        _stateWith(
+          docks: {MiningPlanetId.homeworld: _dock(RigTier.t1)},
+          sites: {
+            MiningSiteId.landingBasin:
+                _progress(
+                  unlocked: true,
+                  mines: _openMotherlodeHistory(),
+                ).copyWith(
+                  storedAmount: 3000,
+                  rigPlacements: [_rig(0), _rig(1), _rig(2), _rig(3)],
+                ),
+          },
+        ),
+      );
+
+      // Three pocket rigs keep 2,700 weighted capacity; 3,000 must sell.
+      expect(goal.detail, 'Sell cargo, then recall a rig to the Motherlode.');
+      expect(goal.isCashGated, isFalse);
     });
 
     test('an unstaffed site guides recall when another site has rigs', () {
@@ -165,7 +320,10 @@ void main() {
       );
 
       expect(goal.title, 'Reach the Landing Basin Motherlode');
-      expect(goal.detail, 'Recall a rig from another site and deploy it here.');
+      expect(
+        goal.detail,
+        'Recall a rig from another site and deploy it on a pocket.',
+      );
       expect(goal.isCashGated, isFalse);
     });
 
@@ -192,12 +350,16 @@ void main() {
       );
 
       expect(goal.title, 'Reach the Osmium Caldera Motherlode');
-      expect(
-        goal.detail,
-        'Recall a rig and deploy it on the Motherlode. '
-        'Last Io Frontier site: mastery pays +90.00M cash.',
-      );
+      expect(goal.detail, 'Recall a rig and deploy it on the Motherlode.');
       expect(goal.isCashGated, isFalse);
+      expect(goal.rewardCash, 90_000_000);
+      expect(goal.rewardLabel, '+90.00M');
+      expect(
+        goal.semanticsLabel,
+        'Next goal: Reach the Osmium Caldera Motherlode. '
+        'Recall a rig and deploy it on the Motherlode. '
+        'Mastery pays 90.00M cash.',
+      );
       expect(
         goal.target,
         const MiningGoalTarget.mineSite(MiningSiteId.osmiumCaldera),
@@ -579,11 +741,46 @@ void main() {
       );
 
       expect(goal.title, 'Reach the Osmium Caldera Motherlode');
-      expect(
-        goal.detail,
-        'Deploy a rig on the Motherlode. '
-        'Last Io Frontier site: mastery pays +90.00M cash.',
+      expect(goal.detail, 'Deploy a rig on the Motherlode.');
+      expect(goal.rewardLabel, '+90.00M');
+      expect(goal.semanticsLabel, contains('Mastery pays 90.00M cash.'));
+    });
+
+    test('a cash-gated Io reward keeps the reserved reward', () {
+      final goal = _goal(
+        _stateWith(
+          cash: 10,
+          technology: const TechnologyLevels(surveying: 5),
+          unlockedPlanetIds: MiningPlanetId.values.toSet(),
+          activePlanetId: MiningPlanetId.ioFrontier,
+          docks: {MiningPlanetId.ioFrontier: _dock()},
+          sites: {
+            ..._commissionedSites(_homeworldSites),
+            ..._commissionedSites(_lunarSites),
+            ..._commissionedSites(_marsSites),
+            ..._commissionedSites(_ceresSites),
+            MiningSiteId.sulfurFlats: _commissioned(),
+            MiningSiteId.cinnabarVents: _commissioned(),
+            MiningSiteId.osmiumCaldera: _progress(
+              unlocked: true,
+              mines: _openMotherlodeHistory(),
+            ),
+          },
+        ),
       );
+
+      expect(goal.isCashGated, isTrue);
+      expect(goal.cashCost, 8_000_000);
+      expect(goal.rewardCash, 90_000_000);
+      expect(goal.rewardLabel, '+90.00M');
+      expect(
+        goal.semanticsLabel,
+        contains(
+          'Spawn a rig for 8.00M cash, then deploy it on the '
+          'Motherlode.',
+        ),
+      );
+      expect(goal.semanticsLabel, contains('Mastery pays 90.00M cash.'));
     });
 
     test(

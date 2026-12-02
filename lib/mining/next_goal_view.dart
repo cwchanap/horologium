@@ -1,4 +1,5 @@
 import 'package:horologium/mining/mining_content.dart';
+import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/mining_state.dart';
 import 'package:horologium/mining/site_mining_layout.dart';
 
@@ -65,6 +66,7 @@ class MiningNextGoalView {
     required this.cash,
     this.cashCost,
     this.sellWouldAfford = false,
+    this.rewardCash,
   });
 
   final MiningGoalKind kind;
@@ -79,6 +81,14 @@ class MiningNextGoalView {
 
   /// Selling every unlocked planet's cargo would cover [cashCost].
   final bool sellWouldAfford;
+
+  /// Authored completion reward attached to this goal; null when the goal
+  /// carries none. Rendered as its own reserved label so the compact strip
+  /// cannot truncate it away.
+  final int? rewardCash;
+
+  String? get rewardLabel =>
+      rewardCash == null ? null : '+${formatMiningCash(rewardCash!)}';
 
   bool get isCashGated => cashCost != null;
 
@@ -102,7 +112,11 @@ class MiningNextGoalView {
     final cashPart = cost == null
         ? ''
         : ' ${formatMiningCash(cash)} of ${formatMiningCash(cost)} cash.';
-    return 'Next goal: $title. $detail$cashPart';
+    final reward = rewardCash;
+    final rewardPart = reward == null
+        ? ''
+        : ' Mastery pays ${formatMiningCash(reward)} cash.';
+    return 'Next goal: $title. $detail$cashPart$rewardPart';
   }
 
   /// [sellableValue] is the floored sale value across all unlocked planets
@@ -203,9 +217,11 @@ class _GoalLadder {
     target: const MiningGoalTarget.none(),
   );
 
-  /// The next step toward [site]'s Motherlode. A spent site keeps digging
-  /// with its own crew even when the dock is empty; only a planet with no
-  /// rigs left at all falls back to a spawn cost.
+  /// The next step toward [site]'s Motherlode. A site advances only while a
+  /// rig works a still-unexhausted finite mine in the prerequisite band; a
+  /// rig on a lower or already-counted mine has to move first. Every move
+  /// instruction uses the controller's own slot, capacity and exact-cargo
+  /// rules, so the goal never names an action the player cannot take.
   MiningNextGoalView _motherlode(MiningSiteDefinition site) {
     final planetId = content.planetForSite(site.id);
     final planet = content.planet(planetId);
@@ -221,84 +237,311 @@ class _GoalLadder {
     final hasDockRig = state.docks[planetId]!.values.any(
       (tier) => tier != null,
     );
-    final siteStaffed = progress.rigPlacements.isNotEmpty;
-    final planetStaffed = planet.sites.any(
-      (candidate) => state.sites[candidate.id]!.rigPlacements.isNotEmpty,
-    );
     final isFinalSite =
         planet.sites
             .where((candidate) => !commissioned.contains(candidate.id))
             .length ==
         1;
-    // The reward is never the next action: keep it beside the instruction.
-    final reward = motherlodeOpen && isFinalSite && planet.masteryRewardCash > 0
-        ? ' Last ${planet.name} site: mastery pays '
-              '+${formatMiningCash(planet.masteryRewardCash)} cash.'
-        : '';
+    // The reward is its own reserved strip suffix, never part of the sentence
+    // the compact row ellipsizes.
+    final rewardCash =
+        motherlodeOpen && isFinalSite && planet.masteryRewardCash > 0
+        ? planet.masteryRewardCash
+        : null;
 
     if (motherlodeOpen) {
+      final motherlodeIndex = site.deposits.indexWhere(
+        (deposit) => bandForDeposit(deposit) == MiningBand.motherlode,
+      );
+      final canDeploy =
+          hasDockRig && _canPlaceOn(site, progress, layout, motherlodeIndex);
+      if (canDeploy) {
+        return _plain(
+          kind: MiningGoalKind.commissionSite,
+          title: title,
+          detail: 'Deploy a rig on the Motherlode.',
+          target: target,
+          rewardCash: rewardCash,
+        );
+      }
+      if (progress.rigPlacements.isNotEmpty) {
+        return _plain(
+          kind: MiningGoalKind.commissionSite,
+          title: title,
+          detail: _recallOrSell(
+            site: site,
+            progress: progress,
+            planetId: planetId,
+            destination: 'the Motherlode',
+            deferToAnotherSite: false,
+          ),
+          target: target,
+          rewardCash: rewardCash,
+        );
+      }
       if (hasDockRig) {
         return _plain(
           kind: MiningGoalKind.commissionSite,
           title: title,
-          detail: 'Deploy a rig on the Motherlode.$reward',
+          detail: 'Deploy a rig on the Motherlode.',
           target: target,
+          rewardCash: rewardCash,
         );
       }
-      if (planetStaffed) {
+      if (_otherStaffed(planetId, site.id)) {
         return _plain(
           kind: MiningGoalKind.commissionSite,
           title: title,
-          detail: 'Recall a rig and deploy it on the Motherlode.$reward',
+          detail: _recallOrSell(
+            site: site,
+            progress: progress,
+            planetId: planetId,
+            destination: 'the Motherlode',
+            deferToAnotherSite: true,
+          ),
           target: target,
+          rewardCash: rewardCash,
         );
       }
-      final spawnDetail =
-          'Spawn a rig for ${formatMiningCash(planet.rigSpawnCost)} cash, '
-          'then deploy it on the Motherlode.$reward';
-      return _cashGoal(
-        kind: MiningGoalKind.commissionSite,
+      return _spawnGoal(
+        planet: planet,
         title: title,
-        cost: planet.rigSpawnCost,
-        defaultDetail: spawnDetail,
-        readyDetail: spawnDetail,
         target: target,
+        deployDetail: 'then deploy it on the Motherlode.',
+        rewardCash: rewardCash,
       );
     }
 
     final lockedBand = MiningBand.values[layout.openBands];
     final previousBand = MiningBand.values[layout.openBands - 1];
     final remaining = (2 - layout.exhaustedCounts[previousBand]!).clamp(0, 2);
+    final moreLabel = remaining == 1
+        ? _singularBand(previousBand)
+        : previousBand.label.toLowerCase();
     final digDetail =
-        'Exhaust $remaining more ${previousBand.label.toLowerCase()} '
+        'Exhaust $remaining more $moreLabel '
         'to open the ${lockedBand.label.toLowerCase()}.';
-    if (siteStaffed) {
+    final needed = _neededMines(site, progress, previousBand);
+    if (_isDigging(needed, progress, layout)) {
       return _plain(
         kind: MiningGoalKind.commissionSite,
         title: title,
         detail: digDetail,
         target: target,
+        rewardCash: rewardCash,
       );
     }
-    if (hasDockRig) {
+
+    final canDeploy =
+        hasDockRig &&
+        needed.any((index) => _canPlaceOn(site, progress, layout, index));
+    if (canDeploy) {
       return _plain(
         kind: MiningGoalKind.commissionSite,
         title: title,
         detail: 'Deploy a rig beside a resource.',
         target: target,
+        rewardCash: rewardCash,
       );
     }
-    if (planetStaffed) {
+    if (progress.rigPlacements.isNotEmpty) {
       return _plain(
         kind: MiningGoalKind.commissionSite,
         title: title,
-        detail: 'Recall a rig from another site and deploy it here.',
+        detail: _recallOrSell(
+          site: site,
+          progress: progress,
+          planetId: planetId,
+          destination: 'a ${_singularBand(previousBand)}',
+          deferToAnotherSite: false,
+        ),
         target: target,
+        rewardCash: rewardCash,
       );
     }
+    if (hasDockRig) {
+      // A dock rig with no free site slot is handled above; a free slot and
+      // an unoccupied needed mine always has a legal perimeter cell.
+      return _plain(
+        kind: MiningGoalKind.commissionSite,
+        title: title,
+        detail: 'Deploy a rig beside a resource.',
+        target: target,
+        rewardCash: rewardCash,
+      );
+    }
+    if (_otherStaffed(planetId, site.id)) {
+      return _plain(
+        kind: MiningGoalKind.commissionSite,
+        title: title,
+        detail: _recallOrSell(
+          site: site,
+          progress: progress,
+          planetId: planetId,
+          destination: 'a ${_singularBand(previousBand)}',
+          deferToAnotherSite: true,
+        ),
+        target: target,
+        rewardCash: rewardCash,
+      );
+    }
+    return _spawnGoal(
+      planet: planet,
+      title: title,
+      target: target,
+      deployDetail: 'then deploy it.',
+      rewardCash: rewardCash,
+    );
+  }
+
+  /// Exact finite mines in [band] that still need a distinct exhaustion.
+  List<int> _neededMines(
+    MiningSiteDefinition site,
+    SiteProgress progress,
+    MiningBand band,
+  ) => [
+    for (var index = 0; index < site.deposits.length; index++)
+      if (bandForDeposit(site.deposits[index]) == band &&
+          !progress.mines[index].everExhausted &&
+          content.maxMineHp(site.id, index) != null)
+        index,
+  ];
+
+  /// Whether any placed rig currently works one of [needed]'s mines.
+  bool _isDigging(
+    List<int> needed,
+    SiteProgress progress,
+    SiteMiningLayout layout,
+  ) {
+    for (var index = 0; index < progress.rigPlacements.length; index++) {
+      final mineIndex = layout.rigMineIndex[index];
+      if (needed.contains(mineIndex) && layout.isWorking(mineIndex)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Whether a dock rig can legally deploy onto [mineIndex] right now.
+  bool _canPlaceOn(
+    MiningSiteDefinition site,
+    SiteProgress progress,
+    SiteMiningLayout layout,
+    int mineIndex,
+  ) {
+    if (mineIndex < 0 ||
+        progress.rigPlacements.length >=
+            MiningContentRegistry.maxDeployedRigsPerSite) {
+      return false;
+    }
+    final deposit = site.deposits[mineIndex];
+    final rigsOnMine = layout.rigMineIndex
+        .where((index) => index == mineIndex)
+        .length;
+    if (rigsOnMine >= deposit.capacity) return false;
+    return site.perimeterCellsByDeposit[deposit]!.any(
+      (cell) => evaluateMiningPlacement(
+        gridWidth: site.gridWidth,
+        gridHeight: site.gridHeight,
+        deposits: site.deposits,
+        occupiedRigCells: progress.rigPlacements.map(
+          (placement) => placement.cell,
+        ),
+        candidate: cell,
+        openBands: layout.openBands,
+        maxRigCount: MiningContentRegistry.maxDeployedRigsPerSite,
+      ).isAllowed,
+    );
+  }
+
+  /// The exact controller rule for a recall: cargo may not exceed the
+  /// post-recall weighted capacity of [site].
+  bool _fitsAfterRecall(
+    MiningSiteDefinition site,
+    SiteProgress progress,
+    MiningGridCell cell,
+  ) => !progress.cargoExceeds(
+    content.effectiveSiteCapacity(
+      site.id,
+      miningRigContributions(
+        site: site,
+        placements: progress.rigPlacements,
+        excludingCell: cell,
+      ),
+      state.technology.logistics,
+    ),
+  );
+
+  bool _hasRecallableRig(MiningSiteDefinition site, SiteProgress progress) =>
+      progress.rigPlacements.any(
+        (placement) => _fitsAfterRecall(site, progress, placement.cell),
+      );
+
+  bool _hasEmptyDockBay(MiningPlanetId planetId) =>
+      state.docks[planetId]!.values.any((tier) => tier == null);
+
+  bool _otherStaffed(MiningPlanetId planetId, MiningSiteId except) => content
+      .planet(planetId)
+      .sites
+      .any(
+        (candidate) =>
+            candidate.id != except &&
+            state.sites[candidate.id]!.rigPlacements.isNotEmpty,
+      );
+
+  bool _otherHasRecallableRig(MiningPlanetId planetId, MiningSiteId except) {
+    for (final candidate in content.planet(planetId).sites) {
+      if (candidate.id == except) continue;
+      final progress = state.sites[candidate.id]!;
+      if (progress.rigPlacements.isNotEmpty &&
+          _hasRecallableRig(candidate, progress)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// One recall instruction, including the exact-cargo Sell block and a
+  /// shared dock with no empty bay.
+  String _recallOrSell({
+    required MiningSiteDefinition site,
+    required SiteProgress progress,
+    required MiningPlanetId planetId,
+    required String destination,
+    required bool deferToAnotherSite,
+  }) {
+    final from = deferToAnotherSite ? ' from another site' : '';
+    if (!_hasEmptyDockBay(planetId)) {
+      return 'Free a dock bay, then recall a rig$from.';
+    }
+    final recallable = deferToAnotherSite
+        ? _otherHasRecallableRig(planetId, site.id)
+        : _hasRecallableRig(site, progress);
+    if (recallable) {
+      return deferToAnotherSite
+          ? 'Recall a rig from another site and deploy it on $destination.'
+          : 'Recall a rig and deploy it on $destination.';
+    }
+    return 'Sell cargo, then recall a rig$from to $destination.';
+  }
+
+  String _singularBand(MiningBand band) => switch (band) {
+    MiningBand.pockets => 'pocket',
+    MiningBand.seams => 'seam',
+    MiningBand.lodes => 'lode',
+    MiningBand.motherlode => 'Motherlode',
+  };
+
+  MiningNextGoalView _spawnGoal({
+    required MiningPlanetDefinition planet,
+    required String title,
+    required MiningGoalTarget target,
+    required String deployDetail,
+    required int? rewardCash,
+  }) {
     final spawnDetail =
         'Spawn a rig for ${formatMiningCash(planet.rigSpawnCost)} cash, '
-        'then deploy it.';
+        '$deployDetail';
     return _cashGoal(
       kind: MiningGoalKind.commissionSite,
       title: title,
@@ -306,6 +549,7 @@ class _GoalLadder {
       defaultDetail: spawnDetail,
       readyDetail: spawnDetail,
       target: target,
+      rewardCash: rewardCash,
     );
   }
 
@@ -335,6 +579,7 @@ class _GoalLadder {
     required String defaultDetail,
     required String readyDetail,
     required MiningGoalTarget target,
+    int? rewardCash,
   }) {
     final ready = state.cash >= cost;
     final sellWouldAfford = !ready && state.cash + sellableValue >= cost;
@@ -350,6 +595,7 @@ class _GoalLadder {
       cash: state.cash,
       cashCost: cost,
       sellWouldAfford: sellWouldAfford,
+      rewardCash: rewardCash,
     );
   }
 
@@ -358,11 +604,13 @@ class _GoalLadder {
     required String title,
     required String detail,
     required MiningGoalTarget target,
+    int? rewardCash,
   }) => MiningNextGoalView(
     kind: kind,
     title: title,
     detail: detail,
     target: target,
     cash: state.cash,
+    rewardCash: rewardCash,
   );
 }
