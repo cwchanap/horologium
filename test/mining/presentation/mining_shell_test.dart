@@ -24,6 +24,7 @@ import 'package:horologium/mining/presentation/mine_site_screen.dart';
 import 'package:horologium/mining/presentation/mining_shell.dart';
 import 'package:horologium/mining/presentation/mining_theme.dart';
 import 'package:horologium/mining/presentation/mining_visuals.dart';
+import 'package:horologium/mining/site_deck_view.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/fake_background_music_player.dart';
@@ -5263,6 +5264,24 @@ void main() {
         storageAlerts: StorageAlerts(platform: platform),
       );
       expect(shellHandles(tester).controller.recoveredFromInvalidSave, isFalse);
+      final loaded = shellHandles(tester).controller.state;
+      final definition = content.site(MiningSiteId.landingBasin);
+      final dryIndex = definition.deposits.indexOf(
+        uniqueAdjacentDeposit(
+          deposits: definition.deposits,
+          cell: landingRigCell,
+        )!,
+      );
+      final landing = loaded.sites[MiningSiteId.landingBasin]!;
+      expect(landing.rigPlacements, [
+        MiningRigPlacement(tier: RigTier.t1, cell: landingRigCell),
+      ]);
+      expect(landing.mines[dryIndex].remainingHp, 0);
+      expect(
+        landing.mines[dryIndex].refillAtUtc,
+        _start.add(const Duration(hours: 1)),
+      );
+      expect(nextStorageFull(content, loaded), isNull);
 
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
       await tester.pump();
@@ -5434,12 +5453,20 @@ void main() {
       tester,
     ) async {
       final repository = DelayedMiningSaveRepository();
-      await repository.save(deployedLandingState(_start));
+      await repository.save(unlimitedLandingState(_start));
       final platform = FakeStorageAlertPlatform();
       await pumpShell(
         tester,
+        content: unlimitedMiningContent,
         repository: repository,
         storageAlerts: StorageAlerts(platform: platform),
+      );
+      expect(
+        nextStorageFull(
+          unlimitedMiningContent,
+          shellHandles(tester).controller.state,
+        ),
+        isNotNull,
       );
 
       repository.delayNextSave = true;
@@ -5643,15 +5670,23 @@ void main() {
       'a disposed shell cannot rearm the alert after a shell reentry',
       (tester) async {
         final repository = DelayedMiningSaveRepository();
-        await repository.save(deployedLandingState(_start));
+        await repository.save(unlimitedLandingState(_start));
         final firstPlatform = FakeStorageAlertPlatform();
         await pumpShell(
           tester,
+          content: unlimitedMiningContent,
           repository: repository,
           clock: TestClock(_start),
           storageAlerts: StorageAlerts(platform: firstPlatform),
         );
         expect(firstPlatform.cancelAllCount, 1);
+        expect(
+          nextStorageFull(
+            unlimitedMiningContent,
+            shellHandles(tester).controller.state,
+          ),
+          isNotNull,
+        );
 
         // Leaving mining stalls inside the dispose checkpoint's save...
         repository.delayNextSave = true;
@@ -5663,9 +5698,17 @@ void main() {
         final secondPlatform = FakeStorageAlertPlatform();
         await pumpShell(
           tester,
+          content: unlimitedMiningContent,
           repository: repository,
           clock: TestClock(_start),
           storageAlerts: StorageAlerts(platform: secondPlatform),
+        );
+        expect(
+          nextStorageFull(
+            unlimitedMiningContent,
+            shellHandles(tester).controller.state,
+          ),
+          isNotNull,
         );
 
         repository.allowSave.complete();
@@ -5741,16 +5784,24 @@ void main() {
       'a schedule queued behind a slow request drops after a shell reentry',
       (tester) async {
         final repository = CountingMiningSaveRepository();
-        await repository.save(deployedLandingState(_start));
+        await repository.save(unlimitedLandingState(_start));
         final firstPlatform = FakeStorageAlertPlatform();
         final firstAlerts = StorageAlerts(platform: firstPlatform);
         await pumpShell(
           tester,
+          content: unlimitedMiningContent,
           repository: repository,
           clock: TestClock(_start),
           storageAlerts: firstAlerts,
         );
         expect(firstPlatform.cancelAllCount, 1);
+        expect(
+          nextStorageFull(
+            unlimitedMiningContent,
+            shellHandles(tester).controller.state,
+          ),
+          isNotNull,
+        );
 
         // An OS permission prompt can outlive the shell: it holds the
         // first queue open while the dispose projection enqueues its
@@ -5768,11 +5819,19 @@ void main() {
         final secondPlatform = FakeStorageAlertPlatform();
         await pumpShell(
           tester,
+          content: unlimitedMiningContent,
           repository: repository,
           clock: TestClock(_start),
           storageAlerts: StorageAlerts(platform: secondPlatform),
         );
         expect(secondPlatform.cancelAllCount, 1);
+        expect(
+          nextStorageFull(
+            unlimitedMiningContent,
+            shellHandles(tester).controller.state,
+          ),
+          isNotNull,
+        );
 
         firstPlatform.permissionGate!.complete();
         await tester.pump();
