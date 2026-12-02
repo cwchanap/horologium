@@ -47,6 +47,13 @@ final MiningGridCell osmiumDeployCell = firstPlayableCell(
   MiningContentRegistry.stellarMining().site(MiningSiteId.osmiumCaldera),
 );
 
+/// Refilled history for the two authored mines in each band below the
+/// Motherlode: the minimum legal state for a commissioned site.
+List<MineProgress> commissionedMineHistory() => [
+  for (var index = 0; index < MiningContentRegistry.minesPerSite; index++)
+    MineProgress(everExhausted: const {0, 1, 4, 5, 7, 8}.contains(index)),
+];
+
 /// Every Homeworld site commissioned, as after Homeworld mastery.
 MiningSave homeworldMasteredState(
   DateTime now, {
@@ -66,6 +73,7 @@ MiningSave homeworldMasteredState(
         site.id: base.sites[site.id]!.copyWith(
           unlocked: true,
           commissioned: true,
+          mines: commissionedMineHistory(),
         ),
     },
   );
@@ -87,6 +95,7 @@ MiningSave finalPlanetMasteredState(DateTime now) {
           site.id: base.sites[site.id]!.copyWith(
             unlocked: true,
             commissioned: true,
+            mines: commissionedMineHistory(),
           ),
     },
   );

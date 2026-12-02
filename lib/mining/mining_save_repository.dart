@@ -437,13 +437,15 @@ class MiningSaveRepository {
       if (remaindersRaw != null && (!unlocked || !planetUnlocked)) {
         throw FormatException('locked site ${id.name} cannot have remainders');
       }
-      final rigPlacements = _decodeRigPlacements(
+      final decodedPlacements = _decodeRigPlacements(
         siteRaw['rigPlacements'],
         definition,
       );
+      final rigPlacements = decodedPlacements.placements;
+      final contributions = decodedPlacements.contributions;
       final capacity = content.effectiveSiteCapacity(
         id,
-        miningRigContributions(site: definition, placements: rigPlacements),
+        contributions,
         logistics,
       );
       final remainders = _decodeRemainders(
@@ -451,12 +453,13 @@ class MiningSaveRepository {
         definition,
         cargoAllowed: capacity > 0,
       );
-      final mines = _decodeMines(
+      final decodedMines = _decodeMines(
         siteRaw['mines'],
         definition,
         mustBePristine: !unlocked || !planetUnlocked,
         hpRemainders: remainders?.hp,
       );
+      final mines = decodedMines.mines;
       if (!unlocked &&
           (commissioned ||
               storedAmount != 0 ||
@@ -478,7 +481,7 @@ class MiningSaveRepository {
           );
         }
       }
-      sites[id] = SiteProgress(
+      final progress = SiteProgress(
         unlocked: unlocked,
         commissioned: commissioned,
         storedAmount: normalizedStored,
@@ -486,6 +489,51 @@ class MiningSaveRepository {
         mines: mines,
         cargoRemainder: cargoRemainder,
       );
+      // Depth comes from the decoded exhaustion history. The validated
+      // placement targets are reused for both checks, so no second spatial
+      // evaluation runs here.
+      final openBands = SiteMiningLayout.of(
+        content: content,
+        site: definition,
+        progress: progress,
+      ).openBands;
+      for (final contribution in contributions) {
+        if (!isMiningBandOpen(
+          footprint: contribution.depositSize,
+          openBands: openBands,
+        )) {
+          throw FormatException(
+            'site ${id.name} has a placement in a closed depth band',
+          );
+        }
+        if (contribution.depositSize == MiningBand.motherlode.footprint &&
+            !commissioned) {
+          throw FormatException(
+            'site ${id.name} has a Motherlode placement without commissioning',
+          );
+        }
+      }
+      for (var index = 0; index < definition.deposits.length; index++) {
+        if (!isMiningBandOpen(
+              footprint: definition.deposits[index].size,
+              openBands: openBands,
+            ) &&
+            !decodedMines.pristineEligible[index]) {
+          throw FormatException(
+            'site ${id.name} mine $index is closed but not pristine',
+          );
+        }
+      }
+      if (commissioned &&
+          !isMiningBandOpen(
+            footprint: MiningBand.motherlode.footprint,
+            openBands: openBands,
+          )) {
+        throw FormatException(
+          'site ${id.name} cannot be commissioned without an open Motherlode',
+        );
+      }
+      sites[id] = progress;
     }
     return sites;
   }
@@ -549,7 +597,7 @@ class MiningSaveRepository {
     return (cargo: cargo, hp: hp);
   }
 
-  List<MineProgress> _decodeMines(
+  ({List<MineProgress> mines, List<bool> pristineEligible}) _decodeMines(
     Object? raw,
     MiningSiteDefinition definition, {
     required bool mustBePristine,
@@ -566,6 +614,7 @@ class MiningSaveRepository {
     }
 
     final decoded = <MineProgress>[];
+    final pristineEligible = <bool>[];
     for (var index = 0; index < raw.length; index++) {
       final mine = _decodeMine(
         raw[index],
@@ -578,9 +627,32 @@ class MiningSaveRepository {
           'locked',
         );
       }
+      // Recorded before normalization: a supplied HP at or above the authored
+      // max is still full and therefore eligible in a closed band.
+      pristineEligible.add(_isPristineEligible(mine, definition, index));
       decoded.add(_normalizeMine(mine, definition, index));
     }
-    return List<MineProgress>.unmodifiable(decoded);
+    return (
+      mines: List<MineProgress>.unmodifiable(decoded),
+      pristineEligible: pristineEligible,
+    );
+  }
+
+  /// Whether a decoded mine would be pristine once the full/over-max canonical
+  /// form is applied. Closed bands use this before `_normalizeMine` discards
+  /// the supplied full HP value.
+  bool _isPristineEligible(
+    MineProgress mine,
+    MiningSiteDefinition definition,
+    int index,
+  ) {
+    final maxHp = content.maxMineHp(definition.id, index);
+    if (maxHp == null) return mine.isPristine;
+    final remainingHp = mine.remainingHp;
+    return !mine.everExhausted &&
+        mine.refillAtUtc == null &&
+        mine.hpRemainder == null &&
+        (remainingHp == null || remainingHp >= maxHp);
   }
 
   MineProgress _decodeMine(
@@ -734,10 +806,11 @@ class MiningSaveRepository {
     return mine;
   }
 
-  List<MiningRigPlacement> _decodeRigPlacements(
-    Object? raw,
-    MiningSiteDefinition definition,
-  ) {
+  ({
+    List<MiningRigPlacement> placements,
+    List<MiningRigContribution> contributions,
+  })
+  _decodeRigPlacements(Object? raw, MiningSiteDefinition definition) {
     if (raw is! List<Object?>) {
       throw FormatException(
         'site ${definition.id.name} rigPlacements must be a list',
@@ -750,6 +823,7 @@ class MiningSaveRepository {
       );
     }
     final decoded = <MiningRigPlacement>[];
+    final contributions = <MiningRigContribution>[];
     for (final entryRaw in raw) {
       if (entryRaw is! Map<String, Object?>) {
         throw FormatException(
@@ -797,8 +871,10 @@ class MiningSaveRepository {
         );
       }
       decoded.add(MiningRigPlacement(tier: tier, cell: cell));
+      // Reuse the validated target for weighted capacity and the depth check.
+      contributions.add((tier: tier, depositSize: result.target!.size));
     }
-    return decoded;
+    return (placements: decoded, contributions: contributions);
   }
 
   RigTier? _decodeRigTier(Object? raw) {
