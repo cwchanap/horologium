@@ -973,13 +973,13 @@ void main() {
       );
 
       expect(goal.isCashGated, isTrue);
-      expect(goal.cashCost, 8_000_000);
+      expect(goal.cashCost, 4_000_000);
       expect(goal.rewardCash, 90_000_000);
       expect(goal.rewardLabel, '+90.00M');
       expect(
         goal.semanticsLabel,
         contains(
-          'Spawn a rig for 8.00M cash, then deploy it on the '
+          'Spawn a rig for 4.00M cash, then deploy it on the '
           'Motherlode.',
         ),
       );

@@ -1,3 +1,7 @@
+// The journey prints its complete evidence before any pacing assertion so an
+// early band failure cannot hide the other gates in the CI log.
+// ignore_for_file: avoid_print
+
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -36,18 +40,13 @@ Future<void> expectAction(
   expect(result.isSuccess, isTrue, reason: '$label failed: ${result.message}');
 }
 
-/// First row-major legal deploy cell per site at its first playable
-/// Surveying level (the journey only ever deploys at or above it).
-final journeyCell = () {
-  final content = MiningContentRegistry.stellarMining();
-  return {
-    for (final id in MiningSiteId.values)
-      id: firstPlayableCell(content.site(id)),
-  };
-}();
+int _compareCells(MiningGridCell a, MiningGridCell b) {
+  final row = a.y.compareTo(b.y);
+  return row != 0 ? row : a.x.compareTo(b.x);
+}
 
-/// One purchase the player could make between visits: what it costs, the
-/// cash per visit it adds, and how to buy it through public actions.
+/// One purchase the player could make: what it costs, the cash per visit it
+/// adds, and how to buy it through public actions.
 typedef _Investment = ({
   String label,
   int cost,
@@ -55,22 +54,88 @@ typedef _Investment = ({
   Future<void> Function() buy,
 });
 
-/// A returning player driven only through public controller actions.
+/// The policy's one selection rule. First enumeration wins a tie; the
+/// cost/gain bound is strict.
+_Investment? _bestInvestment(
+  List<_Investment> options, {
+  required int cash,
+  required double visitsLeft,
+}) {
+  _Investment? best;
+  for (final option in options) {
+    if (option.gain <= 0 || option.cost > cash) continue;
+    if (option.cost / option.gain >= visitsLeft) continue;
+    if (best == null || option.gain / option.cost > best.gain / best.cost) {
+      best = option;
+    }
+  }
+  return best;
+}
+
+typedef _PlannedRig = ({
+  int rigIndex,
+  RigTier tier,
+  MiningGridCell cell,
+  bool working,
+});
+
+class _CountingMiningSaveRepository extends MiningSaveRepository {
+  _CountingMiningSaveRepository({super.content});
+
+  int saves = 0;
+
+  @override
+  Future<void> save(MiningSave state) async {
+    saves++;
+    await super.save(state);
+  }
+}
+
+/// A returning player driven only through public controller actions and the
+/// frozen HPA-1244 policy in design §5.
 ///
-/// Each visit lets [step] pass, then sells every unlocked planet's cargo in
-/// one sale, as a returning player collects everything. Between visits it
-/// buys the rig or technology with the best payback whenever that payback
-/// is shorter than the wait for the current progression target.
+/// One visit advances the clock by exactly [step], refreshes, sells every
+/// unlocked planet's cargo in one sale, buys affordable progression, reassigns
+/// the existing crews with real recall/deploy, then makes discretionary
+/// income-payback purchases. No action between those steps advances the clock.
 class JourneyPlayer {
-  JourneyPlayer(this.controller, this.clock, this.content);
+  JourneyPlayer(this.controller, this.clock, this.content, {this.run = 1});
 
   final MiningController controller;
   final TestClock clock;
   final MiningContentRegistry content;
+  final int run;
+
   Duration step = const Duration(minutes: 1);
   int visits = 0;
+  int lastSaleRevenue = 0;
+  final List<String> purchases = [];
+  final List<String> milestones = [];
+  final List<String> targets = [];
+  String? _lastTarget;
+
+  void Function()? onRefreshed;
+  void Function(MiningPlanetId planet)? onPlanetStarted;
+  void Function(MiningPlanetId planet)? onPlanetMastered;
+  void Function(MiningSiteId site)? onSiteCommissioned;
 
   MiningSave get state => controller.state;
+  int get cash => state.cash;
+
+  Iterable<MiningSiteId> get commissioned => state.sites.entries
+      .where((entry) => entry.value.commissioned)
+      .map((entry) => entry.key);
+
+  String _t() => clock.now.toIso8601String();
+
+  /// The newest unlocked planet is the only phase still being progressed.
+  MiningPlanetId get frontier {
+    var result = MiningPlanetId.homeworld;
+    for (final id in MiningPlanetId.values) {
+      if (state.unlockedPlanetIds.contains(id)) result = id;
+    }
+    return result;
+  }
 
   Future<void> travel(MiningPlanetId planet) async {
     if (state.activePlanetId == planet) return;
@@ -80,211 +145,766 @@ class JourneyPlayer {
     );
   }
 
+  Future<void> _restoreFrontier() async {
+    final planet = frontier;
+    if (state.activePlanetId != planet) {
+      await expectAction(
+        'return to ${planet.name}',
+        controller.switchPlanet(planet),
+      );
+    }
+  }
+
+  Future<MiningActionResult> deploy(
+    DockBayId bay,
+    MiningSiteId siteId,
+    MiningGridCell cell,
+  ) async {
+    final definition = content.site(siteId);
+    final beforeCommissioned = state.sites[siteId]!.commissioned;
+    final cashBefore = state.cash;
+    final result = await controller.deployRig(bay, siteId, cell);
+    expect(
+      result.isSuccess,
+      isTrue,
+      reason: 'deploy $bay to ${definition.name} at $cell: ${result.message}',
+    );
+    final afterCommissioned = state.sites[siteId]!.commissioned;
+    if (beforeCommissioned) {
+      expect(
+        afterCommissioned,
+        isTrue,
+        reason: '${definition.name} never loses commissioning',
+      );
+    } else {
+      final target = uniqueAdjacentDeposit(
+        deposits: definition.deposits,
+        cell: cell,
+      );
+      expect(target, isNotNull, reason: '${definition.name} deploy target');
+      expect(
+        afterCommissioned,
+        bandForDeposit(target!) == MiningBand.motherlode,
+        reason:
+            '${definition.name} commissions only on Motherlode arrival, not '
+            'at $cell',
+      );
+    }
+    if (!beforeCommissioned && afterCommissioned) {
+      milestones.add('COMMISSIONED ${definition.name}');
+      debugPrint(
+        'COMMISSION run=$run visit=$visits step=${step.inMinutes}m '
+        't=${_t()} site=${definition.name} cell=$cell',
+      );
+      onSiteCommissioned?.call(siteId);
+    }
+
+    final planetId = content.planetForSite(siteId);
+    final planet = content.planet(planetId);
+    if (result.masteredPlanetId != null) {
+      expect(result.masteredPlanetId, planetId);
+      expect(
+        result.message,
+        planet.masteryRewardCash > 0
+            ? '${planet.name.split(' ').first} mastered — '
+                  '+${formatMiningCash(planet.masteryRewardCash)} cash.'
+            : isNull,
+      );
+      expect(
+        state.cash,
+        cashBefore + planet.masteryRewardCash,
+        reason: '${planet.name} mastery is the only cash change',
+      );
+      expect(content.isPlanetMastered(planetId, commissioned), isTrue);
+      milestones.add('MASTERED ${planet.name}');
+      debugPrint(
+        'MASTERY run=$run visit=$visits step=${step.inMinutes}m t=${_t()} '
+        'planet=${planet.name} reward=${planet.masteryRewardCash} '
+        'cash=$cashBefore->${state.cash}',
+      );
+      onPlanetMastered?.call(planetId);
+    } else {
+      expect(
+        result.message,
+        isNull,
+        reason: 'a non-mastery deploy on ${definition.name}',
+      );
+      expect(state.cash, cashBefore, reason: 'deploy costs no cash');
+    }
+    return result;
+  }
+
+  Future<DockBayId> _spawn(RigTier tier) async {
+    final spawn = await controller.spawnRig(tier: tier);
+    expect(
+      spawn.isSuccess,
+      isTrue,
+      reason: 'spawn ${tier.name}: ${spawn.message}',
+    );
+    return spawn.dockBayId!;
+  }
+
   Future<void> visit() async {
     clock.advance(step);
     visits++;
     controller.refresh();
-    if (state.storedCargoAcrossUnlockedPlanets(content) > 0) {
-      final result = await controller.sellAllCargo();
-      expect(result.isSuccess, isTrue, reason: 'sell all unlocked planets');
+    onRefreshed?.call();
+    final cargo = state.storedCargoAcrossUnlockedPlanets(content);
+    if (cargo > 0) {
+      final sale = await controller.sellAllCargo();
+      expect(sale.isSuccess, isTrue, reason: 'sell all cargo: ${sale.message}');
+      lastSaleRevenue = sale.revenue ?? 0;
+    } else {
+      lastSaleRevenue = 0;
     }
+    _noteTarget();
+    await _applyProgression();
+    await _reassignAll();
+    // Reassignment can reach a mastery that switches the cash target to the
+    // next planet. Unlock it before discretionary buys, as §5 states.
+    await _applyProgression();
+    await _reassignAll();
+    _noteTarget();
+    if (content.isPlanetMastered(content.finalPlanetId, commissioned)) {
+      await _restoreFrontier();
+      return;
+    }
+    await _buyDiscretionary();
+    await _restoreFrontier();
+    _noteTarget();
   }
 
-  /// Visits until cash reaches [cashAtLeast], investing along the way.
-  Future<void> earnUntil({
-    required int cashAtLeast,
+  /// Visits until [done] holds, failing with the policy diagnostic when the
+  /// bounded guard runs out.
+  Future<void> playUntil(
+    bool Function() done, {
     required String phase,
-    int maxVisits = 200,
+    int maxVisits = 300,
   }) async {
-    final startedAt = clock.now;
-    final startVisits = visits;
-    final purchases = <String>[];
-    while (true) {
-      await _invest(cashAtLeast, purchases);
-      if (state.cash >= cashAtLeast) break;
-      if (visits - startVisits >= maxVisits) {
+    final started = visits;
+    while (!done()) {
+      if (visits - started >= maxVisits) {
         fail(
-          '$phase failed to reach cash target $cashAtLeast after '
-          '${visits - startVisits} visits of ${step.inMinutes} minutes; '
-          'current cash=${state.cash}; '
-          'income per visit=${incomePerVisit().floor()}',
+          'playUntil phase "$phase" did not finish after $maxVisits visits '
+          'of ${step.inMinutes} minutes (total visits=$visits, cash=$cash, '
+          'active=${state.activePlanetId.name}, frontier=${frontier.name}, '
+          'income=${_incomePerVisit().toStringAsFixed(2)}, '
+          'target=${_targetLabel()}, purchases=${purchases.length})',
         );
       }
       await visit();
     }
-    final hours = clock.now.difference(startedAt).inMinutes / 60;
     debugPrint(
-      'CADENCE step=${step.inMinutes}m phase=$phase '
-      'elapsed=${hours.toStringAsFixed(1)}h visits=${visits - startVisits} '
-      'cash=${state.cash} bought=${purchases.join(',')}',
+      'PHASE run=$run phase="$phase" elapsedVisits=${visits - started} '
+      'totalVisits=$visits t=${_t()}',
     );
   }
 
-  List<MiningRigContribution> _rigs(MiningSiteId id) => miningRigContributions(
-    site: content.site(id),
-    placements: state.sites[id]!.rigPlacements,
-  );
+  String _targetLabel() {
+    if (content.isPlanetMastered(content.finalPlanetId, commissioned)) {
+      return 'complete';
+    }
+    return _progressionTarget()?.label ?? 'mastery-wait';
+  }
 
-  double _siteIncome(
-    MiningSiteId id,
-    List<MiningRigContribution> rigs,
-    TechnologyLevels tech,
+  void _noteTarget() {
+    final target = _progressionTarget();
+    final complete = content.isPlanetMastered(
+      content.finalPlanetId,
+      commissioned,
+    );
+    final label = complete ? 'complete' : target?.label ?? 'mastery-wait';
+    if (label == _lastTarget) return;
+    _lastTarget = label;
+    final income = _incomePerVisit();
+    final horizon = complete
+        ? 'complete'
+        : target == null
+        ? 'horizon=8'
+        : 'cashTarget=${target.cost} '
+              'visitsLeft=${income <= 0 ? 'inf' : ((target.cost - cash) / income).toStringAsFixed(2)}';
+    final line =
+        'TARGET run=$run visit=$visits step=${step.inMinutes}m t=${_t()} '
+        'frontier=${frontier.name} label="$label" $horizon cash=$cash '
+        'income=${income.toStringAsFixed(2)}';
+    targets.add(line);
+    debugPrint(line);
+  }
+
+  ({String label, int cost, Future<void> Function() run})?
+  _progressionTarget() {
+    final planetId = frontier;
+    final planet = content.planet(planetId);
+    final nextPlanetId = planetId.index + 1 < MiningPlanetId.values.length
+        ? MiningPlanetId.values[planetId.index + 1]
+        : null;
+    final mastered = content.isPlanetMastered(planetId, commissioned);
+
+    if (!mastered) {
+      for (final site in planet.sites) {
+        final progress = state.sites[site.id]!;
+        if (!progress.unlocked) {
+          final cost =
+              _missingSurveyingCost(site.requiredSurveyingLevel) +
+              site.unlockCost +
+              planet.rigSpawnCost;
+          return (
+            label: '${planet.name} ${site.name} entry',
+            cost: cost,
+            run: () => _enterSite(site),
+          );
+        }
+        if (progress.rigPlacements.isEmpty) {
+          return (
+            label: '${planet.name} ${site.name} provision',
+            cost: planet.rigSpawnCost,
+            run: () => _provision(site),
+          );
+        }
+      }
+      // Everything is provisioned and the next planet's required Surveying
+      // is the remaining cash target. An unmastered but fully provisioned
+      // frontier has no cash target: §5's fixed eight-visit fallback applies.
+      final required = nextPlanetId == null
+          ? 0
+          : content.planet(nextPlanetId).unlockRequiredSurveyingLevel;
+      if (state.technology.surveying < required) {
+        return _surveyingTarget(planet.name);
+      }
+      return null;
+    }
+
+    if (nextPlanetId == null) return null;
+    final next = content.planet(nextPlanetId);
+    if (state.technology.surveying < next.unlockRequiredSurveyingLevel) {
+      return _surveyingTarget(next.name);
+    }
+    return (
+      label: 'Unlock ${next.name}',
+      cost: next.unlockCashCost,
+      run: () => _unlockPlanet(next),
+    );
+  }
+
+  ({String label, int cost, Future<void> Function() run}) _surveyingTarget(
+    String neededFor,
   ) {
-    if (rigs.isEmpty) return 0;
-    final units = math.min(
-      content.effectiveSiteRate(id, rigs, tech.extraction) * step.inSeconds,
-      content.effectiveSiteCapacity(id, rigs, tech.logistics),
+    final level = state.technology.surveying;
+    return (
+      label: '$neededFor Surveying ${level + 1}',
+      cost: MiningContentRegistry.technologyCosts[level],
+      run: _researchSurveying,
     );
-    return content
-        .cargoValue(id, MiningAmount.decimal(units), state.relaunchCount)
-        .toDouble();
   }
 
-  Iterable<MiningSiteDefinition> get _producingSites => [
-    for (final planet in content.planets.values)
-      if (state.unlockedPlanetIds.contains(planet.id))
-        for (final site in planet.sites)
-          if (state.sites[site.id]!.commissioned) site,
-  ];
+  int _missingSurveyingCost(int required) {
+    var total = 0;
+    for (var level = state.technology.surveying; level < required; level++) {
+      total += MiningContentRegistry.technologyCosts[level];
+    }
+    return total;
+  }
 
-  double incomePerVisit([TechnologyLevels? tech]) => _producingSites.fold(
-    0,
-    (sum, site) =>
-        sum + _siteIncome(site.id, _rigs(site.id), tech ?? state.technology),
-  );
+  Future<void> _applyProgression() async {
+    for (var guard = 0; guard < 24; guard++) {
+      final target = _progressionTarget();
+      if (target == null || cash < target.cost) return;
+      final before = cash;
+      debugPrint(
+        'PROGRESS run=$run visit=$visits step=${step.inMinutes}m t=${_t()} '
+        'label="${target.label}" cost=${target.cost} cash=$before',
+      );
+      await target.run();
+      if (cash >= before) {
+        fail('Progression "${target.label}" did not spend cash.');
+      }
+    }
+    fail('Progression did not settle after 24 affordable actions.');
+  }
 
-  MiningGridCell? _freeCell(MiningSiteId id) {
-    final site = content.site(id);
-    final occupied = [
-      for (final rig in state.sites[id]!.rigPlacements) rig.cell,
-    ];
-    final openBands = SiteMiningLayout.of(
+  Future<void> _enterSite(MiningSiteDefinition site) async {
+    while (state.technology.surveying < site.requiredSurveyingLevel) {
+      await _researchSurveying();
+    }
+    await expectAction('unlock ${site.name}', controller.unlockSite(site.id));
+    purchases.add('run=$run visit=$visits unlock ${site.name}');
+    await _provision(site);
+  }
+
+  Future<void> _researchSurveying() async {
+    final level = state.technology.surveying;
+    await expectAction(
+      'research Surveying ${level + 1}',
+      controller.purchaseTechnology(TechnologyTrack.surveying),
+    );
+    purchases.add('run=$run visit=$visits Surveying ${level + 1}');
+    milestones.add('SURVEYING ${level + 1}');
+    debugPrint(
+      'PROGRESS run=$run visit=$visits t=${_t()} Surveying ${level + 1}',
+    );
+  }
+
+  Future<void> _provision(MiningSiteDefinition site) async {
+    final planetId = content.planetForSite(site.id);
+    await travel(planetId);
+    final bay = await _spawn(RigTier.t1);
+    final cell = firstPlayableCell(site);
+    await deploy(bay, site.id, cell);
+    purchases.add('run=$run visit=$visits provision ${site.name}');
+    debugPrint(
+      'PROVISION run=$run visit=$visits t=${_t()} site=${site.name} '
+      'cell=$cell',
+    );
+  }
+
+  Future<void> _unlockPlanet(MiningPlanetDefinition planet) async {
+    await expectAction(
+      'unlock ${planet.name}',
+      controller.unlockPlanet(planet.id),
+    );
+    final firstSite = planet.sites.first;
+    expect(state.activePlanetId, planet.id);
+    expect(state.docks[planet.id], {
+      DockBayId.b1: RigTier.t1,
+      DockBayId.b2: RigTier.t1,
+      DockBayId.b3: null,
+      DockBayId.b4: null,
+    });
+    expect(state.sites[firstSite.id]!.unlocked, isTrue);
+    await expectAction(
+      'merge the fresh ${planet.name} rigs',
+      controller.mergeDockRigs(DockBayId.b1, DockBayId.b2),
+    );
+    expect(state.docks[planet.id]![DockBayId.b2], RigTier.t2);
+    await deploy(DockBayId.b2, firstSite.id, firstPlayableCell(firstSite));
+    purchases.add('run=$run visit=$visits unlock ${planet.name}');
+    milestones.add('PLANET ${planet.name}');
+    debugPrint(
+      'PLANET START run=$run visit=$visits step=${step.inMinutes}m t=${_t()} '
+      'planet=${planet.name} starter=${firstSite.name}',
+    );
+    onPlanetStarted?.call(planet.id);
+  }
+
+  // ---------- Deterministic crew assignment ----------
+
+  int _mineIndex(MiningSiteDefinition site, MiningGridCell cell) => site
+      .deposits
+      .indexOf(uniqueAdjacentDeposit(deposits: site.deposits, cell: cell)!);
+
+  /// Ordered live slots: highest open band first, then earlier live bands.
+  /// Within a band, never-exhausted mines come before refilled ones in
+  /// authored order, round-robin one slot per mine before a second.
+  List<MiningGridCell> _liveCells(
+    MiningSiteDefinition site,
+    SiteProgress progress,
+    SiteMiningLayout layout,
+    int crew,
+  ) {
+    final cells = <MiningGridCell>[];
+    for (
+      var bandIndex = layout.openBands - 1;
+      bandIndex >= 0 && cells.length < crew;
+      bandIndex--
+    ) {
+      final band = MiningBand.values[bandIndex];
+      final indices = [
+        for (var index = 0; index < site.deposits.length; index++)
+          if (bandForDeposit(site.deposits[index]) == band) index,
+      ];
+      final live =
+          [
+            for (final index in indices)
+              if (layout.isWorking(index)) index,
+          ]..sort((a, b) {
+            final exhaustedA = progress.mines[a].everExhausted ? 1 : 0;
+            final exhaustedB = progress.mines[b].everExhausted ? 1 : 0;
+            if (exhaustedA != exhaustedB) {
+              return exhaustedA.compareTo(exhaustedB);
+            }
+            return a.compareTo(b);
+          });
+      for (var pass = 0; pass < 4 && cells.length < crew; pass++) {
+        var added = false;
+        for (final index in live) {
+          if (cells.length >= crew) break;
+          final deposit = site.deposits[index];
+          if (pass >= deposit.capacity) continue;
+          final perimeter = site.perimeterCellsByDeposit[deposit]!.toList()
+            ..sort(_compareCells);
+          if (pass >= perimeter.length) continue;
+          cells.add(perimeter[pass]);
+          added = true;
+        }
+        if (!added) break;
+      }
+    }
+    return cells;
+  }
+
+  MiningGridCell _parkingCell(
+    MiningSiteDefinition site,
+    SiteMiningLayout layout,
+    Set<MiningGridCell> used,
+    Map<int, int> plannedPerMine,
+  ) {
+    final candidates = <MiningGridCell>[];
+    for (var index = 0; index < site.deposits.length; index++) {
+      final deposit = site.deposits[index];
+      if (deposit.size > layout.openBands) continue;
+      if ((plannedPerMine[index] ?? 0) >= deposit.capacity) continue;
+      candidates.addAll(site.perimeterCellsByDeposit[deposit]!);
+    }
+    candidates.sort(_compareCells);
+    for (final cell in candidates) {
+      if (used.contains(cell)) continue;
+      final mine = _mineIndex(site, cell);
+      if ((plannedPerMine[mine] ?? 0) >= site.deposits[mine].capacity) {
+        continue;
+      }
+      return cell;
+    }
+    throw StateError('No legal parking cell on ${site.name}.');
+  }
+
+  /// Rank rigs by descending tier then placement order; assign them to the
+  /// ordered live slots. A surplus rig keeps its legal dry/previous cell when
+  /// free, otherwise takes the first free legal cell.
+  List<_PlannedRig> _planSite({
+    required MiningSiteDefinition site,
+    required SiteProgress progress,
+    required List<RigTier> tiers,
+  }) {
+    final layout = SiteMiningLayout.of(
       content: content,
       site: site,
-      progress: state.sites[id]!,
-    ).openBands;
-    for (final cell in deployableMiningCells(site, openBands: openBands)) {
-      final placement = evaluateMiningPlacement(
-        gridWidth: site.gridWidth,
-        gridHeight: site.gridHeight,
-        deposits: site.deposits,
-        occupiedRigCells: occupied,
-        candidate: cell,
-        openBands: openBands,
-        maxRigCount: MiningContentRegistry.maxDeployedRigsPerSite,
-      );
-      if (placement.isAllowed) return cell;
+      progress: progress,
+    );
+    final cells = _liveCells(site, progress, layout, tiers.length);
+    final ranked = [for (var index = 0; index < tiers.length; index++) index]
+      ..sort((a, b) {
+        final tier = tiers[b].index.compareTo(tiers[a].index);
+        return tier != 0 ? tier : a.compareTo(b);
+      });
+    final plan = <_PlannedRig>[];
+    final used = <MiningGridCell>{};
+    final plannedPerMine = <int, int>{};
+    for (var slot = 0; slot < cells.length; slot++) {
+      final rigIndex = ranked[slot];
+      final cell = cells[slot];
+      final mine = _mineIndex(site, cell);
+      plannedPerMine[mine] = (plannedPerMine[mine] ?? 0) + 1;
+      used.add(cell);
+      plan.add((
+        rigIndex: rigIndex,
+        tier: tiers[rigIndex],
+        cell: cell,
+        working: layout.isWorking(mine),
+      ));
+    }
+    for (var slot = cells.length; slot < ranked.length; slot++) {
+      final rigIndex = ranked[slot];
+      MiningGridCell? cell = rigIndex < progress.rigPlacements.length
+          ? progress.rigPlacements[rigIndex].cell
+          : null;
+      if (cell != null && used.contains(cell)) cell = null;
+      if (cell != null) {
+        final mine = _mineIndex(site, cell);
+        if ((plannedPerMine[mine] ?? 0) >= site.deposits[mine].capacity) {
+          cell = null;
+        }
+      }
+      cell ??= _parkingCell(site, layout, used, plannedPerMine);
+      final mine = _mineIndex(site, cell);
+      plannedPerMine[mine] = (plannedPerMine[mine] ?? 0) + 1;
+      used.add(cell);
+      plan.add((
+        rigIndex: rigIndex,
+        tier: tiers[rigIndex],
+        cell: cell,
+        working: layout.isWorking(mine),
+      ));
+    }
+    return plan;
+  }
+
+  DockBayId? _dockBayWithTier(MiningPlanetId planetId, RigTier tier) {
+    for (final bay in DockBayId.values) {
+      if (state.docks[planetId]![bay] == tier) return bay;
     }
     return null;
   }
 
-  /// Buys a rig of [tier] into the active planet's first free dock bay.
-  Future<DockBayId> _build(RigTier tier) async {
-    final spawn = await controller.spawnRig(tier: tier);
-    expect(spawn.isSuccess, isTrue, reason: 'spawn: ${spawn.message}');
-    return spawn.dockBayId!;
+  /// Realizes the deterministic assignment with public recall/deploy calls.
+  /// [extraTier] is a freshly spawned rig already sitting in an empty bay.
+  Future<void> _realize(MiningSiteDefinition site, {RigTier? extraTier}) async {
+    final planetId = content.planetForSite(site.id);
+    await travel(planetId);
+    final progress = state.sites[site.id]!;
+    final tiers = [
+      for (final placement in progress.rigPlacements) placement.tier,
+      if (extraTier != null) extraTier,
+    ];
+    if (extraTier != null) {
+      expect(state.docks[planetId]!.values.whereType<RigTier>().toList(), [
+        extraTier,
+      ], reason: 'the ${site.name} dock holds only the fresh rig');
+    }
+    final plan = _planSite(site: site, progress: progress, tiers: tiers);
+    final planned = <MiningGridCell, RigTier>{
+      for (final entry in plan) entry.cell: entry.tier,
+    };
+    final claimed = <MiningGridCell>{};
+    final kept = <int>{};
+    for (var index = 0; index < progress.rigPlacements.length; index++) {
+      final placement = progress.rigPlacements[index];
+      if (!claimed.contains(placement.cell) &&
+          planned[placement.cell] == placement.tier) {
+        claimed.add(placement.cell);
+        kept.add(index);
+      }
+    }
+    for (var index = 0; index < progress.rigPlacements.length; index++) {
+      if (kept.contains(index)) continue;
+      final result = await controller.recallRig(
+        site.id,
+        progress.rigPlacements[index].cell,
+      );
+      expect(
+        result.isSuccess,
+        isTrue,
+        reason:
+            'recall ${site.name} ${progress.rigPlacements[index].cell}: '
+            '${result.message}',
+      );
+    }
+    for (final entry in plan) {
+      if (claimed.contains(entry.cell)) continue;
+      final bay = _dockBayWithTier(planetId, entry.tier);
+      expect(
+        bay,
+        isNotNull,
+        reason:
+            'no ${entry.tier.name} in the ${content.planet(planetId).name} '
+            'dock for ${site.name} ${entry.cell}',
+      );
+      await deploy(bay!, site.id, entry.cell);
+      claimed.add(entry.cell);
+    }
+    expect(
+      state.sites[site.id]!.rigPlacements.length,
+      tiers.length,
+      reason: '${site.name} keeps the same crew',
+    );
+    expect(
+      state.docks[planetId]!.values.whereType<RigTier>(),
+      isEmpty,
+      reason: '${site.name} drains the dock',
+    );
+  }
+
+  Future<void> _reassignAll() async {
+    for (final planet in MiningPlanetId.values) {
+      if (!state.unlockedPlanetIds.contains(planet)) continue;
+      await travel(planet);
+      for (final site in content.planet(planet).sites) {
+        final progress = state.sites[site.id]!;
+        if (!progress.unlocked || progress.rigPlacements.isEmpty) continue;
+        await _realize(site);
+      }
+    }
+    await _restoreFrontier();
+  }
+
+  // ---------- Income estimate and discretionary buys ----------
+
+  double _siteIncomeFrom(
+    MiningSiteDefinition site,
+    List<MiningRigContribution> working,
+    List<MiningRigContribution> all,
+    TechnologyLevels technology,
+  ) {
+    if (all.isEmpty) return 0;
+    final rate = working.isEmpty
+        ? 0.0
+        : content.effectiveSiteRate(site.id, working, technology.extraction);
+    final capacity = content.effectiveSiteCapacity(
+      site.id,
+      all,
+      technology.logistics,
+    );
+    final units = math.min(rate * step.inSeconds, capacity);
+    return content
+        .cargoValue(site.id, MiningAmount.decimal(units), state.relaunchCount)
+        .toDouble();
+  }
+
+  double _siteIncome(MiningSiteDefinition site, TechnologyLevels technology) {
+    final progress = state.sites[site.id]!;
+    if (progress.rigPlacements.isEmpty) return 0;
+    final layout = SiteMiningLayout.of(
+      content: content,
+      site: site,
+      progress: progress,
+    );
+    final working = <MiningRigContribution>[
+      for (var index = 0; index < layout.rigContributions.length; index++)
+        if (layout.rigMineIndex[index] >= 0 &&
+            layout.isWorking(layout.rigMineIndex[index]))
+          layout.rigContributions[index],
+    ];
+    return _siteIncomeFrom(site, working, layout.rigContributions, technology);
+  }
+
+  /// The §5 estimate: sum unrounded per-site value over every unlocked staffed
+  /// site, including uncommissioned ones. Dry rigs add capacity, not rate.
+  double _incomePerVisit([TechnologyLevels? technology]) {
+    final levels = technology ?? state.technology;
+    var total = 0.0;
+    for (final planet in MiningPlanetId.values) {
+      if (!state.unlockedPlanetIds.contains(planet)) continue;
+      for (final site in content.planet(planet).sites) {
+        total += _siteIncome(site, levels);
+      }
+    }
+    return total;
+  }
+
+  double _plannedSiteIncome(
+    MiningSiteDefinition site,
+    List<RigTier> tiers,
+    TechnologyLevels technology,
+  ) {
+    final progress = state.sites[site.id]!;
+    final plan = _planSite(site: site, progress: progress, tiers: tiers);
+    final working = <MiningRigContribution>[];
+    final all = <MiningRigContribution>[];
+    for (final entry in plan) {
+      final contribution = (
+        tier: entry.tier,
+        depositSize: uniqueAdjacentDeposit(
+          deposits: site.deposits,
+          cell: entry.cell,
+        )!.size,
+      );
+      all.add(contribution);
+      if (entry.working) working.add(contribution);
+    }
+    return _siteIncomeFrom(site, working, all, technology);
+  }
+
+  double _visitsLeftFor(int? targetCost) {
+    if (targetCost == null) return 8;
+    final income = _incomePerVisit();
+    return income <= 0 ? double.infinity : (targetCost - cash) / income;
   }
 
   List<_Investment> _investments() {
-    final current = incomePerVisit();
-    final options = <_Investment>[];
-    for (final site in _producingSites) {
-      final planet = content.planets.values
-          .firstWhere((planet) => planet.sites.contains(site))
-          .id;
-      final rigs = _rigs(site.id);
-      final others = current - _siteIncome(site.id, rigs, state.technology);
-      final cell = rigs.length < MiningContentRegistry.maxDeployedRigsPerSite
-          ? _freeCell(site.id)
-          : null;
-      if (cell != null) {
-        final cellSize = uniqueAdjacentDeposit(
-          deposits: site.deposits,
-          cell: cell,
-        )!.size;
-        options.add((
-          label: '${site.name} +T1',
-          cost: content.rigCost(planet, RigTier.t1),
-          gain:
-              others +
-              _siteIncome(site.id, [
-                ...rigs,
-                (tier: RigTier.t1, depositSize: cellSize),
-              ], state.technology) -
-              current,
-          buy: () async {
-            await travel(planet);
-            final bay = await _build(RigTier.t1);
-            final deploy = await controller.deployRig(bay, site.id, cell);
-            expect(
-              deploy.isSuccess,
-              isTrue,
-              reason: 'deploy to ${site.name}: ${deploy.message}',
-            );
-            expect(
-              deploy.masteredPlanetId,
-              isNull,
-              reason: '${site.name} was already commissioned',
-            );
-          },
-        ));
-        continue;
-      }
-      // A full site upgrades its lowest rig in place with a matching dock rig.
-      // T5 rigs cannot merge further, so upgrades stop there.
-      final placement = state.sites[site.id]!.rigPlacements.reduce(
-        (a, b) => a.tier.index <= b.tier.index ? a : b,
-      );
-      if (placement.tier.index >= RigTier.t5.index) continue;
-      final upgraded = [
-        for (final rig in state.sites[site.id]!.rigPlacements)
-          (
-            tier: rig == placement
-                ? RigTier.values[rig.tier.index + 1]
-                : rig.tier,
-            depositSize: uniqueAdjacentDeposit(
-              deposits: site.deposits,
-              cell: rig.cell,
-            )!.size,
-          ),
-      ];
-      options.add((
-        label:
-            '${site.name} ${placement.tier.name}->'
-            '${RigTier.values[placement.tier.index + 1].name}',
-        cost: content.rigCost(planet, placement.tier),
-        gain:
-            others + _siteIncome(site.id, upgraded, state.technology) - current,
-        buy: () async {
-          await travel(planet);
-          final built = await _build(placement.tier);
-          await expectAction(
-            'upgrade ${site.name} rig',
-            controller.upgradePlacedRig(built, site.id, placement.cell),
-          );
-        },
-      ));
-    }
+    final current = _incomePerVisit();
     final technology = TechnologySheetView.from(state: state, content: content);
+    final options = <_Investment>[];
+    for (final planet in MiningPlanetId.values) {
+      if (!state.unlockedPlanetIds.contains(planet)) continue;
+      final docks = state.docks[planet]!;
+      final hasEmptyBay = docks.values.any((tier) => tier == null);
+      for (final site in content.planet(planet).sites) {
+        final progress = state.sites[site.id]!;
+        if (!progress.unlocked) continue;
+        final rigs = progress.rigPlacements;
+        if (rigs.isEmpty) continue;
+        final tiers = [for (final rig in rigs) rig.tier];
+        final layout = SiteMiningLayout.of(
+          content: content,
+          site: site,
+          progress: progress,
+        );
+        final siteIncome = _siteIncome(site, state.technology);
+        final liveNow = _liveCells(site, progress, layout, tiers.length).length;
+        if (rigs.length < MiningContentRegistry.maxDeployedRigsPerSite) {
+          final liveNext = _liveCells(
+            site,
+            progress,
+            layout,
+            tiers.length + 1,
+          ).length;
+          if (liveNext > liveNow && hasEmptyBay) {
+            final gain =
+                _plannedSiteIncome(site, [
+                  ...tiers,
+                  RigTier.t1,
+                ], state.technology) -
+                siteIncome;
+            options.add((
+              label: '${site.name} +T1',
+              cost: content.rigCost(planet, RigTier.t1),
+              gain: gain,
+              buy: () async {
+                await travel(planet);
+                await _spawn(RigTier.t1);
+                await _realize(site, extraTier: RigTier.t1);
+              },
+            ));
+            continue;
+          }
+        }
+        if (rigs.length == MiningContentRegistry.maxDeployedRigsPerSite &&
+            hasEmptyBay) {
+          int? chosen;
+          for (var index = 0; index < rigs.length; index++) {
+            if (rigs[index].tier == RigTier.t5) continue;
+            if (chosen == null ||
+                rigs[index].tier.index < rigs[chosen].tier.index) {
+              chosen = index;
+            }
+          }
+          if (chosen != null) {
+            final chosenIndex = chosen;
+            final chosenTier = tiers[chosenIndex];
+            final upgraded = [...tiers];
+            upgraded[chosenIndex] = RigTier.values[chosenTier.index + 1];
+            final gain =
+                _plannedSiteIncome(site, upgraded, state.technology) -
+                siteIncome;
+            options.add((
+              label:
+                  '${site.name} ${chosenTier.name}->'
+                  '${upgraded[chosenIndex].name}',
+              cost: content.rigCost(planet, chosenTier),
+              gain: gain,
+              buy: () async {
+                await travel(planet);
+                final bay = await _spawn(chosenTier);
+                await expectAction(
+                  'upgrade ${site.name} ${chosenTier.name}',
+                  controller.upgradePlacedRig(
+                    bay,
+                    site.id,
+                    rigs[chosenIndex].cell,
+                  ),
+                );
+                await _realize(site);
+              },
+            ));
+          }
+        }
+      }
+    }
     for (final track in const [
       TechnologyTrack.extraction,
       TechnologyTrack.logistics,
     ]) {
       final view = technology.track(track);
-      if (!view.canPurchase) continue;
-      final levels = state.technology;
-      final extraction = track == TechnologyTrack.extraction;
-      final next = TechnologyLevels(
-        extraction: levels.extraction + (extraction ? 1 : 0),
-        logistics: levels.logistics + (extraction ? 0 : 1),
-        surveying: levels.surveying,
+      if (!view.canPurchase || view.cost == null) continue;
+      final next = state.technology.withLevel(
+        track,
+        state.technology.levelFor(track) + 1,
       );
       options.add((
-        label: '${track.name} ${view.level + 1}',
+        label: '${view.name} ${view.level + 1}',
         cost: view.cost!,
-        gain: incomePerVisit(next) - current,
+        gain: _incomePerVisit(next) - current,
         buy: () => expectAction(
-          'research ${track.name}',
+          'research ${view.name}',
           controller.purchaseTechnology(track),
         ),
       ));
@@ -292,109 +912,26 @@ class JourneyPlayer {
     return options;
   }
 
-  /// Buys the best-payback investment while it shortens the wait for
-  /// [target]: cost / gain must be under the visits still needed.
-  Future<void> _invest(int target, List<String> purchases) async {
-    final home = state.activePlanetId;
-    while (state.cash < target) {
-      final income = incomePerVisit();
-      final visitsLeft = income <= 0
-          ? double.infinity
-          : (target - state.cash) / income;
-      _Investment? best;
-      for (final option in _investments()) {
-        if (option.gain <= 0 || option.cost > state.cash) continue;
-        if (option.cost / option.gain >= visitsLeft) continue;
-        if (best == null || option.gain / option.cost > best.gain / best.cost) {
-          best = option;
-        }
-      }
-      if (best == null) break;
+  Future<void> _buyDiscretionary() async {
+    while (true) {
+      final target = _progressionTarget();
+      if (target != null && cash >= target.cost) return;
+      final best = _bestInvestment(
+        _investments(),
+        cash: cash,
+        visitsLeft: _visitsLeftFor(target?.cost),
+      );
+      if (best == null) return;
+      final before = cash;
       await best.buy();
-      purchases.add(best.label);
+      purchases.add('run=$run visit=$visits ${best.label}');
+      debugPrint(
+        'BUY run=$run visit=$visits step=${step.inMinutes}m t=${_t()} '
+        'label="${best.label}" cost=${best.cost} '
+        'gain=${best.gain.toStringAsFixed(2)} cash=$before->$cash',
+      );
+      expect(cash, lessThan(before), reason: '${best.label} must spend cash');
     }
-    await travel(home);
-  }
-}
-
-void main() {
-  test(
-    'earnUntil reports phase, target, step, and cash at its bound',
-    () async {
-      SharedPreferences.setMockInitialValues({});
-      final clock = TestClock(DateTime.utc(2026, 8, 27, 12));
-      final content = MiningContentRegistry.stellarMining();
-      final controller = MiningController(
-        content: content,
-        repository: MiningSaveRepository(content: content),
-        nowUtc: clock.call,
-      );
-      await controller.initialize();
-      final player = JourneyPlayer(controller, clock, content)
-        ..step = const Duration(hours: 2);
-
-      await expectLater(
-        player.earnUntil(cashAtLeast: 101, phase: 'bound probe', maxVisits: 0),
-        throwsA(
-          predicate<Object>((error) {
-            final message = error.toString();
-            return message.contains('bound probe') &&
-                message.contains('cash target 101') &&
-                message.contains('visits of 120 minutes') &&
-                message.contains('current cash=100');
-          }),
-        ),
-      );
-    },
-  );
-
-  for (final (
-        cadence,
-        marsMinimum,
-        marsMaximum,
-        ceresMinimum,
-        ceresMaximum,
-        ioMinimum,
-        ioMaximum,
-      )
-      in const [
-        // A return every storage window: about a day of returns to Mars,
-        // about two to Ceres, about three and a half to Io.
-        (
-          Duration(hours: 2),
-          Duration(hours: 24),
-          Duration(hours: 60),
-          Duration(hours: 40),
-          Duration(hours: 90),
-          Duration(days: 3),
-          Duration(days: 6),
-        ),
-        // Four visits a day: storage caps between visits.
-        (
-          Duration(hours: 6),
-          Duration(days: 2),
-          Duration(days: 4),
-          Duration(days: 4),
-          Duration(days: 8),
-          Duration(days: 7),
-          Duration(days: 14),
-        ),
-      ]) {
-    test(
-      'fresh public actions master Mars at ${cadence.inHours}h visits within '
-      '${marsMinimum.inHours}-${marsMaximum.inHours}h, Ceres within '
-      '${ceresMinimum.inHours}-${ceresMaximum.inHours}h, Io within '
-      '${ioMinimum.inHours}-${ioMaximum.inHours}h, and reload the save',
-      () => _journey(
-        cadence,
-        marsMinimum: marsMinimum,
-        marsMaximum: marsMaximum,
-        ceresMinimum: ceresMinimum,
-        ceresMaximum: ceresMaximum,
-        ioMinimum: ioMinimum,
-        ioMaximum: ioMaximum,
-      ),
-    );
   }
 }
 
@@ -419,200 +956,110 @@ void _expectGoal(
   expect(next.title, title, reason: '$point goal title');
 }
 
-Future<void> _commission(
-  JourneyPlayer player,
-  MiningSiteId site, {
-  MiningPlanetId? masteredPlanetId,
-}) async {
-  final spawn = await player.controller.spawnRig();
-  expect(spawn.isSuccess, isTrue, reason: 'spawn: ${spawn.message}');
-  final deploy = await player.controller.deployRig(
-    spawn.dockBayId!,
-    site,
-    journeyCell[site]!,
+MiningSave _homeworldSeed({
+  required DateTime now,
+  required int cash,
+  required TechnologyLevels technology,
+  required Map<MiningSiteId, SiteProgress> sites,
+  required Map<DockBayId, RigTier?> docks,
+}) {
+  final base = MiningSave.initial(nowUtc: now);
+  return base.copyWith(
+    cash: cash,
+    technology: technology,
+    sites: {...base.sites, ...sites},
+    docks: {...base.docks, MiningPlanetId.homeworld: docks},
   );
-  expect(
-    deploy.isSuccess,
-    isTrue,
-    reason: 'commission ${site.name}: ${deploy.message}',
-  );
-  expect(
-    deploy.masteredPlanetId,
-    masteredPlanetId,
-    reason: '${site.name} is only the mastered planet report on the last site',
-  );
-  expect(player.controller.state.sites[site]!.commissioned, isTrue);
 }
 
-Future<Duration> _playFrontier(
-  JourneyPlayer player,
-  MiningPlanetId planetId, {
-  required DateTime runStart,
-  required Duration previousMastery,
-}) async {
-  final controller = player.controller;
-  final content = player.content;
-  final planet = content.planet(planetId);
-  final tag = planet.name.split(' ').first;
-  final previousPlanetId = planet.unlockRequiredMasteryPlanetId;
-  final previousTag = previousPlanetId != null
-      ? content.planet(previousPlanetId).name.split(' ').first
-      : null;
+Map<DockBayId, RigTier?> _emptyDock() => {
+  DockBayId.b1: null,
+  DockBayId.b2: null,
+  DockBayId.b3: null,
+  DockBayId.b4: null,
+};
 
-  await player.earnUntil(
-    cashAtLeast: planet.unlockCashCost,
-    phase: previousTag != null
-        ? '$previousTag mastery before $tag unlock'
-        : 'Grind before $tag unlock',
-  );
-  _expectGoal(
-    player,
-    MiningGoalKind.unlockPlanet,
-    'Unlock ${planet.name}',
-    previousTag != null ? '$previousTag mastery' : '$tag unlock',
-  );
-  await expectAction(
-    'unlock ${planet.name}',
-    controller.unlockPlanet(planetId),
-  );
-  expect(controller.state.activePlanetId, planetId);
-  expect(controller.state.docks[planetId], {
-    DockBayId.b1: RigTier.t1,
-    DockBayId.b2: RigTier.t1,
-    DockBayId.b3: null,
-    DockBayId.b4: null,
-  });
-  expect(controller.state.sites[planet.sites.first.id]!.unlocked, isTrue);
-  _expectGoal(
-    player,
-    MiningGoalKind.commissionSite,
-    'Commission ${planet.sites.first.name}',
-    '$tag unlock',
-  );
-
-  await expectAction(
-    'merge the fresh $tag rigs',
-    controller.mergeDockRigs(DockBayId.b1, DockBayId.b2),
-  );
-  final firstSiteDeploy = await controller.deployRig(
-    DockBayId.b2,
-    planet.sites.first.id,
-    journeyCell[planet.sites.first.id]!,
-  );
-  expect(firstSiteDeploy.isSuccess, isTrue);
-  expect(
-    firstSiteDeploy.masteredPlanetId,
-    isNull,
-    reason: '${planet.sites.first.name} is not the $tag mastery site',
-  );
-  debugPrint(
-    'SEQUENCE $tag merge t1+t1->t2; deploy ${planet.sites.first.name}',
-  );
-
-  var cashBeforeMastery = controller.state.cash;
-  for (final site in planet.sites.skip(1)) {
-    await player.earnUntil(
-      cashAtLeast: site.unlockCost + planet.rigSpawnCost,
-      phase: '$tag before ${site.name}',
+DockBayId _filledDockBay(MiningController controller) =>
+    DockBayId.values.firstWhere(
+      (bay) => controller.state.docks[MiningPlanetId.homeworld]![bay] != null,
     );
-    await expectAction('unlock ${site.name}', controller.unlockSite(site.id));
-    final spawn = await controller.spawnRig();
-    expect(spawn.isSuccess, isTrue, reason: 'spawn: ${spawn.message}');
-    if (site == planet.sites.last) {
-      _expectGoal(
-        player,
-        MiningGoalKind.commissionSite,
-        'Commission ${site.name}',
-        'final $tag site',
-      );
-      expect(
-        _goal(player).detail,
-        planet.masteryRewardCash > 0
-            ? 'Last ${planet.name} site: mastery pays '
-                  '+${formatMiningCash(planet.masteryRewardCash)} cash.'
-            : 'Deploy a rig beside a resource.',
-      );
-      cashBeforeMastery = controller.state.cash;
-    }
-    final deploy = await controller.deployRig(
-      spawn.dockBayId!,
-      site.id,
-      journeyCell[site.id]!,
-    );
-    expect(deploy.isSuccess, isTrue);
-    expect(
-      deploy.masteredPlanetId,
-      site == planet.sites.last ? planetId : null,
-      reason: '${site.name} mastery metadata',
-    );
-    if (site == planet.sites.last) {
-      expect(
-        deploy.message,
-        planet.masteryRewardCash > 0
-            ? '$tag mastered — '
-                  '+${formatMiningCash(planet.masteryRewardCash)} cash.'
-            : isNull,
-      );
-      expect(
-        controller.state.cash,
-        cashBeforeMastery + planet.masteryRewardCash,
-      );
-    }
-    expect(controller.state.sites[site.id]!.commissioned, isTrue);
-  }
-  expect(
-    content.isPlanetMastered(
-      planetId,
-      MiningSiteId.values.where(
-        (id) => controller.state.sites[id]!.commissioned,
-      ),
-    ),
-    isTrue,
-  );
 
-  final nextPlanet = content.planets.values
-      .cast<MiningPlanetDefinition?>()
-      .firstWhere(
-        (candidate) => candidate?.unlockRequiredMasteryPlanetId == planetId,
-        orElse: () => null,
-      );
-  if (nextPlanet == null) {
-    _expectGoal(player, MiningGoalKind.relaunch, 'Relaunch', '$tag mastery');
-  } else {
-    _expectGoal(
-      player,
-      MiningGoalKind.unlockPlanet,
-      'Unlock ${nextPlanet.name}',
-      '$tag mastery',
-    );
-  }
-
-  final mastery = player.clock.now.difference(runStart);
-  expect(
-    mastery,
-    greaterThan(previousMastery),
-    reason: '$tag mastery must advance past ${previousTag ?? 'run start'}',
-  );
-  final phase = mastery - previousMastery;
-  debugPrint(
-    'MASTERY planet=$tag step=${player.step.inHours}h elapsed='
-    '${(mastery.inMinutes / 60).toStringAsFixed(1)}h '
-    '${tag.toLowerCase()}Phase=${(phase.inMinutes / 60).toStringAsFixed(1)}h '
-    'visits=${player.visits} reward=${planet.masteryRewardCash} '
-    'cash=$cashBeforeMastery->${controller.state.cash} '
-    'tech=${controller.state.technology.toJson()}',
-  );
-  return mastery;
+MiningGridCell _cellFor(MiningSiteDefinition site, int size, [int nth = 0]) {
+  final deposit = site.deposits
+      .where((deposit) => deposit.size == size)
+      .toList()[nth];
+  final cells = site.perimeterCellsByDeposit[deposit]!.toList()
+    ..sort(_compareCells);
+  return cells.first;
 }
 
-/// One full run: fresh Homeworld through final-planet mastery via public
-/// actions, ending with the mastered-state recall/redeploy check. The
-/// returned timings are measured from this run's own start.
-Future<({Duration opening, Duration mars, Duration ceres, Duration io})>
+List<MineProgress> _openMotherlodeHistory() => [
+  for (var index = 0; index < MiningContentRegistry.minesPerSite; index++)
+    MineProgress(everExhausted: const {0, 1, 4, 5, 7, 8}.contains(index)),
+];
+
+SiteProgress _staffedSite(
+  MiningSiteDefinition site, {
+  required bool commissioned,
+  bool openMotherlode = false,
+  int pockets = 1,
+}) => SiteProgress(
+  unlocked: true,
+  commissioned: commissioned,
+  storedAmount: 0,
+  rigPlacements: [
+    for (var index = 0; index < pockets; index++)
+      MiningRigPlacement(tier: RigTier.t1, cell: _cellFor(site, 1, index)),
+  ],
+  mines: openMotherlode ? _openMotherlodeHistory() : null,
+);
+
+Future<MiningController> _controllerOver(
+  MiningSave seed, {
+  required TestClock clock,
+  required MiningContentRegistry content,
+  MiningSaveRepository? repository,
+}) async {
+  SharedPreferences.setMockInitialValues({});
+  final repo = repository ?? MiningSaveRepository(content: content);
+  await repo.save(seed);
+  final controller = MiningController(
+    content: content,
+    repository: repo,
+    nowUtc: clock.call,
+  );
+  await controller.initialize();
+  return controller;
+}
+
+/// One full run: the frozen starter merge and deployment, the one-minute
+/// active opening through Homeworld mastery and Surveying 3, then cadence
+/// visits until final-planet mastery. Returned times are measured from this
+/// run's own start.
+Future<
+  ({
+    Duration opening,
+    Duration lunar,
+    Duration mars,
+    Duration ceres,
+    Duration io,
+  })
+>
 _playRun(JourneyPlayer player, Duration cadence) async {
   final controller = player.controller;
   final content = player.content;
+  final run = player.run;
   final runStart = player.clock.now;
+
+  player.onPlanetStarted = (planetId) {
+    final planet = content.planet(planetId);
+    _expectGoal(
+      player,
+      MiningGoalKind.commissionSite,
+      'Reach the ${planet.sites.first.name} Motherlode',
+      '${planet.name} unlock',
+    );
+  };
 
   await expectAction(
     'merge the fresh Homeworld rigs',
@@ -622,200 +1069,154 @@ _playRun(JourneyPlayer player, Duration cadence) async {
     controller.state.docks[MiningPlanetId.homeworld]![DockBayId.b2],
     RigTier.t2,
   );
-  final landingDeploy = await controller.deployRig(
-    DockBayId.b2,
-    MiningSiteId.landingBasin,
-    journeyCell[MiningSiteId.landingBasin]!,
-  );
-  expect(landingDeploy.isSuccess, isTrue);
+  const landingId = MiningSiteId.landingBasin;
+  final landing = content.site(landingId);
+  await player.deploy(DockBayId.b2, landingId, firstPlayableCell(landing));
   expect(
-    landingDeploy.masteredPlanetId,
-    isNull,
-    reason: 'Landing Basin is not the Homeworld mastery site',
+    controller.state.sites[landingId]!.commissioned,
+    isFalse,
+    reason: 'digging starts production before commissioning',
   );
+  player.milestones.add('STARTER Homeworld');
+  debugPrint(
+    'SEQUENCE run=$run Homeworld merge t1+t1->t2; '
+    'deploy Landing Basin',
+  );
+
+  // The opening is active play: one-minute returns until Homeworld is
+  // mastered and the Lunar requirement is bought, exactly as before.
+  player.step = const Duration(minutes: 1);
+  bool openingDone() =>
+      content.isPlanetMastered(MiningPlanetId.homeworld, player.commissioned) &&
+      controller.state.technology.surveying >= 3;
+
+  // The first return proves income before commissioning: the starter pocket
+  // drains and sells while the site is still uncommissioned.
+  await player.visit();
+  expect(player.lastSaleRevenue, greaterThan(0));
+  expect(controller.state.sites[landingId]!.commissioned, isFalse);
+  expect(controller.state.sites[landingId]!.storedAmount, 0);
   expect(
-    controller.state.sites[MiningSiteId.landingBasin]!.commissioned,
-    isTrue,
-  );
-  debugPrint('SEQUENCE Homeworld merge t1+t1->t2; deploy Landing Basin');
-
-  // The opening session is active play, selling every minute.
-  await player.earnUntil(
-    cashAtLeast: 250,
-    phase: 'Homeworld before Carbon Ridge',
-  );
-  await expectAction(
-    'unlock Carbon Ridge',
-    controller.unlockSite(MiningSiteId.carbonRidge),
-  );
-  await _commission(player, MiningSiteId.carbonRidge);
-
-  await player.earnUntil(
-    cashAtLeast: 700,
-    phase: 'Homeworld before Granite Crater',
-  );
-  await expectAction(
-    'unlock Granite Crater',
-    controller.unlockSite(MiningSiteId.graniteCrater),
-  );
-  await _commission(
-    player,
-    MiningSiteId.graniteCrater,
-    masteredPlanetId: MiningPlanetId.homeworld,
-  );
-  expect(
-    content.isPlanetMastered(
-      MiningPlanetId.homeworld,
-      MiningSiteId.values.where(
-        (id) => controller.state.sites[id]!.commissioned,
-      ),
-    ),
-    isTrue,
-  );
-  _expectGoal(
-    player,
-    MiningGoalKind.researchSurveying,
-    'Research Surveying 1',
-    'Homeworld mastery',
-  );
-
-  await player.earnUntil(
-    cashAtLeast: 2500,
-    phase: 'Homeworld mastery and Surveying 3',
-  );
-  for (final level in [1, 2, 3]) {
-    await expectAction(
-      'raise Surveying to $level',
-      controller.purchaseTechnology(TechnologyTrack.surveying),
-    );
-  }
-  expect(controller.state.technology.surveying, 3);
-  _expectGoal(
-    player,
-    MiningGoalKind.unlockPlanet,
-    'Unlock Lunar Frontier',
-    'Surveying 3',
-  );
-  final opening = player.clock.now.difference(runStart);
-  debugPrint('OPENING elapsed=${opening.inMinutes}m');
-
-  // From here the player returns once per cadence.
-  player.step = cadence;
-  await player.earnUntil(
-    cashAtLeast: 200000,
-    phase: 'Homeworld before Lunar unlock',
-  );
-  await expectAction(
-    'unlock Lunar Frontier',
-    controller.unlockPlanet(MiningPlanetId.lunarFrontier),
-  );
-  expect(controller.state.activePlanetId, MiningPlanetId.lunarFrontier);
-  expect(controller.state.docks[MiningPlanetId.lunarFrontier], {
-    DockBayId.b1: RigTier.t1,
-    DockBayId.b2: RigTier.t1,
-    DockBayId.b3: null,
-    DockBayId.b4: null,
-  });
-  expect(controller.state.sites[MiningSiteId.frozenBasin]!.unlocked, isTrue);
-  _expectGoal(
-    player,
-    MiningGoalKind.commissionSite,
-    'Commission Frozen Basin',
-    'Lunar unlock',
-  );
-
-  final homeworldCargoBeforeLunarRefresh =
-      controller.state.sites[MiningSiteId.landingBasin]!.storedAmount;
-  player.clock.advance(const Duration(seconds: 30));
-  controller.refresh();
-  final homeworldCargoAfterLunarRefresh =
-      controller.state.sites[MiningSiteId.landingBasin]!.storedAmount;
-  expect(controller.state.activePlanetId, MiningPlanetId.lunarFrontier);
-  expect(
-    homeworldCargoAfterLunarRefresh,
-    greaterThan(homeworldCargoBeforeLunarRefresh),
+    controller.state.sites[landingId]!.mines
+        .where((mine) => mine.everExhausted)
+        .length,
+    greaterThanOrEqualTo(1),
   );
   debugPrint(
-    'INACTIVE_HOMEWORLD active=Lunar Frontier elapsed=30s '
-    'cargo=$homeworldCargoBeforeLunarRefresh->$homeworldCargoAfterLunarRefresh',
+    'EARLY INCOME run=$run t=${player.clock.now.toIso8601String()} '
+    'sale=${player.lastSaleRevenue} commissioned=false',
   );
 
-  await expectAction(
-    'merge the fresh Lunar rigs',
-    controller.mergeDockRigs(DockBayId.b1, DockBayId.b2),
-  );
-  final frozenDeploy = await controller.deployRig(
-    DockBayId.b2,
-    MiningSiteId.frozenBasin,
-    journeyCell[MiningSiteId.frozenBasin]!,
-  );
-  expect(frozenDeploy.isSuccess, isTrue);
-  expect(
-    frozenDeploy.masteredPlanetId,
-    isNull,
-    reason: 'Frozen Basin is not the Lunar Frontier mastery site',
-  );
-  debugPrint('SEQUENCE Lunar merge t1+t1->t2; deploy Frozen Basin');
-  _expectGoal(
-    player,
-    MiningGoalKind.researchSurveying,
-    'Research Surveying 4',
-    'Frozen Basin commissioned',
+  await player.playUntil(openingDone, phase: 'opening', maxVisits: 600);
+  final opening = player.clock.now.difference(runStart);
+  debugPrint(
+    'OPENING run=$run step=1m elapsed=${_hours(opening)} '
+    'visits=${player.visits} cash=${controller.state.cash} '
+    'surveying=${controller.state.technology.surveying}',
   );
 
-  await player.earnUntil(
-    cashAtLeast: 590000,
-    phase: 'Lunar before Surveying 4 and Titanium Highlands',
-  );
-  await expectAction(
-    'raise Surveying to 4',
-    controller.purchaseTechnology(TechnologyTrack.surveying),
-  );
-  await expectAction(
-    'unlock Titanium Highlands',
-    controller.unlockSite(MiningSiteId.titaniumHighlands),
-  );
-  await _commission(player, MiningSiteId.titaniumHighlands);
+  if (!controller.state.unlockedPlanetIds.contains(
+    MiningPlanetId.lunarFrontier,
+  )) {
+    _expectGoal(
+      player,
+      MiningGoalKind.unlockPlanet,
+      'Unlock Lunar Frontier',
+      'opening complete',
+    );
+  }
 
-  await player.earnUntil(
-    cashAtLeast: 1440000,
-    phase: 'Lunar before Surveying 5 and Helium Mare',
-  );
-  await expectAction(
-    'raise Surveying to 5',
-    controller.purchaseTechnology(TechnologyTrack.surveying),
-  );
-  await expectAction(
-    'unlock Helium Mare',
-    controller.unlockSite(MiningSiteId.heliumMare),
-  );
-  await _commission(
-    player,
-    MiningSiteId.heliumMare,
-    masteredPlanetId: MiningPlanetId.lunarFrontier,
-  );
-  expect(
-    content.isPlanetMastered(
+  player.step = cadence;
+
+  // Inactive-planet accrual: Homeworld keeps producing while Lunar is
+  // active. Pull the check from the next real cadence visit, not an extra
+  // clock jump.
+  var inactiveChecked = false;
+  player.onRefreshed = () {
+    if (inactiveChecked) return;
+    if (controller.state.activePlanetId == MiningPlanetId.homeworld) return;
+    inactiveChecked = true;
+    final before =
+        controller.state.sites[landingId]!.storedAmount +
+        controller.state.sites[MiningSiteId.carbonRidge]!.storedAmount;
+    // The values captured after refresh include the cadence's production.
+    expect(
+      before,
+      greaterThan(0),
+      reason: 'unlocked planets keep accruing while inactive',
+    );
+    debugPrint(
+      'INACTIVE accrual run=$run step=${cadence.inHours}h '
+      'active=${controller.state.activePlanetId.name} cargo=$before',
+    );
+  };
+
+  await player.playUntil(
+    () => content.isPlanetMastered(
       MiningPlanetId.lunarFrontier,
-      MiningSiteId.values.where(
-        (id) => controller.state.sites[id]!.commissioned,
-      ),
+      player.commissioned,
     ),
+    phase: 'Lunar mastery',
+    maxVisits: 300,
+  );
+  player.onRefreshed = null;
+  expect(
+    inactiveChecked,
     isTrue,
+    reason: 'inactive-planet accrual must be checked on a real visit',
   );
-
   final lunar = player.clock.now.difference(runStart);
-  final mars = await _playFrontier(
-    player,
-    MiningPlanetId.marsFrontier,
-    runStart: runStart,
-    previousMastery: lunar,
+  debugPrint(
+    'MASTERY run=$run planet=Lunar elapsed=${_hours(lunar)} '
+    'visits=${player.visits}',
   );
-  final ceres = await _playFrontier(
-    player,
+  if (!controller.state.unlockedPlanetIds.contains(
+    MiningPlanetId.marsFrontier,
+  )) {
+    _expectGoal(
+      player,
+      MiningGoalKind.unlockPlanet,
+      'Unlock Mars Frontier',
+      'Lunar mastery',
+    );
+  }
+
+  await player.playUntil(
+    () => content.isPlanetMastered(
+      MiningPlanetId.marsFrontier,
+      player.commissioned,
+    ),
+    phase: 'Mars mastery',
+    maxVisits: 300,
+  );
+  final mars = player.clock.now.difference(runStart);
+  debugPrint(
+    'MASTERY run=$run planet=Mars elapsed=${_hours(mars)} '
+    'visits=${player.visits}',
+  );
+  if (!controller.state.unlockedPlanetIds.contains(
     MiningPlanetId.ceresFrontier,
-    runStart: runStart,
-    previousMastery: mars,
+  )) {
+    _expectGoal(
+      player,
+      MiningGoalKind.unlockPlanet,
+      'Unlock Ceres Frontier',
+      'Mars mastery',
+    );
+  }
+
+  await player.playUntil(
+    () => content.isPlanetMastered(
+      MiningPlanetId.ceresFrontier,
+      player.commissioned,
+    ),
+    phase: 'Ceres mastery',
+    maxVisits: 300,
+  );
+  final ceres = player.clock.now.difference(runStart);
+  debugPrint(
+    'MASTERY run=$run planet=Ceres elapsed=${_hours(ceres)} '
+    'visits=${player.visits}',
   );
 
   expect(
@@ -830,24 +1231,35 @@ _playRun(JourneyPlayer player, Duration cadence) async {
   expect(prematureRelaunch.isSuccess, isFalse);
   expect(controller.state.relaunchCount, relaunchesBefore);
 
-  final io = await _playFrontier(
-    player,
-    MiningPlanetId.ioFrontier,
-    runStart: runStart,
-    previousMastery: ceres,
+  await player.playUntil(
+    () => content.isPlanetMastered(
+      MiningPlanetId.ioFrontier,
+      player.commissioned,
+    ),
+    phase: 'Io mastery',
+    maxVisits: 300,
+  );
+  final io = player.clock.now.difference(runStart);
+  debugPrint(
+    'MASTERY run=$run planet=Io elapsed=${_hours(io)} '
+    'visits=${player.visits}',
   );
 
   for (final siteId in MiningSiteId.values) {
     expect(controller.state.sites[siteId]!.commissioned, isTrue);
   }
+  _expectGoal(player, MiningGoalKind.relaunch, 'Relaunch', 'Io mastery');
 
   final finalPlanet = content.planet(content.finalPlanetId);
   final finalSite = finalPlanet.sites.last;
   final cashAfterMastery = controller.state.cash;
+  final finalPlacements = controller.state.sites[finalSite.id]!.rigPlacements;
+  expect(finalPlacements, isNotEmpty);
+  final recalledCell = finalPlacements.first.cell;
   final docksBeforeRecall = controller.state.docks[finalPlanet.id]!;
   await expectAction(
     'recall the mastered ${finalSite.name} rig',
-    controller.recallRig(finalSite.id, journeyCell[finalSite.id]!),
+    controller.recallRig(finalSite.id, recalledCell),
   );
   final recalledBay = DockBayId.values.firstWhere(
     (bay) =>
@@ -857,7 +1269,7 @@ _playRun(JourneyPlayer player, Duration cadence) async {
   final redeploy = await controller.deployRig(
     recalledBay,
     finalSite.id,
-    journeyCell[finalSite.id]!,
+    recalledCell,
   );
   expect(redeploy.isSuccess, isTrue);
   expect(redeploy.message, isNull);
@@ -868,8 +1280,18 @@ _playRun(JourneyPlayer player, Duration cadence) async {
   );
   expect(controller.state.cash, cashAfterMastery);
 
-  return (opening: opening, mars: mars, ceres: ceres, io: io);
+  debugPrint(
+    'RUN DONE run=$run step=${cadence.inHours}h opening=${_hours(opening)} '
+    'lunar=${_hours(lunar)} mars=${_hours(mars)} ceres=${_hours(ceres)} '
+    'io=${_hours(io)} visits=${player.visits} '
+    'purchases=${player.purchases.length}',
+  );
+
+  return (opening: opening, lunar: lunar, mars: mars, ceres: ceres, io: io);
 }
+
+String _hours(Duration duration) =>
+    '${(duration.inMinutes / 60).toStringAsFixed(2)}h';
 
 Future<void> _journey(
   Duration cadence, {
@@ -889,7 +1311,7 @@ Future<void> _journey(
     repository: repository,
     nowUtc: clock.call,
   );
-  final player = JourneyPlayer(controller, clock, content);
+  final player = JourneyPlayer(controller, clock, content, run: 1);
 
   await controller.initialize();
   expect(controller.state.cash, 100);
@@ -905,41 +1327,19 @@ Future<void> _journey(
   _expectGoal(
     player,
     MiningGoalKind.commissionSite,
-    'Commission Landing Basin',
+    'Reach the Landing Basin Motherlode',
     'fresh save',
+  );
+  expect(
+    _goal(player).detail,
+    'Exhaust 2 more pockets: deploy a rig on an unexhausted pocket.',
   );
 
   final run1 = await _playRun(player, cadence);
-
-  // Run 1 keeps the original absolute pacing bands; run 2 is judged only
-  // against run 1 below.
-  expect(run1.opening, lessThanOrEqualTo(const Duration(minutes: 20)));
-  expect(run1.mars, greaterThanOrEqualTo(marsMinimum));
-  expect(run1.mars, lessThanOrEqualTo(marsMaximum));
-  expect(run1.ceres, greaterThanOrEqualTo(ceresMinimum));
-  expect(run1.ceres, lessThanOrEqualTo(ceresMaximum));
-  expect(run1.io, greaterThanOrEqualTo(ioMinimum));
-  expect(run1.io, lessThanOrEqualTo(ioMaximum));
-
-  final ceresPhase = run1.ceres - run1.mars;
-  final ioPhase = run1.io - run1.ceres;
-  final ioToCeresPhase = ioPhase.inMicroseconds / ceresPhase.inMicroseconds;
-  expect(
-    ioToCeresPhase,
-    greaterThanOrEqualTo(1.2),
-    reason:
-        'run 1 Io phase ${(ioPhase.inMinutes / 60).toStringAsFixed(1)}h vs '
-        'Ceres phase ${(ceresPhase.inMinutes / 60).toStringAsFixed(1)}h at '
-        '${cadence.inHours}h cadence',
-  );
-  expect(
-    ioToCeresPhase,
-    lessThanOrEqualTo(2.0),
-    reason:
-        'run 1 Io phase ${(ioPhase.inMinutes / 60).toStringAsFixed(1)}h vs '
-        'Ceres phase ${(ceresPhase.inMinutes / 60).toStringAsFixed(1)}h at '
-        '${cadence.inHours}h cadence',
-  );
+  expect(run1.lunar, greaterThan(run1.opening));
+  expect(run1.mars, greaterThan(run1.lunar));
+  expect(run1.ceres, greaterThan(run1.mars));
+  expect(run1.io, greaterThan(run1.ceres));
 
   final beforeReload = controller.state;
   final reloaded = MiningController(
@@ -979,33 +1379,78 @@ Future<void> _journey(
   expect(away.wasOfflineCapped, isTrue);
   expect(returned.state.lastAccruedAtUtc, clock.now);
 
-  // Relaunch on the returned controller: only its state matches the save.
   final relaunch = await returned.relaunch();
   expect(relaunch.isSuccess, isTrue, reason: relaunch.message);
 
-  final run2Player = JourneyPlayer(returned, clock, content);
+  final run2Player = JourneyPlayer(returned, clock, content, run: 2);
   expect(returned.state.cash, 100);
   expect(returned.state.technology, const TechnologyLevels());
   expect(returned.state.relaunchCount, 1);
+  expect(returned.state.activePlanetId, MiningPlanetId.homeworld);
+  expect(returned.state.unlockedPlanetIds, {MiningPlanetId.homeworld});
   final run2 = await _playRun(run2Player, cadence);
-  debugPrint(
-    'RELAUNCH run=2 mastery=${(run2.io.inMinutes / 60).toStringAsFixed(1)}h '
-    'run1=${(run1.io.inMinutes / 60).toStringAsFixed(1)}h '
-    'finalPlanet=${content.planet(content.finalPlanetId).name}',
+
+  double hours(Duration duration) =>
+      duration.inMicroseconds / Duration.microsecondsPerHour;
+  final ceresPhase = run1.ceres - run1.mars;
+  final ioPhase = run1.io - run1.ceres;
+  final ratio = hours(ioPhase) / hours(ceresPhase);
+  final run2Ratio = hours(run2.io) / hours(run1.io);
+
+  // Report every measurement before asserting any band: an early pacing miss
+  // must not hide the other gating evidence.
+  final measure =
+      'MEASURE step=${cadence.inHours}h '
+      'run1 opening=${_hours(run1.opening)} lunar=${_hours(run1.lunar)} '
+      'mars=${_hours(run1.mars)} ceres=${_hours(run1.ceres)} '
+      'io=${_hours(run1.io)} ioPhase=${_hours(ioPhase)} '
+      'ceresPhase=${_hours(ceresPhase)} '
+      'ioCeresRatio=${ratio.toStringAsFixed(3)} '
+      'run2 opening=${_hours(run2.opening)} lunar=${_hours(run2.lunar)} '
+      'mars=${_hours(run2.mars)} ceres=${_hours(run2.ceres)} '
+      'io=${_hours(run2.io)} run2Run1Ratio=${run2Ratio.toStringAsFixed(3)} '
+      'run1Visits=${player.visits} run2Visits=${run2Player.visits}';
+  print(measure);
+  print('EVIDENCE step=${cadence.inHours}h run1 targets=${player.targets}');
+  print(
+    'EVIDENCE step=${cadence.inHours}h run1 '
+    'milestones=${player.milestones}',
   );
-  if (cadence == const Duration(hours: 2)) {
-    expect(
-      run2.io,
-      lessThanOrEqualTo(run1.io * 0.8),
-      reason: 'relaunch run 2 at ${cadence.inHours}h cadence',
-    );
-  } else {
-    expect(
-      run2.io,
-      lessThan(run1.io),
-      reason: 'relaunch run 2 at ${cadence.inHours}h cadence',
-    );
-  }
+  print(
+    'EVIDENCE step=${cadence.inHours}h run1 '
+    'purchases=${player.purchases}',
+  );
+  print('EVIDENCE step=${cadence.inHours}h run2 targets=${run2Player.targets}');
+  print(
+    'EVIDENCE step=${cadence.inHours}h run2 '
+    'milestones=${run2Player.milestones}',
+  );
+  print(
+    'EVIDENCE step=${cadence.inHours}h run2 '
+    'purchases=${run2Player.purchases}',
+  );
+
+  final failures = <String>[
+    if (run1.opening > const Duration(minutes: 20))
+      'opening ${_hours(run1.opening)} > 0.33h (≤20m)',
+    if (run1.mars < marsMinimum || run1.mars > marsMaximum)
+      'run1 Mars ${_hours(run1.mars)} outside '
+          '${_hours(marsMinimum)}-${_hours(marsMaximum)}',
+    if (run1.ceres < ceresMinimum || run1.ceres > ceresMaximum)
+      'run1 Ceres ${_hours(run1.ceres)} outside '
+          '${_hours(ceresMinimum)}-${_hours(ceresMaximum)}',
+    if (run1.io < ioMinimum || run1.io > ioMaximum)
+      'run1 Io ${_hours(run1.io)} outside '
+          '${_hours(ioMinimum)}-${_hours(ioMaximum)}',
+    if (ratio < 1.2 || ratio > 2.0)
+      'run1 Io/Ceres phase ratio ${ratio.toStringAsFixed(3)} outside 1.2-2.0 '
+          '(Io ${_hours(ioPhase)} vs Ceres ${_hours(ceresPhase)})',
+    if (cadence == const Duration(hours: 2) && run2.io > run1.io * 0.8)
+      'run2/run1 ${run2Ratio.toStringAsFixed(3)} > 0.8 at 2h',
+    if (cadence != const Duration(hours: 2) && run2.io >= run1.io)
+      'run2/run1 ${run2Ratio.toStringAsFixed(3)} not < 1 at 6h',
+  ];
+  expect(failures, isEmpty, reason: '$measure\n${failures.join('\n')}');
 
   final reloadedAfterRelaunch = MiningController(
     content: content,
@@ -1014,4 +1459,579 @@ Future<void> _journey(
   );
   await reloadedAfterRelaunch.initialize();
   expect(reloadedAfterRelaunch.state.relaunchCount, 1);
+}
+
+void main() {
+  test(
+    'playUntil reports phase, step, visits, cash and target at its bound',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final clock = TestClock(DateTime.utc(2026, 8, 27, 12));
+      final content = MiningContentRegistry.stellarMining();
+      final controller = MiningController(
+        content: content,
+        repository: MiningSaveRepository(content: content),
+        nowUtc: clock.call,
+      );
+      await controller.initialize();
+      final player = JourneyPlayer(controller, clock, content)
+        ..step = const Duration(hours: 2);
+
+      await expectLater(
+        player.playUntil(() => false, phase: 'bound probe', maxVisits: 0),
+        throwsA(
+          predicate<Object>((error) {
+            final message = error.toString();
+            return message.contains('bound probe') &&
+                message.contains('visits of 120 minutes') &&
+                message.contains('cash=100') &&
+                message.contains('target=');
+          }),
+        ),
+      );
+    },
+  );
+
+  test('payback selection rejects non-positive gain, over-cash and the strict '
+      'cost/gain bound, and keeps first enumeration on a tie', () {
+    _Investment option(String label, int cost, double gain) =>
+        (label: label, cost: cost, gain: gain, buy: () async {});
+
+    final tie = _bestInvestment(
+      [option('first', 100, 50), option('second', 200, 100)],
+      cash: 1000,
+      visitsLeft: 10,
+    );
+    expect(tie!.label, 'first');
+
+    expect(
+      _bestInvestment(
+        [option('boundary', 100, 10)],
+        cash: 1000,
+        visitsLeft: 10,
+      ),
+      isNull,
+      reason: 'cost/gain equal to visitsLeft is not eligible',
+    );
+    expect(
+      _bestInvestment(
+        [option('no gain', 100, 0), option('too dear', 500, 400)],
+        cash: 100,
+        visitsLeft: 10,
+      ),
+      isNull,
+    );
+    expect(
+      _bestInvestment(
+        [option('low', 100, 20), option('high', 100, 30)],
+        cash: 1000,
+        visitsLeft: 10,
+      )!.label,
+      'high',
+    );
+    expect(
+      _bestInvestment([option('free?', 0, 10)], cash: 0, visitsLeft: 10)!.label,
+      'free?',
+    );
+  });
+
+  test(
+    'weighted income counts a dry rig capacity but not rate, and prices each '
+    'placement by its deposit size',
+    () async {
+      final clock = TestClock(DateTime.utc(2026, 8, 27, 12));
+      final content = MiningContentRegistry.stellarMining();
+      final landing = content.site(MiningSiteId.landingBasin);
+      final dryDeadline = clock.now.add(const Duration(hours: 1));
+      final mines = [
+        for (var index = 0; index < MiningContentRegistry.minesPerSite; index++)
+          const MineProgress(),
+      ];
+      mines[0] = const MineProgress(everExhausted: true);
+      mines[1] = const MineProgress(everExhausted: true);
+      mines[3] = MineProgress(
+        remainingHp: 0,
+        refillAtUtc: dryDeadline,
+        everExhausted: true,
+      );
+      final progress = SiteProgress(
+        unlocked: true,
+        commissioned: false,
+        storedAmount: 0,
+        rigPlacements: [
+          MiningRigPlacement(tier: RigTier.t1, cell: _cellFor(landing, 1, 0)),
+          MiningRigPlacement(tier: RigTier.t1, cell: _cellFor(landing, 2, 0)),
+          MiningRigPlacement(tier: RigTier.t1, cell: _cellFor(landing, 1, 3)),
+        ],
+        mines: mines,
+      );
+      final controller = await _controllerOver(
+        _homeworldSeed(
+          now: clock.now,
+          cash: 100,
+          technology: const TechnologyLevels(),
+          sites: {MiningSiteId.landingBasin: progress},
+          docks: _emptyDock(),
+        ),
+        clock: clock,
+        content: content,
+      );
+      final player = JourneyPlayer(controller, clock, content);
+      final metrics = SiteMetrics.of(
+        content: content,
+        site: landing,
+        progress: progress,
+        technology: controller.state.technology,
+      );
+      expect(metrics.rate, closeTo(0.375, 1e-9));
+      expect(metrics.capacity, closeTo(3600, 1e-9));
+      expect(metrics.idleRigCount, 1);
+
+      // Six-hour visits bind the weighted capacity, so the dry pocket's 900
+      // counts even though its rate is zero.
+      player.step = const Duration(hours: 6);
+      expect(player._incomePerVisit(), closeTo(3600 * 4, 1e-9));
+
+      player.step = const Duration(minutes: 1);
+      expect(player._incomePerVisit(), closeTo(0.375 * 60 * 4, 1e-9));
+    },
+  );
+
+  test(
+    'candidates add only a legal live T1 and upgrade only a full site',
+    () async {
+      final clock = TestClock(DateTime.utc(2026, 8, 27, 12));
+      final content = MiningContentRegistry.stellarMining();
+      final landing = content.site(MiningSiteId.landingBasin);
+
+      Future<List<String>> labelsFor(List<MiningRigPlacement> rigs) async {
+        final controller = await _controllerOver(
+          _homeworldSeed(
+            now: clock.now,
+            cash: 10000000,
+            technology: const TechnologyLevels(),
+            sites: {
+              MiningSiteId.landingBasin: SiteProgress(
+                unlocked: true,
+                commissioned: false,
+                storedAmount: 0,
+                rigPlacements: rigs,
+              ),
+            },
+            docks: _emptyDock(),
+          ),
+          clock: clock,
+          content: content,
+        );
+        return [
+          for (final investment in JourneyPlayer(
+            controller,
+            clock,
+            content,
+          )._investments())
+            investment.label,
+        ];
+      }
+
+      final oneRig = [
+        MiningRigPlacement(tier: RigTier.t1, cell: _cellFor(landing, 1, 0)),
+      ];
+      expect(await labelsFor(oneRig), [
+        'Landing Basin +T1',
+        'Extraction 1',
+        'Logistics 1',
+      ]);
+
+      final fullT1 = [
+        for (var index = 0; index < 4; index++)
+          MiningRigPlacement(
+            tier: RigTier.t1,
+            cell: _cellFor(landing, 1, index),
+          ),
+      ];
+      expect(await labelsFor(fullT1), [
+        'Landing Basin t1->t2',
+        'Extraction 1',
+        'Logistics 1',
+      ]);
+
+      final fullT5 = [
+        for (var index = 0; index < 4; index++)
+          MiningRigPlacement(
+            tier: RigTier.t5,
+            cell: _cellFor(landing, 1, index),
+          ),
+      ];
+      expect(await labelsFor(fullT5), ['Extraction 1', 'Logistics 1']);
+    },
+  );
+
+  test(
+    'mastery-wait horizon is eight visits below, at and above the future '
+    'price, then switches to the real next-planet target on mastery',
+    () async {
+      final clock = TestClock(DateTime.utc(2026, 8, 27, 12));
+      final content = MiningContentRegistry.stellarMining();
+      final landing = content.site(MiningSiteId.landingBasin);
+      final carbon = content.site(MiningSiteId.carbonRidge);
+      final granite = content.site(MiningSiteId.graniteCrater);
+
+      for (final cash in [199900, 200000, 200100]) {
+        final controller = await _controllerOver(
+          _homeworldSeed(
+            now: clock.now,
+            cash: cash,
+            technology: const TechnologyLevels(surveying: 3),
+            sites: {
+              MiningSiteId.landingBasin: _staffedSite(
+                landing,
+                commissioned: false,
+              ),
+              MiningSiteId.carbonRidge: _staffedSite(
+                carbon,
+                commissioned: false,
+              ),
+              MiningSiteId.graniteCrater: _staffedSite(
+                granite,
+                commissioned: false,
+              ),
+            },
+            docks: _emptyDock(),
+          ),
+          clock: clock,
+          content: content,
+        );
+        final player = JourneyPlayer(controller, clock, content);
+        expect(player._progressionTarget(), isNull, reason: 'cash=$cash');
+        expect(player._visitsLeftFor(null), 8, reason: 'cash=$cash');
+      }
+
+      // A real Motherlode arrival masters Homeworld and switches the target
+      // to the authored Lunar price; only then does the actual horizon apply.
+      final controller = await _controllerOver(
+        _homeworldSeed(
+          now: clock.now,
+          cash: 150000,
+          technology: const TechnologyLevels(surveying: 3),
+          sites: {
+            MiningSiteId.landingBasin: _staffedSite(
+              landing,
+              commissioned: true,
+              openMotherlode: true,
+            ),
+            MiningSiteId.carbonRidge: _staffedSite(
+              carbon,
+              commissioned: true,
+              openMotherlode: true,
+            ),
+            MiningSiteId.graniteCrater: _staffedSite(
+              granite,
+              commissioned: false,
+              openMotherlode: true,
+            ),
+          },
+          docks: _emptyDock(),
+        ),
+        clock: clock,
+        content: content,
+      );
+      final player = JourneyPlayer(controller, clock, content);
+      expect(player._progressionTarget(), isNull);
+      expect(player._visitsLeftFor(null), 8);
+
+      await player._reassignAll();
+      expect(
+        content.isPlanetMastered(MiningPlanetId.homeworld, player.commissioned),
+        isTrue,
+      );
+      expect(
+        controller.state.sites[MiningSiteId.graniteCrater]!.commissioned,
+        isTrue,
+      );
+      final target = player._progressionTarget()!;
+      expect(target.label, 'Unlock Lunar Frontier');
+      expect(target.cost, 200000);
+      final expectedHorizon = 50000 / player._incomePerVisit();
+      expect(expectedHorizon, greaterThan(8));
+      expect(
+        player._visitsLeftFor(target.cost),
+        closeTo(expectedHorizon, 1e-9),
+      );
+    },
+  );
+
+  test('the assignment uses real recall/deploy, drifts to the authored live '
+      'pockets, and is stable on the next visit', () async {
+    final clock = TestClock(DateTime.utc(2026, 8, 27, 12));
+    final content = MiningContentRegistry.stellarMining();
+    final landing = content.site(MiningSiteId.landingBasin);
+    final repository = _CountingMiningSaveRepository(content: content);
+    final controller = await _controllerOver(
+      _homeworldSeed(
+        now: clock.now,
+        cash: 100,
+        technology: const TechnologyLevels(),
+        sites: {
+          MiningSiteId.landingBasin: SiteProgress(
+            unlocked: true,
+            commissioned: false,
+            storedAmount: 0,
+            rigPlacements: [
+              MiningRigPlacement(
+                tier: RigTier.t1,
+                cell: _cellFor(landing, 1, 0),
+              ),
+              MiningRigPlacement(
+                tier: RigTier.t1,
+                cell: _cellFor(landing, 1, 2),
+              ),
+            ],
+          ),
+        },
+        docks: _emptyDock(),
+      ),
+      clock: clock,
+      content: content,
+      repository: repository,
+    );
+    final player = JourneyPlayer(controller, clock, content);
+    repository.saves = 0;
+
+    await player._reassignAll();
+    expect(repository.saves, greaterThan(0), reason: 'real recall/deploy');
+    final placements =
+        controller.state.sites[MiningSiteId.landingBasin]!.rigPlacements;
+    expect(placements, hasLength(2));
+    expect(placements.map((placement) => placement.cell), [
+      _cellFor(landing, 1, 0),
+      _cellFor(landing, 1, 1),
+    ]);
+    expect(
+      controller.state.docks[MiningPlanetId.homeworld]!.values
+          .whereType<RigTier>(),
+      isEmpty,
+    );
+    expect(controller.state.cash, 100);
+
+    repository.saves = 0;
+    await player._reassignAll();
+    expect(repository.saves, 0, reason: 'already-correct placements stay');
+    expect(
+      controller.state.sites[MiningSiteId.landingBasin]!.rigPlacements,
+      placements,
+    );
+  });
+
+  test('public starter rigs dry, idle, open a second distinct gate, refill and '
+      'keep the depth open across a reload', () async {
+    SharedPreferences.setMockInitialValues({});
+    final clock = TestClock(DateTime.utc(2026, 8, 27, 12));
+    final content = MiningContentRegistry.stellarMining();
+    final repository = MiningSaveRepository(content: content);
+    final controller = MiningController(
+      content: content,
+      repository: repository,
+      nowUtc: clock.call,
+    );
+    await controller.initialize();
+    const landingId = MiningSiteId.landingBasin;
+    final landing = content.site(landingId);
+    final pocketCells = [
+      for (final deposit
+          in landing.deposits.where((deposit) => deposit.size == 1).take(2))
+        (_cellFor(landing, 1, landing.deposits.indexOf(deposit))),
+    ];
+
+    for (final (bay, cell) in [
+      (DockBayId.b1, pocketCells[0]),
+      (DockBayId.b2, pocketCells[1]),
+    ]) {
+      final result = await controller.deployRig(bay, landingId, cell);
+      expect(result.isSuccess, isTrue, reason: result.message);
+    }
+    expect(controller.state.sites[landingId]!.commissioned, isFalse);
+
+    clock.now = clock.now.add(const Duration(seconds: 90));
+    controller.refresh();
+    var progress = controller.state.sites[landingId]!;
+    expect(progress.mines[0].remainingHp, 0);
+    expect(progress.mines[1].remainingHp, 0);
+    expect(progress.mines[0].everExhausted, isTrue);
+    expect(progress.mines[1].everExhausted, isTrue);
+    expect(progress.storedAmount, closeTo(22.5, 1e-9));
+    expect(
+      SiteMiningLayout.of(
+        content: content,
+        site: landing,
+        progress: progress,
+      ).openBands,
+      2,
+    );
+
+    clock.now = clock.now.add(const Duration(minutes: 1));
+    controller.refresh();
+    progress = controller.state.sites[landingId]!;
+    expect(progress.storedAmount, closeTo(22.5, 1e-9), reason: 'dry idles');
+    expect(progress.mines[0].remainingHp, 0);
+
+    expect((await controller.sellAllCargo()).isSuccess, isTrue);
+    expect(
+      (await controller.recallRig(landingId, pocketCells[0])).isSuccess,
+      isTrue,
+    );
+    final firstSeam = _cellFor(landing, 2, 0);
+    expect(
+      (await controller.deployRig(
+        _filledDockBay(controller),
+        landingId,
+        firstSeam,
+      )).isSuccess,
+      isTrue,
+    );
+    expect(
+      controller.state.sites[landingId]!.mines[0].remainingHp,
+      0,
+      reason: 'refill is two real hours away',
+    );
+
+    clock.now = clock.now.add(const Duration(seconds: 360));
+    controller.refresh();
+    progress = controller.state.sites[landingId]!;
+    expect(progress.mines[4].remainingHp, 0);
+    expect(
+      SiteMiningLayout.of(
+        content: content,
+        site: landing,
+        progress: progress,
+      ).openBands,
+      2,
+      reason: 'one distinct seam is not two',
+    );
+
+    expect((await controller.sellAllCargo()).isSuccess, isTrue);
+    expect(
+      (await controller.recallRig(landingId, pocketCells[1])).isSuccess,
+      isTrue,
+    );
+    final secondSeam = _cellFor(landing, 2, 1);
+    expect(
+      (await controller.deployRig(
+        _filledDockBay(controller),
+        landingId,
+        secondSeam,
+      )).isSuccess,
+      isTrue,
+    );
+    clock.now = clock.now.add(const Duration(seconds: 360));
+    controller.refresh();
+    progress = controller.state.sites[landingId]!;
+    expect(progress.mines[5].remainingHp, 0);
+    final openAfterGate = SiteMiningLayout.of(
+      content: content,
+      site: landing,
+      progress: progress,
+    ).openBands;
+    expect(openAfterGate, 3);
+
+    final pocketRefill = progress.mines[0].refillAtUtc!;
+    clock.now = pocketRefill;
+    controller.refresh();
+    progress = controller.state.sites[landingId]!;
+    expect(progress.mines[0].remainingHp, isNull);
+    expect(progress.mines[0].refillAtUtc, isNull);
+    expect(progress.mines[0].everExhausted, isTrue);
+    expect(progress.mines[1].remainingHp, isNull);
+    expect(
+      SiteMiningLayout.of(
+        content: content,
+        site: landing,
+        progress: progress,
+      ).openBands,
+      openAfterGate,
+      reason: 'refill never relocks',
+    );
+
+    final reloaded = MiningController(
+      content: content,
+      repository: repository,
+      nowUtc: clock.call,
+    );
+    await reloaded.initialize();
+    final reloadedProgress = reloaded.state.sites[landingId]!;
+    expect(reloadedProgress.mines[0].remainingHp, isNull);
+    expect(reloadedProgress.mines[0].everExhausted, isTrue);
+    expect(
+      SiteMiningLayout.of(
+        content: content,
+        site: landing,
+        progress: reloadedProgress,
+      ).openBands,
+      openAfterGate,
+    );
+
+    final cargoBefore = reloadedProgress.storedAmount;
+    clock.now = reloadedProgress.mines[5].refillAtUtc!;
+    clock.now = clock.now.add(const Duration(seconds: 1));
+    reloaded.refresh();
+    expect(
+      reloaded.state.sites[landingId]!.storedAmount,
+      greaterThan(cargoBefore),
+      reason: 'the refilled seam works again',
+    );
+    expect(
+      reloaded.state.sites[landingId]!.commissioned,
+      isFalse,
+      reason: 'production still runs before commissioning',
+    );
+  });
+
+  for (final (
+        cadence,
+        marsMinimum,
+        marsMaximum,
+        ceresMinimum,
+        ceresMaximum,
+        ioMinimum,
+        ioMaximum,
+      )
+      in const [
+        // A return every storage window: about a day of returns to Mars,
+        // about two to Ceres, about three and a half to Io.
+        (
+          Duration(hours: 2),
+          Duration(hours: 24),
+          Duration(hours: 60),
+          Duration(hours: 40),
+          Duration(hours: 90),
+          Duration(days: 3),
+          Duration(days: 6),
+        ),
+        // Four visits a day: storage caps between visits.
+        (
+          Duration(hours: 6),
+          Duration(days: 2),
+          Duration(days: 4),
+          Duration(days: 4),
+          Duration(days: 8),
+          Duration(days: 7),
+          Duration(days: 14),
+        ),
+      ]) {
+    test(
+      'fresh public actions master Mars at ${cadence.inHours}h visits within '
+      '${marsMinimum.inHours}-${marsMaximum.inHours}h, Ceres within '
+      '${ceresMinimum.inHours}-${ceresMaximum.inHours}h, Io within '
+      '${ioMinimum.inHours}-${ioMaximum.inHours}h, and relaunch a faster '
+      'second run',
+      () => _journey(
+        cadence,
+        marsMinimum: marsMinimum,
+        marsMaximum: marsMaximum,
+        ceresMinimum: ceresMinimum,
+        ceresMaximum: ceresMaximum,
+        ioMinimum: ioMinimum,
+        ioMaximum: ioMaximum,
+      ),
+    );
+  }
 }

@@ -13,13 +13,13 @@ Keep MainMenu → MiningShell → MiningController → MiningSimulation / Mining
 
 ## 2. Authored numbers and one HP unit
 
-Use the player-visible damage unit everywhere (authored HP, save, accrual and view). Multiplying both HP and drain by the same planet power factor preserves clear times; no display multiplier or second HP unit at any runtime boundary. Author one pocket-HP and one base T1 drain value per planet in MiningContentRegistry; derive seam ×4 and lode ×16, Motherlode max HP null. The original Linear unscaled table is explanatory only (divide each row's HP and drain by its planet's factor).
+Use the player-visible damage unit everywhere (authored HP, save, accrual and view). Multiplying both HP and drain by the same planet power factor preserves clear times; no display multiplier or second HP unit at any runtime boundary. Author one pocket-HP and one base T1 drain value per planet in MiningContentRegistry; derive seam ×4 and lode ×16, Motherlode max HP null. The original Linear unscaled table is explanatory only (divide each row's HP and drain by its planet's factor). Mars pocket HP is the final Task 4 measured tuning (9,000,000 → 6,750,000); its seam and lode rows are the derived ×4/×16 values.
 
 | Planet | Pocket HP | Seam HP | Lode HP | T1 damage/s | T1 pocket, Extraction 0 |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
 | Homeworld | 900 | 3,600 | 14,400 | 10 | 90 s |
 | Lunar Frontier | 720,000 | 2,880,000 | 11,520,000 | 100 | 2 h |
-| Mars Frontier | 9,000,000 | 36,000,000 | 144,000,000 | 1,000 | 2.5 h |
+| Mars Frontier | 6,750,000 | 27,000,000 | 108,000,000 | 1,000 | 1 h 52 m 30 s |
 | Ceres Frontier | 144,000,000 | 576,000,000 | 2,304,000,000 | 10,000 | 4 h |
 | Io Frontier | 3,600,000,000 | 14,400,000,000 | 57,600,000,000 | 100,000 | 10 h |
 
@@ -47,9 +47,9 @@ Six price changes, in-game cash:
 | Cobalt Chasm unlock | 25,000,000 | 15,000,000 |
 | Mars T1 | 4,000,000 | 1,000,000 |
 | Ceres T1 | 7,500,000 | 3,000,000 |
-| Io T1 | 22,500,000 | 8,000,000 |
+| Io T1 | 22,500,000 | 4,000,000 |
 
-Keep shared rigCost tier doubling, all other costs, Io unlock/reward 90M, +50% sale multiplier per relaunch. Views and goals read content.
+Keep shared rigCost tier doubling, all other costs, Io unlock/reward 90M, +50% sale multiplier per relaunch. Views and goals read content. The Io T1 value is the final Task 4 measured tuning (8,000,000 before pacing); Mars T1 stayed at 1,000,000. See the Task 4 report for the measured milestone table.
 
 ## 3. Depth, placement, commissioning and save
 
@@ -100,6 +100,8 @@ Target selection is explicit: the next current-planet site provisioning/unlock a
 | Run2 Io / Run1 Io | ≤0.8 | <1 |
 
 First run the Dart public-action journey after content/accrual/save/controller/read-model work, before any presentation/golden work. Preserve existing core assertions and unchanged thresholds. If tuning is necessary, tune only approved content levers in order: Io pocket HP 3.6B→4.0B first (Linear's 360k→400k in explanatory base units), then other later planets' pocket HP, then Mars/Ceres/Io rig prices. Keep Homeworld 900/90s, damage scale, ×4 HP, weights/refill/cap and all bands fixed. Record final values, actual milestone table, visits and run ratios; do not assert illustrative 57.60B as final if Io HP is tuned. If no honest candidate passes with the frozen policy and reasonable content nudges, stop before UI, leave PR draft and report failure for review. No manipulating player policy or clock to fit bands.
+
+Measured Task 4 outcome: the Io pocket 4.0B and Ceres pocket 180M candidates each moved the wrong gates (Io/Ceres phase ratio or the 6h absolute bands), so neither shipped. The supported final tuning is Mars pocket HP 9,000,000→6,750,000 (seams/lodes follow ×4/×16) and Io T1 8,000,000→4,000,000; Mars T1 stayed at 1,000,000. That passes every gate at both cadences on the frozen policy. The Task 4 report holds the actual milestone/visit table and every rejected candidate.
 
 ## 6. Acceptance / exclusions
 
