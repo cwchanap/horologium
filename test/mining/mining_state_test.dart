@@ -11,6 +11,15 @@ List<MineProgress> minesWith(MineProgress mine, {int index = 0}) => [
     i == index ? mine : const MineProgress(),
 ];
 
+/// A full authored-length mine list whose [indices] carry refilled exhaustion
+/// history: full HP, no deadline, everExhausted true.
+List<MineProgress> minesWithHistory(Set<int> indices) => [
+  for (var i = 0; i < MiningContentRegistry.minesPerSite; i++)
+    indices.contains(i)
+        ? const MineProgress(everExhausted: true)
+        : const MineProgress(),
+];
+
 /// A full authored-length mine list with [indices] exhausted. A future refill
 /// deadline keeps the historical exhaustion without drying the mine in state.
 List<MineProgress> minesExhausted(Set<int> indices, {DateTime? deadline}) => [
@@ -683,6 +692,7 @@ void main() {
         unlocked: true,
         commissioned: true,
         storedAmount: 0,
+        mines: minesWithHistory(const {0, 1, 4, 5, 7, 8}),
         rigPlacements: [
           MiningRigPlacement(
             tier: RigTier.t1,
@@ -704,6 +714,7 @@ void main() {
       ),
     );
 
+    expect(layout.openBands, 4);
     expect(layout.rigContributions, const [
       (tier: RigTier.t1, depositSize: 1),
       (tier: RigTier.t2, depositSize: 2),
@@ -756,16 +767,23 @@ void main() {
       commissioned: false,
       storedAmount: 0,
       rigPlacements: const [],
-      mines: minesExhausted(const {0, 1}),
+      // Pockets open the seams; seam 4 is itself a dry target.
+      mines: minesExhausted(const {0, 1, 4}),
     );
     final layout = SiteMiningLayout.of(
       content: content,
       site: site,
       progress: progress,
     );
-    final seamCell = site.perimeterCellsByDeposit[site.deposits[4]]!.first;
+    final drySeam = site.deposits[4];
+    final seamCell = site.perimeterCellsByDeposit[drySeam]!.first;
 
     expect(layout.openBands, 2);
+    expect(
+      layout.isDry(site.deposits.indexOf(drySeam)),
+      isTrue,
+      reason: 'the placement target itself must be dry',
+    );
     expect(
       evaluateMiningPlacement(
         gridWidth: site.gridWidth,
