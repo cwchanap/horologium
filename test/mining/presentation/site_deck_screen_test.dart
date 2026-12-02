@@ -31,6 +31,7 @@ final _graniteCell = firstPlayableCell(
 
 MiningSave _stateWith({
   int? cash,
+  TechnologyLevels? technology,
   Map<MiningSiteId, SiteProgress>? sites,
   Set<MiningPlanetId>? unlockedPlanetIds,
   MiningPlanetId? activePlanetId,
@@ -38,6 +39,7 @@ MiningSave _stateWith({
   final initial = MiningSave.initial(nowUtc: _start);
   return initial.copyWith(
     cash: cash,
+    technology: technology,
     unlockedPlanetIds: unlockedPlanetIds,
     activePlanetId: activePlanetId,
     sites: sites == null ? null : {...initial.sites, ...sites},
@@ -128,14 +130,16 @@ MiningNextGoalView _goalFor(MiningSave state) => MiningNextGoalView.from(
   sellableValue: _deckView(state).sale.projectedValue,
 );
 
-/// The longest authored strip copy: Io's last site names its reward.
+/// The longest authored strip copy: a cross-site recall and the reserved Io
+/// completion reward beside the cash gate.
 const _longGoal = MiningNextGoalView(
   kind: MiningGoalKind.commissionSite,
-  title: 'Commission Titanium Highlands',
-  detail: 'Last Io Frontier site: mastery pays +90.00M cash.',
+  title: 'Reach the Titanium Highlands Motherlode',
+  detail: 'Recall a rig from another site and deploy it on the Motherlode.',
   target: MiningGoalTarget.mineSite(MiningSiteId.titaniumHighlands),
   cash: 12_000,
   cashCost: 25_000,
+  rewardCash: 90_000_000,
 );
 
 /// A commissioned Lunar Frontier state so portrait header tests can exercise a
@@ -165,6 +169,36 @@ SiteProgress _fullLandingBasin() => _progress(
   mines: _openMotherlodeHistory(),
   rigs: [MiningRigPlacement(tier: RigTier.t1, cell: _motherlodeCell)],
 );
+
+SiteProgress _legalCommissioned() => _progress(
+  unlocked: true,
+  commissioned: true,
+  mines: _openMotherlodeHistory(),
+);
+
+/// Every earlier planet and Io site commissioned, with io's last site fully
+/// dug in but uncommissioned and staffed by one rig. The Io dock is empty.
+MiningSave _ioRewardState() {
+  final osmium = _content.site(MiningSiteId.osmiumCaldera);
+  final rigCell = osmium.perimeterCellsByDeposit[osmium.deposits.first]!.first;
+  return _stateWith(
+    technology: const TechnologyLevels(surveying: 5),
+    unlockedPlanetIds: MiningPlanetId.values.toSet(),
+    activePlanetId: MiningPlanetId.ioFrontier,
+    sites: {
+      for (final planetId in MiningPlanetId.values)
+        for (final site in _content.planet(planetId).sites)
+          if (site.id != MiningSiteId.osmiumCaldera)
+            site.id: _legalCommissioned(),
+      MiningSiteId.osmiumCaldera:
+          _progress(unlocked: true, mines: _openMotherlodeHistory()).copyWith(
+            rigPlacements: [
+              MiningRigPlacement(tier: RigTier.t1, cell: rigCell),
+            ],
+          ),
+    },
+  );
+}
 
 Future<void> _pumpDeck(
   WidgetTester tester, {
@@ -1493,6 +1527,50 @@ void main() {
       await tester.pump();
       expect(selected, hasLength(1));
     });
+
+    testWidgets(
+      'narrow landscape reserves the Io reward beside the goal tap target',
+      (tester) async {
+        final selected = <MiningGoalTarget>[];
+        final state = _ioRewardState();
+        final goal = _goalFor(state);
+        expect(goal.detail, 'Recall a rig and deploy it on the Motherlode.');
+        expect(goal.rewardLabel, '+90.00M');
+
+        await _pumpDeck(
+          tester,
+          view: _deckView(state),
+          nextGoal: goal,
+          onGoalSelected: selected.add,
+          size: const Size(590, 390),
+          textScale: 1.3,
+        );
+        expect(tester.takeException(), isNull);
+
+        final strip = tester.getRect(
+          find.byKey(const Key('site-deck-next-goal')),
+        );
+        expect(strip.height, 48);
+        expect(strip.right, lessThanOrEqualTo(590));
+        final reward = find.byKey(const Key('next-goal-reward'));
+        expect(reward, findsOneWidget);
+        expect(tester.widget<Text>(reward).data, '+90.00M');
+        expect(
+          tester.renderObject<RenderParagraph>(reward).didExceedMaxLines,
+          isFalse,
+          reason: 'the authored Io reward must never be ellipsized',
+        );
+        final rewardRect = tester.getRect(reward);
+        expect(strip.contains(rewardRect.center), isTrue);
+        expect(find.byKey(const Key('next-goal-chevron')), findsOneWidget);
+
+        await tester.tapAt(rewardRect.center);
+        await tester.pump();
+        expect(selected, [
+          const MiningGoalTarget.mineSite(MiningSiteId.osmiumCaldera),
+        ]);
+      },
+    );
 
     // The Lunar deck's own header fits up to 1.3; the fresh deck fits at 1.5,
     // where the strip switches to its single-line layout.
