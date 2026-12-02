@@ -149,9 +149,14 @@ class MiningSimulation {
       return SiteAdvanceResult(site: progress, produced: 0);
     }
 
+    final layout = SiteMiningLayout.of(
+      content: content,
+      site: site,
+      progress: progress,
+    );
     final capacity = content.effectiveSiteCapacity(
       site.id,
-      rigs.map((placement) => placement.tier),
+      layout.rigContributions,
       technology.logistics,
     );
     if (progress.storedAmount >= capacity) {
@@ -165,11 +170,7 @@ class MiningSimulation {
         produced: 0,
       );
     }
-    final layout = SiteMiningLayout.of(
-      content: content,
-      site: site,
-      progress: progress,
-    );
+    final planetId = content.planetForSite(site.id);
     final extraction = technology.extraction;
     final maxHp = layout.maxHp;
     final mines = [...progress.mines];
@@ -217,28 +218,31 @@ class MiningSimulation {
       }
       if (cursor == end) break;
       final free = cap - stored;
-      final workingTiers = <RigTier>[];
+      final workingContributions = <MiningRigContribution>[];
       final drains = <int, double>{};
       if (free.isPositive) {
         for (var i = 0; i < rigs.length; i++) {
           final index = rigMineIndex[i];
           if (index < 0 || hp[index]?.isZero == true) continue;
-          final tier = rigs[i].tier;
-          workingTiers.add(tier);
+          workingContributions.add(layout.rigContributions[i]);
           if (hp[index] != null) {
             drains[index] =
                 (drains[index] ?? 0) +
-                content.mineDrainPerSecond(tier, extraction);
+                content.mineDrainPerSecond(planetId, rigs[i].tier, extraction);
           }
         }
       }
-      if (workingTiers.isEmpty) {
+      if (workingContributions.isEmpty) {
         cursor = boundary;
         continue;
       }
       final rate =
           MiningAmount.decimal(
-            content.effectiveSiteRate(site.id, workingTiers, extraction),
+            content.effectiveSiteRate(
+              site.id,
+              workingContributions,
+              extraction,
+            ),
           ) /
           _microsPerSecond;
       final drainRates = {
@@ -336,7 +340,7 @@ class MiningSimulation {
     if (!progress.unlocked || progress.rigPlacements.isEmpty) return null;
     final capacity = content.effectiveSiteCapacity(
       site.id,
-      progress.rigPlacements.map((placement) => placement.tier),
+      miningRigContributions(site: site, placements: progress.rigPlacements),
       technology.logistics,
     );
     if (capacity <= 0 || progress.storedAmount >= capacity) return null;
@@ -426,7 +430,7 @@ class MiningSimulation {
         }
         final capacity = content.effectiveSiteCapacity(
           definition.id,
-          deployed.map((placement) => placement.tier),
+          miningRigContributions(site: definition, placements: deployed),
           state.technology.logistics,
         );
         if (capacity > 0 && siteProgress.storedAmount >= capacity) {

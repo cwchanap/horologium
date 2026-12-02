@@ -25,14 +25,6 @@ final _landingRigCell = firstPlayableCell(_landingSite);
 final _secondPocketRigCell =
     _landingSite.perimeterCellsByDeposit[_landingSite.deposits[1]]!.first;
 
-/// The Surveying-1 resource, whose perimeter is legal only after research.
-final _surveyLockedDeposit = _landingSite.deposits.firstWhere(
-  (deposit) =>
-      deposit.requiredSurveyingLevel == 1 &&
-      _landingSite.perimeterCellsByDeposit[deposit]!.isNotEmpty,
-);
-final _surveyLockedCell =
-    _landingSite.perimeterCellsByDeposit[_surveyLockedDeposit]!.first;
 final _carbonRidgeRigCell = firstPlayableCell(
   _content.site(MiningSiteId.carbonRidge),
 );
@@ -746,7 +738,8 @@ void main() {
           sites[MiningSiteId.landingBasin.name]! as Map<String, Object?>;
       landing['accrualRemainders'] = {
         'cargo': null,
-        'hp': {'0': huge},
+        // Authored Motherlode mines are the only unlimited ones.
+        'hp': {'9': huge},
       };
       SharedPreferences.setMockInitialValues({
         MiningSaveRepository.saveKey: jsonEncode(raw),
@@ -767,7 +760,7 @@ void main() {
             sites[MiningSiteId.landingBasin.name]! as Map<String, Object?>;
         landing['accrualRemainders'] = {
           'cargo': huge,
-          'hp': {'0': huge},
+          'hp': {'9': huge},
         };
         SharedPreferences.setMockInitialValues({
           MiningSaveRepository.saveKey: jsonEncode(raw),
@@ -1061,7 +1054,7 @@ void main() {
   });
 
   group('capacity normalization', () {
-    test('one deployed T1 cargo above 3,600 clamps without recovery', () async {
+    test('one pocket T1 cargo above 900 clamps without recovery', () async {
       final initial = MiningSave.initial(nowUtc: now);
       final state = initial.copyWith(
         technology: const TechnologyLevels(surveying: 3),
@@ -1084,10 +1077,10 @@ void main() {
       final result = await MiningSaveRepository().load(nowUtc: now);
 
       expect(result.recoveredFromInvalidSave, isFalse);
-      expect(result.state.sites[MiningSiteId.landingBasin]!.storedAmount, 3600);
+      expect(result.state.sites[MiningSiteId.landingBasin]!.storedAmount, 900);
     });
 
-    test('four deployed T1 rigs preserve cargo below 14,400', () async {
+    test('four deployed T1 pocket rigs preserve cargo below 3,600', () async {
       final initial = MiningSave.initial(nowUtc: now);
       final state = initial.copyWith(
         technology: const TechnologyLevels(surveying: 3),
@@ -1100,7 +1093,6 @@ void main() {
                 rigPlacements: [
                   for (final cell in deployableMiningCells(
                     _landingSite,
-                    surveyingLevel: 3,
                   ).take(4))
                     MiningRigPlacement(tier: RigTier.t1, cell: cell),
                 ],
@@ -1114,10 +1106,7 @@ void main() {
       final result = await MiningSaveRepository().load(nowUtc: now);
 
       expect(result.recoveredFromInvalidSave, isFalse);
-      expect(
-        result.state.sites[MiningSiteId.landingBasin]!.storedAmount,
-        14399,
-      );
+      expect(result.state.sites[MiningSiteId.landingBasin]!.storedAmount, 3600);
     });
   });
 
@@ -1624,7 +1613,7 @@ void main() {
       ];
       for (final mine in cases) {
         await expectRecovered(
-          _rawWithMine(_rawDocument(nowUtc: now), mine),
+          _rawWithMine(_rawDocument(nowUtc: now), mine, index: 9),
           repository: MiningSaveRepository(),
         );
       }
@@ -1973,22 +1962,6 @@ void main() {
       'unlocked planet first site is locked': _rawDocument(nowUtc: now)
         ..['unlockedPlanetIds'] = ['homeworld', 'lunarFrontier']
         ..['activePlanetId'] = 'lunarFrontier',
-      'deployed rig above Surveying availability': _rawDocument(nowUtc: now)
-        ..['sites'] = {
-          ...(_rawDocument(nowUtc: now)['sites']! as Map<String, Object?>),
-          'landingBasin': {
-            'unlocked': true,
-            'commissioned': true,
-            'storedAmount': 0,
-            'rigPlacements': [
-              {
-                'tier': 't1',
-                'x': _surveyLockedCell.x,
-                'y': _surveyLockedCell.y,
-              },
-            ],
-          },
-        },
       'negative cargo': _rawDocument(nowUtc: now)
         ..['sites'] = {
           ...(_rawDocument(nowUtc: now)['sites']! as Map<String, Object?>),
@@ -2053,10 +2026,7 @@ void main() {
     test(
       'invalid rig placements recover through the strict boundary',
       () async {
-        final surveyedCells = deployableMiningCells(
-          _landingSite,
-          surveyingLevel: 2,
-        );
+        final surveyedCells = deployableMiningCells(_landingSite, openBands: 2);
         final invalid = <Map<String, Object?>>[
           rawWithLandingPlacements([
             {'tier': 't1', 'x': _landingRigCell.x, 'y': _landingRigCell.y},
@@ -2065,9 +2035,9 @@ void main() {
           rawWithLandingPlacements([
             {'tier': 't1', 'x': -1, 'y': 0},
           ]),
-          rawWithLandingPlacements([
-            {'tier': 't1', 'x': _surveyLockedCell.x, 'y': _surveyLockedCell.y},
-          ], surveying: 0),
+          // A structurally legal deeper-band placement still decodes here;
+          // the derived-depth/history rejection lives in the next step.
+
           rawWithLandingPlacements([
             for (final cell in surveyedCells.take(5))
               {'tier': 't1', 'x': cell.x, 'y': cell.y},
@@ -2110,7 +2080,6 @@ void main() {
       expect(cells.length, greaterThanOrEqualTo(2));
       final initial = MiningSave.initial(nowUtc: now);
       final state = initial.copyWith(
-        technology: TechnologyLevels(surveying: target.requiredSurveyingLevel),
         sites: {
           ...initial.sites,
           MiningSiteId.landingBasin: initial.sites[MiningSiteId.landingBasin]!
@@ -2158,48 +2127,39 @@ void main() {
       final raw = rawWithLandingPlacements([
         for (final cell in cells.take(3))
           {'tier': 't1', 'x': cell.x, 'y': cell.y},
-      ], surveying: target.requiredSurveyingLevel);
+      ]);
 
       await expectRecovered(raw);
     });
 
-    test(
-      'Surveying-gated placements round-trip at their required level',
-      () async {
-        final initial = MiningSave.initial(nowUtc: now);
-        for (final level in [1, 2]) {
-          final target = _landingSite.deposits.firstWhere(
-            (deposit) => deposit.requiredSurveyingLevel == level,
-          );
-          final cell = _landingSite.perimeterCellsByDeposit[target]!.first;
-          final state = initial.copyWith(
-            technology: TechnologyLevels(surveying: level),
-            sites: {
-              ...initial.sites,
-              MiningSiteId.landingBasin: initial
-                  .sites[MiningSiteId.landingBasin]!
-                  .copyWith(
-                    commissioned: true,
-                    rigPlacements: [
-                      MiningRigPlacement(tier: RigTier.t1, cell: cell),
-                    ],
-                  ),
-            },
-          );
-          final repository = MiningSaveRepository();
+    test('structurally valid deeper-band placements round-trip', () async {
+      final initial = MiningSave.initial(nowUtc: now);
+      for (final size in [2, 3]) {
+        final target = _landingSite.deposits.firstWhere(
+          (deposit) => deposit.size == size,
+        );
+        final cell = _landingSite.perimeterCellsByDeposit[target]!.first;
+        final state = initial.copyWith(
+          sites: {
+            ...initial.sites,
+            MiningSiteId.landingBasin: initial.sites[MiningSiteId.landingBasin]!
+                .copyWith(
+                  commissioned: true,
+                  rigPlacements: [
+                    MiningRigPlacement(tier: RigTier.t1, cell: cell),
+                  ],
+                ),
+          },
+        );
+        final repository = MiningSaveRepository();
 
-          await repository.save(state);
-          final loaded = await repository.load(nowUtc: now);
+        await repository.save(state);
+        final loaded = await repository.load(nowUtc: now);
 
-          expect(
-            loaded.recoveredFromInvalidSave,
-            isFalse,
-            reason: 'level $level',
-          );
-          expect(loaded.state, state, reason: 'level $level');
-        }
-      },
-    );
+        expect(loaded.recoveredFromInvalidSave, isFalse, reason: 'size $size');
+        expect(loaded.state, state, reason: 'size $size');
+      }
+    });
 
     test('valid placements decode in order into an immutable list', () async {
       final cells = [_landingRigCell, _secondPocketRigCell];

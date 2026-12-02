@@ -2,12 +2,43 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/mining_state.dart';
+import 'package:horologium/mining/site_deck_view.dart';
+import 'package:horologium/mining/site_mining_layout.dart';
 
 /// A full authored-length mine list with one entry replaced.
 List<MineProgress> minesWith(MineProgress mine, {int index = 0}) => [
   for (var i = 0; i < MiningContentRegistry.minesPerSite; i++)
     i == index ? mine : const MineProgress(),
 ];
+
+/// A full authored-length mine list with [indices] exhausted. A future refill
+/// deadline keeps the historical exhaustion without drying the mine in state.
+List<MineProgress> minesExhausted(Set<int> indices, {DateTime? deadline}) => [
+  for (var i = 0; i < MiningContentRegistry.minesPerSite; i++)
+    indices.contains(i)
+        ? MineProgress(
+            remainingHp: 0,
+            refillAtUtc: deadline ?? DateTime.utc(2026, 8, 26, 14),
+            everExhausted: true,
+          )
+        : const MineProgress(),
+];
+
+SiteMiningLayout layoutFor(Set<int> exhaustedIndices, {bool unlocked = true}) {
+  final content = MiningContentRegistry.stellarMining();
+  final site = content.site(MiningSiteId.landingBasin);
+  return SiteMiningLayout.of(
+    content: content,
+    site: site,
+    progress: SiteProgress(
+      unlocked: unlocked,
+      commissioned: false,
+      storedAmount: 0,
+      rigPlacements: const [],
+      mines: minesExhausted(exhaustedIndices),
+    ),
+  );
+}
 
 void main() {
   test('technology levels access and replace one exhaustive track', () {
@@ -557,6 +588,195 @@ void main() {
     expect(
       state.copyWith(relaunchCount: 2).saleValueAcrossUnlockedPlanets(content),
       6,
+    );
+  });
+
+  test('layout opens bands only after two distinct exhausted mines', () {
+    expect(layoutFor(const {}, unlocked: false).openBands, 0);
+    expect(layoutFor(const {}).openBands, 1);
+    // Repeated history on one pocket is still one distinct mine.
+    expect(layoutFor(const {0}).openBands, 1);
+    expect(layoutFor(const {0, 1}).openBands, 2);
+    expect(layoutFor(const {0, 1, 2}).openBands, 2);
+    // A band cannot open before its preceding band.
+    expect(layoutFor(const {4, 5}).openBands, 1);
+    expect(layoutFor(const {0, 1, 4}).openBands, 2);
+    expect(layoutFor(const {0, 1, 4, 5}).openBands, 3);
+    expect(layoutFor(const {0, 1, 4, 5, 7}).openBands, 3);
+    expect(layoutFor(const {0, 1, 4, 5, 7, 8}).openBands, 4);
+    expect(layoutFor(const {0, 1, 2, 3, 4, 5, 6, 7, 8}).openBands, 4);
+  });
+
+  test('layout counts actual exhaustion per band and never relocks', () {
+    final layout = layoutFor(const {0, 1, 2, 4});
+    expect(layout.exhaustedCounts, {
+      MiningBand.pockets: 3,
+      MiningBand.seams: 1,
+      MiningBand.lodes: 0,
+      MiningBand.motherlode: 0,
+    });
+    expect(layout.openBands, 2);
+
+    // Refilling clears HP and the deadline but keeps the distinct history.
+    final content = MiningContentRegistry.stellarMining();
+    final site = content.site(MiningSiteId.landingBasin);
+    final progress = SiteProgress(
+      unlocked: true,
+      commissioned: false,
+      storedAmount: 0,
+      rigPlacements: const [],
+      mines: [
+        for (var i = 0; i < MiningContentRegistry.minesPerSite; i++)
+          i < 2
+              ? const MineProgress(everExhausted: true)
+              : const MineProgress(),
+      ],
+    );
+    final historyOnly = SiteMiningLayout.of(
+      content: content,
+      site: site,
+      progress: progress,
+    );
+    expect(historyOnly.openBands, 2);
+    expect(historyOnly.remainingHp[0], content.maxMineHp(site.id, 0));
+  });
+
+  test('band lock copy names the preceding band and clamps progress', () {
+    final onePocket = layoutFor(const {0});
+    expect(
+      onePocket.bandLockMessage(MiningBand.pockets),
+      'Unlock this site first.',
+    );
+    expect(
+      onePocket.bandLockMessage(MiningBand.seams),
+      'Exhaust 2 pockets to dig deeper · 1/2',
+    );
+    expect(
+      layoutFor(const {0, 1, 2}).bandLockMessage(MiningBand.seams),
+      'Exhaust 2 pockets to dig deeper · 2/2',
+    );
+    expect(
+      layoutFor(const {0, 1, 4, 5}).bandLockMessage(MiningBand.lodes),
+      'Exhaust 2 seams to dig deeper · 2/2',
+    );
+    expect(
+      layoutFor(const {0, 1}).bandLockMessage(MiningBand.lodes),
+      'Exhaust 2 seams to dig deeper · 0/2',
+    );
+    expect(
+      layoutFor(const {0, 1, 4, 5, 7}).bandLockMessage(MiningBand.motherlode),
+      'Exhaust 2 lodes to dig deeper · 1/2',
+    );
+  });
+
+  test('layout resolves rig contributions by unique deposit size', () {
+    final content = MiningContentRegistry.stellarMining();
+    final site = content.site(MiningSiteId.landingBasin);
+    final pocket = site.deposits[0];
+    final seam = site.deposits[4];
+    final lode = site.deposits[7];
+    final motherlode = site.deposits[9];
+    final layout = SiteMiningLayout.of(
+      content: content,
+      site: site,
+      progress: SiteProgress(
+        unlocked: true,
+        commissioned: true,
+        storedAmount: 0,
+        rigPlacements: [
+          MiningRigPlacement(
+            tier: RigTier.t1,
+            cell: site.perimeterCellsByDeposit[pocket]!.first,
+          ),
+          MiningRigPlacement(
+            tier: RigTier.t2,
+            cell: site.perimeterCellsByDeposit[seam]!.first,
+          ),
+          MiningRigPlacement(
+            tier: RigTier.t3,
+            cell: site.perimeterCellsByDeposit[lode]!.first,
+          ),
+          MiningRigPlacement(
+            tier: RigTier.t4,
+            cell: site.perimeterCellsByDeposit[motherlode]!.first,
+          ),
+        ],
+      ),
+    );
+
+    expect(layout.rigContributions, const [
+      (tier: RigTier.t1, depositSize: 1),
+      (tier: RigTier.t2, depositSize: 2),
+      (tier: RigTier.t3, depositSize: 3),
+      (tier: RigTier.t4, depositSize: 4),
+    ]);
+  });
+
+  test('dry pockets still count for capacity but not nominal rate', () {
+    final content = MiningContentRegistry.stellarMining();
+    final site = content.site(MiningSiteId.landingBasin);
+    final dryCell = site.perimeterCellsByDeposit[site.deposits[0]]!.first;
+    final liveCell = site.perimeterCellsByDeposit[site.deposits[1]]!.first;
+    final progress = SiteProgress(
+      unlocked: true,
+      commissioned: true,
+      storedAmount: 0,
+      rigPlacements: [
+        MiningRigPlacement(tier: RigTier.t1, cell: dryCell),
+        MiningRigPlacement(tier: RigTier.t1, cell: liveCell),
+      ],
+      mines: minesExhausted(const {0}),
+    );
+    final metrics = SiteMetrics.of(
+      content: content,
+      site: site,
+      progress: progress,
+      technology: const TechnologyLevels(),
+    );
+
+    expect(metrics.capacity, 1800);
+    expect(metrics.rate, 0.125);
+    expect(metrics.dryMineCount, 1);
+    expect(metrics.idleRigCount, 1);
+
+    final full = SiteMetrics.of(
+      content: content,
+      site: site,
+      progress: progress.copyWith(storedAmount: 1800),
+      technology: const TechnologyLevels(),
+    );
+    expect(full.rate, 0.125, reason: 'full storage keeps nominal rate');
+  });
+
+  test('dry mines remain legal placement targets in an open band', () {
+    final content = MiningContentRegistry.stellarMining();
+    final site = content.site(MiningSiteId.landingBasin);
+    final progress = SiteProgress(
+      unlocked: true,
+      commissioned: false,
+      storedAmount: 0,
+      rigPlacements: const [],
+      mines: minesExhausted(const {0, 1}),
+    );
+    final layout = SiteMiningLayout.of(
+      content: content,
+      site: site,
+      progress: progress,
+    );
+    final seamCell = site.perimeterCellsByDeposit[site.deposits[4]]!.first;
+
+    expect(layout.openBands, 2);
+    expect(
+      evaluateMiningPlacement(
+        gridWidth: site.gridWidth,
+        gridHeight: site.gridHeight,
+        deposits: site.deposits,
+        occupiedRigCells: const [],
+        candidate: seamCell,
+        openBands: layout.openBands,
+        maxRigCount: MiningContentRegistry.maxDeployedRigsPerSite,
+      ).isAllowed,
+      isTrue,
     );
   });
 

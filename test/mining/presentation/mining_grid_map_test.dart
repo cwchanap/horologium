@@ -333,8 +333,8 @@ void main() {
     final locked = view.deposits.firstWhere(
       (deposit) => bandForDeposit(deposit.definition) == MiningBand.seams,
     );
-    expect(surveyed.isSurveyed, isTrue);
-    expect(locked.isSurveyed, isFalse);
+    expect(surveyed.isOpen, isTrue);
+    expect(locked.isOpen, isFalse);
 
     final surveyedImage = tester.widget<Image>(
       find.descendant(

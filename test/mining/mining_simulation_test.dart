@@ -7,6 +7,7 @@ import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/mining_save_repository.dart';
 import 'package:horologium/mining/mining_simulation.dart';
 import 'package:horologium/mining/mining_state.dart';
+import 'package:horologium/mining/site_mining_layout.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/mining_content_fixtures.dart';
@@ -577,7 +578,7 @@ void main() {
       result.state.sites[MiningSiteId.landingBasin]!.storedAmount,
       closeTo(
         content.effectiveSiteCapacity(MiningSiteId.landingBasin, const [
-          RigTier.t1,
+          (tier: RigTier.t1, depositSize: 1),
         ], 2),
         0.0001,
       ),
@@ -694,7 +695,7 @@ void main() {
         );
         final capacity = _eventContent.effectiveSiteCapacity(
           MiningSiteId.landingBasin,
-          const [RigTier.t1],
+          const [(tier: RigTier.t1, depositSize: 2)],
           0,
         );
 
@@ -713,8 +714,10 @@ void main() {
         expect(
           _eventContent.effectiveSiteCapacity(
             MiningSiteId.landingBasin,
-            result.state.sites[MiningSiteId.landingBasin]!.rigPlacements.map(
-              (placement) => placement.tier,
+            miningRigContributions(
+              site: _eventSite,
+              placements:
+                  result.state.sites[MiningSiteId.landingBasin]!.rigPlacements,
             ),
             0,
           ),
@@ -727,7 +730,7 @@ void main() {
           deposits: _eventSite.deposits,
           occupiedRigCells: [cells[0]],
           candidate: cells[1],
-          surveyingLevel: 0,
+          openBands: 2,
           maxRigCount: MiningContentRegistry.maxDeployedRigsPerSite,
         );
         expect(placement.isAllowed, isTrue);
@@ -798,7 +801,7 @@ void main() {
     test('refills while storage is full without producing', () async {
       final capacity = _eventContent.effectiveSiteCapacity(
         MiningSiteId.landingBasin,
-        const [RigTier.t1],
+        const [(tier: RigTier.t1, depositSize: 1)],
         0,
       );
       final state = eventState(
@@ -893,7 +896,7 @@ void main() {
     test('depletion and cargo full land on the same instant', () async {
       final capacity = _eventContent.effectiveSiteCapacity(
         MiningSiteId.landingBasin,
-        const [RigTier.t1],
+        const [(tier: RigTier.t1, depositSize: 2)],
         0,
       );
       final state = eventState(
@@ -931,7 +934,7 @@ void main() {
         final tieSite = tieContent.site(MiningSiteId.carbonRidge);
         final tieCapacity = tieContent.effectiveSiteCapacity(
           MiningSiteId.carbonRidge,
-          const [RigTier.t1],
+          const [(tier: RigTier.t1, depositSize: 1)],
           1,
         );
         expect(tieCapacity, 6210);
@@ -1035,7 +1038,7 @@ void main() {
     test('subsecond fill snaps cargo and stops post-end production', () async {
       final capacity = _eventContent.effectiveSiteCapacity(
         MiningSiteId.landingBasin,
-        const [RigTier.t1],
+        const [(tier: RigTier.t1, depositSize: 1)],
         0,
       );
       final state = eventState(
@@ -1091,7 +1094,7 @@ void main() {
     test('an initially full site reports full without producing', () async {
       final capacity = _eventContent.effectiveSiteCapacity(
         MiningSiteId.landingBasin,
-        const [RigTier.t1],
+        const [(tier: RigTier.t1, depositSize: 1)],
         0,
       );
       final state = eventState(
@@ -1275,7 +1278,7 @@ void main() {
         );
         final capacity = content.effectiveSiteCapacity(
           MiningSiteId.landingBasin,
-          const [RigTier.t1],
+          const [(tier: RigTier.t1, depositSize: 1)],
           0,
         );
         const fillMicros = 15.0;
@@ -1313,7 +1316,7 @@ void main() {
       );
       final capacity = content.effectiveSiteCapacity(
         MiningSiteId.landingBasin,
-        const [RigTier.t1],
+        const [(tier: RigTier.t1, depositSize: 1)],
         0,
       );
       const fillSeconds = 249998.4 / 1000000;
@@ -1350,7 +1353,7 @@ void main() {
     test('first fill appears only at its microsecond ceiling', () async {
       final capacity = _eventContent.effectiveSiteCapacity(
         MiningSiteId.landingBasin,
-        const [RigTier.t1],
+        const [(tier: RigTier.t1, depositSize: 1)],
         0,
       );
       const fillSeconds = 14.6 / 1000000;
@@ -1486,7 +1489,10 @@ void main() {
           ]);
           final capacity = content.effectiveSiteCapacity(
             MiningSiteId.landingBasin,
-            const [RigTier.t2, RigTier.t5],
+            const [
+              (tier: RigTier.t2, depositSize: 1),
+              (tier: RigTier.t5, depositSize: 1),
+            ],
             3,
           );
           final end = start.add(const Duration(hours: 10));
@@ -1600,7 +1606,7 @@ void main() {
       );
       final capacity = content.effectiveSiteCapacity(
         MiningSiteId.landingBasin,
-        const [RigTier.t1],
+        const [(tier: RigTier.t1, depositSize: 1)],
         0,
       );
       final end = start.add(const Duration(seconds: 6546));
@@ -1646,7 +1652,7 @@ void main() {
       );
       final capacity = content.effectiveSiteCapacity(
         MiningSiteId.landingBasin,
-        const [RigTier.t1],
+        const [(tier: RigTier.t1, depositSize: 1)],
         0,
       );
       final refillAt = start.add(const Duration(microseconds: 6));
@@ -1886,11 +1892,13 @@ void main() {
     test('a 24h refill does not pull a later fill into the horizon', () async {
       // Three dry T5s retain capacity (46,800) while one T1 works an unlimited
       // pocket. The fill is 5 ns after the 24 h refill deadline.
-      final capacity = _eventContent.effectiveSiteCapacity(
-        MiningSiteId.landingBasin,
-        const [RigTier.t1, RigTier.t5, RigTier.t5, RigTier.t5],
-        0,
-      );
+      final capacity = _eventContent
+          .effectiveSiteCapacity(MiningSiteId.landingBasin, const [
+            (tier: RigTier.t1, depositSize: 1),
+            (tier: RigTier.t5, depositSize: 1),
+            (tier: RigTier.t5, depositSize: 1),
+            (tier: RigTier.t5, depositSize: 1),
+          ], 0);
       final free = 0.5 * (86400 + 0.000000005);
       final state = eventState(
         now: start,
@@ -2138,7 +2146,10 @@ void main() {
       final projectionContent = content ?? _eventContent;
       return projectionContent.effectiveSiteCapacity(
         MiningSiteId.landingBasin,
-        eventSite(state).rigPlacements.map((placement) => placement.tier),
+        miningRigContributions(
+          site: projectionContent.site(MiningSiteId.landingBasin),
+          placements: eventSite(state).rigPlacements,
+        ),
         state.technology.logistics,
       );
     }
@@ -2584,14 +2595,17 @@ void main() {
           logistics: testCase.logistics,
         );
         final result = simulation.accrue(state, start.add(testCase.elapsed));
+        final contributions = [
+          for (final tier in testCase.tiers) (tier: tier, depositSize: 1),
+        ];
         final rate = content.effectiveSiteRate(
           landing,
-          testCase.tiers,
+          contributions,
           testCase.extraction,
         );
         final capacity = content.effectiveSiteCapacity(
           landing,
-          testCase.tiers,
+          contributions,
           testCase.logistics,
         );
         final expected =
@@ -2641,7 +2655,7 @@ void main() {
       ).state;
       final capacity = _eventContent.effectiveSiteCapacity(
         MiningSiteId.landingBasin,
-        const [RigTier.t1],
+        const [(tier: RigTier.t1, depositSize: 1)],
         0,
       );
       final full = accrueEvent(

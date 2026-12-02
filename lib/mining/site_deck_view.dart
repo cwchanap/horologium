@@ -102,24 +102,24 @@ class SiteMetrics {
       site: site,
       progress: progress,
     );
-    final workingRigs = <RigTier>[
+    final workingContributions = <MiningRigContribution>[
       for (var index = 0; index < deployedRigs.length; index++)
         if (layout.rigMineIndex[index] >= 0 &&
             layout.isWorking(layout.rigMineIndex[index]))
-          deployedRigs[index],
+          layout.rigContributions[index],
     ];
     final capacity = hasRigs
         ? content.effectiveSiteCapacity(
             site.id,
-            deployedRigs,
+            layout.rigContributions,
             technology.logistics,
           )
         : 0.0;
-    final rate = workingRigs.isEmpty
+    final rate = workingContributions.isEmpty
         ? 0.0
         : content.effectiveSiteRate(
             site.id,
-            workingRigs,
+            workingContributions,
             technology.extraction,
           );
     final cardState = !progress.unlocked

@@ -5,7 +5,7 @@ enum MiningPlacementRejection {
   rigOccupied,
   noAdjacentDeposit,
   ambiguousAdjacentDeposit,
-  surveyingLocked,
+  bandLocked,
   mineAtCapacity,
 }
 
@@ -30,13 +30,11 @@ class MiningDepositDefinition {
     required this.x,
     required this.y,
     required this.size,
-    required this.requiredSurveyingLevel,
   });
 
   final int x;
   final int y;
   final int size;
-  final int requiredSurveyingLevel;
 
   /// Rigs this deposit can host, one per authored width unit.
   int get capacity => size;
@@ -56,11 +54,10 @@ class MiningDepositDefinition {
       other is MiningDepositDefinition &&
       other.x == x &&
       other.y == y &&
-      other.size == size &&
-      other.requiredSurveyingLevel == requiredSurveyingLevel;
+      other.size == size;
 
   @override
-  int get hashCode => Object.hash(x, y, size, requiredSurveyingLevel);
+  int get hashCode => Object.hash(x, y, size);
 }
 
 class MiningPlacementResult {
@@ -121,8 +118,8 @@ String miningPlacementRejectionMessage(MiningPlacementResult result) =>
         'Place the rig next to a resource.',
       MiningPlacementRejection.ambiguousAdjacentDeposit =>
         'Place the rig next to a single resource.',
-      MiningPlacementRejection.surveyingLocked =>
-        'Requires Surveying ${result.target!.requiredSurveyingLevel}.',
+      MiningPlacementRejection.bandLocked =>
+        'Exhaust mines in the previous band to dig deeper.',
       MiningPlacementRejection.mineAtCapacity =>
         'This resource already has its maximum rigs.',
     };
@@ -133,7 +130,7 @@ MiningPlacementResult evaluateMiningPlacement({
   required List<MiningDepositDefinition> deposits,
   required Iterable<MiningGridCell> occupiedRigCells,
   required MiningGridCell candidate,
-  required int surveyingLevel,
+  required int openBands,
   required int maxRigCount,
 }) {
   final occupied = occupiedRigCells.toList(growable: false);
@@ -181,9 +178,11 @@ MiningPlacementResult evaluateMiningPlacement({
   }
 
   final target = adjacent.single;
-  if (surveyingLevel < target.requiredSurveyingLevel) {
+  // Footprint equals band index + 1, so the grid needs no content import to
+  // share the one band predicate with the decoder and views.
+  if (target.size > openBands) {
     return MiningPlacementResult.rejected(
-      MiningPlacementRejection.surveyingLocked,
+      MiningPlacementRejection.bandLocked,
       target: target,
     );
   }

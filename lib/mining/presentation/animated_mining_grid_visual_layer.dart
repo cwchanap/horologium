@@ -555,12 +555,12 @@ class _AnimatedMiningGridVisualLayerState
             fit: BoxFit.contain,
             gaplessPlayback: true,
             errorBuilder: (context, error, stackTrace) => const SizedBox(),
-            // Mined art stays full; surveyed-but-unmined dims; unsurveyed
-            // dims further so locked resources read differently from
-            // surveyed peers without floating lock badges.
+            // Mined art stays full; open-but-unmined dims; closed bands dim
+            // further so locked resources read differently from open peers
+            // without floating lock badges.
             opacity: deposit.minerCount > 0
                 ? null
-                : AlwaysStoppedAnimation(deposit.isSurveyed ? .62 : .35),
+                : AlwaysStoppedAnimation(deposit.isOpen ? .62 : .35),
           ),
         ),
       );

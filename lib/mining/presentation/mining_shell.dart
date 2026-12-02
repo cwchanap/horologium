@@ -29,6 +29,7 @@ import 'package:horologium/mining/presentation/site_deck_screen.dart';
 import 'package:horologium/mining/presentation/stellar_map_screen.dart';
 import 'package:horologium/mining/presentation/technology_sheet.dart';
 import 'package:horologium/mining/site_deck_view.dart';
+import 'package:horologium/mining/site_mining_layout.dart';
 
 class MiningShell extends StatefulWidget {
   const MiningShell({
@@ -300,7 +301,7 @@ class _MiningShellState extends State<MiningShell>
       final progress = _controller.state.sites[site.id]!;
       final capacity = _content.effectiveSiteCapacity(
         site.id,
-        progress.rigPlacements.map((rig) => rig.tier),
+        miningRigContributions(site: site, placements: progress.rigPlacements),
         _controller.state.technology.logistics,
       );
       if (capacity > 0 &&

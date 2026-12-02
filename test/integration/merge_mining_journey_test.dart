@@ -11,6 +11,7 @@ import 'package:horologium/mining/mining_save_repository.dart';
 import 'package:horologium/mining/mining_state.dart';
 import 'package:horologium/mining/next_goal_view.dart';
 import 'package:horologium/mining/site_deck_view.dart';
+import 'package:horologium/mining/site_mining_layout.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/mining_grid_fixtures.dart';
@@ -119,13 +120,14 @@ class JourneyPlayer {
     );
   }
 
-  List<RigTier> _rigs(MiningSiteId id) => [
-    for (final rig in state.sites[id]!.rigPlacements) rig.tier,
-  ];
+  List<MiningRigContribution> _rigs(MiningSiteId id) => miningRigContributions(
+    site: content.site(id),
+    placements: state.sites[id]!.rigPlacements,
+  );
 
   double _siteIncome(
     MiningSiteId id,
-    List<RigTier> rigs,
+    List<MiningRigContribution> rigs,
     TechnologyLevels tech,
   ) {
     if (rigs.isEmpty) return 0;
@@ -156,17 +158,19 @@ class JourneyPlayer {
     final occupied = [
       for (final rig in state.sites[id]!.rigPlacements) rig.cell,
     ];
-    for (final cell in deployableMiningCells(
-      site,
-      surveyingLevel: state.technology.surveying,
-    )) {
+    final openBands = SiteMiningLayout.of(
+      content: content,
+      site: site,
+      progress: state.sites[id]!,
+    ).openBands;
+    for (final cell in deployableMiningCells(site, openBands: openBands)) {
       final placement = evaluateMiningPlacement(
         gridWidth: site.gridWidth,
         gridHeight: site.gridHeight,
         deposits: site.deposits,
         occupiedRigCells: occupied,
         candidate: cell,
-        surveyingLevel: state.technology.surveying,
+        openBands: openBands,
         maxRigCount: MiningContentRegistry.maxDeployedRigsPerSite,
       );
       if (placement.isAllowed) return cell;
@@ -194,12 +198,19 @@ class JourneyPlayer {
           ? _freeCell(site.id)
           : null;
       if (cell != null) {
+        final cellSize = uniqueAdjacentDeposit(
+          deposits: site.deposits,
+          cell: cell,
+        )!.size;
         options.add((
           label: '${site.name} +T1',
           cost: content.rigCost(planet, RigTier.t1),
           gain:
               others +
-              _siteIncome(site.id, [...rigs, RigTier.t1], state.technology) -
+              _siteIncome(site.id, [
+                ...rigs,
+                (tier: RigTier.t1, depositSize: cellSize),
+              ], state.technology) -
               current,
           buy: () async {
             await travel(planet);
@@ -227,7 +238,15 @@ class JourneyPlayer {
       if (placement.tier.index >= RigTier.t5.index) continue;
       final upgraded = [
         for (final rig in state.sites[site.id]!.rigPlacements)
-          rig == placement ? RigTier.values[rig.tier.index + 1] : rig.tier,
+          (
+            tier: rig == placement
+                ? RigTier.values[rig.tier.index + 1]
+                : rig.tier,
+            depositSize: uniqueAdjacentDeposit(
+              deposits: site.deposits,
+              cell: rig.cell,
+            )!.size,
+          ),
       ];
       options.add((
         label:
