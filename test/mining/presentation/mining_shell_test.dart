@@ -112,6 +112,7 @@ MiningSave deployedLandingBasin(DateTime now) {
   final sites = <MiningSiteId, SiteProgress>{...base.sites};
   sites[MiningSiteId.landingBasin] = landing.copyWith(
     commissioned: true,
+    mines: commissionedMineHistory(),
     rigPlacements: [MiningRigPlacement(tier: RigTier.t1, cell: landingRigCell)],
   );
   return base.copyWith(sites: sites);
@@ -123,6 +124,7 @@ MiningSave deployedLandingState(DateTime now, {double cargo = 0}) {
   final sites = <MiningSiteId, SiteProgress>{...base.sites};
   sites[MiningSiteId.landingBasin] = landing.copyWith(
     commissioned: true,
+    mines: commissionedMineHistory(),
     storedAmount: cargo,
     rigPlacements: [MiningRigPlacement(tier: RigTier.t1, cell: landingRigCell)],
   );
@@ -153,7 +155,7 @@ MiningSave dryRefillingLandingState(
     deposits: deposits,
     cell: landingRigCell,
   )!;
-  final mines = [...landing.mines];
+  final mines = commissionedMineHistory();
   mines[deposits.indexOf(target)] = MineProgress(
     remainingHp: 0,
     refillAtUtc: now.add(refillIn),
@@ -207,6 +209,7 @@ MiningSave deployedFrozenBasinState(
       MiningSiteId.frozenBasin: base.sites[MiningSiteId.frozenBasin]!.copyWith(
         unlocked: true,
         commissioned: true,
+        mines: commissionedMineHistory(),
         storedAmount: cargo,
         rigPlacements: [
           if (withRig)
@@ -250,6 +253,7 @@ MiningSave deployedCarbonRidgeState(DateTime now) {
       MiningSiteId.carbonRidge: base.sites[MiningSiteId.carbonRidge]!.copyWith(
         unlocked: true,
         commissioned: true,
+        mines: commissionedMineHistory(),
         rigPlacements: [
           MiningRigPlacement(tier: RigTier.t1, cell: _carbonRidgeCell),
         ],
@@ -276,6 +280,7 @@ MiningSave multiProducerState(DateTime now) {
       MiningSiteId.frozenBasin: base.sites[MiningSiteId.frozenBasin]!.copyWith(
         unlocked: true,
         commissioned: true,
+        mines: commissionedMineHistory(),
         storedAmount: 600,
         rigPlacements: [
           MiningRigPlacement(tier: RigTier.t1, cell: frozenRigCell),
@@ -579,6 +584,7 @@ void main() {
               .copyWith(
                 unlocked: true,
                 commissioned: true,
+                mines: commissionedMineHistory(),
                 storedAmount: 600,
                 rigPlacements: [
                   MiningRigPlacement(tier: RigTier.t1, cell: frozenRigCell),
@@ -667,6 +673,7 @@ void main() {
         sites[site.id] = sites[site.id]!.copyWith(
           unlocked: true,
           commissioned: true,
+          mines: commissionedMineHistory(),
         );
       }
       final repository = CountingMiningSaveRepository();
@@ -924,6 +931,7 @@ void main() {
       sites[site.id] = sites[site.id]!.copyWith(
         unlocked: true,
         commissioned: true,
+        mines: commissionedMineHistory(),
       );
     }
     await repository.save(
@@ -2808,8 +2816,8 @@ void main() {
     final gauge = tester.widget<MiningCargoGauge>(
       find.byKey(const Key('mining-cargo-gauge')),
     );
-    expect(gauge.cargo, 1);
-    expect(gauge.projectedValue, 4);
+    expect(gauge.cargo, .25);
+    expect(gauge.projectedValue, 1);
     expect(repository.saveCount, savesBeforeTicks);
     expect(
       shellHandles(
@@ -2845,7 +2853,7 @@ void main() {
     );
 
     expect(after - before, 1);
-    expect(gauge.cargo, closeTo(.5, .0001));
+    expect(gauge.cargo, closeTo(.125, .0001));
     expect(repository.saveCount, savesBeforeTick);
   });
 
@@ -2873,7 +2881,7 @@ void main() {
       shellHandles(
         tester,
       ).controller.state.sites[MiningSiteId.landingBasin]!.storedAmount,
-      closeTo(1.5, .0001),
+      closeTo(0.375, .0001),
     );
   });
 
@@ -2882,7 +2890,16 @@ void main() {
   ) async {
     final clock = TestClock(_start);
     final repository = CountingMiningSaveRepository();
-    await repository.save(deployedLandingState(clock.now, cargo: 3599.5));
+    final fullBase = deployedLandingState(clock.now, cargo: 899.875);
+    await repository.save(
+      fullBase.copyWith(
+        sites: {
+          ...fullBase.sites,
+          MiningSiteId.landingBasin: fullBase.sites[MiningSiteId.landingBasin]!
+              .copyWith(commissioned: false),
+        },
+      ),
+    );
     final effects = FakeBackgroundMusicPlayer();
     final audio = AudioManager(
       backgroundMusicPlayer: FakeBackgroundMusicPlayer(),
@@ -2912,7 +2929,7 @@ void main() {
       shellHandles(
         tester,
       ).controller.state.sites[MiningSiteId.landingBasin]!.storedAmount,
-      3600,
+      900,
     );
 
     await pumpMiningTick(tester, clock);
@@ -2938,7 +2955,11 @@ void main() {
         sites: {
           ...initial.sites,
           MiningSiteId.carbonRidge: initial.sites[MiningSiteId.carbonRidge]!
-              .copyWith(unlocked: true, commissioned: true),
+              .copyWith(
+                unlocked: true,
+                commissioned: true,
+                mines: commissionedMineHistory(),
+              ),
         },
       ),
     );
@@ -2968,7 +2989,7 @@ void main() {
         sites: {
           ...initial.sites,
           MiningSiteId.landingBasin: initial.sites[MiningSiteId.landingBasin]!
-              .copyWith(commissioned: true),
+              .copyWith(commissioned: true, mines: commissionedMineHistory()),
         },
       ),
     );
@@ -4123,7 +4144,11 @@ void main() {
             ...initial.sites,
             MiningSiteId.titaniumHighlands: initial
                 .sites[MiningSiteId.titaniumHighlands]!
-                .copyWith(unlocked: true, commissioned: true),
+                .copyWith(
+                  unlocked: true,
+                  commissioned: true,
+                  mines: commissionedMineHistory(),
+                ),
           },
         ),
       );

@@ -78,6 +78,12 @@ MiningDepositDefinition? uniqueAdjacentDeposit({
   return adjacent.length == 1 ? adjacent.single : null;
 }
 
+/// Footprint equals band index + 1, so a deposit is open once the site's
+/// derived [openBands] reaches it. The decoder and views share this predicate
+/// without importing content.
+bool isMiningBandOpen({required int footprint, required int openBands}) =>
+    footprint <= openBands;
+
 Set<MiningGridCell> miningPerimeterCells({
   required int gridWidth,
   required int gridHeight,
@@ -180,7 +186,7 @@ MiningPlacementResult evaluateMiningPlacement({
   final target = adjacent.single;
   // Footprint equals band index + 1, so the grid needs no content import to
   // share the one band predicate with the decoder and views.
-  if (target.size > openBands) {
+  if (!isMiningBandOpen(footprint: target.size, openBands: openBands)) {
     return MiningPlacementResult.rejected(
       MiningPlacementRejection.bandLocked,
       target: target,

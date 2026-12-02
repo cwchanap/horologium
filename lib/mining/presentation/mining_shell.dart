@@ -29,7 +29,6 @@ import 'package:horologium/mining/presentation/site_deck_screen.dart';
 import 'package:horologium/mining/presentation/stellar_map_screen.dart';
 import 'package:horologium/mining/presentation/technology_sheet.dart';
 import 'package:horologium/mining/site_deck_view.dart';
-import 'package:horologium/mining/site_mining_layout.dart';
 
 class MiningShell extends StatefulWidget {
   const MiningShell({
@@ -299,11 +298,13 @@ class _MiningShellState extends State<MiningShell>
     if (before.activePlanetId != _controller.state.activePlanetId) return;
     for (final site in _content.planet(before.activePlanetId).sites) {
       final progress = _controller.state.sites[site.id]!;
-      final capacity = _content.effectiveSiteCapacity(
-        site.id,
-        miningRigContributions(site: site, placements: progress.rigPlacements),
-        _controller.state.technology.logistics,
-      );
+      // The one weighted capacity also covers uncommissioned staffed sites.
+      final capacity = SiteMetrics.of(
+        content: _content,
+        site: site,
+        progress: progress,
+        technology: _controller.state.technology,
+      ).capacity;
       if (capacity > 0 &&
           before.sites[site.id]!.storedAmount < capacity &&
           progress.storedAmount >= capacity) {
