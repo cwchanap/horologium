@@ -33,10 +33,19 @@ MiningRigPlacement _rig(
   int mineIndex, {
   RigTier tier = RigTier.t1,
   MiningSiteId siteId = MiningSiteId.landingBasin,
-}) => MiningRigPlacement(
-  tier: tier,
-  cell: _mineCell(mineIndex, siteId: siteId),
-);
+}) => _rigAt(_mineCell(mineIndex, siteId: siteId), tier: tier);
+
+MiningRigPlacement _rigAt(MiningGridCell cell, {RigTier tier = RigTier.t1}) =>
+    MiningRigPlacement(tier: tier, cell: cell);
+
+/// Every legal perimeter cell of the authored deposit at [mineIndex].
+List<MiningGridCell> _mineCells(
+  int mineIndex, {
+  MiningSiteId siteId = MiningSiteId.landingBasin,
+}) {
+  final site = _content.site(siteId);
+  return site.perimeterCellsByDeposit[site.deposits[mineIndex]]!.toList();
+}
 
 List<MineProgress> _exhausted(Iterable<int> indices) => [
   for (var index = 0; index < MiningContentRegistry.minesPerSite; index++)
@@ -54,11 +63,12 @@ SiteProgress _staffed(MiningSiteId siteId, {List<MineProgress>? mines}) =>
 SiteProgress _progress({
   bool unlocked = false,
   bool commissioned = false,
+  double storedAmount = 0,
   List<MineProgress>? mines,
 }) => SiteProgress(
   unlocked: unlocked,
   commissioned: commissioned,
-  storedAmount: 0,
+  storedAmount: storedAmount,
   rigPlacements: const [],
   mines: mines,
 );
@@ -118,6 +128,10 @@ Map<DockBayId, RigTier?> _dock([RigTier? b1, RigTier? b2]) => {
   DockBayId.b4: null,
 };
 
+Map<DockBayId, RigTier?> _fullDock(RigTier tier) => {
+  for (final bay in DockBayId.values) bay: tier,
+};
+
 MiningNextGoalView _goal(MiningSave state, {int sellableValue = 0}) =>
     MiningNextGoalView.from(
       state: state,
@@ -140,7 +154,7 @@ void main() {
 
       expect(goal.kind, MiningGoalKind.commissionSite);
       expect(goal.title, 'Reach the Landing Basin Motherlode');
-      expect(goal.detail, 'Deploy a rig beside a resource.');
+      expect(goal.detail, 'Exhaust 2 more pockets: deploy a rig there.');
       expect(
         goal.target,
         const MiningGoalTarget.mineSite(MiningSiteId.landingBasin),
@@ -187,7 +201,10 @@ void main() {
       );
 
       expect(goal.title, 'Reach the Landing Basin Motherlode');
-      expect(goal.detail, 'Recall a rig and deploy it on a seam.');
+      expect(
+        goal.detail,
+        'Exhaust 2 more seams: recall a rig and deploy it on a seam.',
+      );
       expect(goal.isCashGated, isFalse);
     });
 
@@ -213,7 +230,7 @@ void main() {
 
       // The docked rig is placed on the next unexhausted pocket instead of
       // waiting for the already-counted mine to refill.
-      expect(goal.detail, 'Deploy a rig beside a resource.');
+      expect(goal.detail, 'Exhaust 1 more pocket: deploy a rig there.');
       expect(goal.isCashGated, isFalse);
     });
 
@@ -230,19 +247,43 @@ void main() {
         ),
       );
 
-      expect(goal.detail, 'Recall a rig and deploy it on a seam.');
+      expect(
+        goal.detail,
+        'Exhaust 2 more seams: recall a rig and deploy it on a seam.',
+      );
       expect(goal.isCashGated, isFalse);
     });
 
     test('a full site already digging keeps the exhaustion goal', () {
+      // Four distinct perimeter cells, two per seam: the authored deposit
+      // caps, not a duplicated cell, make this a reachable full size.
+      final seamCells = [..._mineCells(4).take(2), ..._mineCells(5).take(2)];
+      expect(seamCells.toSet(), hasLength(4));
+      expect(seamCells.length, MiningContentRegistry.maxDeployedRigsPerSite);
+      final site = _content.site(MiningSiteId.landingBasin);
+      final targets = [
+        for (final cell in seamCells)
+          uniqueAdjacentDeposit(deposits: site.deposits, cell: cell),
+      ];
+      expect(targets, everyElement(isNotNull));
+      expect(
+        targets.where((target) => target == site.deposits[4]),
+        hasLength(2),
+      );
+      expect(
+        targets.where((target) => target == site.deposits[5]),
+        hasLength(2),
+      );
+      expect(site.deposits[4].capacity, 2);
+      expect(site.deposits[5].capacity, 2);
       final goal = _goal(
         _stateWith(
           docks: {MiningPlanetId.homeworld: _dock(RigTier.t1)},
           sites: {
-            MiningSiteId.landingBasin: _progress(
-              unlocked: true,
-              mines: _exhausted({0, 1}),
-            ).copyWith(rigPlacements: [_rig(4), _rig(4), _rig(5), _rig(5)]),
+            MiningSiteId.landingBasin:
+                _progress(unlocked: true, mines: _exhausted({0, 1})).copyWith(
+                  rigPlacements: [for (final cell in seamCells) _rigAt(cell)],
+                ),
           },
         ),
       );
@@ -265,7 +306,10 @@ void main() {
       );
 
       // Recalling the pocket rig leaves exactly 900 weighted capacity.
-      expect(goal.detail, 'Sell cargo, then recall a rig to a seam.');
+      expect(
+        goal.detail,
+        'Exhaust 2 more seams: sell cargo, then recall a rig to a seam.',
+      );
       expect(goal.isCashGated, isFalse);
     });
 
@@ -308,6 +352,89 @@ void main() {
       expect(goal.isCashGated, isFalse);
     });
 
+    test('one exhausted seam names the remaining seam in the deploy goal', () {
+      final goal = _goal(
+        _stateWith(
+          docks: {MiningPlanetId.homeworld: _dock(RigTier.t1)},
+          sites: {
+            MiningSiteId.landingBasin: _progress(
+              unlocked: true,
+              mines: _exhausted({0, 1, 4}),
+            ),
+          },
+        ),
+      );
+
+      expect(goal.detail, 'Exhaust 1 more seam: deploy a rig there.');
+      expect(goal.detail, isNot(contains('beside a resource')));
+      expect(goal.isCashGated, isFalse);
+    });
+
+    test('an impossible full dock states the blocked condition', () {
+      // Every site is full and all four dock rigs are T5: no merge, upgrade
+      // or deploy can free a bay. The goal must state that block rather than
+      // demand an impossible shuffle.
+      final landingCells = [
+        for (var index = 0; index < 4; index++) _mineCell(index),
+      ];
+      expect(landingCells.toSet(), hasLength(4));
+      final goal = _goal(
+        _stateWith(
+          docks: {MiningPlanetId.homeworld: _fullDock(RigTier.t5)},
+          sites: {
+            MiningSiteId.landingBasin:
+                _progress(unlocked: true, mines: _exhausted({0, 1})).copyWith(
+                  rigPlacements: [
+                    for (final cell in landingCells) _rigAt(cell),
+                  ],
+                ),
+            MiningSiteId.carbonRidge: _progress(unlocked: true).copyWith(
+              rigPlacements: [
+                for (var index = 0; index < 4; index++)
+                  _rig(index, siteId: MiningSiteId.carbonRidge),
+              ],
+            ),
+            MiningSiteId.graniteCrater: _progress(unlocked: true).copyWith(
+              rigPlacements: [
+                for (var index = 0; index < 4; index++)
+                  _rig(index, siteId: MiningSiteId.graniteCrater),
+              ],
+            ),
+          },
+        ),
+      );
+
+      expect(
+        goal.detail,
+        'Exhaust 2 more seams: dock is full; recall needs a free bay.',
+      );
+      expect(goal.detail, isNot(contains('Free a dock bay')));
+      expect(goal.isCashGated, isFalse);
+    });
+
+    test('full storage does not wait on a dig that cannot advance', () {
+      final goal = _goal(
+        _stateWith(
+          docks: {MiningPlanetId.homeworld: _dock()},
+          sites: {
+            MiningSiteId.landingBasin: _progress(
+              unlocked: true,
+              mines: _exhausted({0, 1}),
+              storedAmount: 1800,
+            ).copyWith(rigPlacements: [_rig(4)]),
+          },
+        ),
+      );
+
+      // One seam T1 holds exactly 1,800; full storage stops HP drain, so the
+      // player must sell before the exhaustion count can move.
+      expect(
+        goal.detail,
+        'Exhaust 2 more seams to open the lodes: sell cargo first.',
+      );
+      expect(goal.isCashGated, isFalse);
+    });
+
     test('an unstaffed site guides recall when another site has rigs', () {
       final goal = _goal(
         _stateWith(
@@ -322,7 +449,8 @@ void main() {
       expect(goal.title, 'Reach the Landing Basin Motherlode');
       expect(
         goal.detail,
-        'Recall a rig from another site and deploy it on a pocket.',
+        'Exhaust 2 more pockets: recall a rig from another site and deploy '
+        'it on a pocket.',
       );
       expect(goal.isCashGated, isFalse);
     });
@@ -382,7 +510,11 @@ void main() {
 
         expect(goal.kind, MiningGoalKind.commissionSite);
         expect(goal.title, 'Reach the Carbon Ridge Motherlode');
-        expect(goal.detail, 'Spawn a rig for 25 cash, then deploy it.');
+        expect(
+          goal.detail,
+          'Exhaust 2 more pockets: spawn a rig for 25 cash, then deploy it '
+          'there.',
+        );
         expect(goal.cashCost, 25);
         expect(goal.progress, closeTo(0.4, 1e-9));
         expect(
@@ -405,7 +537,11 @@ void main() {
       );
 
       expect(goal.isReady, isTrue);
-      expect(goal.detail, 'Spawn a rig for 25 cash, then deploy it.');
+      expect(
+        goal.detail,
+        'Exhaust 2 more pockets: spawn a rig for 25 cash, then deploy it '
+        'there.',
+      );
     });
 
     group('unlock site', () {
@@ -856,7 +992,7 @@ void main() {
       expect(
         _goal(MiningSave.initial(nowUtc: _now)).semanticsLabel,
         'Next goal: Reach the Landing Basin Motherlode. '
-        'Deploy a rig beside a resource.',
+        'Exhaust 2 more pockets: deploy a rig there.',
       );
     });
 

@@ -321,12 +321,22 @@ class _GoalLadder {
     final digDetail =
         'Exhaust $remaining more $moreLabel '
         'to open the ${lockedBand.label.toLowerCase()}.';
+    // Every non-digging move keeps the same count and names the needed band,
+    // so a dock rig is never free to pick a pocket or an already-counted mine.
+    String withCount(String action) =>
+        'Exhaust $remaining more $moreLabel: $action';
     final needed = _neededMines(site, progress, previousBand);
     if (_isDigging(needed, progress, layout)) {
+      final detail = _isStorageFull(site, progress, layout)
+          // Full storage stops both yield and HP drain, so a bare exhaustion
+          // wait would never finish.
+          ? 'Exhaust $remaining more $moreLabel to open the '
+                '${lockedBand.label.toLowerCase()}: sell cargo first.'
+          : digDetail;
       return _plain(
         kind: MiningGoalKind.commissionSite,
         title: title,
-        detail: digDetail,
+        detail: detail,
         target: target,
         rewardCash: rewardCash,
       );
@@ -339,7 +349,7 @@ class _GoalLadder {
       return _plain(
         kind: MiningGoalKind.commissionSite,
         title: title,
-        detail: 'Deploy a rig beside a resource.',
+        detail: withCount('deploy a rig there.'),
         target: target,
         rewardCash: rewardCash,
       );
@@ -348,12 +358,16 @@ class _GoalLadder {
       return _plain(
         kind: MiningGoalKind.commissionSite,
         title: title,
-        detail: _recallOrSell(
-          site: site,
-          progress: progress,
-          planetId: planetId,
-          destination: 'a ${_singularBand(previousBand)}',
-          deferToAnotherSite: false,
+        detail: withCount(
+          _lowerFirst(
+            _recallOrSell(
+              site: site,
+              progress: progress,
+              planetId: planetId,
+              destination: 'a ${_singularBand(previousBand)}',
+              deferToAnotherSite: false,
+            ),
+          ),
         ),
         target: target,
         rewardCash: rewardCash,
@@ -365,7 +379,7 @@ class _GoalLadder {
       return _plain(
         kind: MiningGoalKind.commissionSite,
         title: title,
-        detail: 'Deploy a rig beside a resource.',
+        detail: withCount('deploy a rig there.'),
         target: target,
         rewardCash: rewardCash,
       );
@@ -374,12 +388,16 @@ class _GoalLadder {
       return _plain(
         kind: MiningGoalKind.commissionSite,
         title: title,
-        detail: _recallOrSell(
-          site: site,
-          progress: progress,
-          planetId: planetId,
-          destination: 'a ${_singularBand(previousBand)}',
-          deferToAnotherSite: true,
+        detail: withCount(
+          _lowerFirst(
+            _recallOrSell(
+              site: site,
+              progress: progress,
+              planetId: planetId,
+              destination: 'a ${_singularBand(previousBand)}',
+              deferToAnotherSite: true,
+            ),
+          ),
         ),
         target: target,
         rewardCash: rewardCash,
@@ -389,10 +407,28 @@ class _GoalLadder {
       planet: planet,
       title: title,
       target: target,
-      deployDetail: 'then deploy it.',
+      prefix: 'Exhaust $remaining more $moreLabel: ',
+      deployDetail: 'then deploy it there.',
       rewardCash: rewardCash,
     );
   }
+
+  bool _isStorageFull(
+    MiningSiteDefinition site,
+    SiteProgress progress,
+    SiteMiningLayout layout,
+  ) {
+    final capacity = content.effectiveSiteCapacity(
+      site.id,
+      layout.rigContributions,
+      state.technology.logistics,
+    );
+    return capacity > 0 &&
+        (progress.cargoExceeds(capacity) || progress.storedAmount >= capacity);
+  }
+
+  String _lowerFirst(String text) =>
+      text.isEmpty ? text : '${text[0].toLowerCase()}${text.substring(1)}';
 
   /// Exact finite mines in [band] that still need a distinct exhaustion.
   List<int> _neededMines(
@@ -512,7 +548,9 @@ class _GoalLadder {
   }) {
     final from = deferToAnotherSite ? ' from another site' : '';
     if (!_hasEmptyDockBay(planetId)) {
-      return 'Free a dock bay, then recall a rig$from.';
+      // Do not demand a merge/deploy that may be impossible (unmergeable dock
+      // tiers and every site slot occupied): state the actual block.
+      return 'Dock is full; recall needs a free bay.';
     }
     final recallable = deferToAnotherSite
         ? _otherHasRecallableRig(planetId, site.id)
@@ -538,10 +576,14 @@ class _GoalLadder {
     required MiningGoalTarget target,
     required String deployDetail,
     required int? rewardCash,
+    String prefix = '',
   }) {
-    final spawnDetail =
+    final spawnAction =
         'Spawn a rig for ${formatMiningCash(planet.rigSpawnCost)} cash, '
         '$deployDetail';
+    final spawnDetail = prefix.isEmpty
+        ? spawnAction
+        : '$prefix${_lowerFirst(spawnAction)}';
     return _cashGoal(
       kind: MiningGoalKind.commissionSite,
       title: title,
