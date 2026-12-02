@@ -118,6 +118,31 @@ MiningSave deployedLandingBasin(DateTime now) {
   return base.copyWith(sites: sites);
 }
 
+/// Unlimited-pocket mechanics content for alert/accrual-window tests: one
+/// pocket T1 keeps producing past the production pocket clear time.
+final unlimitedMiningContent = MiningContentRegistry.stellarMining(
+  maxMineHp: const {},
+);
+
+/// Uncommissioned Landing Basin staffed by one T1 on
+/// [unlimitedMiningContent], with no history.
+MiningSave unlimitedLandingState(DateTime now, {double cargo = 0}) {
+  final base = MiningSave.initial(nowUtc: now);
+  return base.copyWith(
+    sites: {
+      ...base.sites,
+      MiningSiteId.landingBasin: base.sites[MiningSiteId.landingBasin]!
+          .copyWith(
+            unlocked: true,
+            storedAmount: cargo,
+            rigPlacements: [
+              MiningRigPlacement(tier: RigTier.t1, cell: landingRigCell),
+            ],
+          ),
+    },
+  );
+}
+
 MiningSave deployedLandingState(DateTime now, {double cargo = 0}) {
   final base = MiningSave.initial(nowUtc: now);
   final landing = base.sites[MiningSiteId.landingBasin]!;
@@ -140,8 +165,9 @@ MiningSave deployedLandingState(DateTime now, {double cargo = 0}) {
   );
 }
 
-/// Landing Basin staffed by one T1 rig, with the mine under that rig dry
-/// until [refillIn] under the finite [content].
+/// Landing Basin staffed by one T1 rig, uncommissioned, with the mine under
+/// that rig dry until [refillIn] under the finite [content]. Only the actual
+/// dry mine carries history, so partial finite fixtures stay decodable.
 MiningSave dryRefillingLandingState(
   DateTime now, {
   required MiningContentRegistry content,
@@ -155,7 +181,7 @@ MiningSave dryRefillingLandingState(
     deposits: deposits,
     cell: landingRigCell,
   )!;
-  final mines = commissionedMineHistory();
+  final mines = [...landing.mines];
   mines[deposits.indexOf(target)] = MineProgress(
     remainingHp: 0,
     refillAtUtc: now.add(refillIn),
@@ -165,7 +191,6 @@ MiningSave dryRefillingLandingState(
     sites: {
       ...base.sites,
       MiningSiteId.landingBasin: landing.copyWith(
-        commissioned: true,
         storedAmount: cargo,
         rigPlacements: [
           MiningRigPlacement(tier: RigTier.t1, cell: landingRigCell),
@@ -2394,6 +2419,10 @@ void main() {
           viewport: size,
           useViewSafeArea: true,
         );
+        expect(
+          shellHandles(tester).controller.recoveredFromInvalidSave,
+          isFalse,
+        );
 
         final enter = find.byKey(const Key('site-card-landingBasin-enter'));
         await tester.ensureVisible(enter);
@@ -2823,7 +2852,7 @@ void main() {
       shellHandles(
         tester,
       ).controller.state.sites[MiningSiteId.landingBasin]!.storedAmount,
-      1.0,
+      .25,
     );
   });
 
@@ -3013,7 +3042,7 @@ void main() {
   ) async {
     final clock = TestClock(_start);
     final repository = CountingMiningSaveRepository();
-    await repository.save(deployedLandingState(clock.now, cargo: 3600));
+    await repository.save(deployedLandingState(clock.now, cargo: 900));
     final effects = FakeBackgroundMusicPlayer();
     final audio = AudioManager(
       backgroundMusicPlayer: FakeBackgroundMusicPlayer(),
@@ -3246,7 +3275,7 @@ void main() {
         shellHandles(
           tester,
         ).controller.state.sites[MiningSiteId.landingBasin]!.storedAmount,
-        2.0,
+        .5,
       );
 
       clock.now = _start.add(const Duration(minutes: 6));
@@ -3255,7 +3284,7 @@ void main() {
         shellHandles(
           tester,
         ).controller.state.sites[MiningSiteId.landingBasin]!.storedAmount,
-        2.0,
+        .5,
       );
 
       // A real device reports inactive on its way back to resumed; it must
@@ -3579,17 +3608,17 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.byKey(const Key('offline-return-sheet')), findsOneWidget);
-      expect(find.text('SELL ALL · +6,000'), findsOneWidget);
+      expect(find.text('SELL ALL · +4,095'), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('offline-return-sell-all')));
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('offline-return-sheet')), findsNothing);
       final state = shellHandles(tester).controller.state;
-      expect(state.cash, 6000);
+      expect(state.cash, 4095);
       expect(state.sites[MiningSiteId.landingBasin]!.storedAmount, 0);
       expect(state.sites[MiningSiteId.frozenBasin]!.storedAmount, 0);
-      expect(find.text('Sold 6,000 cash.'), findsOneWidget);
+      expect(find.text('Sold 4,095 cash.'), findsOneWidget);
       expect(
         effects.playedAssets.where((path) => path == 'audio/sale.wav'),
         hasLength(1),
@@ -3643,7 +3672,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.byKey(const Key('offline-return-sheet')), findsOneWidget);
-      expect(find.text('SELL ALL · +640'), findsOneWidget);
+      expect(find.text('SELL ALL · +85'), findsOneWidget);
 
       repository.delayNextSave = true;
       unawaited(shellHandles(tester).controller.checkpoint());
@@ -3656,14 +3685,14 @@ void main() {
 
       expect(find.byKey(const Key('offline-return-sheet')), findsNothing);
       expect(find.text('Finishing previous action…'), findsOneWidget);
-      expect(find.text('Sold 640 cash.'), findsNothing);
+      expect(find.text('Sold 85 cash.'), findsNothing);
 
       repository.allowSave.complete();
       await tester.pump(const Duration(milliseconds: 300));
 
       final state = shellHandles(tester).controller.state;
       expect(state.cash, 100);
-      expect(state.sites[MiningSiteId.landingBasin]!.storedAmount, 160);
+      expect(state.sites[MiningSiteId.landingBasin]!.storedAmount, 21.25);
       expect(find.text('Sold 640 cash.'), findsNothing);
     },
   );
@@ -3726,7 +3755,7 @@ void main() {
     testWidgets(name, (tester) async {
       final clock = TestClock(_start);
       final repository = DelayedMiningSaveRepository();
-      await repository.save(deployedLandingState(_start, cargo: 3510));
+      await repository.save(deployedLandingState(_start, cargo: 899));
       await pumpShell(tester, repository: repository, clock: clock);
 
       repository.delayNextSave = true;
@@ -3749,7 +3778,7 @@ void main() {
         shellHandles(
           tester,
         ).controller.state.sites[MiningSiteId.landingBasin]!.storedAmount,
-        3600,
+        900,
       );
 
       // Two more minutes produce nothing (full storage) but must count toward
@@ -3771,7 +3800,7 @@ void main() {
         shellHandles(
           tester,
         ).controller.state.sites[MiningSiteId.landingBasin]!.storedAmount,
-        3600,
+        900,
         reason: 'the full-storage segment must not replay stored ore',
       );
     });
@@ -3783,8 +3812,13 @@ void main() {
     (tester) async {
       final clock = TestClock(_start);
       final repository = DelayedMiningSaveRepository();
-      await repository.save(deployedLandingState(_start));
-      await pumpShell(tester, repository: repository, clock: clock);
+      await repository.save(unlimitedLandingState(_start));
+      await pumpShell(
+        tester,
+        content: unlimitedMiningContent,
+        repository: repository,
+        clock: clock,
+      );
 
       // Hold the mutation queue open with a checkpoint.
       repository.delayNextSave = true;
@@ -3819,7 +3853,7 @@ void main() {
         shellHandles(
           tester,
         ).controller.state.sites[MiningSiteId.landingBasin]!.storedAmount,
-        closeTo(180, .01),
+        closeTo(45, .01),
         reason: 'the six-minute window accrues exactly once',
       );
     },
@@ -3896,8 +3930,13 @@ void main() {
     (tester) async {
       final clock = TestClock(_start);
       final repository = DelayedMiningSaveRepository();
-      await repository.save(deployedLandingState(_start, cargo: 10));
-      await pumpShell(tester, repository: repository, clock: clock);
+      await repository.save(unlimitedLandingState(_start, cargo: 10));
+      await pumpShell(
+        tester,
+        content: unlimitedMiningContent,
+        repository: repository,
+        clock: clock,
+      );
 
       repository.delayNextSave = true;
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
@@ -3932,7 +3971,7 @@ void main() {
         shellHandles(
           tester,
         ).controller.state.sites[MiningSiteId.landingBasin]!.storedAmount,
-        closeTo(cargoAfterStaleResume + 30, .01),
+        closeTo(cargoAfterStaleResume + 7.5, .01),
         reason: 'only the new minute accrued; the first six were not replayed',
       );
     },
@@ -4061,7 +4100,7 @@ void main() {
         shellHandles(
           tester,
         ).controller.state.sites[MiningSiteId.landingBasin]!.storedAmount,
-        closeTo(resumedCargo + 0.5, 1e-9),
+        closeTo(resumedCargo + 0.125, 1e-9),
       );
     },
   );
@@ -5137,7 +5176,7 @@ void main() {
         await tester.pump();
         await tester.pump();
 
-        // Frozen Basin (Lunar Frontier) fills in 6600 s, before Landing
+        // Frozen Basin (Lunar Frontier) fills in 4800 s, before Landing
         // Basin (Homeworld) fills in 7200 s. The player is on Homeworld.
         expect(platform.scheduleCount, 1);
         expect(platform.cancelAllCount, 1);
@@ -5148,7 +5187,7 @@ void main() {
         expect(platform.scheduledBody, 'Sell its cargo to keep mining.');
         expect(
           platform.scheduledAtUtc,
-          _start.add(const Duration(seconds: 6600)),
+          _start.add(const Duration(seconds: 4800)),
         );
 
         tester.binding.handleAppLifecycleStateChanged(
@@ -5181,12 +5220,13 @@ void main() {
         repository: repository,
         storageAlerts: StorageAlerts(platform: platform),
       );
+      expect(shellHandles(tester).controller.recoveredFromInvalidSave, isFalse);
 
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
       await tester.pump();
       await tester.pump();
 
-      // The mine is dry for one hour, then a T1 fills the 3600-unit
+      // The mine is dry for one hour, then a T1 fills the weighted 900-unit
       // capacity in 7200 s: 10800 s after the saved checkpoint anchor.
       expect(platform.scheduleCount, 1);
       expect(platform.scheduledTitle, 'Landing Basin on Homeworld is full');
@@ -5222,13 +5262,14 @@ void main() {
         repository: repository,
         storageAlerts: StorageAlerts(platform: platform),
       );
+      expect(shellHandles(tester).controller.recoveredFromInvalidSave, isFalse);
 
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
       await tester.pump();
       await tester.pump();
 
-      // A 20 HP mine with a T1 drains in 2 s, produces 1 unit per two-hour
-      // cycle, and cannot fill 3600 units inside the 24h horizon.
+      // A 20 HP mine with a T1 drains in 2 s, produces 0.25 unit per
+      // two-hour cycle, and cannot fill 900 units inside the 24h horizon.
       expect(platform.scheduleCount, 0);
       expect(platform.cancelAllCount, 2);
 
@@ -5244,10 +5285,11 @@ void main() {
         isUtc: true,
       ).subtract(const Duration(hours: 4));
       final repository = CountingMiningSaveRepository();
-      await repository.save(deployedLandingState(anchor));
+      await repository.save(unlimitedLandingState(anchor));
       final platform = FakeStorageAlertPlatform();
       await pumpShell(
         tester,
+        content: unlimitedMiningContent,
         repository: repository,
         clock: TestClock(anchor),
         storageAlerts: StorageAlerts(platform: platform),
@@ -5366,10 +5408,11 @@ void main() {
 
     testWidgets('resuming cancels the scheduled alert', (tester) async {
       final repository = CountingMiningSaveRepository();
-      await repository.save(deployedLandingState(_start));
+      await repository.save(unlimitedLandingState(_start));
       final platform = FakeStorageAlertPlatform();
       await pumpShell(
         tester,
+        content: unlimitedMiningContent,
         repository: repository,
         storageAlerts: StorageAlerts(platform: platform),
       );
@@ -5420,10 +5463,11 @@ void main() {
       tester,
     ) async {
       final repository = CountingMiningSaveRepository();
-      await repository.save(deployedLandingState(_start));
+      await repository.save(unlimitedLandingState(_start));
       final platform = FakeStorageAlertPlatform();
       await pumpShell(
         tester,
+        content: unlimitedMiningContent,
         repository: repository,
         storageAlerts: StorageAlerts(platform: platform),
       );
@@ -5465,10 +5509,11 @@ void main() {
       tester,
     ) async {
       final repository = DelayedMiningSaveRepository();
-      await repository.save(deployedLandingState(_start, cargo: 10));
+      await repository.save(unlimitedLandingState(_start, cargo: 10));
       final platform = FakeStorageAlertPlatform();
       await pumpShell(
         tester,
+        content: unlimitedMiningContent,
         repository: repository,
         storageAlerts: StorageAlerts(platform: platform),
       );
@@ -5501,10 +5546,11 @@ void main() {
       tester,
     ) async {
       final repository = CountingMiningSaveRepository();
-      await repository.save(deployedLandingState(_start));
+      await repository.save(unlimitedLandingState(_start));
       final platform = FakeStorageAlertPlatform();
       await pumpShell(
         tester,
+        content: unlimitedMiningContent,
         repository: repository,
         storageAlerts: StorageAlerts(platform: platform),
       );
@@ -5548,7 +5594,7 @@ void main() {
     ) async {
       final clock = TestClock(_start);
       final repository = CountingMiningSaveRepository();
-      await repository.save(deployedLandingState(_start));
+      await repository.save(unlimitedLandingState(_start));
       final audio = DelayedAudioPrefsManager(
         backgroundMusicPlayer: FakeBackgroundMusicPlayer(),
         soundEffectPlayer: FakeBackgroundMusicPlayer(),
@@ -5557,6 +5603,7 @@ void main() {
       final platform = FakeStorageAlertPlatform();
       await pumpShell(
         tester,
+        content: unlimitedMiningContent,
         repository: repository,
         clock: clock,
         audioManager: audio,
@@ -5637,7 +5684,7 @@ void main() {
       'a superseded shell finishing its load late cannot cancel the alert',
       (tester) async {
         final repository = CountingMiningSaveRepository();
-        await repository.save(deployedLandingState(_start));
+        await repository.save(unlimitedLandingState(_start));
         final audio = DelayedAudioPrefsManager(
           backgroundMusicPlayer: FakeBackgroundMusicPlayer(),
           soundEffectPlayer: FakeBackgroundMusicPlayer(),
@@ -5646,6 +5693,7 @@ void main() {
         final firstPlatform = FakeStorageAlertPlatform();
         await pumpShell(
           tester,
+          content: unlimitedMiningContent,
           repository: repository,
           clock: TestClock(_start),
           audioManager: audio,
@@ -5661,6 +5709,7 @@ void main() {
         final secondPlatform = FakeStorageAlertPlatform();
         await pumpShell(
           tester,
+          content: unlimitedMiningContent,
           repository: repository,
           clock: TestClock(_start),
           storageAlerts: StorageAlerts(platform: secondPlatform),
@@ -5739,7 +5788,7 @@ void main() {
       'a reopened shell\'s cancel lands after an in-flight stale schedule',
       (tester) async {
         final repository = CountingMiningSaveRepository();
-        await repository.save(deployedLandingState(_start));
+        await repository.save(unlimitedLandingState(_start));
         final eventLog = <String>[];
         final firstPlatform = FakeStorageAlertPlatform(
           eventLog: eventLog,
@@ -5747,6 +5796,7 @@ void main() {
         );
         await pumpShell(
           tester,
+          content: unlimitedMiningContent,
           repository: repository,
           clock: TestClock(_start),
           storageAlerts: StorageAlerts(platform: firstPlatform),
@@ -5783,6 +5833,7 @@ void main() {
         );
         await pumpShell(
           tester,
+          content: unlimitedMiningContent,
           repository: repository,
           clock: TestClock(_start),
           storageAlerts: StorageAlerts(platform: secondPlatform),

@@ -37,6 +37,46 @@ class SiteMiningLayout {
     required this.openBands,
   });
 
+  /// One sequential-depth derivation owned by the layout: exhaustion history
+  /// alone, no placement geometry.
+  static ({Map<MiningBand, int> counts, int openBands}) _depthOf({
+    required List<MiningDepositDefinition> deposits,
+    required List<MineProgress> mines,
+    required bool unlocked,
+  }) {
+    final exhaustedCounts = <MiningBand, int>{
+      for (final band in MiningBand.values) band: 0,
+    };
+    for (var index = 0; index < deposits.length; index++) {
+      if (!mines[index].everExhausted) continue;
+      final band = bandForDeposit(deposits[index]);
+      exhaustedCounts[band] = exhaustedCounts[band]! + 1;
+    }
+    // A locked site has no depth; an unlocked one exposes pockets, and each
+    // next band needs two distinct exhausted mines in the band immediately
+    // before it. Refill clears HP but keeps everExhausted, so this never
+    // relocks.
+    var openBands = unlocked ? 1 : 0;
+    while (openBands > 0 &&
+        openBands < MiningBand.values.length &&
+        exhaustedCounts[MiningBand.values[openBands - 1]]! >= 2) {
+      openBands++;
+    }
+    return (counts: Map.unmodifiable(exhaustedCounts), openBands: openBands);
+  }
+
+  /// Derived depth without building a layout or resolving any placement's
+  /// adjacent deposit. The decoder already holds validated targets and only
+  /// needs this integer.
+  static int openBandsOf({
+    required MiningSiteDefinition site,
+    required SiteProgress progress,
+  }) => _depthOf(
+    deposits: site.deposits,
+    mines: progress.mines,
+    unlocked: progress.unlocked,
+  ).openBands;
+
   factory SiteMiningLayout.of({
     required MiningContentRegistry content,
     required MiningSiteDefinition site,
@@ -68,24 +108,11 @@ class SiteMiningLayout {
           },
         ),
     ];
-    final exhaustedCounts = <MiningBand, int>{
-      for (final band in MiningBand.values) band: 0,
-    };
-    for (var index = 0; index < deposits.length; index++) {
-      if (!progress.mines[index].everExhausted) continue;
-      final band = bandForDeposit(deposits[index]);
-      exhaustedCounts[band] = exhaustedCounts[band]! + 1;
-    }
-    // Sequential depth: a locked site has none; an unlocked one exposes
-    // pockets, and each next band needs two distinct exhausted mines in the
-    // band immediately before it. Refill clears HP but keeps everExhausted, so
-    // this never relocks.
-    var openBands = progress.unlocked ? 1 : 0;
-    while (openBands > 0 &&
-        openBands < MiningBand.values.length &&
-        exhaustedCounts[MiningBand.values[openBands - 1]]! >= 2) {
-      openBands++;
-    }
+    final depth = _depthOf(
+      deposits: deposits,
+      mines: progress.mines,
+      unlocked: progress.unlocked,
+    );
     return SiteMiningLayout._(
       rigMineIndex: rigMineIndex,
       rigContributions: rigContributions,
@@ -97,8 +124,8 @@ class SiteMiningLayout {
           else
             null,
       ],
-      exhaustedCounts: Map.unmodifiable(exhaustedCounts),
-      openBands: openBands,
+      exhaustedCounts: depth.counts,
+      openBands: depth.openBands,
     );
   }
 

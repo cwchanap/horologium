@@ -616,6 +616,34 @@ void main() {
     expect(layoutFor(const {0, 1, 2, 3, 4, 5, 6, 7, 8}).openBands, 4);
   });
 
+  test('depth-only derivation matches the full layout without placements', () {
+    final content = MiningContentRegistry.stellarMining();
+    final site = content.site(MiningSiteId.landingBasin);
+    for (final exhausted in const [
+      <int>{},
+      {0, 1},
+      {0, 1, 4, 5},
+      {0, 1, 4, 5, 7, 8},
+    ]) {
+      final progress = SiteProgress(
+        unlocked: true,
+        commissioned: false,
+        storedAmount: 0,
+        rigPlacements: const [],
+        mines: minesExhausted(exhausted),
+      );
+      expect(
+        SiteMiningLayout.openBandsOf(site: site, progress: progress),
+        SiteMiningLayout.of(
+          content: content,
+          site: site,
+          progress: progress,
+        ).openBands,
+        reason: '$exhausted',
+      );
+    }
+  });
+
   test('layout counts actual exhaustion per band and never relocks', () {
     final layout = layoutFor(const {0, 1, 2, 4});
     expect(layout.exhaustedCounts, {

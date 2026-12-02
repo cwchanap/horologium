@@ -1711,14 +1711,17 @@ void main() {
           ),
         ),
       );
-      clock.now = clock.now.add(const Duration(seconds: 21));
+      // 84 s at the weighted 0.1125/s produces exactly 9.45 platinum. The
+      // binary double product 9.45 * 180 floors to 1,700; exact cargo math
+      // must credit 1,701.
+      clock.now = clock.now.add(const Duration(seconds: 84));
 
       final result = await controller.sellAllCargo();
 
       expect(result.isSuccess, isTrue);
-      expect(result.sold, {ResourceType.platinum: 2.3625});
-      expect(result.revenue, 425);
-      expect(controller.state.cash, 1425);
+      expect(result.sold, {ResourceType.platinum: 9.45});
+      expect(result.revenue, 1701);
+      expect(controller.state.cash, 2701);
     });
 
     test('sale includes exact cargo remainders', () async {
