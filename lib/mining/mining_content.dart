@@ -588,7 +588,7 @@ class MiningContentRegistry {
       masteryRewardCash: 0,
       rigSpawnCost: 1000000,
       planetAsset: 'assets/images/mining/planets/mars_frontier.png',
-      minePocketHp: 9000000,
+      minePocketHp: 6750000,
       t1DamagePerSecond: 1000,
       sites: [
         MiningSiteDefinition(
@@ -733,7 +733,7 @@ class MiningContentRegistry {
       unlockRequiredSurveyingLevel: 5,
       unlockCashCost: _ioUnlockCashCost,
       masteryRewardCash: _ioUnlockCashCost,
-      rigSpawnCost: 8000000,
+      rigSpawnCost: 4000000,
       planetAsset: 'assets/images/mining/planets/io_frontier.png',
       minePocketHp: 3600000000,
       t1DamagePerSecond: 100000,

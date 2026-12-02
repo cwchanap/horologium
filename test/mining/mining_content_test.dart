@@ -159,10 +159,11 @@ void main() {
     const expected = <MiningPlanetId, (double, double, Duration)>{
       MiningPlanetId.homeworld: (900, 10, Duration(seconds: 90)),
       MiningPlanetId.lunarFrontier: (720000, 100, Duration(hours: 2)),
+      // Task 4 measured tuning: Mars pocket 9.0M -> 6.75M for the 6h band.
       MiningPlanetId.marsFrontier: (
-        9000000,
+        6750000,
         1000,
-        Duration(hours: 2, minutes: 30),
+        Duration(hours: 1, minutes: 52, seconds: 30),
       ),
       MiningPlanetId.ceresFrontier: (144000000, 10000, Duration(hours: 4)),
       MiningPlanetId.ioFrontier: (3600000000, 100000, Duration(hours: 10)),
@@ -589,7 +590,7 @@ void main() {
 
     final io = content.planet(MiningPlanetId.ioFrontier);
     expect(io.name, 'Io Frontier');
-    expect(io.rigSpawnCost, 8000000);
+    expect(io.rigSpawnCost, 4000000);
     expect(io.unlockRequiredMasteryPlanetId, MiningPlanetId.ceresFrontier);
     expect(io.unlockRequiredSurveyingLevel, 5);
     expect(io.unlockCashCost, 90000000);
@@ -616,7 +617,9 @@ void main() {
     }
   });
 
-  test('applies exactly the six approved price changes', () {
+  // Section 5 measured tuning: Io T1 8M -> 4M and Mars pocket HP 9M -> 6.75M
+  // (asserted with the other planet HP values above).
+  test('applies the authored price changes and the measured rig tuning', () {
     final content = MiningContentRegistry.stellarMining();
 
     expect(
@@ -627,7 +630,7 @@ void main() {
     expect(content.site(MiningSiteId.cobaltChasm).unlockCost, 15000000);
     expect(content.rigCost(MiningPlanetId.marsFrontier, RigTier.t1), 1000000);
     expect(content.rigCost(MiningPlanetId.ceresFrontier, RigTier.t1), 3000000);
-    expect(content.rigCost(MiningPlanetId.ioFrontier, RigTier.t1), 8000000);
+    expect(content.rigCost(MiningPlanetId.ioFrontier, RigTier.t1), 4000000);
   });
 
   test('preserves optional Mars site copy and final asset paths', () {
