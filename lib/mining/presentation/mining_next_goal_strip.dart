@@ -70,6 +70,21 @@ class MiningNextGoalStrip extends StatelessWidget {
               fontWeight: FontWeight.w800,
             ),
           );
+    // Own suffix, outside the ellipsized sentence: the compact row must never
+    // swallow the authored completion reward.
+    final rewardLabel = goal.rewardLabel;
+    final reward = rewardLabel == null
+        ? null
+        : Text(
+            rewardLabel,
+            key: const Key('next-goal-reward'),
+            maxLines: 1,
+            style: const TextStyle(
+              color: MiningTheme.accent,
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+            ),
+          );
 
     // Landscape has the width for one line. Portrait gives the title its own
     // full-width line and shares the detail line with the cash label, so the
@@ -90,6 +105,7 @@ class MiningNextGoalStrip extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
+              if (reward != null) ...[const SizedBox(width: 6), reward],
               if (cash != null) ...[const SizedBox(width: 6), cash],
             ],
           )
@@ -117,6 +133,7 @@ class MiningNextGoalStrip extends StatelessWidget {
                       style: detailStyle,
                     ),
                   ),
+                  if (reward != null) ...[const SizedBox(width: 6), reward],
                   if (cash != null) ...[const SizedBox(width: 6), cash],
                 ],
               ),

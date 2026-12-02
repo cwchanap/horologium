@@ -11,7 +11,7 @@ import 'package:horologium/mining/presentation/mining_next_goal_strip.dart';
 
 const _commissionGoal = MiningNextGoalView(
   kind: MiningGoalKind.commissionSite,
-  title: 'Commission Landing Basin',
+  title: 'Reach the Landing Basin Motherlode',
   detail: 'Deploy a rig beside a resource.',
   target: MiningGoalTarget.mineSite(MiningSiteId.landingBasin),
   cash: 100,
@@ -74,7 +74,10 @@ void main() {
     await _pumpStrip(tester, _commissionGoal);
 
     expect(find.textContaining('NEXT GOAL'), findsOneWidget);
-    expect(find.textContaining('Commission Landing Basin'), findsOneWidget);
+    expect(
+      find.textContaining('Reach the Landing Basin Motherlode'),
+      findsOneWidget,
+    );
     expect(find.text('Deploy a rig beside a resource.'), findsOneWidget);
     expect(find.byKey(const Key('next-goal-cash')), findsNothing);
     expect(find.byKey(const Key('next-goal-progress-track')), findsNothing);
@@ -113,7 +116,8 @@ void main() {
         .getSemanticsData();
     expect(
       node.label,
-      'Next goal: Commission Landing Basin. Deploy a rig beside a resource.',
+      'Next goal: Reach the Landing Basin Motherlode. '
+      'Deploy a rig beside a resource.',
     );
     expect(node.flagsCollection.isButton, isTrue);
     expect(node.hasAction(SemanticsAction.tap), isTrue);
@@ -163,6 +167,34 @@ void main() {
 
     expect(tester.getSize(find.byType(MiningNextGoalStrip)).height, 48);
     expect(find.textContaining('Unlock it on its site card.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a narrow compact row reserves its reward suffix', (
+    tester,
+  ) async {
+    const goal = MiningNextGoalView(
+      kind: MiningGoalKind.commissionSite,
+      title: 'Reach the Osmium Caldera Motherlode',
+      detail: 'Recall a rig and deploy it on the Motherlode.',
+      target: MiningGoalTarget.mineSite(MiningSiteId.osmiumCaldera),
+      cash: 0,
+      rewardCash: 90_000_000,
+    );
+    await _pumpStrip(tester, goal, compact: true, width: 350, textScale: 1.3);
+
+    final reward = find.byKey(const Key('next-goal-reward'));
+    expect(reward, findsOneWidget);
+    expect(tester.widget<Text>(reward).data, '+90.00M');
+    expect(
+      tester.renderObject<RenderParagraph>(reward).didExceedMaxLines,
+      isFalse,
+      reason: 'the reserved reward must never be ellipsized',
+    );
+    expect(
+      tester.getRect(reward).right,
+      lessThanOrEqualTo(tester.getRect(find.byType(MiningNextGoalStrip)).right),
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -266,11 +298,12 @@ void main() {
   ) async {
     const longGoal = MiningNextGoalView(
       kind: MiningGoalKind.commissionSite,
-      title: 'Commission Titanium Highlands',
-      detail: 'Last Mars Frontier site: mastery pays +20.00M cash.',
+      title: 'Reach the Titanium Highlands Motherlode',
+      detail: 'Recall a rig from another site and deploy it on the Motherlode.',
       target: MiningGoalTarget.mineSite(MiningSiteId.titaniumHighlands),
       cash: 12_000,
       cashCost: 25_000,
+      rewardCash: 90_000_000,
     );
     for (final compact in [false, true]) {
       await _pumpStrip(
@@ -289,11 +322,12 @@ void main() {
   ) async {
     const goal = MiningNextGoalView(
       kind: MiningGoalKind.commissionSite,
-      title: 'Commission Titanium Highlands',
-      detail: 'Last Io Frontier site: mastery pays +90.00M cash.',
+      title: 'Reach the Titanium Highlands Motherlode',
+      detail: 'Recall a rig from another site and deploy it on the Motherlode.',
       target: MiningGoalTarget.mineSite(MiningSiteId.titaniumHighlands),
       cash: 12_000,
       cashCost: 25_000,
+      rewardCash: 90_000_000,
     );
     for (final (width, textScale, twoLines) in [
       (332.0, 1.0, 32.0),
@@ -331,7 +365,9 @@ void main() {
     expect(tester.getSize(find.byType(MiningNextGoalStrip)).height, 48);
     expect(
       tester
-          .renderObject<RenderParagraph>(find.textContaining('mastery pays'))
+          .renderObject<RenderParagraph>(
+            find.byKey(const Key('next-goal-reward')),
+          )
           .maxLines,
       1,
       reason: 'the compact landscape strip stays a single line',
