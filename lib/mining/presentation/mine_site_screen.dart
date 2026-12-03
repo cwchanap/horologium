@@ -623,7 +623,10 @@ class _MineCavern extends StatelessWidget {
               label: sellLabel,
             ),
           );
-    final sellRight = sellLeft + sellWidth;
+    final actualSellRight = landscape
+        ? sellLeft + sellWidth
+        : cavernWidth - _portraitSellRight;
+    final actualSellLeft = actualSellRight - sellWidth;
     return Container(
       key: const Key('mine-site-cavern'),
       clipBehavior: Clip.antiAlias,
@@ -661,7 +664,8 @@ class _MineCavern extends StatelessWidget {
             railBelowClearRight: sellLeft,
             railBelowLeft: MediaQuery.paddingOf(context).left,
             railBelowBottom: railBelowBottom,
-            bandLabelClearRight: sellRight,
+            bandLabelClearLeft: actualSellLeft,
+            bandLabelClearRight: actualSellRight,
           ),
           if (!landscape) ...[
             const Positioned(

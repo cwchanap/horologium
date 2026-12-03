@@ -145,6 +145,7 @@ class MiningGridMap extends StatefulWidget {
     this.railBelowClearRight,
     this.railBelowLeft,
     this.railBelowBottom,
+    this.bandLabelClearLeft,
     this.bandLabelClearRight,
   });
 
@@ -207,10 +208,14 @@ class MiningGridMap extends StatefulWidget {
   /// toolbar. Defaults to the viewport edge for a strip with no such chrome.
   final double? railBelowBottom;
 
+  /// Left edge of the Sell column in map-local coordinates, measured from the
+  /// actual projected-value label (not the worst-case guard used by the rail).
+  /// The heading placement intersects the actual Sell span with the scene.
+  final double? bandLabelClearLeft;
+
   /// Right edge of the Sell column in map-local coordinates. Together with
-  /// [railBelowClearRight]/[railClearRight] (its left edge) it lets a band
-  /// heading choose the wider free span beside the Sell instead of shrinking
-  /// into the narrow left strip.
+  /// [bandLabelClearLeft] it lets a band heading choose the wider free span
+  /// beside the Sell instead of shrinking into the narrow left strip.
   final double? bandLabelClearRight;
 
   @override
@@ -674,13 +679,13 @@ class _MiningGridMapState extends State<MiningGridMap> {
   /// Scene-space horizontal insets for a band heading whose screen row
   /// overlaps the bottom chrome band (where the Sell column lives). The row
   /// keeps its full dark background; only its text content moves into the
-  /// wider free span beside the Sell, so the heading stays full size instead
-  /// of shrinking into the narrow left strip.
+  /// wider free span beside the actual Sell column, so the heading stays full
+  /// size instead of shrinking into the narrow left strip.
   EdgeInsets _bandLabelInsets(MiningBand band, double viewportHeight) {
-    final clearLeft = widget.railBelowClearRight ?? widget.railClearRight;
-    final clearRight = widget.bandLabelClearRight;
-    if (clearLeft == null ||
-        clearRight == null ||
+    final sellLeft = widget.bandLabelClearLeft;
+    final sellRight = widget.bandLabelClearRight;
+    if (sellLeft == null ||
+        sellRight == null ||
         !_scrollController.hasClients) {
       return const EdgeInsets.symmetric(horizontal: 10);
     }
@@ -695,12 +700,20 @@ class _MiningGridMapState extends State<MiningGridMap> {
       return const EdgeInsets.symmetric(horizontal: 10);
     }
     final sceneRight = _sceneLeft + miningGridSceneWidth * scale;
-    final leftFree = clearLeft - _sceneLeft;
-    final rightFree = sceneRight - clearRight;
-    if (rightFree >= leftFree) {
-      return EdgeInsets.only(left: (clearRight - _sceneLeft) / scale);
+    // Intersect the actual Sell span with the scene. A Sell entirely outside
+    // the scene (wide desktop, or a very narrow phone) leaves the heading the
+    // whole scene; never produce a negative padding.
+    final overlapLeft = math.max(sellLeft, _sceneLeft);
+    final overlapRight = math.min(sellRight, sceneRight);
+    if (overlapLeft >= overlapRight) {
+      return const EdgeInsets.symmetric(horizontal: 10);
     }
-    return EdgeInsets.only(right: (sceneRight - clearLeft) / scale);
+    final leftFree = overlapLeft - _sceneLeft;
+    final rightFree = sceneRight - overlapRight;
+    if (rightFree >= leftFree) {
+      return EdgeInsets.only(left: (overlapRight - _sceneLeft) / scale + 2);
+    }
+    return EdgeInsets.only(right: (sceneRight - overlapLeft) / scale + 2);
   }
 
   /// Four depth-rail targets on the viewport's right edge, or below the grid
@@ -1385,12 +1398,15 @@ class _MiningGridMapState extends State<MiningGridMap> {
     }
     final slotAtLeft = chosen?.atLeft ?? true;
     final slotAtBottom = chosen?.atBottom ?? false;
+    final slotLeft = slotAtLeft ? labelLeft : labelRight;
+    final slotTop = slotAtBottom ? labelBottom : labelTop;
+    final slotRect = Rect.fromLTWH(slotLeft, slotTop, labelWidth, labelHeight);
     // The slot label already clears the rail at its corner. The opposite
     // readout block (HP/countdown or the unlimited tag) is full-width, so a
-    // marker disc can still cover it. Measure that block, and if a marker
-    // collides lift it just outside the authored footprint on its own side
-    // (or shift a 1x1 readout left into the gutter). The painted marker stays
-    // where it is and the 44dp hit target is untouched.
+    // marker disc can still cover it. Move that block sideways inside its
+    // footprint (or into the authored gutter for a 1x1), and if a horizontal
+    // rail has no sideways room, slide it vertically to a clear position
+    // inside the deposit. The painted marker and 44dp hit target stay put.
     final innerHeight =
         definition.size * miningGridCellSize - _depositChromePadding.vertical;
     final innerWidth =
@@ -1400,33 +1416,36 @@ class _MiningGridMapState extends State<MiningGridMap> {
         : _depositHpChromeHeight(compact: compact, exhausted: exhausted);
     final innerLeft = cellScreenLeft + _depositChromePadding.left * scale;
     final innerWidthScreen = innerWidth * scale;
-    bool clearsMarkers(double topScreen) => railGeometry.targets.every(
-      (target) => !target.marker.overlaps(
-        Rect.fromLTWH(
-          innerLeft,
-          topScreen,
-          innerWidthScreen,
-          blockHeight * scale,
-        ),
-      ),
-    );
+    final innerTopScreen = cellScreenTop + _depositChromePadding.top * scale;
+    final innerBottomScreen =
+        cellScreenTop + cellScreenHeight - _depositChromePadding.bottom * scale;
     final blockAtTop = slotAtBottom;
     var blockTop = blockAtTop ? 0.0 : innerHeight - blockHeight;
     var blockLeft = 0.0;
     var blockWidth = innerWidth;
+    Rect blockRect(double topScreen) => Rect.fromLTWH(
+      innerLeft + blockLeft * scale,
+      topScreen,
+      blockWidth * scale,
+      blockHeight * scale,
+    );
+    bool clearsMarkers(Rect rect) =>
+        railGeometry.targets.every((target) => !target.marker.overlaps(rect));
+    bool clearsSlot(Rect rect) => !rect.overlaps(slotRect);
+    bool blockClears(double topScreen) {
+      final rect = blockRect(topScreen);
+      return clearsSlot(rect) && clearsMarkers(rect);
+    }
+
     final currentTopScreen = blockAtTop
-        ? cellScreenTop + _depositChromePadding.top * scale
-        : cellScreenTop +
-              cellScreenHeight -
-              _depositChromePadding.bottom * scale -
-              blockHeight * scale;
-    if (!clearsMarkers(currentTopScreen)) {
-      // The slot label already has a marker-clear corner. Put the full-width
-      // block in the clear strip left of the painted marker:
-      // - Multi-cell deposits keep it inside their own footprint, narrowed to
-      //   the strip, so it never lands on the legal rig cells above/below.
-      // - A 1x1 has no usable inside strip, so it shifts one footprint left
-      //   into the authored gutter. The slot label and 44dp hit target stay.
+        ? innerTopScreen
+        : innerBottomScreen - blockHeight * scale;
+    if (!blockClears(currentTopScreen)) {
+      // Put the block in the clear strip left of the painted marker. Multi-cell
+      // deposits keep it inside their own footprint, narrowed to the strip, so
+      // it never lands on the legal rig cells above/below. A 1x1 has no usable
+      // inside strip, so it shifts one footprint left into the authored
+      // gutter.
       final markerLeft = railGeometry.targets
           .map((target) => target.marker.left)
           .reduce(math.min);
@@ -1438,6 +1457,71 @@ class _MiningGridMapState extends State<MiningGridMap> {
             markerLeft - 2 * scale - (innerLeft + innerWidthScreen);
         if (innerLeft + shiftScreen >= 0) {
           blockLeft = shiftScreen / scale;
+        }
+      }
+      if (!blockClears(currentTopScreen)) {
+        // Horizontal rail: the discs span the width, so use a clear vertical
+        // position inside the deposit instead. Candidates are the two inside
+        // edges, just above/below the slot label, and just above/below every
+        // painted disc. Keep the one closest to the preferred edge.
+        final preferredTop = blockAtTop
+            ? innerTopScreen
+            : innerBottomScreen - blockHeight * scale;
+        final minTop = innerTopScreen;
+        final maxTop = innerBottomScreen - blockHeight * scale;
+        if (maxTop >= minTop) {
+          final candidates = <double>{preferredTop, minTop, maxTop};
+          void add(double value) {
+            candidates.add(value.clamp(minTop, maxTop).toDouble());
+          }
+
+          add(slotRect.bottom + 2 * scale);
+          add(slotRect.top - 2 * scale - blockHeight * scale);
+          for (final target in railGeometry.targets) {
+            add(target.marker.bottom + scale);
+            add(target.marker.top - scale - blockHeight * scale);
+          }
+          final clearTops = candidates.where(blockClears).toList()
+            ..sort(
+              (a, b) =>
+                  (a - preferredTop).abs().compareTo((b - preferredTop).abs()),
+            );
+          if (clearTops.isNotEmpty) {
+            blockTop = (clearTops.first - innerTopScreen) / scale;
+          } else {
+            // Very short deposits (1x1) cannot fit the block between the slot
+            // and a horizontal marker row. Use the free row just above or
+            // below the deposit, but only when no rig occupies any cell under
+            // the block; this keeps the tier/IDLE chips clear.
+            bool rowHasRig(int row) => widget.view.rigs.any(
+              (rig) =>
+                  rig.placement.cell.y == row &&
+                  rig.placement.cell.x >= definition.x &&
+                  rig.placement.cell.x < definition.x + definition.size,
+            );
+            final outside = <(double, int)>[
+              (innerTopScreen - blockHeight * scale, definition.y - 1),
+              (innerBottomScreen, definition.y + definition.size),
+            ];
+            final clearOutside =
+                outside
+                    .where(
+                      (entry) =>
+                          entry.$2 >= 0 &&
+                          entry.$2 < widget.view.definition.gridHeight &&
+                          !rowHasRig(entry.$2) &&
+                          blockClears(entry.$1),
+                    )
+                    .toList()
+                  ..sort(
+                    (a, b) => (a.$1 - preferredTop).abs().compareTo(
+                      (b.$1 - preferredTop).abs(),
+                    ),
+                  );
+            if (clearOutside.isNotEmpty) {
+              blockTop = (clearOutside.first.$1 - innerTopScreen) / scale;
+            }
+          }
         }
       }
     }

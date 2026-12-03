@@ -3941,6 +3941,91 @@ void main() {
     },
   );
 
+  testWidgets('sweeps the 590x390 compact landscape rail clear of readouts', (
+    tester,
+  ) async {
+    final state = _stateWith(landing: _progress(mines: _seamsHistory));
+    await _pumpMineSite(
+      tester,
+      size: const Size(590, 390),
+      view: _siteView(state),
+      dock: _dockView(state),
+    );
+    final position = _scrollPosition(tester);
+    Future<void> check() async {
+      _expectSlotLabelsSafe(
+        tester,
+        size: const Size(590, 390),
+        content: _content,
+        allowHitOverlap: true,
+      );
+    }
+
+    for (var offset = 0.0; offset <= position.maxScrollExtent; offset += 12) {
+      position.jumpTo(offset);
+      await tester.pump();
+      await check();
+    }
+
+    // Put the left seam's bottom 8dp below the horizontal marker row so its
+    // bottom HP block sits across the discs.
+    position.jumpTo(position.maxScrollExtent / 2);
+    await tester.pump();
+    var surface = tester.getRect(find.byKey(const Key('mining-grid-surface')));
+    final cell = surface.width / MiningContentRegistry.mineGridWidth;
+    final seamBottom = surface.top + (15 + 2) * cell;
+    final discBottom = tester
+        .getRect(find.byKey(const Key('mining-depth-disc-motherlode')))
+        .bottom;
+    position.jumpTo(
+      (position.pixels + seamBottom - (discBottom + 8))
+          .clamp(position.minScrollExtent, position.maxScrollExtent)
+          .toDouble(),
+    );
+    await tester.pump();
+    surface = tester.getRect(find.byKey(const Key('mining-grid-surface')));
+    final raisedBottom = surface.top + (15 + 2) * cell;
+    expect(
+      raisedBottom,
+      closeTo(
+        tester
+                .getRect(find.byKey(const Key('mining-depth-disc-motherlode')))
+                .bottom +
+            8,
+        1,
+      ),
+      reason: 'left seam bottom must sit 8dp below the discs',
+    );
+    final seamHp = find.byKey(const Key('mining-deposit-hp-0-15-2'));
+    expect(seamHp, findsOneWidget);
+    final hp = tester.getRect(seamHp);
+    final seamCell = surface.width / MiningContentRegistry.mineGridWidth;
+    final seamFootprint = Rect.fromLTWH(
+      surface.left,
+      surface.top + 15 * seamCell,
+      2 * seamCell,
+      2 * seamCell,
+    );
+    expect(
+      seamFootprint.inflate(.01).contains(hp.topLeft) &&
+          seamFootprint.inflate(.01).contains(hp.bottomRight),
+      isTrue,
+      reason: 'left seam HP $hp must stay inside $seamFootprint',
+    );
+    for (final band in MiningBand.values) {
+      final disc = tester.getRect(
+        find.byKey(Key('mining-depth-disc-${band.name}')),
+      );
+      expect(
+        hp.overlaps(disc),
+        isFalse,
+        reason: 'left seam HP $hp overlaps $disc at the 8dp offset',
+      );
+    }
+    await check();
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('keeps a long band heading clear of the Sell value', (
     tester,
   ) async {
@@ -3976,6 +4061,84 @@ void main() {
           'heading ${pockets.height} must keep the full '
           '${seams.height} line height',
     );
+  });
+
+  testWidgets('1920x1080 +0 heading keeps a non-negative Sell inset', (
+    tester,
+  ) async {
+    final state = _stateWith(landing: _progress(mines: _seamsHistory));
+    await _pumpMineSite(
+      tester,
+      size: const Size(1920, 1080),
+      view: _siteView(state),
+      dock: _dockView(state),
+    );
+    expect(tester.takeException(), isNull);
+    final sell = _sellControlRect(tester);
+    final viewport = Offset.zero & const Size(1920, 1080);
+    for (final label in const [
+      'POCKETS ×1 ore · 1 rig each',
+      'SEAMS ×2 ore · 2 rigs each',
+      'LODES ×3 ore · 3 rigs each',
+      'MOTHERLODE ×4 ore · never runs dry',
+    ]) {
+      final finder = find.text(label);
+      if (!tester.any(finder)) continue;
+      final rect = tester.getRect(finder);
+      if (!rect.overlaps(viewport)) continue;
+      expect(
+        rect.overlaps(sell),
+        isFalse,
+        reason: 'wide heading $rect overlaps actual Sell $sell',
+      );
+    }
+  });
+
+  testWidgets('2.5x portrait heading keeps clear of the actual Sell', (
+    tester,
+  ) async {
+    final state = _stateWith(landing: _progress(mines: _seamsHistory));
+    await _pumpMineSite(
+      tester,
+      size: const Size(360, 640),
+      textScale: 2.5,
+      view: _siteView(state),
+      dock: _dockView(state),
+    );
+    // Fixed-size chrome overflows at 2.5x are covered elsewhere; this test
+    // isolates the band-heading/Sell relation.
+    while (tester.takeException() != null) {}
+    final viewport = Offset.zero & const Size(360, 640);
+    const labels = [
+      'POCKETS ×1 ore · 1 rig each',
+      'SEAMS ×2 ore · 2 rigs each',
+      'LODES ×3 ore · 3 rigs each',
+      'MOTHERLODE ×4 ore · never runs dry',
+    ];
+    Future<void> check() async {
+      final sell = _sellControlRect(tester);
+      for (final label in labels) {
+        final finder = find.text(label);
+        if (!tester.any(finder)) continue;
+        final rect = tester.getRect(finder);
+        if (!rect.overlaps(viewport)) continue;
+        expect(
+          rect.overlaps(sell),
+          isFalse,
+          reason: '2.5x heading $rect overlaps actual Sell $sell',
+        );
+      }
+    }
+
+    await check();
+    final position = _scrollPosition(tester);
+    for (var offset = 0.0; offset <= position.maxScrollExtent; offset += 24) {
+      position.jumpTo(offset);
+      await tester.pump();
+      while (tester.takeException() != null) {}
+      await check();
+    }
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('band labels and lock chips are non-interactive overlays', (
