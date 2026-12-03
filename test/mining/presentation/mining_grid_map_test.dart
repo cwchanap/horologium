@@ -453,12 +453,13 @@ void main() {
         reason: band.name,
       );
     }
-    for (final band in MiningBand.values) {
-      expect(
-        find.text('${band.label.toUpperCase()} ×${band.footprint} ore'),
-        findsOneWidget,
-        reason: band.name,
-      );
+    for (final (band, label) in const [
+      (MiningBand.pockets, 'POCKETS ×1 ore · 1 rig each'),
+      (MiningBand.seams, 'SEAMS ×2 ore · 2 rigs each'),
+      (MiningBand.lodes, 'LODES ×3 ore · 3 rigs each'),
+      (MiningBand.motherlode, 'MOTHERLODE ×4 ore · never runs dry'),
+    ]) {
+      expect(find.text(label), findsOneWidget, reason: band.name);
     }
     // A fresh Landing Basin exposes only pockets: each closed band names the
     // band that must be exhausted to open it.
@@ -2504,7 +2505,7 @@ void main() {
     );
 
     // The surveyed unlimited motherlode keeps its real slots but never shows
-    // fabricated HP chrome.
+    // fabricated HP chrome; it states the authored never-dry rule instead.
     expect(
       tester
           .widget<Text>(find.byKey(const Key('mining-deposit-slots-2-2-4')))
@@ -2512,6 +2513,122 @@ void main() {
       'RIGS 0/4',
     );
     expect(find.byKey(const Key('mining-deposit-hp-2-2-4')), findsNothing);
+    final unlimited = find.byKey(const Key('mining-deposit-unlimited-2-2-4'));
+    expect(unlimited, findsOneWidget);
+    expect(
+      find.descendant(of: unlimited, matching: find.text('NEVER DRY')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: unlimited,
+        matching: find.byIcon(Icons.all_inclusive),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('formats Lunar and Io HP compactly on the normal map', (
+    tester,
+  ) async {
+    // Lunar Frontier: pocket 720,000, lode 11.52M in the player-visible unit.
+    await _pumpMap(
+      tester,
+      _view(
+        MiningSiteId.frozenBasin,
+        mines: minesAt({}, exhausted: {0, 1, 4, 5}),
+      ),
+      (_) {},
+    );
+    expect(
+      tester
+          .widget<Text>(
+            find.descendant(
+              of: find.byKey(const Key('mining-deposit-hp-0-20-1')),
+              matching: find.byType(Text),
+            ),
+          )
+          .data,
+      '720,000/720,000',
+    );
+    expect(
+      tester
+          .widget<Text>(
+            find.descendant(
+              of: find.byKey(const Key('mining-deposit-hp-0-9-3')),
+              matching: find.byType(Text),
+            ),
+          )
+          .data,
+      'HP 11.52M/11.52M',
+    );
+
+    // Io Frontier is a static site: the normal map reads its real 3.60B pocket
+    // and 57.60B lode without assuming the animated layer.
+    final ioView = _view(
+      MiningSiteId.osmiumCaldera,
+      mines: minesAt({}, exhausted: {0, 1, 4, 5}),
+    );
+    await _pumpMap(tester, ioView, (_) {});
+    expect(
+      MiningVisuals.depositFramesFor(MiningSiteId.osmiumCaldera),
+      isNull,
+      reason: 'Io must exercise the normal map chrome, not an animated layer',
+    );
+    expect(
+      tester
+          .widget<Text>(
+            find.descendant(
+              of: find.byKey(const Key('mining-deposit-hp-0-20-1')),
+              matching: find.byType(Text),
+            ),
+          )
+          .data,
+      '3.60B/3.60B',
+    );
+    expect(
+      tester
+          .widget<Text>(
+            find.descendant(
+              of: find.byKey(const Key('mining-deposit-hp-0-9-3')),
+              matching: find.byType(Text),
+            ),
+          )
+          .data,
+      'HP 57.60B/57.60B',
+    );
+    expect(
+      tester
+          .widget<Text>(find.byKey(const Key('mining-deposit-slots-0-9-3')))
+          .data,
+      'RIGS 0/3',
+    );
+    // Narrow phones keep the compact lode readout inside its 3x3 footprint.
+    await _pumpMap(tester, ioView, (_) {}, size: const Size(360, 500));
+    final lode = _surfaceRect(tester);
+    final cell = lode.width / MiningContentRegistry.mineGridWidth;
+    final hp = tester.getRect(find.byKey(const Key('mining-deposit-hp-0-9-3')));
+    expect(
+      Rect.fromLTWH(
+        lode.left + 0 * cell,
+        lode.top + 9 * cell,
+        3 * cell,
+        3 * cell,
+      ).inflate(.01).contains(hp.topLeft),
+      isTrue,
+    );
+    expect(
+      tester
+          .widget<Text>(
+            find.descendant(
+              of: find.byKey(const Key('mining-deposit-hp-0-9-3')),
+              matching: find.byType(Text),
+            ),
+          )
+          .data,
+      'HP 57.60B/57.60B',
+    );
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('fits DRY and its countdown inside both edge 1x1 footprints', (
