@@ -4026,6 +4026,118 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'keeps a staffed dry compact pocket clear of the 590x390 marker row',
+    (tester) async {
+      final site = _content.site(MiningSiteId.landingBasin);
+      final pocket = site.deposits.firstWhere(
+        (deposit) => deposit.size == 1 && deposit.x == 2,
+      );
+      final pocketIndex = site.deposits.indexOf(pocket);
+      const rigCell = MiningGridCell(2, 21);
+      final state = _stateWith(
+        landing: _progress(
+          mines: _mineStates(
+            {pocketIndex: 0},
+            refillAtUtc: _start.add(const Duration(hours: 1)),
+            exhausted: {0, 1},
+          ),
+          rigs: const [MiningRigPlacement(tier: RigTier.t1, cell: rigCell)],
+        ),
+      );
+      await _pumpMineSite(
+        tester,
+        size: const Size(590, 390),
+        freshMount: true,
+        view: _siteView(state),
+        dock: _dockView(state),
+      );
+      final position = _scrollPosition(tester);
+      // Scroll until the pocket top sits 2dp below the painted marker tops:
+      // its bottom dry readout then reaches the horizontal disc row, while
+      // the only legal rig occupies the row below the pocket.
+      final surface = tester.getRect(
+        find.byKey(const Key('mining-grid-surface')),
+      );
+      final cell = surface.width / MiningContentRegistry.mineGridWidth;
+      final disc = tester.getRect(
+        find.byKey(const Key('mining-depth-disc-motherlode')),
+      );
+      final pocketTop = surface.top + pocket.y * cell;
+      position.jumpTo(
+        (position.pixels + pocketTop - (disc.top + 2))
+            .clamp(position.minScrollExtent, position.maxScrollExtent)
+            .toDouble(),
+      );
+      await tester.pump();
+      final pocketRect = tester.getRect(
+        find.byKey(Key('mining-deposit-chrome-${pocket.x}-${pocket.y}-1')),
+      );
+      expect(
+        pocketRect.top,
+        closeTo(
+          tester
+                  .getRect(
+                    find.byKey(const Key('mining-depth-disc-motherlode')),
+                  )
+                  .top +
+              2,
+          1,
+        ),
+        reason: 'pocket top must sit 2dp below the painted marker row',
+      );
+      final hpKey = Key('mining-deposit-hp-${pocket.x}-${pocket.y}-1');
+      final hp = tester.getRect(find.byKey(hpKey));
+      expect(
+        find.byKey(Key('mining-deposit-refill-${pocket.x}-${pocket.y}-1')),
+        findsOneWidget,
+      );
+      for (final band in MiningBand.values) {
+        final marker = tester.getRect(
+          find.byKey(Key('mining-depth-disc-${band.name}')),
+        );
+        expect(
+          hp.overlaps(marker),
+          isFalse,
+          reason: 'staffed dry HP $hp overlaps $marker',
+        );
+      }
+      // The dry block slides into the empty row above, bounded by that row,
+      // instead of clipping the discs or landing on the occupied row below.
+      final rowAbove = Rect.fromLTWH(
+        pocketRect.left,
+        pocketRect.top - cell,
+        pocketRect.width,
+        cell,
+      );
+      expect(
+        rowAbove.inflate(.01).contains(hp.topLeft) &&
+            rowAbove.inflate(.01).contains(hp.bottomRight),
+        isTrue,
+        reason: 'staffed dry HP $hp must stay inside $rowAbove',
+      );
+      for (final key in [
+        Key('mining-rig-chip-${rigCell.x}-${rigCell.y}'),
+        Key('mining-rig-idle-${rigCell.x}-${rigCell.y}'),
+      ]) {
+        if (!tester.any(find.byKey(key))) continue;
+        final chrome = tester.getRect(find.byKey(key));
+        expect(
+          hp.overlaps(chrome),
+          isFalse,
+          reason: 'staffed dry HP $hp overlaps $key $chrome',
+        );
+      }
+      _expectSlotLabelsSafe(
+        tester,
+        size: const Size(590, 390),
+        content: _content,
+        allowHitOverlap: true,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('keeps a long band heading clear of the Sell value', (
     tester,
   ) async {
