@@ -858,15 +858,33 @@ class JourneyPlayer {
           }
         }
         if (blocker == null) {
-          final evaluation = _evaluateAt(site, layout, occupied, entry.cell);
+          final targetMine = _mineIndex(site, entry.cell);
+          // A full four-slot site must not mask a full target deposit. Probe
+          // the free target with one unrelated occupied rig excluded so the
+          // shared evaluator reports the target deposit's own cap; the actual
+          // pair and controller calls still use the real state.
+          MiningGridCell? unrelated;
+          for (final cell in occupied) {
+            if (_mineIndex(site, cell) != targetMine) {
+              unrelated = cell;
+              break;
+            }
+          }
+          final evaluation = _evaluateAt(
+            site,
+            layout,
+            occupied,
+            entry.cell,
+            excluding: unrelated,
+          );
           if (evaluation.isAllowed) continue;
-          if (evaluation.rejection != MiningPlacementRejection.mineAtCapacity) {
+          if (evaluation.rejection != MiningPlacementRejection.mineAtCapacity &&
+              evaluation.rejection != MiningPlacementRejection.siteAtCapacity) {
             fail(
               '${site.name} target ${entry.cell} is illegal: '
               '${miningPlacementRejectionMessage(evaluation)}',
             );
           }
-          final targetMine = _mineIndex(site, entry.cell);
           for (final index in (pending.toList()..sort())) {
             if (tiers[index] == entry.tier) continue;
             if (_mineIndex(site, currentCell[index]!) == targetMine) {
@@ -2389,6 +2407,79 @@ void main() {
       {DockBayId.b1: RigTier.t1},
       {DockBayId.b1: RigTier.t1, DockBayId.b2: RigTier.t2},
       {DockBayId.b1: RigTier.t1},
+      <DockBayId, RigTier>{},
+    ]);
+    expect(
+      repository.dockBaySnapshots.fold<int>(
+        0,
+        (most, dock) => math.max(most, dock.length),
+      ),
+      2,
+      reason: 'one parked blocker plus one mover, never a bulk recall',
+    );
+  });
+
+  test('reassignment probes the target deposit past a full site for a four-rig '
+      'cap blocker', () async {
+    final clock = TestClock(DateTime.utc(2026, 8, 27, 12));
+    final content = MiningContentRegistry.stellarMining();
+    final landing = content.site(MiningSiteId.landingBasin);
+    final pocketCanonical = [
+      for (var index = 0; index < 4; index++) _perimeterCell(landing, index, 0),
+    ];
+    // T3 sits on a noncanonical perimeter of pocket 1; T4 on pocket 2's
+    // canonical cell; T2 and T1 are already correct on pockets 3 and 4.
+    // All four site slots are occupied, so the target cell is free but its
+    // cap-one deposit is full.
+    final progress = SiteProgress(
+      unlocked: true,
+      commissioned: false,
+      storedAmount: 0,
+      rigPlacements: [
+        MiningRigPlacement(
+          tier: RigTier.t3,
+          cell: _perimeterCell(landing, 0, 1),
+        ),
+        MiningRigPlacement(tier: RigTier.t4, cell: pocketCanonical[1]),
+        MiningRigPlacement(tier: RigTier.t2, cell: pocketCanonical[2]),
+        MiningRigPlacement(tier: RigTier.t1, cell: pocketCanonical[3]),
+      ],
+    );
+    final repository = _DockRecordingRepository(content: content);
+    final controller = await _controllerOver(
+      _homeworldSeed(
+        now: clock.now,
+        cash: 0,
+        technology: const TechnologyLevels(),
+        sites: {MiningSiteId.landingBasin: progress},
+        docks: _emptyDock(),
+      ),
+      clock: clock,
+      content: content,
+      repository: repository,
+    );
+    final player = JourneyPlayer(controller, clock, content);
+    repository.dockBaySnapshots.clear();
+
+    await player._realize(landing);
+
+    expect(
+      {
+        for (final placement
+            in controller.state.sites[MiningSiteId.landingBasin]!.rigPlacements)
+          placement.cell: placement.tier,
+      },
+      {
+        pocketCanonical[0]: RigTier.t4,
+        pocketCanonical[1]: RigTier.t3,
+        pocketCanonical[2]: RigTier.t2,
+        pocketCanonical[3]: RigTier.t1,
+      },
+    );
+    expect(repository.dockBaySnapshots, [
+      {DockBayId.b1: RigTier.t3},
+      {DockBayId.b1: RigTier.t3, DockBayId.b2: RigTier.t4},
+      {DockBayId.b1: RigTier.t3},
       <DockBayId, RigTier>{},
     ]);
     expect(
