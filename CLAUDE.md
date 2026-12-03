@@ -63,9 +63,8 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
   one unlimited Motherlode. Depth opens from distinct exhaustion history, not
   Surveying. Omit `stellarMining(maxMineHp: ...)` for production content; a
   supplied map replaces the whole table, and `const {}` is a pocket-only
-  unlimited mechanics fixture. HPA-1244 owns the remaining progression, save
-  and presentation wiring plus live finite-state browser verification; do not
-  add runtime flags or player settings here.
+  unlimited mechanics fixture. Do not add runtime flags or player settings for
+  mine HP.
 - Add an animated site only with an approved frame family and a new `depositFramesFor` case; there is no visual registry.
 
 Mine Site is a native vertical scroll over a deterministic 8×22 grid.
@@ -150,6 +149,9 @@ nonzero or null HP has no deadline. Each dock stores a `RigTier` or null.
   absent.
 - Locked sites and every site on a locked planet must stay pristine before HP
   normalization, and relaunch drops all mine progress with the rest of the run.
+- A decoded placement or HP field must agree with the derived bands: placements
+  into closed bands, non-pristine history in a closed band, and a commissioned
+  site without an open Motherlode are invalid saves.
 - A finite mine refills exactly two hours after depletion, on real UTC, even
   while away, unstaffed, or with full storage; only a deadline that would pass
   Dart's maximum representable UTC instant saturates there. Refill clears HP to
@@ -172,7 +174,7 @@ nonzero or null HP has no deadline. Each dock stores a `RigTier` or null.
 each of Homeworld, Lunar Frontier, Mars Frontier, Ceres Frontier, and Io
 Frontier. Commissioning every site on a planet is its mastery condition.
 Homeworld mastery plus Surveying 3 unlocks Lunar Frontier; Lunar mastery plus
-Surveying 5 and 16,000,000 cash unlocks Mars Frontier; Mars mastery plus
+Surveying 5 and 10,000,000 cash unlocks Mars Frontier; Mars mastery plus
 Surveying 5 and 30,000,000 cash unlocks Ceres Frontier; Ceres mastery plus
 Surveying 5 and 90,000,000 cash unlocks Io Frontier. Io mastery grants the
 game's single 90,000,000 cash completion reward once per run, always equal to
@@ -184,6 +186,29 @@ floored planet totals.
 `formatSaleMultiplier` is the display contract for the current run multiplier.
 Newly unlocked planets start with their authored starter dock bays and starter
 site.
+
+Authored HP and drain share one player-visible unit per planet: pocket HP and
+T1 damage are authored, seams and lodes derive ×4/×16, and the Motherlode is
+unlimited. Final tuned content: Mars unlock 10,000,000, Silica Dunes
+6,000,000, Cobalt Chasm 15,000,000, Mars T1 1,000,000 and pocket HP 6,750,000;
+Io T1 4,000,000 and pocket HP 3,600,000,000; Ceres T1 3,000,000; Homeworld
+stays 900 HP and 10 damage. There is no display multiplier or second HP unit.
+The authored base rates and capacities are unchanged: each placement is
+weighted by its unique adjacent deposit's size / 4 (pocket ¼, seam ½, lode ¾,
+Motherlode 1) in both rate and capacity, with dry rigs still counting only
+toward capacity. `SiteMiningLayout.openBands` derives depth from distinct
+`everExhausted` mines per band; the next band opens at two, Surveying never
+gates depth, and refill never relocks a band.
+
+Deploying a rig onto a site's Motherlode commissions that site on the first
+arrival and only then; recall, upgrade, refill, and later Motherlode work do
+not change the flag. Commissioning all three sites on a planet is mastery;
+mastery alone drives planet unlocks, rewards, the Stellar Map, portrait pips,
+and Relaunch. A staffed, uncommissioned site is operational and produces, and
+landscape Site Deck ONLINE counts those operational sites rather than
+commissioned ones. Technology purchases require the gate site's unlocked flag
+in both the controller and the Technology sheet, whose reason reads
+"Unlock <site>".
 
 Rig tier and Extraction determine rate. `MiningContentRegistry.rigCost` is
 the single rig-price formula (planet `rigSpawnCost` × 2^tier index), shared
@@ -247,7 +272,10 @@ write always lands ahead of the newest owner's cancel or fresh
 projection. Mining logic never calls the notification plugin directly.
 An unsupported platform projects nothing; with alerts turned off the shell
 skips the forecast but still clears a stale pending alert on the same
-serialized cancel path.
+serialized cancel path. The shell requests storage-alert permission once on the
+first empty→staffed site placement, not on commissioning; first commissioning
+independently triggers the milestone sound, and a resulting mastery shows the
+mastery card.
 An animated site's visual reports its visible strike through `onMiningImpact`;
 the shell decides whether to play it. Cargo-full cues are foreground transitions,
 and commissioning/mastery cues follow successful persistence. Taps and mining
@@ -292,6 +320,9 @@ save and use only controller actions to merge, commission, sell, research,
 unlock, travel, reward, and reload through Io Frontier — the final authored
 planet — then relaunch and replay a complete, faster second run through Io
 again. Run both existing visit cadences (2h and 6h) with their timing bands
-unchanged.
+unchanged. On the frozen policy, run1 masters Io at 110.22h with 2h visits and
+312.22h with 6h visits; second-run ratios are 0.728 and 0.750. The Mars
+6,750,000 pocket and Io 4,000,000 T1 prices are the measured tuning; do not
+retune the policy or those values without an approved design change.
 
 `AGENTS.md` is the repository-relative symlink to this guidance file.
