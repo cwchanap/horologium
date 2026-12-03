@@ -287,7 +287,8 @@ Future<void> _frameSceneRow(WidgetTester tester, int row) async {
 }
 
 /// Every visible deposit/rig readout must stay clear of persistent fixed
-/// chrome; offscreen readouts are skipped.
+/// chrome, the painted depth-rail markers, and — for slot labels — the rail's
+/// full 44dp hit targets. Offscreen readouts are skipped.
 void _expectReadoutsClearOfFixedChrome(WidgetTester tester, Size size) {
   final readouts = find.byWidgetPredicate((widget) {
     final key = widget.key;
@@ -300,7 +301,6 @@ void _expectReadoutsClearOfFixedChrome(WidgetTester tester, Size size) {
     'mining-cash-chip',
     'mine-site-cargo',
     'mine-site-back',
-    'mining-depth-rail',
     'mine-site-sell',
     'fleet-dock',
     'mine-site-toolbar',
@@ -312,6 +312,14 @@ void _expectReadoutsClearOfFixedChrome(WidgetTester tester, Size size) {
       if (tester.any(find.byKey(Key(key))))
         (key, tester.getRect(find.byKey(Key(key)))),
   ];
+  final markers = [
+    for (final band in MiningBand.values)
+      tester.getRect(find.byKey(Key('mining-depth-disc-${band.name}'))),
+  ];
+  final railHits = [
+    for (final band in MiningBand.values)
+      tester.getRect(find.byKey(Key('mining-depth-rail-${band.name}'))),
+  ];
   for (final element in readouts.evaluate()) {
     final box = element.renderObject;
     if (box is! RenderBox || !box.hasSize) continue;
@@ -320,14 +328,29 @@ void _expectReadoutsClearOfFixedChrome(WidgetTester tester, Size size) {
       Offset.zero & box.size,
     );
     if (rect.bottom <= 0 || rect.top >= size.height) continue;
+    final readoutKey = (element.widget.key as ValueKey<String>).value;
     for (final (key, blocked) in chrome) {
       expect(
         rect.overlaps(blocked),
         isFalse,
-        reason:
-            'readout ${(element.widget.key as ValueKey<String>).value} '
-            '$rect overlaps $key $blocked',
+        reason: 'readout $readoutKey $rect overlaps $key $blocked',
       );
+    }
+    for (final marker in markers) {
+      expect(
+        rect.overlaps(marker),
+        isFalse,
+        reason: 'readout $readoutKey $rect overlaps painted marker $marker',
+      );
+    }
+    if (readoutKey.startsWith('mining-deposit-slots-')) {
+      for (final target in railHits) {
+        expect(
+          rect.overlaps(target),
+          isFalse,
+          reason: 'slot $readoutKey $rect overlaps rail hit target $target',
+        );
+      }
     }
   }
 }

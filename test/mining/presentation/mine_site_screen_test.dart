@@ -445,6 +445,13 @@ void _expectSlotLabelsSafe(
         isFalse,
         reason: 'label $suffix $label overlaps HP chrome $hp at $size',
       );
+      for (final disc in discs) {
+        expect(
+          hp.overlaps(disc),
+          isFalse,
+          reason: 'HP $suffix $hp overlaps painted marker $disc at $size',
+        );
+      }
     }
   }
 }
@@ -2149,6 +2156,10 @@ void main() {
             for (final band in MiningBand.values)
               tester.getRect(find.byKey(Key('mining-depth-rail-${band.name}'))),
           ];
+          final markers = [
+            for (final band in MiningBand.values)
+              tester.getRect(find.byKey(Key('mining-depth-disc-${band.name}'))),
+          ];
           final back = tester.any(find.byKey(const Key('mine-site-back')))
               ? tester.getRect(find.byKey(const Key('mine-site-back')))
               : Rect.zero;
@@ -2174,6 +2185,19 @@ void main() {
               isTrue,
               reason: 'label $key $rect overlaps Back $back at $size',
             );
+            final hpKey = Key(
+              'mining-deposit-hp-${site.x}-${site.y}-${site.size}',
+            );
+            if (!tester.any(find.byKey(hpKey))) continue;
+            final hp = tester.getRect(find.byKey(hpKey));
+            for (final marker in markers) {
+              expect(
+                hp.overlaps(marker),
+                isFalse,
+                reason:
+                    'HP $hpKey $hp overlaps painted marker $marker at $size',
+              );
+            }
           }
         }
 
@@ -3810,6 +3834,33 @@ void main() {
         expect(cell, greaterThanOrEqualTo(44), reason: '360 cell $cell');
       }
     }
+  });
+
+  testWidgets('keeps a long band heading clear of the Sell value', (
+    tester,
+  ) async {
+    final state = _stateWith(landing: _progress(mines: _seamsHistory));
+    await _pumpMineSite(
+      tester,
+      size: const Size(874, 402),
+      view: _siteView(state),
+      dock: _dockView(state),
+    );
+    await tester.pump();
+    const heading = 'POCKETS ×1 ore · 1 rig each';
+    final pockets = tester.getRect(find.text(heading));
+    final sell = _sellControlRect(tester);
+    expect(
+      pockets.overlaps(sell),
+      isFalse,
+      reason: 'band heading $pockets must clear Sell $sell',
+    );
+    expect(
+      pockets.right,
+      lessThanOrEqualTo(
+        tester.getRect(find.byKey(const Key('mine-site-sell'))).left,
+      ),
+    );
   });
 
   testWidgets('band labels and lock chips are non-interactive overlays', (

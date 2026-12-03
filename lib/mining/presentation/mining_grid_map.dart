@@ -588,7 +588,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
 
   /// Non-interactive band label and locked-band Surveying chip on the empty
   /// gutter rows 0/7/13/18.
-  Iterable<Widget> _bandLabels() sync* {
+  Iterable<Widget> _bandLabels(double viewportHeight) sync* {
     for (final band in MiningBand.values) {
       final open = _isBandOpen(band);
       yield Positioned(
@@ -613,36 +613,53 @@ class _MiningGridMapState extends State<MiningGridMap> {
                   horizontal: 10,
                   vertical: 4,
                 ),
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        _bandYieldLabel(band),
-                        style: const TextStyle(
-                          color: MiningTheme.primaryText,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 1.2,
-                          // Orbitron has no middle dot; keep the separator in
-                          // the body face instead of a platform fallback.
-                          fontFamilyFallback: ['IBM Plex Mono'],
-                        ),
-                      ),
-                      if (!open) ...[
-                        const SizedBox(height: 4),
+                child: AnimatedBuilder(
+                  animation: _scrollController,
+                  // The heading row is inside the scroll content, so its
+                  // screen row changes under the fixed Sell column. Reserve
+                  // the Sell's width only while the row is in the bottom
+                  // chrome band, so a longer yield/cap label never hides
+                  // behind the projected sale value.
+                  builder: (context, child) => Padding(
+                    padding: EdgeInsets.only(
+                      right: _bandLabelRightInset(band, viewportHeight),
+                    ),
+                    child: child,
+                  ),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
                         Text(
-                          widget.view.bandLockMessage(band),
-                          key: Key('mining-band-lock-${band.name}'),
+                          _bandYieldLabel(band),
                           style: const TextStyle(
-                            color: MiningTheme.warning,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
+                            color: MiningTheme.primaryText,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 1.2,
+                            // Orbitron has no middle dot; keep the separator
+                            // in the body face instead of a platform
+                            // fallback.
+                            fontFamilyFallback: ['IBM Plex Mono'],
                           ),
                         ),
+                        if (!open) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            widget.view.bandLockMessage(band),
+                            key: Key('mining-band-lock-${band.name}'),
+                            style: const TextStyle(
+                              color: MiningTheme.warning,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              // Same missing middle dot as the heading.
+                              fontFamilyFallback: ['IBM Plex Mono'],
+                            ),
+                          ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                 ),
               ),
@@ -651,6 +668,24 @@ class _MiningGridMapState extends State<MiningGridMap> {
         ),
       );
     }
+  }
+
+  /// Scene-space right inset for a band heading whose screen row overlaps the
+  /// bottom chrome band (where the Sell column lives). The row keeps its full
+  /// dark background; only its text content reserves the clear width.
+  double _bandLabelRightInset(MiningBand band, double viewportHeight) {
+    final clearRight = widget.railBelowClearRight ?? widget.railClearRight;
+    if (clearRight == null || !_scrollController.hasClients) return 0;
+    final scale = _sceneScale;
+    if (scale <= 0) return 0;
+    final rowTop =
+        widget.viewportInsets.top -
+        _scrollController.position.pixels +
+        band.labelRow * miningGridCellSize * scale;
+    final rowBottom = rowTop + miningGridCellSize * scale;
+    if (rowBottom <= viewportHeight - widget.viewportInsets.bottom) return 0;
+    final clearScene = (clearRight - _sceneLeft) / scale;
+    return (miningGridSceneWidth - clearScene).clamp(0.0, miningGridSceneWidth);
   }
 
   /// Four depth-rail targets on the viewport's right edge, or below the grid
@@ -958,7 +993,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
                                   Positioned.fill(
                                     child: IgnorePointer(child: _objectLayer()),
                                   ),
-                                  ..._bandLabels(),
+                                  ..._bandLabels(constraints.maxHeight),
                                   Positioned.fill(
                                     child: IgnorePointer(
                                       child: CustomPaint(
@@ -1335,6 +1370,63 @@ class _MiningGridMapState extends State<MiningGridMap> {
     }
     final slotAtLeft = chosen?.atLeft ?? true;
     final slotAtBottom = chosen?.atBottom ?? false;
+    // The slot label already clears the rail at its corner. The opposite
+    // readout block (HP/countdown or the unlimited tag) is full-width, so a
+    // marker disc can still cover it. Measure that block, and if a marker
+    // collides lift it just outside the authored footprint on its own side
+    // (or shift a 1x1 readout left into the gutter). The painted marker stays
+    // where it is and the 44dp hit target is untouched.
+    final innerHeight =
+        definition.size * miningGridCellSize - _depositChromePadding.vertical;
+    final innerWidth =
+        definition.size * miningGridCellSize - _depositChromePadding.horizontal;
+    final blockHeight = maxHp == null
+        ? 12.0
+        : _depositHpChromeHeight(compact: compact, exhausted: exhausted);
+    final innerLeft = cellScreenLeft + _depositChromePadding.left * scale;
+    final innerWidthScreen = innerWidth * scale;
+    bool clearsMarkers(double topScreen) => railGeometry.targets.every(
+      (target) => !target.marker.overlaps(
+        Rect.fromLTWH(
+          innerLeft,
+          topScreen,
+          innerWidthScreen,
+          blockHeight * scale,
+        ),
+      ),
+    );
+    final blockAtTop = slotAtBottom;
+    var blockTop = blockAtTop ? 0.0 : innerHeight - blockHeight;
+    var blockLeft = 0.0;
+    final currentTopScreen = blockAtTop
+        ? cellScreenTop + _depositChromePadding.top * scale
+        : cellScreenTop +
+              cellScreenHeight -
+              _depositChromePadding.bottom * scale -
+              blockHeight * scale;
+    if (!clearsMarkers(currentTopScreen)) {
+      if (definition.size == 1) {
+        // A 1x1 deposit under the rail has no inside corner room: the marker
+        // covers its middle. Shift the full-width block one footprint left
+        // into the authored gutter; its right edge stops short of the painted
+        // marker. The slot label stays at its clear corner and the 44dp hit
+        // target never moves.
+        final markerLeft = railGeometry.targets
+            .map((target) => target.marker.left)
+            .reduce(math.min);
+        final shiftScreen =
+            markerLeft - 2 * scale - (innerLeft + innerWidthScreen);
+        if (innerLeft + shiftScreen >= 0) {
+          blockLeft = shiftScreen / scale;
+        }
+      } else if (blockAtTop &&
+          clearsMarkers(cellScreenTop - blockHeight * scale)) {
+        blockTop = -_depositChromePadding.top - blockHeight;
+      } else if (!blockAtTop &&
+          clearsMarkers(cellScreenTop + cellScreenHeight)) {
+        blockTop = innerHeight + _depositChromePadding.bottom;
+      }
+    }
     return Positioned(
       key: Key('mining-deposit-chrome-$keySuffix'),
       left: definition.x * miningGridCellSize,
@@ -1362,15 +1454,12 @@ class _MiningGridMapState extends State<MiningGridMap> {
                 ),
                 if (maxHp == null)
                   Positioned(
-                    left: 0,
-                    right: 0,
-                    top: slotAtBottom ? 0 : null,
-                    bottom: slotAtBottom ? null : 0,
+                    left: blockLeft,
+                    width: innerWidth,
+                    top: blockTop,
                     child: FittedBox(
                       fit: BoxFit.scaleDown,
-                      alignment: slotAtBottom
-                          ? Alignment.topCenter
-                          : Alignment.bottomCenter,
+                      alignment: Alignment.center,
                       child: Row(
                         key: Key('mining-deposit-unlimited-$keySuffix'),
                         mainAxisSize: MainAxisSize.min,
@@ -1401,10 +1490,9 @@ class _MiningGridMapState extends State<MiningGridMap> {
                   )
                 else if (remainingHp != null)
                   Positioned(
-                    left: 0,
-                    right: 0,
-                    top: slotAtBottom ? 0 : null,
-                    bottom: slotAtBottom ? null : 0,
+                    left: blockLeft,
+                    width: innerWidth,
+                    top: blockTop,
                     child: _depositHpChrome(
                       keySuffix: keySuffix,
                       compact: compact,
@@ -1420,6 +1508,17 @@ class _MiningGridMapState extends State<MiningGridMap> {
         ),
       ),
     );
+  }
+
+  /// Natural scene-space height of the HP/countdown block, used only to test
+  /// whether a rail marker would cover it. The real widget sizes itself; the
+  /// fixed text line boxes make this an exact upper bound.
+  double _depositHpChromeHeight({
+    required bool compact,
+    required bool exhausted,
+  }) {
+    final line = (compact ? 8.0 : 9.0) * 1.1;
+    return line + 2 + (compact ? 3 : 4) + (exhausted ? line : 0);
   }
 
   Widget _depositHpChrome({
