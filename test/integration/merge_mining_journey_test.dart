@@ -98,13 +98,16 @@ class _DockRecordingRepository extends MiningSaveRepository {
   _DockRecordingRepository({super.content});
 
   final List<List<RigTier>> dockSnapshots = [];
+  final List<Map<DockBayId, RigTier>> dockBaySnapshots = [];
 
   @override
   Future<void> save(MiningSave state) async {
-    dockSnapshots.add([
+    final bays = <DockBayId, RigTier>{
       for (final bay in DockBayId.values)
-        if (state.docks[state.activePlanetId]![bay] case final tier?) tier,
-    ]);
+        if (state.docks[state.activePlanetId]![bay] case final tier?) bay: tier,
+    };
+    dockBaySnapshots.add(bays);
+    dockSnapshots.add(bays.values.toList());
     await super.save(state);
   }
 }
@@ -348,9 +351,13 @@ class JourneyPlayer {
       commissioned,
     );
     final label = complete ? 'complete' : target?.label ?? 'mastery-wait';
+    final ready = target != null && cash >= target.cost;
     // The frontier key keeps each planet's mastery-wait target/horizon in the
     // log instead of deduplicating them behind Homeworld's identical label.
-    final key = '${frontier.name}|$label';
+    // Readiness is part of the key so the same target logs once when it
+    // becomes affordable at the actual purchase boundary; unaffordable
+    // visits keep the same key and stay silent.
+    final key = '${frontier.name}|$label|ready=$ready';
     if (key == _lastTarget) return;
     _lastTarget = key;
     final income = _incomePerVisit();
@@ -684,8 +691,41 @@ class JourneyPlayer {
     return null;
   }
 
+  int _dockOccupancy(MiningPlanetId planetId) =>
+      state.docks[planetId]!.values.whereType<RigTier>().length;
+
+  /// The real placement evaluation with the current occupied cells. For an
+  /// immediate source→destination pair the source's own cell is excluded, so
+  /// both a destination-cell blocker and a target-deposit cap blocker count.
+  MiningPlacementResult _evaluateAt(
+    MiningSiteDefinition site,
+    SiteMiningLayout layout,
+    Set<MiningGridCell> occupied,
+    MiningGridCell cell, {
+    MiningGridCell? excluding,
+  }) => evaluateMiningPlacement(
+    gridWidth: site.gridWidth,
+    gridHeight: site.gridHeight,
+    deposits: site.deposits,
+    occupiedRigCells: [
+      for (final existing in occupied)
+        if (existing != excluding) existing,
+    ],
+    candidate: cell,
+    openBands: layout.openBands,
+    maxRigCount: MiningContentRegistry.maxDeployedRigsPerSite,
+  );
+
   /// Realizes the deterministic assignment with public recall/deploy calls.
   /// [extraTier] is a freshly spawned rig already sitting in an empty bay.
+  ///
+  /// One unblocked source moves straight to its target. When a cycle needs a
+  /// freed cell or deposit slot, one real blocker is parked; newly
+  /// schedulable moves follow, and a waiting docked rig is deployed as soon
+  /// as it is legal. The final cell/tier plan is unchanged. Without a fresh
+  /// purchase the dock holds at most one mover plus one blocker (two of the
+  /// four bays); a freshly bought rig may add a third waiting rig only until
+  /// its slot is legal.
   Future<void> _realize(MiningSiteDefinition site, {RigTier? extraTier}) async {
     final planetId = content.planetForSite(site.id);
     await travel(planetId);
@@ -699,6 +739,11 @@ class JourneyPlayer {
         extraTier,
       ], reason: 'the ${site.name} dock holds only the fresh rig');
     }
+    final layout = SiteMiningLayout.of(
+      content: content,
+      site: site,
+      progress: progress,
+    );
     final plan = _planSite(site: site, progress: progress, tiers: tiers);
     final planned = <MiningGridCell, RigTier>{
       for (final entry in plan) entry.cell: entry.tier,
@@ -713,81 +758,160 @@ class JourneyPlayer {
         kept.add(index);
       }
     }
-    // Realize one mover at a time: recall it and deploy it to its destination
-    // immediately, reusing the first empty bay. A displaced occupant only
-    // joins the dock when it actually blocks the destination, so at most two
-    // of the four bays are ever in use.
     final pending = <int>{
       for (var index = 0; index < progress.rigPlacements.length; index++)
         if (!kept.contains(index)) index,
     };
-    final cellOwner = <MiningGridCell, int>{
-      for (var index = 0; index < progress.rigPlacements.length; index++)
-        if (!kept.contains(index)) progress.rigPlacements[index].cell: index,
+    final currentCell = <int, MiningGridCell>{
+      for (final index in pending) index: progress.rigPlacements[index].cell,
     };
-    for (final entry in plan) {
-      if (claimed.contains(entry.cell)) continue;
-      final occupant = cellOwner[entry.cell];
-      if (occupant != null) {
-        expect(
-          kept.contains(occupant),
-          isFalse,
-          reason: '${site.name} ${entry.cell} has a moved occupant',
-        );
-        final result = await controller.recallRig(
-          site.id,
-          progress.rigPlacements[occupant].cell,
-        );
-        expect(
-          result.isSuccess,
-          isTrue,
-          reason:
-              'recall blocked ${site.name} '
-              '${progress.rigPlacements[occupant].cell}: ${result.message}',
-        );
-        cellOwner.remove(entry.cell);
-        pending.remove(occupant);
-      }
-      var bay = _dockBayWithTier(planetId, entry.tier);
-      if (bay == null) {
-        int? mover;
-        for (var index = 0; index < progress.rigPlacements.length; index++) {
-          if (!pending.contains(index)) continue;
-          if (progress.rigPlacements[index].tier != entry.tier) continue;
-          mover = index;
-          break;
-        }
-        expect(
-          mover,
-          isNotNull,
-          reason:
-              'no pending ${entry.tier.name} for ${site.name} ${entry.cell}',
-        );
-        final moverCell = progress.rigPlacements[mover!].cell;
-        final result = await controller.recallRig(site.id, moverCell);
-        expect(
-          result.isSuccess,
-          isTrue,
-          reason: 'recall ${site.name} $moverCell: ${result.message}',
-        );
-        cellOwner.remove(moverCell);
-        pending.remove(mover);
-        bay = _dockBayWithTier(planetId, entry.tier);
-        expect(
-          bay,
-          isNotNull,
-          reason:
-              'recalled ${entry.tier.name} must be in the '
-              '${content.planet(planetId).name} dock',
-        );
-      }
-      await deploy(bay!, site.id, entry.cell);
-      claimed.add(entry.cell);
+    final occupied = <MiningGridCell>{
+      for (final placement in progress.rigPlacements) placement.cell,
+    };
+    var maxDock = _dockOccupancy(planetId);
+    void trackDock() {
+      maxDock = math.max(maxDock, _dockOccupancy(planetId));
     }
+
+    List<int> sourcesFor(RigTier tier, int preferred) {
+      final sources = <int>[];
+      if (pending.contains(preferred) && tiers[preferred] == tier) {
+        sources.add(preferred);
+      }
+      for (final index in (pending.toList()..sort())) {
+        if (index == preferred) continue;
+        if (tiers[index] == tier) sources.add(index);
+      }
+      return sources;
+    }
+
+    Future<bool> deployWaiting() async {
+      for (final bay in DockBayId.values) {
+        final tier = state.docks[planetId]![bay];
+        if (tier == null) continue;
+        for (final entry in plan) {
+          if (claimed.contains(entry.cell) || entry.tier != tier) continue;
+          if (!_evaluateAt(site, layout, occupied, entry.cell).isAllowed) {
+            continue;
+          }
+          await deploy(bay, site.id, entry.cell);
+          claimed.add(entry.cell);
+          occupied.add(entry.cell);
+          trackDock();
+          return true;
+        }
+      }
+      return false;
+    }
+
+    Future<bool> movePair() async {
+      for (final entry in plan) {
+        if (claimed.contains(entry.cell)) continue;
+        for (final source in sourcesFor(entry.tier, entry.rigIndex)) {
+          final sourceCell = currentCell[source]!;
+          if (sourceCell == entry.cell) continue;
+          if (!_evaluateAt(
+            site,
+            layout,
+            occupied,
+            entry.cell,
+            excluding: sourceCell,
+          ).isAllowed) {
+            continue;
+          }
+          final result = await controller.recallRig(site.id, sourceCell);
+          expect(
+            result.isSuccess,
+            isTrue,
+            reason: 'recall ${site.name} $sourceCell: ${result.message}',
+          );
+          occupied.remove(sourceCell);
+          pending.remove(source);
+          currentCell.remove(source);
+          trackDock();
+          final bay = _dockBayWithTier(planetId, entry.tier);
+          expect(
+            bay,
+            isNotNull,
+            reason:
+                'the recalled ${entry.tier.name} must be in the '
+                '${content.planet(planetId).name} dock',
+          );
+          await deploy(bay!, site.id, entry.cell);
+          claimed.add(entry.cell);
+          occupied.add(entry.cell);
+          trackDock();
+          return true;
+        }
+      }
+      return false;
+    }
+
+    Future<bool> parkBlocker() async {
+      for (final entry in plan) {
+        if (claimed.contains(entry.cell)) continue;
+        int? blocker;
+        for (final candidate in pending) {
+          if (currentCell[candidate] == entry.cell) {
+            blocker = candidate;
+            break;
+          }
+        }
+        if (blocker == null) {
+          final evaluation = _evaluateAt(site, layout, occupied, entry.cell);
+          if (evaluation.isAllowed) continue;
+          if (evaluation.rejection != MiningPlacementRejection.mineAtCapacity) {
+            fail(
+              '${site.name} target ${entry.cell} is illegal: '
+              '${miningPlacementRejectionMessage(evaluation)}',
+            );
+          }
+          final targetMine = _mineIndex(site, entry.cell);
+          for (final index in (pending.toList()..sort())) {
+            if (tiers[index] == entry.tier) continue;
+            if (_mineIndex(site, currentCell[index]!) == targetMine) {
+              blocker = index;
+              break;
+            }
+          }
+        }
+        if (blocker == null) continue;
+        final blockerCell = currentCell[blocker]!;
+        final result = await controller.recallRig(site.id, blockerCell);
+        expect(
+          result.isSuccess,
+          isTrue,
+          reason: 'recall blocker ${site.name} $blockerCell: ${result.message}',
+        );
+        occupied.remove(blockerCell);
+        pending.remove(blocker);
+        currentCell.remove(blocker);
+        trackDock();
+        return true;
+      }
+      return false;
+    }
+
+    for (var guard = 0; guard < 64 && claimed.length < plan.length; guard++) {
+      if (await deployWaiting()) continue;
+      if (await movePair()) continue;
+      if (await parkBlocker()) continue;
+      fail(
+        '${site.name} cannot realize the planned slots: '
+        'claimed=$claimed pending=$pending occupied=$occupied '
+        'dock=${state.docks[planetId]} '
+        'plan=${[for (final entry in plan) '${entry.cell}:${entry.tier.name}']}',
+      );
+    }
+    expect(
+      claimed.length,
+      plan.length,
+      reason: '${site.name} fills every planned slot',
+    );
     expect(
       pending,
       isEmpty,
-      reason: '${site.name} consumed every unkept mover',
+      reason: '${site.name} consumes every unkept mover',
     );
     expect(
       {
@@ -806,6 +930,13 @@ class JourneyPlayer {
       state.docks[planetId]!.values.whereType<RigTier>(),
       isEmpty,
       reason: '${site.name} drains the dock',
+    );
+    expect(
+      maxDock,
+      lessThanOrEqualTo(extraTier == null ? 2 : 3),
+      reason:
+          '${site.name} holds at most one mover plus one blocker '
+          '(the fresh buy may add one waiting rig)',
     );
   }
 
@@ -1097,6 +1228,22 @@ MiningGridCell _cellFor(MiningSiteDefinition site, int size, [int nth = 0]) {
   final cells = site.perimeterCellsByDeposit[deposit]!.toList()
     ..sort(_compareCells);
   return cells.first;
+}
+
+MiningGridCell _perimeterCell(
+  MiningSiteDefinition site,
+  int depositIndex,
+  int nth,
+) {
+  final deposit = site.deposits[depositIndex];
+  final cells = site.perimeterCellsByDeposit[deposit]!.toList()
+    ..sort(_compareCells);
+  return cells[nth];
+}
+
+List<MiningGridCell> _motherlodeCells(MiningSiteDefinition site) {
+  final deposit = site.deposits.last;
+  return site.perimeterCellsByDeposit[deposit]!.toList()..sort(_compareCells);
 }
 
 List<MineProgress> _openMotherlodeHistory() => [
@@ -2190,6 +2337,201 @@ void main() {
       reason: 'a repeat Motherlode deploy keeps commissioning',
     );
   });
+
+  test('reassignment frees a deposit-cap blocker before moving onto the first '
+      'two pockets', () async {
+    final clock = TestClock(DateTime.utc(2026, 8, 27, 12));
+    final content = MiningContentRegistry.stellarMining();
+    final landing = content.site(MiningSiteId.landingBasin);
+    // A legal T2 sits on the second pocket's canonical cell while a legal
+    // T1 sits on a noncanonical cell of the first pocket. The plan wants
+    // T2 on the first pocket's canonical cell, but the first pocket's cap
+    // is one and the T1 blocks it.
+    final firstPocketCanonical = _perimeterCell(landing, 0, 0);
+    final firstPocketOther = _perimeterCell(landing, 0, 1);
+    final secondPocketCanonical = _perimeterCell(landing, 1, 0);
+    final progress = SiteProgress(
+      unlocked: true,
+      commissioned: false,
+      storedAmount: 0,
+      rigPlacements: [
+        MiningRigPlacement(tier: RigTier.t2, cell: secondPocketCanonical),
+        MiningRigPlacement(tier: RigTier.t1, cell: firstPocketOther),
+      ],
+    );
+    final repository = _DockRecordingRepository(content: content);
+    final controller = await _controllerOver(
+      _homeworldSeed(
+        now: clock.now,
+        cash: 0,
+        technology: const TechnologyLevels(),
+        sites: {MiningSiteId.landingBasin: progress},
+        docks: _emptyDock(),
+      ),
+      clock: clock,
+      content: content,
+      repository: repository,
+    );
+    final player = JourneyPlayer(controller, clock, content);
+    repository.dockBaySnapshots.clear();
+
+    await player._realize(landing);
+
+    expect(
+      {
+        for (final placement
+            in controller.state.sites[MiningSiteId.landingBasin]!.rigPlacements)
+          placement.cell: placement.tier,
+      },
+      {firstPocketCanonical: RigTier.t2, secondPocketCanonical: RigTier.t1},
+    );
+    expect(repository.dockBaySnapshots, [
+      {DockBayId.b1: RigTier.t1},
+      {DockBayId.b1: RigTier.t1, DockBayId.b2: RigTier.t2},
+      {DockBayId.b1: RigTier.t1},
+      <DockBayId, RigTier>{},
+    ]);
+    expect(
+      repository.dockBaySnapshots.fold<int>(
+        0,
+        (most, dock) => math.max(most, dock.length),
+      ),
+      2,
+      reason: 'one parked blocker plus one mover, never a bulk recall',
+    );
+  });
+
+  test(
+    'reassignment resolves a legal four-tier Motherlode cycle with one mover '
+    'and one blocker',
+    () async {
+      final clock = TestClock(DateTime.utc(2026, 8, 27, 12));
+      final content = MiningContentRegistry.stellarMining();
+      final landing = content.site(MiningSiteId.landingBasin);
+      final cells = _motherlodeCells(landing);
+      expect(cells.length, greaterThanOrEqualTo(4));
+      final reversed = [RigTier.t1, RigTier.t2, RigTier.t3, RigTier.t4];
+      final progress = SiteProgress(
+        unlocked: true,
+        commissioned: true,
+        storedAmount: 0,
+        rigPlacements: [
+          for (var index = 0; index < 4; index++)
+            MiningRigPlacement(tier: reversed[index], cell: cells[index]),
+        ],
+        mines: _openMotherlodeHistory(),
+      );
+      final repository = _DockRecordingRepository(content: content);
+      final controller = await _controllerOver(
+        _homeworldSeed(
+          now: clock.now,
+          cash: 0,
+          technology: const TechnologyLevels(),
+          sites: {MiningSiteId.landingBasin: progress},
+          docks: _emptyDock(),
+        ),
+        clock: clock,
+        content: content,
+        repository: repository,
+      );
+      final player = JourneyPlayer(controller, clock, content);
+      repository.dockBaySnapshots.clear();
+
+      await player._realize(landing);
+
+      expect(
+        {
+          for (final placement
+              in controller
+                  .state
+                  .sites[MiningSiteId.landingBasin]!
+                  .rigPlacements)
+            placement.cell: placement.tier,
+        },
+        {
+          cells[0]: RigTier.t4,
+          cells[1]: RigTier.t3,
+          cells[2]: RigTier.t2,
+          cells[3]: RigTier.t1,
+        },
+      );
+      expect(repository.dockBaySnapshots, [
+        {DockBayId.b1: RigTier.t1},
+        {DockBayId.b1: RigTier.t1, DockBayId.b2: RigTier.t4},
+        {DockBayId.b1: RigTier.t1},
+        <DockBayId, RigTier>{},
+        {DockBayId.b1: RigTier.t2},
+        {DockBayId.b1: RigTier.t2, DockBayId.b2: RigTier.t3},
+        {DockBayId.b1: RigTier.t2},
+        <DockBayId, RigTier>{},
+      ]);
+      expect(
+        repository.dockBaySnapshots.fold<int>(
+          0,
+          (most, dock) => math.max(most, dock.length),
+        ),
+        2,
+        reason: 'at most one mover plus one blocker',
+      );
+    },
+  );
+
+  test(
+    'the same progress target logs ready at the actual purchase boundary',
+    () async {
+      final clock = TestClock(DateTime.utc(2026, 8, 27, 12));
+      final content = MiningContentRegistry.stellarMining();
+      final landing = content.site(MiningSiteId.landingBasin);
+      // One dry pocket T1 produces 45 cash over the 2h visit, crossing the
+      // 200,000 Lunar unlock from 199,980 without flooding the buy log.
+      SiteProgress emptyCommissioned() => SiteProgress(
+        unlocked: true,
+        commissioned: true,
+        storedAmount: 0,
+        rigPlacements: const [],
+        mines: _openMotherlodeHistory(),
+      );
+      final controller = await _controllerOver(
+        _homeworldSeed(
+          now: clock.now,
+          cash: 199980,
+          technology: const TechnologyLevels(surveying: 3),
+          sites: {
+            MiningSiteId.landingBasin: _staffedSite(
+              landing,
+              commissioned: true,
+              openMotherlode: true,
+            ),
+            MiningSiteId.carbonRidge: emptyCommissioned(),
+            MiningSiteId.graniteCrater: emptyCommissioned(),
+          },
+          docks: _emptyDock(),
+        ),
+        clock: clock,
+        content: content,
+      );
+      final player = JourneyPlayer(controller, clock, content)
+        ..step = const Duration(hours: 2);
+
+      player._noteTarget();
+      player._noteTarget();
+      final before = player.targets
+          .where((line) => line.contains('label="Unlock Lunar Frontier"'))
+          .toList();
+      expect(before, hasLength(1), reason: 'unaffordable visits stay deduped');
+      expect(before.single, isNot(contains(' ready ')));
+
+      await player.visit();
+
+      final after = player.targets
+          .where((line) => line.contains('label="Unlock Lunar Frontier"'))
+          .toList();
+      expect(after, hasLength(2));
+      expect(after.first, isNot(contains(' ready ')));
+      expect(after.last, contains(' ready '));
+      expect(after.last, contains('cashTarget=200000'));
+    },
+  );
 
   test('public starter rigs dry, idle, open a second distinct gate, refill and '
       'keep the depth open across a reload', () async {
