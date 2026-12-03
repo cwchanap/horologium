@@ -659,6 +659,44 @@ void main() {
       expect(find.byKey(_damageKey(_defaultCell)), findsOneWidget);
       expect(_damageText(tester, _defaultCell), '-<0.1');
     });
+
+    testWidgets('fits a synthetic 100,000 T1 strike inside the 48px box', (
+      tester,
+    ) async {
+      useControlledFrames();
+      // Io's authored T1 damage is 100,000/s; use the same magnitude as one
+      // observed strike so a large, grouped damage label is exercised without
+      // fabricating damage on an unlimited mine.
+      final largeContent = MiningContentRegistry.stellarMining(
+        maxMineHp: {
+          MiningSiteId.landingBasin: {_minedIndex: 1000000},
+        },
+      );
+      await _pumpLayer(
+        tester,
+        content: largeContent,
+        mines: _mines({_minedIndex: 1000000}),
+      );
+      await _pumpLayer(
+        tester,
+        content: largeContent,
+        mines: _mines({_minedIndex: 900000}),
+        impactSequence: 1,
+      );
+      await tester.pump(const Duration(milliseconds: 470));
+      expect(_damageText(tester, _defaultCell), '-100,000');
+      final text = find.descendant(
+        of: find.byKey(_damageKey(_defaultCell)),
+        matching: find.byType(Text),
+      );
+      expect(tester.widget<Text>(text).maxLines, 1);
+      expect(
+        find.ancestor(of: text, matching: find.byType(FittedBox)),
+        findsOneWidget,
+      );
+      expect(tester.getRect(text).width, lessThanOrEqualTo(48));
+      expect(tester.getRect(find.byKey(_damageKey(_defaultCell))).width, 48);
+    });
   });
 
   group('real HP strike eligibility', () {

@@ -79,6 +79,14 @@ const List<MiningBand> _depthRailBands = [
   MiningBand.pockets,
 ];
 
+/// One layout-derived band header: ore yield and the deposit's rig capacity.
+/// The Motherlode is the authored unlimited band, so it keeps its own
+/// never-dry copy instead of a finite rig count.
+String _bandYieldLabel(MiningBand band) => band == MiningBand.motherlode
+    ? '${band.label.toUpperCase()} ×${band.footprint} ore · never runs dry'
+    : '${band.label.toUpperCase()} ×${band.footprint} ore · '
+          '${band.footprint} rig${band.footprint == 1 ? '' : 's'} each';
+
 typedef _RailGeometry = ({
   double left,
   double top,
@@ -611,13 +619,15 @@ class _MiningGridMapState extends State<MiningGridMap> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        '${band.label.toUpperCase()} '
-                        '×${band.footprint} ore',
+                        _bandYieldLabel(band),
                         style: const TextStyle(
                           color: MiningTheme.primaryText,
                           fontSize: 12,
                           fontWeight: FontWeight.w800,
                           letterSpacing: 1.2,
+                          // Orbitron has no middle dot; keep the separator in
+                          // the body face instead of a platform fallback.
+                          fontFamilyFallback: ['IBM Plex Mono'],
                         ),
                       ),
                       if (!open) ...[
@@ -1170,12 +1180,17 @@ class _MiningGridMapState extends State<MiningGridMap> {
     final freeSlots = deposit.slotCount - deposit.minerCount;
     final maxHp = deposit.maxHp;
     final remainingHp = deposit.remainingHp;
-    final hp = !deposit.isOpen || maxHp == null || remainingHp == null
+    final hp = !deposit.isOpen
+        ? ''
+        : maxHp == null
+        ? ' Unlimited, never runs dry.'
+        : remainingHp == null
         ? ''
         : deposit.isExhausted
         ? ' Exhausted, refills in '
               '${_refillCountdown(deposit.refillsIn).toLowerCase()}.'
-        : ' HP ${_formatHp(remainingHp)} of ${_formatHp(maxHp)}.';
+        : ' HP ${formatMiningUnits(remainingHp, hpPrecision: true)} of '
+              '${formatMiningUnits(maxHp, hpPrecision: true)}.';
     return '$resource resource ${definition.size}x${definition.size}, '
         '${deposit.minerCount} miners, '
         '$freeSlots of ${deposit.slotCount} slots free.$hp$locked';
@@ -1270,9 +1285,10 @@ class _MiningGridMapState extends State<MiningGridMap> {
         Rect.fromLTWH(left, top, labelWidth, labelHeight),
       ),
     );
-    // Bottom labels are reserved for unlimited deposits; finite deposits keep
-    // that band for the HP bar, countdown and their measured text.
-    final protectsHp = maxHp != null && remainingHp != null;
+    // The slot label and the bottom chrome (finite HP/countdown or the
+    // unlimited tag) share the authored footprint, one at each vertical edge.
+    // A label under the rail can only clear it at the bottom, so HP flips to
+    // the top instead of accepting an overlap.
     final corners =
         <({bool atLeft, bool atBottom, bool clearsHit, bool clearsMarker})>[
           (
@@ -1287,20 +1303,18 @@ class _MiningGridMapState extends State<MiningGridMap> {
             clearsHit: !overlapsRailAt(labelLeft, labelTop),
             clearsMarker: !overlapsMarkerAt(labelLeft, labelTop),
           ),
-          if (!protectsHp) ...[
-            (
-              atLeft: false,
-              atBottom: true,
-              clearsHit: !overlapsRailAt(labelRight, labelBottom),
-              clearsMarker: !overlapsMarkerAt(labelRight, labelBottom),
-            ),
-            (
-              atLeft: true,
-              atBottom: true,
-              clearsHit: !overlapsRailAt(labelLeft, labelBottom),
-              clearsMarker: !overlapsMarkerAt(labelLeft, labelBottom),
-            ),
-          ],
+          (
+            atLeft: false,
+            atBottom: true,
+            clearsHit: !overlapsRailAt(labelRight, labelBottom),
+            clearsMarker: !overlapsMarkerAt(labelRight, labelBottom),
+          ),
+          (
+            atLeft: true,
+            atBottom: true,
+            clearsHit: !overlapsRailAt(labelLeft, labelBottom),
+            clearsMarker: !overlapsMarkerAt(labelLeft, labelBottom),
+          ),
         ];
     ({bool atLeft, bool atBottom})? chosen;
     for (final corner in corners) {
@@ -1346,11 +1360,51 @@ class _MiningGridMapState extends State<MiningGridMap> {
                     style: slotStyle,
                   ),
                 ),
-                if (maxHp != null && remainingHp != null)
+                if (maxHp == null)
                   Positioned(
                     left: 0,
                     right: 0,
-                    bottom: 0,
+                    top: slotAtBottom ? 0 : null,
+                    bottom: slotAtBottom ? null : 0,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: slotAtBottom
+                          ? Alignment.topCenter
+                          : Alignment.bottomCenter,
+                      child: Row(
+                        key: Key('mining-deposit-unlimited-$keySuffix'),
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.all_inclusive,
+                            size: compact ? 9 : 10,
+                            color: _upgradeGold,
+                          ),
+                          const SizedBox(width: 3),
+                          Text(
+                            'NEVER DRY',
+                            maxLines: 1,
+                            textScaler: TextScaler.noScaling,
+                            style: TextStyle(
+                              color: _upgradeGold,
+                              fontSize: compact ? 8 : 9,
+                              fontWeight: FontWeight.w900,
+                              height: 1.1,
+                              shadows: const [
+                                Shadow(color: Colors.black, blurRadius: 2),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                else if (remainingHp != null)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    top: slotAtBottom ? 0 : null,
+                    bottom: slotAtBottom ? null : 0,
                     child: _depositHpChrome(
                       keySuffix: keySuffix,
                       compact: compact,
@@ -1376,8 +1430,8 @@ class _MiningGridMapState extends State<MiningGridMap> {
     required bool exhausted,
     required String countdown,
   }) {
-    final remaining = _formatHp(remainingHp);
-    final max = _formatHp(maxHp);
+    final remaining = formatMiningUnits(remainingHp, hpPrecision: true);
+    final max = formatMiningUnits(maxHp, hpPrecision: true);
     return Column(
       key: Key('mining-deposit-hp-$keySuffix'),
       mainAxisSize: MainAxisSize.min,
@@ -1473,13 +1527,6 @@ class _MiningGridMapState extends State<MiningGridMap> {
         ),
       ),
     );
-  }
-
-  String _formatHp(double value) {
-    if (value > 0 && value < .1) return '<0.1';
-    return value == value.roundToDouble()
-        ? value.toStringAsFixed(0)
-        : value.toStringAsFixed(1);
   }
 
   String _refillCountdown(Duration? refillsIn) {

@@ -141,7 +141,20 @@ String formatSaleMultiplier(double multiplier) =>
 /// Formats resource amounts: one truncated decimal below 1,000 (`90.0`),
 /// whole units with separators from 1,000 (`12,960`), then the cash rule's
 /// compact `M`/`B`.
-String formatMiningUnits(double amount) {
+///
+/// [hpPrecision] is the shared HP/damage mode: zero is `0`, a positive loss
+/// below one decimal is `<0.1`, whole values drop the decimal, and larger
+/// values use the same grouped/`M`/`B` rule without a `K` suffix. The ore
+/// default keeps its single decimal below 1,000.
+String formatMiningUnits(double amount, {bool hpPrecision = false}) {
+  if (hpPrecision) {
+    if (amount <= 0) return '0';
+    if (amount < .1) return '<0.1';
+    if (amount >= 1000) return formatMiningCash(amount.floor());
+    return amount == amount.roundToDouble()
+        ? amount.toStringAsFixed(0)
+        : amount.toStringAsFixed(1);
+  }
   if (amount >= 1000) return formatMiningCash(amount.floor());
   // The epsilon keeps binary fractions such as 0.3 from truncating to 0.2.
   return ((amount * 10 + 1e-9).floorToDouble() / 10).toStringAsFixed(1);
