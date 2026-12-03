@@ -133,8 +133,14 @@ class MiningNextGoalStrip extends StatelessWidget {
                       style: detailStyle,
                     ),
                   ),
-                  if (reward != null) ...[const SizedBox(width: 6), reward],
-                  if (cash != null) ...[const SizedBox(width: 6), cash],
+                  if (reward != null) ...[
+                    const SizedBox(width: 6),
+                    _SuffixCap(child: reward),
+                  ],
+                  if (cash != null) ...[
+                    const SizedBox(width: 6),
+                    _SuffixCap(child: cash),
+                  ],
                 ],
               ),
             ],
@@ -193,6 +199,26 @@ class MiningNextGoalStrip extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Caps a portrait suffix label at the width production Orbitron needs today
+/// (cash 139.7, reward 72.4 at 1.3 scale), so an unusually wide glyph or a
+/// longer amount scales down instead of overflowing the shared detail row.
+/// The current content renders at its natural width; only wider text scales.
+class _SuffixCap extends StatelessWidget {
+  const _SuffixCap({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: const BoxConstraints(maxWidth: 150),
+    child: FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerRight,
+      child: child,
+    ),
+  );
 }
 
 /// Static fill with no implicit animation, so reduced motion needs no case.

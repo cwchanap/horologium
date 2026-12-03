@@ -9,14 +9,17 @@ import 'package:horologium/mining/mine_site_view.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/mining_progression_views.dart';
+import 'package:horologium/mining/mining_save_repository.dart';
 import 'package:horologium/mining/mining_state.dart';
 import 'package:horologium/mining/presentation/mine_site_screen.dart';
 import 'package:horologium/mining/presentation/mining_visuals.dart';
 import 'package:horologium/mining/presentation/site_deck_screen.dart';
 import 'package:horologium/mining/presentation/stellar_map_screen.dart';
 import 'package:horologium/mining/site_deck_view.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/mining_visual_frames.dart';
+import '../../support/test_fonts.dart';
 
 final _content = MiningContentRegistry.stellarMining();
 final _now = DateTime.utc(2026, 8, 29, 12);
@@ -152,25 +155,37 @@ MiningSave _finiteState({
 }
 
 MiningSave _operationalState() {
-  final initial = MiningSave.initial(nowUtc: _now);
-  return initial.copyWith(
-    cash: 2_000,
-    sites: {
-      ...initial.sites,
-      MiningSiteId.landingBasin: SiteProgress(
-        unlocked: true,
-        commissioned: true,
-        storedAmount: 20,
-        rigPlacements: [
-          MiningRigPlacement(
-            tier: RigTier.t2,
-            cell: const MiningGridCell(0, 14),
-          ),
-        ],
+  final motherlode = _deposits.last;
+  // A commissioned site must have an open Motherlode, and its rig must sit on
+  // a legal perimeter cell of that deposit; lower-band commissioning is not a
+  // legal save shape.
+  return _finiteState(
+    siteId: MiningSiteId.landingBasin,
+    remainingHp: const {},
+    cargo: 20,
+    rigs: [
+      MiningRigPlacement(
+        tier: RigTier.t2,
+        cell: _landing.perimeterCellsByDeposit[motherlode]!.first,
       ),
-    },
-  );
+    ],
+    exhaustedHistory: {0, 1, 4, 5, 7, 8},
+    commissioned: true,
+  ).copyWith(cash: 2_000);
 }
+
+/// Frame E: two finite seams are worked while the two Landing Basin pockets
+/// carry refilled exhaustion history, which is what opens the seam band.
+MiningSave _frameEState(Map<int, double?> remainingHp) => _finiteState(
+  siteId: MiningSiteId.landingBasin,
+  remainingHp: remainingHp,
+  cargo: 100,
+  rigs: _seamRigs,
+  exhaustedHistory: {
+    _deposits.indexOf(_landingPocketA),
+    _deposits.indexOf(_landingPocketB),
+  },
+);
 
 Future<void> _pumpSurface(
   WidgetTester tester, {
@@ -320,12 +335,7 @@ void _expectReadoutsClearOfFixedChrome(WidgetTester tester, Size size) {
 void main() {
   setUpAll(() async {
     if (kIsWeb) return;
-    final fontFile = File('assets/fonts/Orbitron-Variable.ttf');
-    if (fontFile.existsSync()) {
-      final loader = FontLoader('Orbitron');
-      loader.addFont(fontFile.readAsBytes().then(ByteData.sublistView));
-      await loader.load();
-    }
+    await loadProductionTestFonts();
     // Icons need the generated MaterialIcons asset; the test runner otherwise
     // substitutes the monospace test font and paints solid squares.
     final icons = FontLoader('MaterialIcons')
@@ -411,6 +421,47 @@ void main() {
   // rows; the map geometry is the merged 8x22 field, not the mockup's pre-map
   // layout. Rows are framed to the fixed chrome bottom so rigs and readouts
   // are not cropped or covered.
+  testWidgets('E fixture keeps two legal finite pocket exhaustion histories', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final pocketIndices = [
+      _deposits.indexOf(_landingPocketA),
+      _deposits.indexOf(_landingPocketB),
+    ];
+    for (final index in pocketIndices) {
+      expect(
+        _finiteContent.maxMineHp(MiningSiteId.landingBasin, index),
+        isNotNull,
+        reason: 'everExhausted history must sit on an authored finite mine',
+      );
+    }
+    final state = _frameEState({
+      _deposits.indexOf(_seamA): 80,
+      _deposits.indexOf(_seamB): 80,
+    });
+    // Round-trip through the real strict reader: an illegal mixed-band,
+    // unlimited-history or commissioning fixture would recover fresh instead.
+    final repository = MiningSaveRepository(content: _finiteContent);
+    await repository.save(state);
+    final loaded = await repository.load(nowUtc: _now);
+    expect(loaded.recoveredFromInvalidSave, isFalse);
+    final mines = loaded.state.sites[MiningSiteId.landingBasin]!.mines;
+    for (final index in pocketIndices) {
+      expect(mines[index].everExhausted, isTrue);
+      expect(mines[index].remainingHp, isNull);
+    }
+    final view = MineSiteView.from(
+      state: loaded.state,
+      content: _finiteContent,
+      siteId: MiningSiteId.landingBasin,
+      selectedBayId: null,
+      isBusy: false,
+    );
+    expect(view.openBands, 2, reason: 'the two pockets open the seam band');
+    expect(view.deposits.where((deposit) => deposit.isOpen).length, 7);
+  });
+
   testWidgets('E: two working finite mines, HP and occupied slots', (
     tester,
   ) async {
@@ -418,19 +469,10 @@ void main() {
     await _pumpMineSite(
       tester,
       size: const Size(874, 402),
-      state: _finiteState(
-        siteId: MiningSiteId.landingBasin,
-        remainingHp: {
-          _deposits.indexOf(_seamA): 80,
-          _deposits.indexOf(_seamB): 80,
-        },
-        cargo: 100,
-        rigs: _seamRigs,
-        exhaustedHistory: {
-          _deposits.indexOf(_landingPocketA),
-          _deposits.indexOf(_landingPocketB),
-        },
-      ),
+      state: _frameEState({
+        _deposits.indexOf(_seamA): 80,
+        _deposits.indexOf(_seamB): 80,
+      }),
       content: _finiteContent,
     );
     await _frameSceneRow(tester, _seamA.y);
@@ -438,19 +480,10 @@ void main() {
     await _pumpMineSite(
       tester,
       size: const Size(874, 402),
-      state: _finiteState(
-        siteId: MiningSiteId.landingBasin,
-        remainingHp: {
-          _deposits.indexOf(_seamA): 70,
-          _deposits.indexOf(_seamB): 40,
-        },
-        cargo: 100,
-        rigs: _seamRigs,
-        exhaustedHistory: {
-          _deposits.indexOf(_landingPocketA),
-          _deposits.indexOf(_landingPocketB),
-        },
-      ),
+      state: _frameEState({
+        _deposits.indexOf(_seamA): 70,
+        _deposits.indexOf(_seamB): 40,
+      }),
       content: _finiteContent,
       impactSequence: 1,
       settle: false,
