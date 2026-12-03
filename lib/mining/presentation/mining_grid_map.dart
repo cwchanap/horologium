@@ -1492,34 +1492,66 @@ class _MiningGridMapState extends State<MiningGridMap> {
             // Very short deposits (1x1) cannot fit the block between the slot
             // and a horizontal marker row. Use the free row just above or
             // below the deposit, but only when no rig occupies any cell under
-            // the block; this keeps the tier/IDLE chips clear.
+            // the block; this keeps the tier/IDLE chips clear. The block may
+            // slide within that row, so a disc just past the deposit edge
+            // cannot clip it.
             bool rowHasRig(int row) => widget.view.rigs.any(
               (rig) =>
                   rig.placement.cell.y == row &&
                   rig.placement.cell.x >= definition.x &&
                   rig.placement.cell.x < definition.x + definition.size,
             );
-            final outside = <(double, int)>[
-              (innerTopScreen - blockHeight * scale, definition.y - 1),
-              (innerBottomScreen, definition.y + definition.size),
-            ];
-            final clearOutside =
-                outside
-                    .where(
-                      (entry) =>
-                          entry.$2 >= 0 &&
-                          entry.$2 < widget.view.definition.gridHeight &&
-                          !rowHasRig(entry.$2) &&
-                          blockClears(entry.$1),
-                    )
-                    .toList()
-                  ..sort(
-                    (a, b) => (a.$1 - preferredTop).abs().compareTo(
-                      (b.$1 - preferredTop).abs(),
-                    ),
-                  );
-            if (clearOutside.isNotEmpty) {
-              blockTop = (clearOutside.first.$1 - innerTopScreen) / scale;
+            final rowSpan = miningGridCellSize * scale;
+            double? clearTopInRow(int row, double rowTop, double fallbackTop) {
+              if (row < 0 ||
+                  row >= widget.view.definition.gridHeight ||
+                  rowHasRig(row)) {
+                return null;
+              }
+              final rowMin = rowTop + _depositChromePadding.top * scale;
+              final rowMax =
+                  rowTop +
+                  rowSpan -
+                  _depositChromePadding.bottom * scale -
+                  blockHeight * scale;
+              if (rowMax < rowMin) return null;
+              final candidates = <double>{fallbackTop, rowMin, rowMax};
+              void add(double value) {
+                candidates.add(value.clamp(rowMin, rowMax).toDouble());
+              }
+
+              for (final target in railGeometry.targets) {
+                add(target.marker.bottom + scale);
+                add(target.marker.top - scale - blockHeight * scale);
+              }
+              final clearTops = candidates.where(blockClears).toList()
+                ..sort(
+                  (a, b) => (a - preferredTop).abs().compareTo(
+                    (b - preferredTop).abs(),
+                  ),
+                );
+              return clearTops.firstOrNull;
+            }
+
+            final outside =
+                <double>[
+                  ?clearTopInRow(
+                    definition.y - 1,
+                    cellScreenTop - rowSpan,
+                    innerTopScreen - blockHeight * scale,
+                  ),
+                  ?clearTopInRow(
+                    definition.y + definition.size,
+                    cellScreenTop + cellScreenHeight,
+                    innerBottomScreen,
+                  ),
+                ]..sort(
+                  (a, b) => (a - preferredTop).abs().compareTo(
+                    (b - preferredTop).abs(),
+                  ),
+                );
+            if (outside.isNotEmpty) {
+              blockTop = (outside.first - innerTopScreen) / scale;
             }
           }
         }
