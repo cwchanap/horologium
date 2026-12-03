@@ -145,6 +145,7 @@ class MiningGridMap extends StatefulWidget {
     this.railBelowClearRight,
     this.railBelowLeft,
     this.railBelowBottom,
+    this.bandLabelClearRight,
   });
 
   final MineSiteView view;
@@ -205,6 +206,12 @@ class MiningGridMap extends StatefulWidget {
   /// chrome that horizontally overlaps that row, such as the landscape
   /// toolbar. Defaults to the viewport edge for a strip with no such chrome.
   final double? railBelowBottom;
+
+  /// Right edge of the Sell column in map-local coordinates. Together with
+  /// [railBelowClearRight]/[railClearRight] (its left edge) it lets a band
+  /// heading choose the wider free span beside the Sell instead of shrinking
+  /// into the narrow left strip.
+  final double? bandLabelClearRight;
 
   @override
   State<MiningGridMap> createState() => _MiningGridMapState();
@@ -609,21 +616,15 @@ class _MiningGridMapState extends State<MiningGridMap> {
                 ),
               ),
               child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 4,
-                ),
+                padding: const EdgeInsets.symmetric(vertical: 4),
                 child: AnimatedBuilder(
                   animation: _scrollController,
                   // The heading row is inside the scroll content, so its
                   // screen row changes under the fixed Sell column. Reserve
-                  // the Sell's width only while the row is in the bottom
-                  // chrome band, so a longer yield/cap label never hides
-                  // behind the projected sale value.
+                  // only the Sell's span and use the wider free area beside
+                  // it, so a longer yield/cap label stays full size.
                   builder: (context, child) => Padding(
-                    padding: EdgeInsets.only(
-                      right: _bandLabelRightInset(band, viewportHeight),
-                    ),
+                    padding: _bandLabelInsets(band, viewportHeight),
                     child: child,
                   ),
                   child: FittedBox(
@@ -670,22 +671,36 @@ class _MiningGridMapState extends State<MiningGridMap> {
     }
   }
 
-  /// Scene-space right inset for a band heading whose screen row overlaps the
-  /// bottom chrome band (where the Sell column lives). The row keeps its full
-  /// dark background; only its text content reserves the clear width.
-  double _bandLabelRightInset(MiningBand band, double viewportHeight) {
-    final clearRight = widget.railBelowClearRight ?? widget.railClearRight;
-    if (clearRight == null || !_scrollController.hasClients) return 0;
+  /// Scene-space horizontal insets for a band heading whose screen row
+  /// overlaps the bottom chrome band (where the Sell column lives). The row
+  /// keeps its full dark background; only its text content moves into the
+  /// wider free span beside the Sell, so the heading stays full size instead
+  /// of shrinking into the narrow left strip.
+  EdgeInsets _bandLabelInsets(MiningBand band, double viewportHeight) {
+    final clearLeft = widget.railBelowClearRight ?? widget.railClearRight;
+    final clearRight = widget.bandLabelClearRight;
+    if (clearLeft == null ||
+        clearRight == null ||
+        !_scrollController.hasClients) {
+      return const EdgeInsets.symmetric(horizontal: 10);
+    }
     final scale = _sceneScale;
-    if (scale <= 0) return 0;
+    if (scale <= 0) return const EdgeInsets.symmetric(horizontal: 10);
     final rowTop =
         widget.viewportInsets.top -
         _scrollController.position.pixels +
         band.labelRow * miningGridCellSize * scale;
     final rowBottom = rowTop + miningGridCellSize * scale;
-    if (rowBottom <= viewportHeight - widget.viewportInsets.bottom) return 0;
-    final clearScene = (clearRight - _sceneLeft) / scale;
-    return (miningGridSceneWidth - clearScene).clamp(0.0, miningGridSceneWidth);
+    if (rowBottom <= viewportHeight - widget.viewportInsets.bottom) {
+      return const EdgeInsets.symmetric(horizontal: 10);
+    }
+    final sceneRight = _sceneLeft + miningGridSceneWidth * scale;
+    final leftFree = clearLeft - _sceneLeft;
+    final rightFree = sceneRight - clearRight;
+    if (rightFree >= leftFree) {
+      return EdgeInsets.only(left: (clearRight - _sceneLeft) / scale);
+    }
+    return EdgeInsets.only(right: (sceneRight - clearLeft) / scale);
   }
 
   /// Four depth-rail targets on the viewport's right edge, or below the grid
@@ -1398,6 +1413,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
     final blockAtTop = slotAtBottom;
     var blockTop = blockAtTop ? 0.0 : innerHeight - blockHeight;
     var blockLeft = 0.0;
+    var blockWidth = innerWidth;
     final currentTopScreen = blockAtTop
         ? cellScreenTop + _depositChromePadding.top * scale
         : cellScreenTop +
@@ -1405,26 +1421,24 @@ class _MiningGridMapState extends State<MiningGridMap> {
               _depositChromePadding.bottom * scale -
               blockHeight * scale;
     if (!clearsMarkers(currentTopScreen)) {
-      if (definition.size == 1) {
-        // A 1x1 deposit under the rail has no inside corner room: the marker
-        // covers its middle. Shift the full-width block one footprint left
-        // into the authored gutter; its right edge stops short of the painted
-        // marker. The slot label stays at its clear corner and the 44dp hit
-        // target never moves.
-        final markerLeft = railGeometry.targets
-            .map((target) => target.marker.left)
-            .reduce(math.min);
+      // The slot label already has a marker-clear corner. Put the full-width
+      // block in the clear strip left of the painted marker:
+      // - Multi-cell deposits keep it inside their own footprint, narrowed to
+      //   the strip, so it never lands on the legal rig cells above/below.
+      // - A 1x1 has no usable inside strip, so it shifts one footprint left
+      //   into the authored gutter. The slot label and 44dp hit target stay.
+      final markerLeft = railGeometry.targets
+          .map((target) => target.marker.left)
+          .reduce(math.min);
+      final insideClearScreen = markerLeft - 2 * scale - innerLeft;
+      if (insideClearScreen >= 30) {
+        blockWidth = insideClearScreen / scale;
+      } else {
         final shiftScreen =
             markerLeft - 2 * scale - (innerLeft + innerWidthScreen);
         if (innerLeft + shiftScreen >= 0) {
           blockLeft = shiftScreen / scale;
         }
-      } else if (blockAtTop &&
-          clearsMarkers(cellScreenTop - blockHeight * scale)) {
-        blockTop = -_depositChromePadding.top - blockHeight;
-      } else if (!blockAtTop &&
-          clearsMarkers(cellScreenTop + cellScreenHeight)) {
-        blockTop = innerHeight + _depositChromePadding.bottom;
       }
     }
     return Positioned(
@@ -1455,7 +1469,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
                 if (maxHp == null)
                   Positioned(
                     left: blockLeft,
-                    width: innerWidth,
+                    width: blockWidth,
                     top: blockTop,
                     child: FittedBox(
                       fit: BoxFit.scaleDown,
@@ -1491,7 +1505,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
                 else if (remainingHp != null)
                   Positioned(
                     left: blockLeft,
-                    width: innerWidth,
+                    width: blockWidth,
                     top: blockTop,
                     child: _depositHpChrome(
                       keySuffix: keySuffix,

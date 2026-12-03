@@ -2151,7 +2151,7 @@ void main() {
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 600));
         }
-        void checkLabels() {
+        void checkLabels({bool includeBack = true}) {
           final railTargets = [
             for (final band in MiningBand.values)
               tester.getRect(find.byKey(Key('mining-depth-rail-${band.name}'))),
@@ -2181,7 +2181,7 @@ void main() {
               );
             }
             expect(
-              back.isEmpty || !rect.overlaps(back),
+              !includeBack || back.isEmpty || !rect.overlaps(back),
               isTrue,
               reason: 'label $key $rect overlaps Back $back at $size',
             );
@@ -2207,6 +2207,21 @@ void main() {
           position.jumpTo(position.maxScrollExtent);
           await tester.pump();
           checkLabels();
+          if (size == const Size(390, 730)) {
+            // Sweep the whole rail range at the regression size; the marker
+            // discs cross every deposit edge as the map scrolls.
+            final max = position.maxScrollExtent;
+            for (var offset = 0.0; offset <= max; offset += 12) {
+              position.jumpTo(offset);
+              await tester.pump();
+              // The sweep targets the rail/marker finding; Back clearance is
+              // asserted at the sampled positions above.
+              checkLabels(includeBack: false);
+            }
+            position.jumpTo(max);
+            await tester.pump();
+            checkLabels();
+          }
         }
         expect(tester.takeException(), isNull);
       }
@@ -2263,6 +2278,18 @@ void main() {
     await check();
 
     position.jumpTo(position.maxScrollExtent / 2);
+    await tester.pump();
+    await check();
+    // Sweep the whole rail range: the marker discs move across deposits as the
+    // map scrolls, so three sampled stops cannot prove both readouts stay
+    // clear. 12dp steps catch a marker crossing a 48dp cell edge.
+    final max = position.maxScrollExtent;
+    for (var offset = 0.0; offset <= max; offset += 12) {
+      position.jumpTo(offset);
+      await tester.pump();
+      await check();
+    }
+    position.jumpTo(max);
     await tester.pump();
     await check();
     expect(tester.takeException(), isNull);
@@ -3836,6 +3863,84 @@ void main() {
     }
   });
 
+  testWidgets(
+    'sweeps the 390x730 rail clear of multi-cell slot and HP readouts',
+    (tester) async {
+      final site = _content.site(MiningSiteId.landingBasin);
+      final lode = site.deposits.firstWhere(
+        (deposit) => deposit.size == 3 && deposit.x == 5,
+      );
+      final lodeIndex = site.deposits.indexOf(lode);
+      final rigCell = deployableMiningCells(site, openBands: 3).firstWhere(
+        (cell) =>
+            cell.y == lode.y + lode.size &&
+            uniqueAdjacentDeposit(deposits: site.deposits, cell: cell) == lode,
+      );
+      final state = _stateWith(
+        landing: _progress(
+          mines: _mineStates(
+            {lodeIndex: 0},
+            exhausted: {0, 1, 4, 5},
+            refillAtUtc: _start.add(const Duration(hours: 1)),
+          ),
+          rigs: [MiningRigPlacement(tier: RigTier.t1, cell: rigCell)],
+        ),
+      );
+      await _pumpMineSite(
+        tester,
+        size: const Size(390, 730),
+        textScale: 1,
+        freshMount: true,
+        view: _siteView(state),
+        dock: _dockView(state),
+      );
+      final position = _scrollPosition(tester);
+      final chipKey = Key('mining-rig-chip-${rigCell.x}-${rigCell.y}');
+      final idleKey = Key('mining-rig-idle-${rigCell.x}-${rigCell.y}');
+      final hpKey = Key('mining-deposit-hp-${lode.x}-${lode.y}-${lode.size}');
+      final viewport = Offset.zero & const Size(390, 730);
+      for (var offset = 0.0; offset <= position.maxScrollExtent; offset += 12) {
+        position.jumpTo(offset);
+        await tester.pump();
+        _expectSlotLabelsSafe(
+          tester,
+          size: const Size(390, 730),
+          content: _content,
+          allowHitOverlap: false,
+        );
+        if (!tester.any(find.byKey(hpKey))) continue;
+        final hp = tester.getRect(find.byKey(hpKey));
+        if (!hp.overlaps(viewport)) continue;
+        final surface = tester.getRect(
+          find.byKey(const Key('mining-grid-surface')),
+        );
+        final cell = surface.width / MiningContentRegistry.mineGridWidth;
+        final footprint = Rect.fromLTWH(
+          surface.left + lode.x * cell,
+          surface.top + lode.y * cell,
+          lode.size * cell,
+          lode.size * cell,
+        );
+        expect(
+          footprint.inflate(.01).contains(hp.topLeft) &&
+              footprint.inflate(.01).contains(hp.bottomRight),
+          isTrue,
+          reason: 'lode HP $hp must stay inside $footprint at $offset',
+        );
+        for (final key in [chipKey, idleKey]) {
+          if (!tester.any(find.byKey(key))) continue;
+          final chrome = tester.getRect(find.byKey(key));
+          expect(
+            hp.overlaps(chrome),
+            isFalse,
+            reason: 'lode HP $hp overlaps $key $chrome at $offset',
+          );
+        }
+      }
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('keeps a long band heading clear of the Sell value', (
     tester,
   ) async {
@@ -3855,11 +3960,21 @@ void main() {
       isFalse,
       reason: 'band heading $pockets must clear Sell $sell',
     );
+    // The landscape free area right of the Sell is wider than the left strip,
+    // so the heading moves there and keeps its authored size instead of
+    // shrinking into a 90px sliver.
     expect(
-      pockets.right,
-      lessThanOrEqualTo(
-        tester.getRect(find.byKey(const Key('mine-site-sell'))).left,
-      ),
+      pockets.left,
+      greaterThanOrEqualTo(sell.right - .01),
+      reason: 'heading $pockets must sit right of Sell $sell',
+    );
+    final seams = tester.getRect(find.text('SEAMS ×2 ore · 2 rigs each'));
+    expect(
+      pockets.height,
+      closeTo(seams.height, .5),
+      reason:
+          'heading ${pockets.height} must keep the full '
+          '${seams.height} line height',
     );
   });
 
