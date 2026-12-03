@@ -521,6 +521,34 @@ class _GoalLadder {
         (placement) => _fitsAfterRecall(site, progress, placement.cell),
       );
 
+  /// Whether a sale makes a recall possible on the next tick: any rig left
+  /// behind keeps capacity, and a dry lone rig produces nothing. A sale leaves
+  /// no capacity at all for a lone rig on a live mine, and that mine produces
+  /// again before the recall is processed.
+  bool _saleFreesRecall(MiningSiteDefinition site, SiteProgress progress) {
+    if (progress.rigPlacements.length != 1) {
+      return progress.rigPlacements.isNotEmpty;
+    }
+    final layout = SiteMiningLayout.of(
+      content: content,
+      site: site,
+      progress: progress,
+    );
+    return layout.isDry(layout.rigMineIndex.single);
+  }
+
+  bool _otherSaleFreesRecall(MiningPlanetId planetId, MiningSiteId except) {
+    for (final candidate in content.planet(planetId).sites) {
+      if (candidate.id == except) continue;
+      final progress = state.sites[candidate.id]!;
+      if (progress.rigPlacements.isNotEmpty &&
+          _saleFreesRecall(candidate, progress)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   bool _hasEmptyDockBay(MiningPlanetId planetId) =>
       state.docks[planetId]!.values.any((tier) => tier == null);
 
@@ -568,7 +596,15 @@ class _GoalLadder {
           ? 'Recall a rig from another site and deploy it on $destination.'
           : 'Recall a rig and deploy it on $destination.';
     }
-    return 'Sell cargo, then recall a rig$from to $destination.';
+    // A lone live rig keeps producing after the sale, so the recall succeeds
+    // only once that mine runs dry; never claim the sale alone is enough.
+    final saleFreesRecall = deferToAnotherSite
+        ? _otherSaleFreesRecall(planetId, site.id)
+        : _saleFreesRecall(site, progress);
+    return saleFreesRecall
+        ? 'Sell cargo, then recall a rig$from to $destination.'
+        : 'Sell cargo, then recall a rig$from to $destination '
+              'once its mine is dry.';
   }
 
   String _singularBand(MiningBand band) => switch (band) {

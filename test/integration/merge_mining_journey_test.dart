@@ -2787,6 +2787,122 @@ void main() {
     );
   });
 
+  test('selling then recalling on a live clock is rejected for a lone working '
+      'rig and succeeds once its mine is dry', () async {
+    SharedPreferences.setMockInitialValues({});
+    final clock = TestClock(DateTime.utc(2026, 8, 27, 12));
+    final content = MiningContentRegistry.stellarMining();
+    final repository = MiningSaveRepository(content: content);
+    final controller = MiningController(
+      content: content,
+      repository: repository,
+      nowUtc: clock.call,
+    );
+    await controller.initialize();
+    const landingId = MiningSiteId.landingBasin;
+    final landing = content.site(landingId);
+    final pocket = _cellFor(landing, 1, 0);
+
+    expect(
+      (await controller.deployRig(DockBayId.b1, landingId, pocket)).isSuccess,
+      isTrue,
+    );
+    // The only rig owns the whole 900 pocket capacity.
+    clock.now = clock.now.add(const Duration(seconds: 30));
+    controller.refresh();
+    expect(
+      controller.state.sites[landingId]!.storedAmount,
+      closeTo(3.75, 1e-9),
+    );
+    expect((await controller.sellAllCargo()).isSuccess, isTrue);
+    expect(controller.state.sites[landingId]!.storedAmount, 0);
+
+    // The sale is the accrual anchor: one more tick adds 0.125 cargo while
+    // the post-recall capacity is zero, so the recall is rejected.
+    clock.now = clock.now.add(const Duration(seconds: 1));
+    final blocked = await controller.recallRig(landingId, pocket);
+    expect(blocked.isSuccess, isFalse);
+    expect(blocked.message, 'Sell cargo before recalling this rig.');
+    expect(
+      controller.state.sites[landingId]!.rigPlacements,
+      hasLength(1),
+      reason: 'a rejected recall must not recall the rig',
+    );
+    expect(controller.state.sites[landingId]!.storedAmount, 0);
+
+    // The pocket runs dry exactly 90s after the anchor. A dry mine adds no
+    // cargo, so the same sell-then-recall sequence fits the zero capacity.
+    clock.now = clock.now.add(const Duration(seconds: 59));
+    controller.refresh();
+    expect(controller.state.sites[landingId]!.mines[0].remainingHp, 0);
+    expect((await controller.sellAllCargo()).isSuccess, isTrue);
+    clock.now = clock.now.add(const Duration(seconds: 1));
+    expect((await controller.recallRig(landingId, pocket)).isSuccess, isTrue);
+    expect(controller.state.sites[landingId]!.rigPlacements, isEmpty);
+    expect(
+      controller.state.docks[MiningPlanetId.homeworld]![DockBayId.b1],
+      RigTier.t1,
+    );
+  });
+
+  test('a second working rig keeps capacity so sell then recall succeeds after '
+      'a positive clock step', () async {
+    SharedPreferences.setMockInitialValues({});
+    final clock = TestClock(DateTime.utc(2026, 8, 27, 12));
+    final content = MiningContentRegistry.stellarMining();
+    final repository = MiningSaveRepository(content: content);
+    final controller = MiningController(
+      content: content,
+      repository: repository,
+      nowUtc: clock.call,
+    );
+    await controller.initialize();
+    const landingId = MiningSiteId.landingBasin;
+    final landing = content.site(landingId);
+    final pockets = [_cellFor(landing, 1, 0), _cellFor(landing, 1, 1)];
+    expect(
+      (await controller.deployRig(
+        DockBayId.b1,
+        landingId,
+        pockets[0],
+      )).isSuccess,
+      isTrue,
+    );
+    expect(
+      (await controller.deployRig(
+        DockBayId.b2,
+        landingId,
+        pockets[1],
+      )).isSuccess,
+      isTrue,
+    );
+    clock.now = clock.now.add(const Duration(seconds: 30));
+    controller.refresh();
+    expect(controller.state.sites[landingId]!.storedAmount, closeTo(7.5, 1e-9));
+    expect((await controller.sellAllCargo()).isSuccess, isTrue);
+    expect(controller.state.sites[landingId]!.storedAmount, 0);
+
+    // The remaining live rig keeps 900 capacity, which covers the 0.25
+    // produced by both rigs in the tick before the recall is processed.
+    clock.now = clock.now.add(const Duration(seconds: 1));
+    expect(
+      (await controller.recallRig(landingId, pockets[0])).isSuccess,
+      isTrue,
+    );
+    expect(
+      controller.state.sites[landingId]!.storedAmount,
+      closeTo(0.25, 1e-9),
+    );
+    expect(
+      controller.state.sites[landingId]!.rigPlacements.single.cell,
+      pockets[1],
+    );
+    expect(
+      controller.state.docks[MiningPlanetId.homeworld]![DockBayId.b1],
+      RigTier.t1,
+    );
+  });
+
   for (final (
         cadence,
         marsMinimum,

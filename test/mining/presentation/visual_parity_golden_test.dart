@@ -389,40 +389,17 @@ void main() {
     );
   });
 
+  // Frame C: an open, commissioned Motherlode on production content, with
+  // no HP on the unlimited deposit. Verified on the pinned Linux x64 renderer.
   for (final size in [const Size(430, 932), const Size(874, 402)]) {
     testWidgets(
       'Mine Site ${size.width.toInt()}x${size.height.toInt()} visual contract',
       (tester) async {
-        final state = _operationalState();
-        await _pumpSurface(
+        await _pumpMineSite(
           tester,
           size: size,
-          child: MineSiteScreen(
-            view: MineSiteView.from(
-              state: state,
-              content: _content,
-              siteId: MiningSiteId.landingBasin,
-              selectedBayId: null,
-              isBusy: false,
-            ),
-            fleetDock: FleetDockView.from(
-              state: state,
-              content: _content,
-              selectedBayId: null,
-              isBusy: false,
-            ),
-            cash: state.cash,
-            reducedMotion: true,
-            impactSequence: 0,
-            onGridCellTap: (_) {},
-            onBayTap: (_) {},
-            onSpawnRig: () {},
-            onBuildRig: (_) {},
-            onSellCargo: () {},
-            onBack: () {},
-            onSettings: () {},
-            onDestinationSelected: (_) {},
-          ),
+          state: _operationalState(),
+          content: _content,
         );
 
         await expectLater(
@@ -432,13 +409,35 @@ void main() {
           ),
         );
       },
-      // Golden stale after the spatial grid cutover (pannable MiningGridMap
-      // plus Surveying lock badges); regenerate on Linux (FreeType).
-      // Structural coverage lives in mine_site_screen_test.dart and
-      // mining_grid_map_test.dart.
-      skip: true,
+      skip: kIsWeb || !Platform.isLinux,
     );
   }
+
+  // Frame A: fresh Landing Basin at entry on production content, so the four
+  // open pockets carry the real 900 HP and the deeper bands keep 0/2 locks.
+  testWidgets('A: fresh Landing Basin pockets at production HP', (
+    tester,
+  ) async {
+    await _pumpMineSite(
+      tester,
+      size: const Size(430, 932),
+      state: MiningSave.initial(nowUtc: _now),
+      content: _content,
+    );
+    await _frameSceneRow(tester, _landingPocketA.y);
+    _expectReadoutsClearOfFixedChrome(tester, const Size(430, 932));
+    expect(find.text('900/900'), findsWidgets);
+    expect(
+      find.text('Exhaust 2 pockets to dig deeper · 0/2'),
+      findsOneWidget,
+      reason: 'a fresh site stays at depth 1/4',
+    );
+    expect(find.byKey(const Key('mining-band-lock-lodes')), findsOneWidget);
+    await expectLater(
+      find.byType(MineSiteScreen),
+      matchesGoldenFile('goldens/fresh_a_landing_basin_430x932.png'),
+    );
+  }, skip: kIsWeb || !Platform.isLinux);
 
   // HPA-1241 frames E/F/H use finite authored HP on the visible seam/pocket
   // rows; the map geometry is the merged 8x22 field, not the mockup's pre-map
