@@ -58,9 +58,10 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
   rig badges, and the shell shows a noninteractive idle hint strip. Site Deck
   cards add a compact dry/idle warning, and an all-dry staffed card stays
   operational. All of that is presentation state, never persisted.
-- Every site authors a finite pocket HP and per-planet T1 damage in the same
-  player-visible unit: nine finite pocket/seam/lode deposits (×1/×4/×16) and
-  one unlimited Motherlode. Depth opens from distinct exhaustion history, not
+- Each planet authors pocket HP and baseline T1 HP drain per second in the
+  same player-visible unit (no display multiplier or second HP unit); every
+  site inherits those values, adds ×4 seam / ×16 lode HP, and leaves the
+  Motherlode unlimited. Depth opens from distinct exhaustion history, not
   Surveying. Omit `stellarMining(maxMineHp: ...)` for production content; a
   supplied map replaces the whole table, and `const {}` is a pocket-only
   unlimited mechanics fixture. Do not add runtime flags or player settings for
@@ -68,10 +69,10 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
 - Add an animated site only with an approved frame family and a new `depositFramesFor` case; there is no visual registry.
 
 Mine Site is a native vertical scroll over a deterministic 8×22 grid.
-Each site derives ten 1×1/2×2/3×3/4×4 deposits in four depth-gated bands
-from its site ID; geometry is not persisted. Rigs occupy one cell and mine
-their unique orthogonally adjacent deposit; each deposit's rigs work in
-parallel with every other deposit and all cargo shares one site pool.
+Every site shares the one authored banded layout: ten 1×1/2×2/3×3/4×4
+deposits in four depth-gated bands; geometry is not persisted. Rigs occupy one
+cell and mine their unique orthogonally adjacent deposit; each deposit's rigs
+work in parallel with every other deposit and all cargo shares one site pool.
 Placement needs a free unique perimeter cell, a free site slot (four per
 site), and a free deposit slot (the deposit's width, 1–4). Occupied slots
 include rigs on a dry deposit; a dry deposit stays a legal target when a slot
@@ -173,13 +174,13 @@ nonzero or null HP has no deadline. Each dock stores a `RigTier` or null.
 `MiningContentRegistry` owns all authored numeric content. Three sites exist on
 each of Homeworld, Lunar Frontier, Mars Frontier, Ceres Frontier, and Io
 Frontier. Commissioning every site on a planet is its mastery condition.
-Homeworld mastery plus Surveying 3 unlocks Lunar Frontier; Lunar mastery plus
-Surveying 5 and 10,000,000 cash unlocks Mars Frontier; Mars mastery plus
-Surveying 5 and 30,000,000 cash unlocks Ceres Frontier; Ceres mastery plus
-Surveying 5 and 90,000,000 cash unlocks Io Frontier. Io mastery grants the
-game's single 90,000,000 cash completion reward once per run, always equal to
-its unlock cost; Mars and Ceres grant none. Io Frontier is the final authored
-planet, so mastering it unlocks Relaunch, and mastering it again after
+Homeworld mastery plus Surveying 3 and 200,000 cash unlocks Lunar Frontier;
+Lunar mastery plus Surveying 5 and 10,000,000 cash unlocks Mars Frontier; Mars
+mastery plus Surveying 5 and 30,000,000 cash unlocks Ceres Frontier; Ceres
+mastery plus Surveying 5 and 90,000,000 cash unlocks Io Frontier. Io mastery
+grants the game's single 90,000,000 cash completion reward once per run, always
+equal to its unlock cost; Mars and Ceres grant none. Io Frontier is the final
+authored planet, so mastering it unlocks Relaunch, and mastering it again after
 Relaunch pays the reward again; each relaunch adds +50% sale value through
 `MiningContentRegistry.cargoValue` for sites and `MiningSave.saleValue` for
 floored planet totals.
@@ -187,12 +188,18 @@ floored planet totals.
 Newly unlocked planets start with their authored starter dock bays and starter
 site.
 
-Authored HP and drain share one player-visible unit per planet: pocket HP and
-T1 damage are authored, seams and lodes derive ×4/×16, and the Motherlode is
-unlimited. Final tuned content: Mars unlock 10,000,000, Silica Dunes
-6,000,000, Cobalt Chasm 15,000,000, Mars T1 1,000,000 and pocket HP 6,750,000;
-Io T1 4,000,000 and pocket HP 3,600,000,000; Ceres T1 3,000,000; Homeworld
-stays 900 HP and 10 damage. There is no display multiplier or second HP unit.
+Final values:
+
+| Planet | Pocket HP | T1 drain/s (Extraction 0) | T1 rig price |
+| --- | ---: | ---: | ---: |
+| Homeworld | 900 | 10 | 25 |
+| Lunar Frontier | 720,000 | 100 | 40,000 |
+| Mars Frontier | 6,750,000 | 1,000 | 1,000,000 |
+| Ceres Frontier | 144,000,000 | 10,000 | 3,000,000 |
+| Io Frontier | 3,600,000,000 | 100,000 | 4,000,000 |
+
+Mars unlock costs 10,000,000; Silica Dunes 6,000,000; Cobalt Chasm 15,000,000.
+The Mars pocket HP and Io T1 rig price are the measured tuning.
 The authored base rates and capacities are unchanged: each placement is
 weighted by its unique adjacent deposit's size / 4 (pocket ¼, seam ½, lode ¾,
 Motherlode 1) in both rate and capacity, with dry rigs still counting only
@@ -202,13 +209,15 @@ gates depth, and refill never relocks a band.
 
 Deploying a rig onto a site's Motherlode commissions that site on the first
 arrival and only then; recall, upgrade, refill, and later Motherlode work do
-not change the flag. Commissioning all three sites on a planet is mastery;
-mastery alone drives planet unlocks, rewards, the Stellar Map, portrait pips,
-and Relaunch. A staffed, uncommissioned site is operational and produces, and
-landscape Site Deck ONLINE counts those operational sites rather than
-commissioned ones. Technology purchases require the gate site's unlocked flag
-in both the controller and the Technology sheet, whose reason reads
-"Unlock <site>".
+not change the flag. Individual commission flags drive Stellar Map progress and
+portrait pips, so one pip can light before mastery; commissioning all three
+sites on a planet is its mastery. Mastery is the prerequisite for the next
+planet's unlock — which still checks that mastery, its Surveying level and
+cash — and for rewards and Relaunch. A staffed, uncommissioned site is
+operational and produces, and landscape Site Deck ONLINE counts those
+operational sites rather than commissioned ones. Technology purchases require
+the gate site's unlocked flag in both the controller and the Technology sheet,
+whose reason reads "Unlock <site>".
 
 Rig tier and Extraction determine rate. `MiningContentRegistry.rigCost` is
 the single rig-price formula (planet `rigSpawnCost` × 2^tier index), shared
@@ -322,7 +331,7 @@ planet — then relaunch and replay a complete, faster second run through Io
 again. Run both existing visit cadences (2h and 6h) with their timing bands
 unchanged. On the frozen policy, run1 masters Io at 110.22h with 2h visits and
 312.22h with 6h visits; second-run ratios are 0.728 and 0.750. The Mars
-6,750,000 pocket and Io 4,000,000 T1 prices are the measured tuning; do not
-retune the policy or those values without an approved design change.
+6,750,000 pocket HP and Io 4,000,000 T1 rig price are the measured tuning; do
+not retune the policy or those values without an approved design change.
 
 `AGENTS.md` is the repository-relative symlink to this guidance file.
