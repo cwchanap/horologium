@@ -300,24 +300,79 @@ void main() {
       expect(goal.isCashGated, isFalse);
     });
 
-    test('exact cargo blocks the recall move until it is sold', () {
+    test(
+      'a lone live rig needs its mine dry before a sale frees the recall',
+      () {
+        final goal = _goal(
+          _stateWith(
+            docks: {MiningPlanetId.homeworld: _dock()},
+            sites: {
+              MiningSiteId.landingBasin: _progress(
+                unlocked: true,
+                mines: _exhausted({0, 1}),
+              ).copyWith(storedAmount: 901, rigPlacements: [_rig(0)]),
+            },
+          ),
+        );
+
+        // Recalling the only rig leaves zero capacity, and its live pocket
+        // produces again before the recall is processed, so the sale alone
+        // never frees it.
+        expect(
+          goal.detail,
+          'Exhaust 2 more seams: sell cargo, then recall a rig to an '
+          'unexhausted seam once its mine is dry.',
+        );
+        expect(goal.isCashGated, isFalse);
+      },
+    );
+
+    test('a lone dry rig still sells then recalls', () {
+      final mines = _exhausted({1});
+      mines[0] = MineProgress(
+        remainingHp: 0,
+        refillAtUtc: _now.add(const Duration(hours: 1)),
+        everExhausted: true,
+      );
       final goal = _goal(
         _stateWith(
           docks: {MiningPlanetId.homeworld: _dock()},
           sites: {
             MiningSiteId.landingBasin: _progress(
               unlocked: true,
-              mines: _exhausted({0, 1}),
+              mines: mines,
             ).copyWith(storedAmount: 901, rigPlacements: [_rig(0)]),
           },
         ),
       );
 
-      // Recalling the pocket rig leaves exactly 900 weighted capacity.
+      // A dry lone rig produces nothing after the sale, so the recall is
+      // available on the next tick.
       expect(
         goal.detail,
         'Exhaust 2 more seams: sell cargo, then recall a rig to an '
         'unexhausted seam.',
+      );
+      expect(goal.isCashGated, isFalse);
+    });
+
+    test('a lone live rig on another site also waits for dry', () {
+      final goal = _goal(
+        _stateWith(
+          docks: {MiningPlanetId.homeworld: _dock()},
+          sites: {
+            MiningSiteId.landingBasin: _progress(unlocked: true),
+            MiningSiteId.carbonRidge: _staffed(
+              MiningSiteId.carbonRidge,
+            ).copyWith(storedAmount: 5),
+          },
+        ),
+      );
+
+      expect(
+        goal.detail,
+        'Exhaust 2 more pockets: sell cargo, then recall a rig from another '
+        'site to an unexhausted pocket once its mine is dry.',
       );
       expect(goal.isCashGated, isFalse);
     });
