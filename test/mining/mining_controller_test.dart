@@ -1432,7 +1432,9 @@ void main() {
           seed: seededSave(
             clock.now,
             docks: docksFor(homeworld: dock(b1: RigTier.t1)),
-            sites: sitesFor(landing: site(unlocked: true)),
+            sites: sitesFor(
+              landing: site(unlocked: true, rigs: placements(n1: RigTier.t1)),
+            ),
           ),
         );
         clock.now = clock.now.add(const Duration(seconds: 10));
@@ -1463,19 +1465,20 @@ void main() {
         final accepted = await controller.deployRig(
           DockBayId.b1,
           MiningSiteId.landingBasin,
-          n1Cell,
+          n2Cell,
         );
         expect(accepted.isSuccess, isTrue);
-        // The window before placement had no producing rig; the next one does.
+        // The rejected action preserved the whole window: the pre-existing
+        // pocket rig produced 10 × 0.125 before the second rig deployed.
         expect(
           controller.state.sites[MiningSiteId.landingBasin]!.storedAmount,
-          0,
+          1.25,
         );
         clock.now = clock.now.add(const Duration(seconds: 10));
         controller.refresh();
         expect(
           controller.state.sites[MiningSiteId.landingBasin]!.storedAmount,
-          1.25,
+          3.75,
         );
       },
     );
@@ -1612,7 +1615,7 @@ void main() {
             landing: site(
               unlocked: true,
               commissioned: true,
-              storedAmount: 5000,
+              storedAmount: 1000,
               rigs: placements(n1: RigTier.t2),
             ),
           ),
@@ -1633,7 +1636,7 @@ void main() {
       expect(landing.rigPlacements, [
         MiningRigPlacement(tier: RigTier.t3, cell: n1Cell),
       ]);
-      expect(landing.storedAmount, 1350);
+      expect(landing.storedAmount, 1001.875);
       expect(controller.state.docks[MiningPlanetId.homeworld], {
         DockBayId.b1: RigTier.t4,
         DockBayId.b2: null,
@@ -1652,7 +1655,7 @@ void main() {
       expect(reloadedLanding.rigPlacements, [
         MiningRigPlacement(tier: RigTier.t3, cell: n1Cell),
       ]);
-      expect(reloadedLanding.storedAmount, 1350);
+      expect(reloadedLanding.storedAmount, 1001.875);
     });
 
     test('upgrade ignores recall capacity and dock-full rules', () async {

@@ -1495,6 +1495,14 @@ _playRun(JourneyPlayer player, Duration cadence) async {
     'MASTERY run=$run planet=Ceres elapsed=${_hours(ceres)} '
     'visits=${player.visits}',
   );
+  if (!controller.state.unlockedPlanetIds.contains(MiningPlanetId.ioFrontier)) {
+    _expectGoal(
+      player,
+      MiningGoalKind.unlockPlanet,
+      'Unlock Io Frontier',
+      'Ceres mastery',
+    );
+  }
 
   expect(
     StellarMapView.from(

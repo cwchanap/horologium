@@ -335,6 +335,7 @@ void main() {
       rewardCash: 90_000_000,
     );
     for (final (width, textScale, twoLines) in [
+      (320.0, 1.3, 40.0),
       (332.0, 1.0, 32.0),
       (332.0, 1.3, 40.0),
       (374.0, 1.3, 40.0),
@@ -356,8 +357,14 @@ void main() {
         closeTo(twoLines, 0.5),
         reason: 'detail must occupy two lines, not one: $reason',
       );
+      final detailRect = tester.getRect(find.text(goal.detail));
       expect(
-        tester.getRect(find.text(goal.detail)).bottom,
+        detailRect.width,
+        greaterThan(40),
+        reason: 'detail keeps usable width beside both suffixes: $reason',
+      );
+      expect(
+        detailRect.bottom,
         lessThanOrEqualTo(
           tester.getRect(find.byType(MiningNextGoalStrip)).bottom,
         ),

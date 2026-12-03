@@ -2,7 +2,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/rendering.dart'
+    show DiagnosticsDebugCreator, RenderParagraph;
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -193,6 +194,9 @@ Future<void> _pumpMineSite(
   Size size = const Size(360, 640),
   EdgeInsets padding = EdgeInsets.zero,
   bool disableAnimations = false,
+  bool boldText = false,
+  double? letterSpacingOverride,
+  double? wordSpacingOverride,
   int impactSequence = 0,
   ValueChanged<MiningGridCell>? onGridCellTap,
   ValueChanged<DockBayId>? onBayTap,
@@ -224,6 +228,9 @@ Future<void> _pumpMineSite(
         data: MediaQueryData(
           padding: padding,
           disableAnimations: disableAnimations,
+          boldText: boldText,
+          letterSpacingOverride: letterSpacingOverride,
+          wordSpacingOverride: wordSpacingOverride,
           textScaler: TextScaler.linear(textScale),
         ),
         child: MineSiteScreen(
@@ -543,6 +550,51 @@ Future<void> _expectEdgeCellsTappable(
 }
 
 void main() {
+  /// Drains only RenderFlex overflows sourced inside the fixed chrome known
+  /// to overflow at extreme text scale. Map/band-heading failures are outside
+  /// those keyed subtrees, so they are forwarded and still fail the test.
+  void swallowOnlyFixedChromeOverflows() {
+    const chromeKeys = {
+      'mine-site-toolbar',
+      'mine-site-right-rail',
+      'mine-site-back',
+      'mine-site-cargo',
+      'mine-site-sell',
+      'mine-site-idle-hint',
+      'fleet-dock',
+      'fleet-dock-spawn',
+      'mining-cash-chip',
+    };
+    final previous = FlutterError.onError;
+    addTearDown(() => FlutterError.onError = previous);
+    FlutterError.onError = (details) {
+      final exception = details.exception;
+      var chromeOverflow =
+          exception is FlutterError &&
+          exception.message.startsWith('A RenderFlex overflowed by');
+      if (chromeOverflow) {
+        var underChrome = false;
+        for (final node
+            in details.informationCollector?.call() ??
+                const <DiagnosticsNode>[]) {
+          if (node is DiagnosticsDebugCreator && node.value is DebugCreator) {
+            (node.value as DebugCreator).element.visitAncestorElements((
+              ancestor,
+            ) {
+              final key = ancestor.widget.key;
+              if (key is ValueKey<String> && chromeKeys.contains(key.value)) {
+                underChrome = true;
+              }
+              return !underChrome;
+            });
+          }
+        }
+        chromeOverflow = underChrome;
+      }
+      if (!chromeOverflow) previous?.call(details);
+    };
+  }
+
   setUpAll(loadProductionTestFonts);
   tearDownAll(restoreProductionFontsInWebTests);
 
@@ -4210,6 +4262,9 @@ void main() {
     tester,
   ) async {
     final state = _stateWith(landing: _progress(mines: _seamsHistory));
+    // Fixed-size chrome overflows at 2.5x are covered elsewhere; this test
+    // isolates the band-heading/Sell relation without hiding map failures.
+    swallowOnlyFixedChromeOverflows();
     await _pumpMineSite(
       tester,
       size: const Size(360, 640),
@@ -4217,9 +4272,6 @@ void main() {
       view: _siteView(state),
       dock: _dockView(state),
     );
-    // Fixed-size chrome overflows at 2.5x are covered elsewhere; this test
-    // isolates the band-heading/Sell relation.
-    while (tester.takeException() != null) {}
     final viewport = Offset.zero & const Size(360, 640);
     const labels = [
       'POCKETS ×1 ore · 1 rig each',
@@ -4247,8 +4299,101 @@ void main() {
     for (var offset = 0.0; offset <= position.maxScrollExtent; offset += 24) {
       position.jumpTo(offset);
       await tester.pump();
-      while (tester.takeException() != null) {}
       await check();
+    }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('bold-text Sell measurement keeps the band heading clear', (
+    tester,
+  ) async {
+    final state = _stateWith(
+      landing: _progress(
+        mines: _seamsHistory,
+      ).copyWith(storedAmount: 249999.75),
+    );
+    await _pumpMineSite(
+      tester,
+      size: const Size(874, 402),
+      boldText: true,
+      view: _siteView(state),
+      dock: _dockView(state),
+    );
+    await tester.pump();
+
+    expect(find.text('+999,999'), findsOneWidget);
+    final sell = _sellControlRect(tester);
+    final heading = tester.getRect(find.text('POCKETS ×1 ore · 1 rig each'));
+    expect(
+      heading.overlaps(sell),
+      isFalse,
+      reason: 'bold-text heading $heading overlaps measured Sell $sell',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('sideways dry readout fallback rejects a rig cell', (
+    tester,
+  ) async {
+    final site = _content.site(MiningSiteId.landingBasin);
+    final pocket = site.deposits.firstWhere(
+      (deposit) => deposit.size == 1 && deposit.x == 5,
+    );
+    final pocketIndex = site.deposits.indexOf(pocket);
+    expect(
+      uniqueAdjacentDeposit(
+        deposits: site.deposits,
+        cell: const MiningGridCell(4, 20),
+      ),
+      pocket,
+      reason: 'the side cell must be a legal unique-adjacent rig site',
+    );
+    const rigCell = MiningGridCell(4, 20);
+    final state = _stateWith(
+      landing: _progress(
+        mines: _mineStates({
+          pocketIndex: 0,
+        }, refillAtUtc: _start.add(const Duration(hours: 1))),
+        rigs: const [MiningRigPlacement(tier: RigTier.t1, cell: rigCell)],
+      ),
+    );
+    await _pumpMineSite(
+      tester,
+      size: const Size(590, 390),
+      freshMount: true,
+      view: _siteView(state),
+      dock: _dockView(state),
+    );
+    final position = _scrollPosition(tester);
+    final surface = tester.getRect(
+      find.byKey(const Key('mining-grid-surface')),
+    );
+    final cell = surface.width / MiningContentRegistry.mineGridWidth;
+    final disc = tester.getRect(
+      find.byKey(const Key('mining-depth-disc-motherlode')),
+    );
+    final pocketTop = surface.top + pocket.y * cell;
+    position.jumpTo(
+      (position.pixels + pocketTop - (disc.top + 2))
+          .clamp(position.minScrollExtent, position.maxScrollExtent)
+          .toDouble(),
+    );
+    await tester.pump();
+
+    final hp = tester.getRect(
+      find.byKey(Key('mining-deposit-hp-${pocket.x}-${pocket.y}-1')),
+    );
+    for (final key in [
+      Key('mining-rig-chip-${rigCell.x}-${rigCell.y}'),
+      Key('mining-rig-idle-${rigCell.x}-${rigCell.y}'),
+    ]) {
+      if (!tester.any(find.byKey(key))) continue;
+      final chrome = tester.getRect(find.byKey(key));
+      expect(
+        hp.overlaps(chrome),
+        isFalse,
+        reason: 'sideways dry HP $hp overlaps $key $chrome',
+      );
     }
     expect(tester.takeException(), isNull);
   });
