@@ -525,7 +525,7 @@ void main() {
           progress(
             unlocked: true,
             commissioned: true,
-            storedAmount: 5400,
+            storedAmount: 1350,
             rigs: t1,
           ), // already full
         ];

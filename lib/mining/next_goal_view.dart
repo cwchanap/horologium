@@ -288,7 +288,7 @@ class _GoalLadder {
           rewardCash: rewardCash,
         );
       }
-      if (_otherStaffed(planetId, site.id)) {
+      if (_otherHasMovableRig(planetId, site.id)) {
         return _plain(
           kind: MiningGoalKind.commissionSite,
           title: title,
@@ -388,7 +388,7 @@ class _GoalLadder {
         rewardCash: rewardCash,
       );
     }
-    if (_otherStaffed(planetId, site.id)) {
+    if (_otherHasMovableRig(planetId, site.id)) {
       return _plain(
         kind: MiningGoalKind.commissionSite,
         title: title,
@@ -521,45 +521,80 @@ class _GoalLadder {
         (placement) => _fitsAfterRecall(site, progress, placement.cell),
       );
 
-  /// Whether a sale makes a recall possible on the next tick: any rig left
-  /// behind keeps capacity, and a dry lone rig produces nothing. A sale leaves
-  /// no capacity at all for a lone rig on a live mine, and that mine produces
-  /// again before the recall is processed.
-  bool _saleFreesRecall(MiningSiteDefinition site, SiteProgress progress) {
+  /// Whether a sale makes a recall possible on the next tick, and whether
+  /// that possibility expires when a dry finite mine refills. Any rig left
+  /// behind keeps capacity, and a dry lone rig produces nothing until refill.
+  /// A sale leaves no capacity at all for a lone rig on a live mine, and that
+  /// mine produces again before the recall is processed.
+  ({bool saleFrees, bool refillDeadline}) _saleRecallState(
+    MiningSiteDefinition site,
+    SiteProgress progress,
+  ) {
     if (progress.rigPlacements.length != 1) {
-      return progress.rigPlacements.isNotEmpty;
+      return (
+        saleFrees: progress.rigPlacements.isNotEmpty,
+        refillDeadline: false,
+      );
     }
     final layout = SiteMiningLayout.of(
       content: content,
       site: site,
       progress: progress,
     );
-    return layout.isDry(layout.rigMineIndex.single);
+    final mineIndex = layout.rigMineIndex.single;
+    final dry = layout.isDry(mineIndex);
+    return (
+      saleFrees: dry,
+      refillDeadline: dry && progress.mines[mineIndex].refillAtUtc != null,
+    );
   }
 
-  bool _otherSaleFreesRecall(MiningPlanetId planetId, MiningSiteId except) {
+  ({bool saleFrees, bool refillDeadline}) _otherSaleRecallState(
+    MiningPlanetId planetId,
+    MiningSiteId except,
+  ) {
+    var deadlineOnly = false;
     for (final candidate in content.planet(planetId).sites) {
       if (candidate.id == except) continue;
       final progress = state.sites[candidate.id]!;
-      if (progress.rigPlacements.isNotEmpty &&
-          _saleFreesRecall(candidate, progress)) {
-        return true;
+      if (progress.rigPlacements.isEmpty) continue;
+      final recall = _saleRecallState(candidate, progress);
+      if (!recall.saleFrees) continue;
+      if (!recall.refillDeadline) {
+        return (saleFrees: true, refillDeadline: false);
       }
+      deadlineOnly = true;
     }
-    return false;
+    return (saleFrees: deadlineOnly, refillDeadline: deadlineOnly);
   }
 
   bool _hasEmptyDockBay(MiningPlanetId planetId) =>
       state.docks[planetId]!.values.any((tier) => tier == null);
 
-  bool _otherStaffed(MiningPlanetId planetId, MiningSiteId except) => content
-      .planet(planetId)
-      .sites
-      .any(
-        (candidate) =>
-            candidate.id != except &&
-            state.sites[candidate.id]!.rigPlacements.isNotEmpty,
-      );
+  /// Whether a rig on another site can be moved now or after the finite-mine
+  /// wait/sale sequence the goal is allowed to name. A lone unlimited-mine rig
+  /// with cargo in the way never runs dry, so it is not such a rig.
+  bool _canMoveRigEventually(MiningSiteDefinition site, SiteProgress progress) {
+    if (progress.rigPlacements.isEmpty) return false;
+    if (_hasRecallableRig(site, progress)) return true;
+    if (progress.rigPlacements.length > 1) return true;
+    final layout = SiteMiningLayout.of(
+      content: content,
+      site: site,
+      progress: progress,
+    );
+    return layout.maxHp[layout.rigMineIndex.single] != null;
+  }
+
+  bool _otherHasMovableRig(MiningPlanetId planetId, MiningSiteId except) =>
+      content
+          .planet(planetId)
+          .sites
+          .any(
+            (candidate) =>
+                candidate.id != except &&
+                _canMoveRigEventually(candidate, state.sites[candidate.id]!),
+          );
 
   bool _otherHasRecallableRig(MiningPlanetId planetId, MiningSiteId except) {
     for (final candidate in content.planet(planetId).sites) {
@@ -597,14 +632,21 @@ class _GoalLadder {
           : 'Recall a rig and deploy it on $destination.';
     }
     // A lone live rig keeps producing after the sale, so the recall succeeds
-    // only once that mine runs dry; never claim the sale alone is enough.
-    final saleFreesRecall = deferToAnotherSite
-        ? _otherSaleFreesRecall(planetId, site.id)
-        : _saleFreesRecall(site, progress);
-    return saleFreesRecall
-        ? 'Sell cargo, then recall a rig$from to $destination.'
-        : 'Sell cargo, then recall a rig$from to $destination '
-              'once its mine is dry.';
+    // only once that mine runs dry; never claim the sale alone is enough. A
+    // dry finite rig refills on its deadline, so its sale/recall window is
+    // urgent rather than open-ended.
+    final recall = deferToAnotherSite
+        ? _otherSaleRecallState(planetId, site.id)
+        : _saleRecallState(site, progress);
+    if (recall.saleFrees) {
+      final beforeRefill = recall.refillDeadline
+          ? ' before its mine refills'
+          : '';
+      return 'Sell cargo, then recall a rig$from to $destination'
+          '$beforeRefill.';
+    }
+    return 'Sell cargo, then recall a rig$from to $destination '
+        'once its mine is dry.';
   }
 
   String _singularBand(MiningBand band) => switch (band) {

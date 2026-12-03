@@ -433,11 +433,13 @@ void main() {
       reason: 'a fresh site stays at depth 1/4',
     );
     expect(find.byKey(const Key('mining-band-lock-lodes')), findsOneWidget);
-    await expectLater(
-      find.byType(MineSiteScreen),
-      matchesGoldenFile('goldens/fresh_a_landing_basin_430x932.png'),
-    );
-  }, skip: kIsWeb || !Platform.isLinux);
+    if (!kIsWeb && Platform.isLinux) {
+      await expectLater(
+        find.byType(MineSiteScreen),
+        matchesGoldenFile('goldens/fresh_a_landing_basin_430x932.png'),
+      );
+    }
+  });
 
   // HPA-1241 frames E/F/H use finite authored HP on the visible seam/pocket
   // rows; the map geometry is the merged 8x22 field, not the mockup's pre-map

@@ -133,13 +133,29 @@ class MiningNextGoalStrip extends StatelessWidget {
                       style: detailStyle,
                     ),
                   ),
-                  if (reward != null) ...[
+                  if (reward != null && cash != null) ...[
                     const SizedBox(width: 6),
-                    _SuffixCap(child: reward),
-                  ],
-                  if (cash != null) ...[
-                    const SizedBox(width: 6),
-                    _SuffixCap(child: cash),
+                    // At narrow widths two independent 150px caps can consume
+                    // the whole detail row. Stacking them costs no extra row:
+                    // the detail already reserves two lines, while their shared
+                    // width is only the wider label.
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        _SuffixCap(child: reward),
+                        _SuffixCap(child: cash),
+                      ],
+                    ),
+                  ] else ...[
+                    if (reward != null) ...[
+                      const SizedBox(width: 6),
+                      _SuffixCap(child: reward),
+                    ],
+                    if (cash != null) ...[
+                      const SizedBox(width: 6),
+                      _SuffixCap(child: cash),
+                    ],
                   ],
                 ],
               ),
