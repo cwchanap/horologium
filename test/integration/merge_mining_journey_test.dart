@@ -91,6 +91,24 @@ class _CountingMiningSaveRepository extends MiningSaveRepository {
   }
 }
 
+/// Records the active planet's persisted dock after every controller save.
+/// Reassignment must never hold more than the one mover (plus a displaced
+/// occupant in an actual blocker) at once.
+class _DockRecordingRepository extends MiningSaveRepository {
+  _DockRecordingRepository({super.content});
+
+  final List<List<RigTier>> dockSnapshots = [];
+
+  @override
+  Future<void> save(MiningSave state) async {
+    dockSnapshots.add([
+      for (final bay in DockBayId.values)
+        if (state.docks[state.activePlanetId]![bay] case final tier?) tier,
+    ]);
+    await super.save(state);
+  }
+}
+
 /// A returning player driven only through public controller actions and the
 /// frozen HPA-1244 policy in design §5.
 ///
@@ -115,6 +133,7 @@ class JourneyPlayer {
   String? _lastTarget;
 
   void Function()? onRefreshed;
+  void Function(MiningPlanetDefinition planet)? onBeforePlanetUnlock;
   void Function(MiningPlanetId planet)? onPlanetStarted;
   void Function(MiningPlanetId planet)? onPlanetMastered;
   void Function(MiningSiteId site)? onSiteCommissioned;
@@ -161,7 +180,10 @@ class JourneyPlayer {
     MiningGridCell cell,
   ) async {
     final definition = content.site(siteId);
+    final planetId = content.planetForSite(siteId);
+    final planet = content.planet(planetId);
     final beforeCommissioned = state.sites[siteId]!.commissioned;
+    final wasMastered = content.isPlanetMastered(planetId, commissioned);
     final cashBefore = state.cash;
     final result = await controller.deployRig(bay, siteId, cell);
     expect(
@@ -199,23 +221,31 @@ class JourneyPlayer {
       onSiteCommissioned?.call(siteId);
     }
 
-    final planetId = content.planetForSite(siteId);
-    final planet = content.planet(planetId);
-    if (result.masteredPlanetId != null) {
-      expect(result.masteredPlanetId, planetId);
+    // Derive the mastery metadata from the real state transition, not from
+    // whatever the result happens to report.
+    final isMastered = content.isPlanetMastered(planetId, commissioned);
+    final didMaster = !wasMastered && isMastered;
+    expect(
+      result.masteredPlanetId,
+      didMaster ? planetId : isNull,
+      reason:
+          '${planet.name} mastery metadata must match the real '
+          'before/after transition',
+    );
+    if (didMaster) {
       expect(
         result.message,
         planet.masteryRewardCash > 0
             ? '${planet.name.split(' ').first} mastered — '
                   '+${formatMiningCash(planet.masteryRewardCash)} cash.'
             : isNull,
+        reason: '${planet.name} mastery reward message',
       );
       expect(
         state.cash,
         cashBefore + planet.masteryRewardCash,
         reason: '${planet.name} mastery is the only cash change',
       );
-      expect(content.isPlanetMastered(planetId, commissioned), isTrue);
       milestones.add('MASTERED ${planet.name}');
       debugPrint(
         'MASTERY run=$run visit=$visits step=${step.inMinutes}m t=${_t()} '
@@ -261,9 +291,13 @@ class JourneyPlayer {
     await _applyProgression();
     await _reassignAll();
     // Reassignment can reach a mastery that switches the cash target to the
-    // next planet. Unlock it before discretionary buys, as §5 states.
-    await _applyProgression();
-    await _reassignAll();
+    // next planet. Unlock it before discretionary buys, as §5 states. Only
+    // crews created by this second pass are realized; the existing crews
+    // already had their one sweep this return.
+    final newSites = await _applyProgression();
+    for (final siteId in newSites) {
+      await _realize(content.site(siteId));
+    }
     _noteTarget();
     if (content.isPlanetMastered(content.finalPlanetId, commissioned)) {
       await _restoreFrontier();
@@ -314,13 +348,18 @@ class JourneyPlayer {
       commissioned,
     );
     final label = complete ? 'complete' : target?.label ?? 'mastery-wait';
-    if (label == _lastTarget) return;
-    _lastTarget = label;
+    // The frontier key keeps each planet's mastery-wait target/horizon in the
+    // log instead of deduplicating them behind Homeworld's identical label.
+    final key = '${frontier.name}|$label';
+    if (key == _lastTarget) return;
+    _lastTarget = key;
     final income = _incomePerVisit();
     final horizon = complete
         ? 'complete'
         : target == null
         ? 'horizon=8'
+        : cash >= target.cost
+        ? 'ready cashTarget=${target.cost}'
         : 'cashTarget=${target.cost} '
               'visitsLeft=${income <= 0 ? 'inf' : ((target.cost - cash) / income).toStringAsFixed(2)}';
     final line =
@@ -331,7 +370,7 @@ class JourneyPlayer {
     debugPrint(line);
   }
 
-  ({String label, int cost, Future<void> Function() run})?
+  ({String label, int cost, Future<MiningSiteId?> Function() run})?
   _progressionTarget() {
     final planetId = frontier;
     final planet = content.planet(planetId);
@@ -386,9 +425,8 @@ class JourneyPlayer {
     );
   }
 
-  ({String label, int cost, Future<void> Function() run}) _surveyingTarget(
-    String neededFor,
-  ) {
+  ({String label, int cost, Future<MiningSiteId?> Function() run})
+  _surveyingTarget(String neededFor) {
     final level = state.technology.surveying;
     return (
       label: '$neededFor Surveying ${level + 1}',
@@ -405,16 +443,22 @@ class JourneyPlayer {
     return total;
   }
 
-  Future<void> _applyProgression() async {
+  /// Runs every affordable progression action and returns the sites whose
+  /// crews were created by it. The caller sweeps existing crews only once;
+  /// these new sites are the only ones it realizes after the pass.
+  Future<Set<MiningSiteId>> _applyProgression() async {
+    final newSites = <MiningSiteId>{};
     for (var guard = 0; guard < 24; guard++) {
       final target = _progressionTarget();
-      if (target == null || cash < target.cost) return;
+      if (target == null || cash < target.cost) return newSites;
+      _noteTarget();
       final before = cash;
       debugPrint(
         'PROGRESS run=$run visit=$visits step=${step.inMinutes}m t=${_t()} '
         'label="${target.label}" cost=${target.cost} cash=$before',
       );
-      await target.run();
+      final site = await target.run();
+      if (site != null) newSites.add(site);
       if (cash >= before) {
         fail('Progression "${target.label}" did not spend cash.');
       }
@@ -422,16 +466,17 @@ class JourneyPlayer {
     fail('Progression did not settle after 24 affordable actions.');
   }
 
-  Future<void> _enterSite(MiningSiteDefinition site) async {
+  Future<MiningSiteId?> _enterSite(MiningSiteDefinition site) async {
     while (state.technology.surveying < site.requiredSurveyingLevel) {
       await _researchSurveying();
     }
     await expectAction('unlock ${site.name}', controller.unlockSite(site.id));
     purchases.add('run=$run visit=$visits unlock ${site.name}');
     await _provision(site);
+    return site.id;
   }
 
-  Future<void> _researchSurveying() async {
+  Future<MiningSiteId?> _researchSurveying() async {
     final level = state.technology.surveying;
     await expectAction(
       'research Surveying ${level + 1}',
@@ -442,9 +487,10 @@ class JourneyPlayer {
     debugPrint(
       'PROGRESS run=$run visit=$visits t=${_t()} Surveying ${level + 1}',
     );
+    return null;
   }
 
-  Future<void> _provision(MiningSiteDefinition site) async {
+  Future<MiningSiteId?> _provision(MiningSiteDefinition site) async {
     final planetId = content.planetForSite(site.id);
     await travel(planetId);
     final bay = await _spawn(RigTier.t1);
@@ -455,9 +501,11 @@ class JourneyPlayer {
       'PROVISION run=$run visit=$visits t=${_t()} site=${site.name} '
       'cell=$cell',
     );
+    return site.id;
   }
 
-  Future<void> _unlockPlanet(MiningPlanetDefinition planet) async {
+  Future<MiningSiteId?> _unlockPlanet(MiningPlanetDefinition planet) async {
+    onBeforePlanetUnlock?.call(planet);
     await expectAction(
       'unlock ${planet.name}',
       controller.unlockPlanet(planet.id),
@@ -484,6 +532,7 @@ class JourneyPlayer {
       'planet=${planet.name} starter=${firstSite.name}',
     );
     onPlanetStarted?.call(planet.id);
+    return firstSite.id;
   }
 
   // ---------- Deterministic crew assignment ----------
@@ -664,33 +713,90 @@ class JourneyPlayer {
         kept.add(index);
       }
     }
-    for (var index = 0; index < progress.rigPlacements.length; index++) {
-      if (kept.contains(index)) continue;
-      final result = await controller.recallRig(
-        site.id,
-        progress.rigPlacements[index].cell,
-      );
-      expect(
-        result.isSuccess,
-        isTrue,
-        reason:
-            'recall ${site.name} ${progress.rigPlacements[index].cell}: '
-            '${result.message}',
-      );
-    }
+    // Realize one mover at a time: recall it and deploy it to its destination
+    // immediately, reusing the first empty bay. A displaced occupant only
+    // joins the dock when it actually blocks the destination, so at most two
+    // of the four bays are ever in use.
+    final pending = <int>{
+      for (var index = 0; index < progress.rigPlacements.length; index++)
+        if (!kept.contains(index)) index,
+    };
+    final cellOwner = <MiningGridCell, int>{
+      for (var index = 0; index < progress.rigPlacements.length; index++)
+        if (!kept.contains(index)) progress.rigPlacements[index].cell: index,
+    };
     for (final entry in plan) {
       if (claimed.contains(entry.cell)) continue;
-      final bay = _dockBayWithTier(planetId, entry.tier);
-      expect(
-        bay,
-        isNotNull,
-        reason:
-            'no ${entry.tier.name} in the ${content.planet(planetId).name} '
-            'dock for ${site.name} ${entry.cell}',
-      );
+      final occupant = cellOwner[entry.cell];
+      if (occupant != null) {
+        expect(
+          kept.contains(occupant),
+          isFalse,
+          reason: '${site.name} ${entry.cell} has a moved occupant',
+        );
+        final result = await controller.recallRig(
+          site.id,
+          progress.rigPlacements[occupant].cell,
+        );
+        expect(
+          result.isSuccess,
+          isTrue,
+          reason:
+              'recall blocked ${site.name} '
+              '${progress.rigPlacements[occupant].cell}: ${result.message}',
+        );
+        cellOwner.remove(entry.cell);
+        pending.remove(occupant);
+      }
+      var bay = _dockBayWithTier(planetId, entry.tier);
+      if (bay == null) {
+        int? mover;
+        for (var index = 0; index < progress.rigPlacements.length; index++) {
+          if (!pending.contains(index)) continue;
+          if (progress.rigPlacements[index].tier != entry.tier) continue;
+          mover = index;
+          break;
+        }
+        expect(
+          mover,
+          isNotNull,
+          reason:
+              'no pending ${entry.tier.name} for ${site.name} ${entry.cell}',
+        );
+        final moverCell = progress.rigPlacements[mover!].cell;
+        final result = await controller.recallRig(site.id, moverCell);
+        expect(
+          result.isSuccess,
+          isTrue,
+          reason: 'recall ${site.name} $moverCell: ${result.message}',
+        );
+        cellOwner.remove(moverCell);
+        pending.remove(mover);
+        bay = _dockBayWithTier(planetId, entry.tier);
+        expect(
+          bay,
+          isNotNull,
+          reason:
+              'recalled ${entry.tier.name} must be in the '
+              '${content.planet(planetId).name} dock',
+        );
+      }
       await deploy(bay!, site.id, entry.cell);
       claimed.add(entry.cell);
     }
+    expect(
+      pending,
+      isEmpty,
+      reason: '${site.name} consumed every unkept mover',
+    );
+    expect(
+      {
+        for (final placement in state.sites[site.id]!.rigPlacements)
+          placement.cell: placement.tier,
+      },
+      {for (final entry in plan) entry.cell: entry.tier},
+      reason: '${site.name} realizes exactly the planned slots',
+    );
     expect(
       state.sites[site.id]!.rigPlacements.length,
       tiers.length,
@@ -1051,6 +1157,12 @@ _playRun(JourneyPlayer player, Duration cadence) async {
   final run = player.run;
   final runStart = player.clock.now;
 
+  player.onBeforePlanetUnlock = (planet) => _expectGoal(
+    player,
+    MiningGoalKind.unlockPlanet,
+    'Unlock ${planet.name}',
+    '${planet.name} unlock',
+  );
   player.onPlanetStarted = (planetId) {
     final planet = content.planet(planetId);
     _expectGoal(
@@ -1819,6 +1931,263 @@ void main() {
     expect(
       controller.state.sites[MiningSiteId.landingBasin]!.rigPlacements,
       placements,
+    );
+  });
+
+  test('a return never resweeps an existing crew without a purchase, so the '
+      'single-sweep capacity and income stand', () async {
+    SharedPreferences.setMockInitialValues({});
+    final clock = TestClock(DateTime.utc(2026, 8, 27, 12));
+    final content = MiningContentRegistry.stellarMining();
+    final landing = content.site(MiningSiteId.landingBasin);
+    final deadline = clock.now.add(const Duration(hours: 48));
+    // Four equal-tier rigs, three on dry pockets and the last on a dry
+    // seam. Only one lode is live, so the first sweep must move three to
+    // the lode and park the seam rig.
+    final mines = [
+      for (var index = 0; index < MiningContentRegistry.minesPerSite; index++)
+        if (index <= 6 || index == 8)
+          MineProgress(
+            remainingHp: 0,
+            refillAtUtc: deadline,
+            everExhausted: true,
+          )
+        else
+          const MineProgress(),
+    ];
+    final progress = SiteProgress(
+      unlocked: true,
+      commissioned: false,
+      storedAmount: 0,
+      rigPlacements: [
+        for (var index = 0; index < 3; index++)
+          MiningRigPlacement(
+            tier: RigTier.t1,
+            cell: _cellFor(landing, 1, index),
+          ),
+        MiningRigPlacement(tier: RigTier.t1, cell: _cellFor(landing, 2, 0)),
+      ],
+      mines: mines,
+    );
+    final seed = _homeworldSeed(
+      now: clock.now,
+      cash: 0,
+      technology: const TechnologyLevels(),
+      sites: {MiningSiteId.landingBasin: progress},
+      docks: _emptyDock(),
+    );
+    final repository = _CountingMiningSaveRepository(content: content);
+    await repository.save(seed);
+    final oneSweep = MiningController(
+      content: content,
+      repository: repository,
+      nowUtc: clock.call,
+    );
+    await oneSweep.initialize();
+    final oneSweepPlayer = JourneyPlayer(oneSweep, clock, content)
+      ..step = const Duration(hours: 6);
+    repository.saves = 0;
+    await oneSweepPlayer._reassignAll();
+    final sweepSaves = repository.saves;
+    final expectedPlacements =
+        oneSweep.state.sites[MiningSiteId.landingBasin]!.rigPlacements;
+    final expectedMetrics = SiteMetrics.of(
+      content: content,
+      site: landing,
+      progress: oneSweep.state.sites[MiningSiteId.landingBasin]!,
+      technology: oneSweep.state.technology,
+    );
+    final expectedIncome = oneSweepPlayer._incomePerVisit();
+    expect(expectedPlacements, hasLength(4));
+    expect(expectedMetrics.idleRigCount, 1);
+    expect(sweepSaves, greaterThan(0));
+
+    // Re-seed and run the real return path. Cash is zero, no rig produces
+    // during the dry six-hour step, so the second progression pass is a
+    // no-op; the state must stay exactly at the one-sweep result.
+    await repository.save(seed);
+    final returner = MiningController(
+      content: content,
+      repository: repository,
+      nowUtc: clock.call,
+    );
+    await returner.initialize();
+    final returnerPlayer = JourneyPlayer(returner, clock, content)
+      ..step = const Duration(hours: 6);
+    repository.saves = 0;
+    await returnerPlayer.visit();
+    expect(
+      repository.saves,
+      sweepSaves,
+      reason: 'a return must not run a second sweep without a purchase',
+    );
+    expect(
+      returner.state.sites[MiningSiteId.landingBasin]!.rigPlacements,
+      expectedPlacements,
+    );
+    final returnMetrics = SiteMetrics.of(
+      content: content,
+      site: landing,
+      progress: returner.state.sites[MiningSiteId.landingBasin]!,
+      technology: returner.state.technology,
+    );
+    expect(returnMetrics.capacity, expectedMetrics.capacity);
+    expect(returnMetrics.rate, expectedMetrics.rate);
+    expect(returnerPlayer._incomePerVisit(), expectedIncome);
+  });
+
+  test('multi-mover reassignment recalls one rig and redeploys it through the '
+      'first empty bay before the next', () async {
+    final clock = TestClock(DateTime.utc(2026, 8, 27, 12));
+    final content = MiningContentRegistry.stellarMining();
+    final landing = content.site(MiningSiteId.landingBasin);
+    final deadline = clock.now.add(const Duration(hours: 48));
+    // Two exhausted pockets open the seams; three rigs on pockets all move
+    // to the three live seams, so every destination is free.
+    final mines = [
+      for (var index = 0; index < MiningContentRegistry.minesPerSite; index++)
+        if (index <= 1 || index == 3)
+          MineProgress(
+            remainingHp: 0,
+            refillAtUtc: deadline,
+            everExhausted: true,
+          )
+        else
+          const MineProgress(),
+    ];
+    final progress = SiteProgress(
+      unlocked: true,
+      commissioned: false,
+      storedAmount: 0,
+      rigPlacements: [
+        for (var index = 0; index < 3; index++)
+          MiningRigPlacement(
+            tier: RigTier.t1,
+            cell: _cellFor(landing, 1, index),
+          ),
+      ],
+      mines: mines,
+    );
+    final repository = _DockRecordingRepository(content: content);
+    final controller = await _controllerOver(
+      _homeworldSeed(
+        now: clock.now,
+        cash: 0,
+        technology: const TechnologyLevels(),
+        sites: {MiningSiteId.landingBasin: progress},
+        docks: _emptyDock(),
+      ),
+      clock: clock,
+      content: content,
+      repository: repository,
+    );
+    final player = JourneyPlayer(controller, clock, content);
+    repository.dockSnapshots.clear();
+
+    await player._realize(landing);
+
+    expect(repository.dockSnapshots, [
+      [RigTier.t1],
+      [],
+      [RigTier.t1],
+      [],
+      [RigTier.t1],
+      [],
+    ], reason: 'each recall lands in the first empty bay and drains at once');
+    expect(
+      repository.dockSnapshots.fold<int>(
+        0,
+        (most, dock) => math.max(most, dock.length),
+      ),
+      1,
+      reason: 'a bulk recall would hold all three movers together',
+    );
+    final placements =
+        controller.state.sites[MiningSiteId.landingBasin]!.rigPlacements;
+    expect(placements.map((placement) => placement.cell), [
+      _cellFor(landing, 2, 0),
+      _cellFor(landing, 2, 1),
+      _cellFor(landing, 2, 2),
+    ]);
+    expect(
+      controller.state.docks[MiningPlanetId.homeworld]!.values
+          .whereType<RigTier>(),
+      isEmpty,
+    );
+  });
+
+  test('deploy derives the mastery transition and asserts the exact result for '
+      'a non-reward planet and a repeat deploy', () async {
+    final clock = TestClock(DateTime.utc(2026, 8, 27, 12));
+    final content = MiningContentRegistry.stellarMining();
+    final landing = content.site(MiningSiteId.landingBasin);
+    final carbon = content.site(MiningSiteId.carbonRidge);
+    final granite = content.site(MiningSiteId.graniteCrater);
+    const graniteId = MiningSiteId.graniteCrater;
+    final graniteMotherlode = _cellFor(granite, 4);
+    final controller = await _controllerOver(
+      _homeworldSeed(
+        now: clock.now,
+        cash: 100,
+        technology: const TechnologyLevels(),
+        sites: {
+          MiningSiteId.landingBasin: _staffedSite(
+            landing,
+            commissioned: true,
+            openMotherlode: true,
+          ),
+          MiningSiteId.carbonRidge: _staffedSite(
+            carbon,
+            commissioned: true,
+            openMotherlode: true,
+          ),
+          graniteId: _staffedSite(
+            granite,
+            commissioned: false,
+            openMotherlode: true,
+          ),
+        },
+        docks: {
+          DockBayId.b1: RigTier.t1,
+          DockBayId.b2: null,
+          DockBayId.b3: null,
+          DockBayId.b4: null,
+        },
+      ),
+      clock: clock,
+      content: content,
+    );
+    final player = JourneyPlayer(controller, clock, content);
+
+    final mastering = await player.deploy(
+      DockBayId.b1,
+      graniteId,
+      graniteMotherlode,
+    );
+    expect(mastering.masteredPlanetId, MiningPlanetId.homeworld);
+    expect(mastering.message, isNull, reason: 'Homeworld pays no reward');
+    expect(controller.state.cash, 100);
+    expect(
+      content.isPlanetMastered(MiningPlanetId.homeworld, player.commissioned),
+      isTrue,
+    );
+
+    expect(
+      (await controller.recallRig(graniteId, graniteMotherlode)).isSuccess,
+      isTrue,
+    );
+    final repeat = await player.deploy(
+      _filledDockBay(controller),
+      graniteId,
+      graniteMotherlode,
+    );
+    expect(repeat.masteredPlanetId, isNull);
+    expect(repeat.message, isNull);
+    expect(controller.state.cash, 100);
+    expect(
+      controller.state.sites[graniteId]!.commissioned,
+      isTrue,
+      reason: 'a repeat Motherlode deploy keeps commissioning',
     );
   });
 
