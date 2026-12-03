@@ -587,17 +587,17 @@ void main() {
     tester,
   ) async {
     final landing = _content.site(MiningSiteId.landingBasin);
-    final motherlode = landing.deposits.last;
     final state = _stateWith(
       sites: {
+        // Depth 4 is exhaustion history, not commissioning: this rig is
+        // still on a lower band and the site remains uncommissioned.
         MiningSiteId.landingBasin: _progress(
           unlocked: true,
-          commissioned: true,
           mines: _history({0, 1, 4, 5, 7, 8}),
           rigs: [
             MiningRigPlacement(
               tier: RigTier.t1,
-              cell: landing.perimeterCellsByDeposit[motherlode]!.first,
+              cell: firstPlayableCell(landing, openBands: 4),
             ),
           ],
         ),
@@ -614,6 +614,13 @@ void main() {
             ),
           ],
         ),
+        // A separate commissioned site keeps the count non-zero, so the
+        // uncommissioned depth-4 card proves it does not add to commissioning.
+        MiningSiteId.graniteCrater: _progress(
+          unlocked: true,
+          commissioned: true,
+          mines: _history({0, 1, 4, 5, 7, 8}),
+        ),
       },
     );
     final view = _deckView(state);
@@ -621,10 +628,17 @@ void main() {
     expect(view.sites.where((card) => card.isOperational).length, 2);
     await _pumpDeck(tester, view: view);
 
-    expect(find.text('DEPTH 4/4 · MOTHERLODE'), findsOneWidget);
+    final landingDepth = find.byKey(const Key('site-card-landingBasin-depth'));
     expect(
       find.descendant(
-        of: find.byKey(const Key('site-card-landingBasin-depth')),
+        of: landingDepth,
+        matching: find.text('DEPTH 4/4 · MOTHERLODE'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: landingDepth,
         matching: find.byIcon(Icons.all_inclusive),
       ),
       findsOneWidget,

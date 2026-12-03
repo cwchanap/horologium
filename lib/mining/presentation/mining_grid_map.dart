@@ -1432,9 +1432,21 @@ class _MiningGridMapState extends State<MiningGridMap> {
     bool clearsMarkers(Rect rect) =>
         railGeometry.targets.every((target) => !target.marker.overlaps(rect));
     bool clearsSlot(Rect rect) => !rect.overlaps(slotRect);
+    bool clearsRigs(Rect rect) => widget.view.rigs.every((rig) {
+      final cell = rig.placement.cell;
+      final rigRect = Rect.fromLTWH(
+        _sceneLeft + cell.x * miningGridCellSize * scale,
+        widget.viewportInsets.top -
+            scroll +
+            cell.y * miningGridCellSize * scale,
+        miningGridCellSize * scale,
+        miningGridCellSize * scale,
+      );
+      return !rigRect.overlaps(rect);
+    });
     bool blockClears(double topScreen) {
       final rect = blockRect(topScreen);
-      return clearsSlot(rect) && clearsMarkers(rect);
+      return clearsSlot(rect) && clearsMarkers(rect) && clearsRigs(rect);
     }
 
     final currentTopScreen = blockAtTop

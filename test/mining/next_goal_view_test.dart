@@ -310,7 +310,7 @@ void main() {
               MiningSiteId.landingBasin: _progress(
                 unlocked: true,
                 mines: _exhausted({0, 1}),
-              ).copyWith(storedAmount: 901, rigPlacements: [_rig(0)]),
+              ).copyWith(storedAmount: 900, rigPlacements: [_rig(0)]),
             },
           ),
         );
@@ -341,7 +341,7 @@ void main() {
             MiningSiteId.landingBasin: _progress(
               unlocked: true,
               mines: mines,
-            ).copyWith(storedAmount: 901, rigPlacements: [_rig(0)]),
+            ).copyWith(storedAmount: 900, rigPlacements: [_rig(0)]),
           },
         ),
       );
@@ -351,7 +351,7 @@ void main() {
       expect(
         goal.detail,
         'Exhaust 2 more seams: sell cargo, then recall a rig to an '
-        'unexhausted seam.',
+        'unexhausted seam before its mine refills.',
       );
       expect(goal.isCashGated, isFalse);
     });
@@ -526,6 +526,37 @@ void main() {
       );
       expect(goal.isCashGated, isFalse);
     });
+
+    test(
+      'a lone Motherlode rig elsewhere does not block an affordable spawn',
+      () {
+        final goal = _goal(
+          _stateWith(
+            cash: 25,
+            docks: {MiningPlanetId.homeworld: _dock()},
+            sites: {
+              MiningSiteId.landingBasin: _commissioned().copyWith(
+                storedAmount: 5,
+                rigPlacements: [_rig(9)],
+              ),
+              MiningSiteId.carbonRidge: _progress(unlocked: true),
+            },
+          ),
+        );
+
+        // The Landing Basin Motherlode never runs dry, so selling cannot make
+        // its lone rig reliably recallable to zero capacity. The reachable
+        // action is the affordable spawn for Carbon Ridge.
+        expect(goal.title, 'Reach the Carbon Ridge Motherlode');
+        expect(
+          goal.detail,
+          'Exhaust 2 more pockets: spawn a rig for 25 cash, then deploy it '
+          'on an unexhausted pocket.',
+        );
+        expect(goal.cashCost, 25);
+        expect(goal.isReady, isTrue);
+      },
+    );
 
     test('the last Io Motherlode keeps its reward hint with an empty dock', () {
       final goal = _goal(
@@ -824,6 +855,8 @@ void main() {
 
       expect(goal.title, 'Reach the Cobalt Chasm Motherlode');
       expect(goal.detail, 'Deploy a rig on the Motherlode.');
+      expect(goal.rewardCash, isNull);
+      expect(goal.rewardLabel, isNull);
     });
 
     test('Mars mastery points at the Ceres unlock', () {
@@ -974,6 +1007,8 @@ void main() {
 
       expect(goal.title, 'Reach the Iridium Spire Motherlode');
       expect(goal.detail, 'Deploy a rig on the Motherlode.');
+      expect(goal.rewardCash, isNull);
+      expect(goal.rewardLabel, isNull);
     });
 
     test('the last Io site names the completion reward', () {

@@ -697,6 +697,8 @@ void main() {
           now: start,
           rigs: [MiningRigPlacement(tier: RigTier.t1, cell: cells[0])],
           mines: {
+            0: const MineProgress(everExhausted: true),
+            1: const MineProgress(everExhausted: true),
             4: MineProgress(
               remainingHp: 0,
               refillAtUtc: deadline,
@@ -741,7 +743,10 @@ void main() {
           deposits: _eventSite.deposits,
           occupiedRigCells: [cells[0]],
           candidate: cells[1],
-          openBands: 2,
+          openBands: SiteMiningLayout.openBandsOf(
+            site: _eventSite,
+            progress: eventSite(result.state),
+          ),
           maxRigCount: MiningContentRegistry.maxDeployedRigsPerSite,
         );
         expect(placement.isAllowed, isTrue);
@@ -2711,8 +2716,9 @@ void main() {
           storedAmount: capacity - 0.25,
           rigs: [eventRig(3, RigTier.t1)],
         ),
-        const Duration(seconds: 1),
+        const Duration(seconds: 2),
       ).state;
+      expect(eventSite(full).storedAmount, capacity);
 
       for (final state in [micro, dry, refilled, full]) {
         await expectRepositoryRoundTrip(state);
