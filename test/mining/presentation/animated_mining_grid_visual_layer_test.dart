@@ -697,6 +697,85 @@ void main() {
       expect(tester.getRect(text).width, lessThanOrEqualTo(48));
       expect(tester.getRect(find.byKey(_damageKey(_defaultCell))).width, 48);
     });
+
+    testWidgets('a coalesced Lunar strike labels both rigs on one seam', (
+      tester,
+    ) async {
+      useControlledFrames();
+      final lunar = _content.site(MiningSiteId.frozenBasin);
+      final seam = lunar.deposits.firstWhere((deposit) => deposit.size == 2);
+      final seamIndex = lunar.deposits.indexOf(seam);
+      final cells = lunar.perimeterCellsByDeposit[seam]!
+          .take(2)
+          .toList(growable: false);
+      expect(cells, hasLength(2));
+      final frames = MiningVisuals.depositFramesFor(MiningSiteId.frozenBasin)!;
+      final prefix = MiningVisuals.siteKeyPrefix(MiningSiteId.frozenBasin);
+
+      MineSiteView view(double hp) {
+        final initial = MiningSave.initial(nowUtc: _start);
+        final mines = _openedBandMines(lunar, 2);
+        mines[seamIndex] = MineProgress(remainingHp: hp);
+        final state = initial.copyWith(
+          sites: {
+            ...initial.sites,
+            MiningSiteId.frozenBasin: initial.sites[MiningSiteId.frozenBasin]!
+                .copyWith(
+                  unlocked: true,
+                  mines: mines,
+                  rigPlacements: [
+                    MiningRigPlacement(tier: RigTier.t1, cell: cells[0]),
+                    MiningRigPlacement(tier: RigTier.t1, cell: cells[1]),
+                  ],
+                ),
+          },
+        );
+        return MineSiteView.from(
+          state: state,
+          content: _content,
+          siteId: MiningSiteId.frozenBasin,
+          selectedBayId: null,
+          isBusy: false,
+        );
+      }
+
+      Future<void> pump({required double hp, int impactSequence = 0}) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(430, 932);
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+        await tester.pumpWidget(
+          MaterialApp(
+            home: AnimatedMiningGridVisualLayer(
+              view: view(hp),
+              frames: frames,
+              impactSequence: impactSequence,
+              reducedMotion: false,
+              cellSize: 56,
+            ),
+          ),
+        );
+        await tester.pump();
+      }
+
+      await pump(hp: 2_880_000);
+      await pump(hp: 2_879_980, impactSequence: 1);
+      await tester.pump(const Duration(milliseconds: 470));
+      for (final cell in cells) {
+        final finder = find.byKey(Key('$prefix-damage-${cell.x}-${cell.y}'));
+        expect(finder, findsOneWidget, reason: 'coalesced strike at $cell');
+        expect(
+          tester
+              .widget<Text>(
+                find.descendant(of: finder, matching: find.byType(Text)),
+              )
+              .data,
+          '-10',
+        );
+      }
+    });
   });
 
   group('real HP strike eligibility', () {

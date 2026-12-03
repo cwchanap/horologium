@@ -391,6 +391,7 @@ void main() {
         find.byKey(Key('site-card-landingBasin-depth-segment-$index')),
       );
       expect(segment.value, value, reason: 'segment $index');
+      expect(segment.backgroundColor, Colors.white24, reason: 'segment track');
       if (index == MiningBand.values.length - 1) {
         expect(segment.color, MiningTheme.warning);
       } else {
@@ -409,6 +410,48 @@ void main() {
       ),
       findsOneWidget,
     );
+    // The visual label/segments are excluded so assistive tech hears the
+    // depth once from the parent card, not twice.
+    expect(find.bySemanticsLabel(RegExp('DEPTH 2/4')), findsNothing);
+    semantics.dispose();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('renders the depth-3 current-gate fraction', (tester) async {
+    final state = _stateWith(
+      sites: {
+        MiningSiteId.landingBasin: _progress(
+          unlocked: true,
+          mines: _history({0, 1, 4, 5, 7}),
+        ),
+      },
+    );
+    final view = _deckView(state);
+    expect(view.commissionedCount, 0);
+    await _pumpDeck(tester, view: view);
+
+    expect(find.text('DEPTH 3/4 · LODES · 1/2 EXHAUSTED'), findsOneWidget);
+    for (final (index, value) in const [1.0, 1.0, .5, 0.0].indexed) {
+      final segment = tester.widget<LinearProgressIndicator>(
+        find.byKey(Key('site-card-landingBasin-depth-segment-$index')),
+      );
+      expect(segment.value, value, reason: 'segment $index');
+      expect(segment.backgroundColor, Colors.white24, reason: 'segment track');
+      expect(
+        segment.color,
+        index == MiningBand.values.length - 1
+            ? MiningTheme.warning
+            : MiningTheme.accent,
+      );
+    }
+    final semantics = tester.ensureSemantics();
+    expect(
+      find.bySemanticsLabel(
+        RegExp(r'Landing Basin, AVAILABLE site, depth 3 of 4, lodes'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.bySemanticsLabel(RegExp('DEPTH 3/4')), findsNothing);
     semantics.dispose();
     expect(tester.takeException(), isNull);
   });
@@ -591,6 +634,7 @@ void main() {
         find.byKey(Key('site-card-landingBasin-depth-segment-$index')),
       );
       expect(segment.value, 1, reason: 'motherlode segment $index');
+      expect(segment.backgroundColor, Colors.white24);
       expect(
         segment.color,
         index == MiningBand.values.length - 1
@@ -1180,7 +1224,7 @@ void main() {
   testWidgets('landscape ONLINE counts staffed sites before commissioning', (
     tester,
   ) async {
-    final state = _stateWith(
+    final uncommissioned = _stateWith(
       sites: {
         MiningSiteId.landingBasin: _progress(
           unlocked: true,
@@ -1188,26 +1232,80 @@ void main() {
             MiningRigPlacement(tier: RigTier.t1, cell: _landingCells.first),
           ],
         ),
-        MiningSiteId.carbonRidge: _progress(unlocked: true, commissioned: true),
+        MiningSiteId.carbonRidge: _progress(unlocked: true),
       },
     );
-    await _pumpDeck(tester, view: _deckView(state), size: const Size(874, 402));
+    final uncommissionedView = _deckView(uncommissioned);
+    expect(uncommissionedView.commissionedCount, 0);
+    expect(
+      uncommissionedView.sites.where((card) => card.isOperational).length,
+      1,
+    );
+    await _pumpDeck(
+      tester,
+      view: uncommissionedView,
+      size: const Size(874, 402),
+    );
 
     expect(find.textContaining('1/3 ONLINE'), findsOneWidget);
     expect(find.textContaining('2/3 ONLINE'), findsNothing);
 
     // Portrait mastery pips stay commissioned-only: the staffed, unmastered
-    // Land Basin is ONLINE but must not light the first pip.
-    await _pumpDeck(tester, view: _deckView(state));
+    // Land Basin is ONLINE but lighting no pip proves it.
+    await _pumpDeck(tester, view: uncommissionedView);
+    for (var index = 0; index < 3; index++) {
+      expect(
+        tester.widget<Container>(find.byKey(Key('site-deck-pip-$index'))).color,
+        Colors.white24,
+      );
+    }
+    expect(find.textContaining('ONLINE'), findsNothing);
+
+    // A separate legal state has more commissioned sites than operational
+    // ones: ONLINE still counts only the staffed site while two pips light.
+    final commissioned = _stateWith(
+      sites: {
+        MiningSiteId.landingBasin: _progress(
+          unlocked: true,
+          rigs: [
+            MiningRigPlacement(tier: RigTier.t1, cell: _landingCells.first),
+          ],
+        ),
+        MiningSiteId.carbonRidge: _progress(
+          unlocked: true,
+          commissioned: true,
+          mines: _history({0, 1, 4, 5, 7, 8}),
+        ),
+        MiningSiteId.graniteCrater: _progress(
+          unlocked: true,
+          commissioned: true,
+          mines: _history({0, 1, 4, 5, 7, 8}),
+        ),
+      },
+    );
+    final commissionedView = _deckView(commissioned);
+    expect(commissionedView.commissionedCount, 2);
+    expect(
+      commissionedView.sites.where((card) => card.isOperational).length,
+      1,
+    );
+    await _pumpDeck(tester, view: commissionedView, size: const Size(874, 402));
+    expect(find.textContaining('1/3 ONLINE'), findsOneWidget);
+    expect(find.textContaining('3/3 ONLINE'), findsNothing);
+
+    await _pumpDeck(tester, view: commissionedView);
     expect(
       tester.widget<Container>(find.byKey(const Key('site-deck-pip-0'))).color,
       MiningTheme.accent,
     );
     expect(
       tester.widget<Container>(find.byKey(const Key('site-deck-pip-1'))).color,
+      MiningTheme.accent,
+    );
+    expect(
+      tester.widget<Container>(find.byKey(const Key('site-deck-pip-2'))).color,
       Colors.white24,
     );
-    expect(find.textContaining('ONLINE'), findsNothing);
   });
 
   testWidgets('emits one sale callback per site-deck-sell tap', (tester) async {
