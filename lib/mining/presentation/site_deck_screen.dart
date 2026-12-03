@@ -1036,68 +1036,74 @@ class _SiteDepth extends StatelessWidget {
     final current = MiningBand.values[open - 1];
     final exhausted = card.exhaustedCounts[current]!.clamp(0, 2);
     final fraction = open == MiningBand.values.length ? 1.0 : exhausted / 2;
-    return Column(
-      key: Key('site-card-${card.id.name}-depth'),
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment: Alignment.centerLeft,
-          child: open == MiningBand.values.length
-              ? Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      _siteDepthLabel(card),
-                      key: Key('site-card-${card.id.name}-depth-label'),
-                      maxLines: 1,
-                      style: _siteDepthLabelStyle,
+    return ExcludeSemantics(
+      child: Column(
+        key: Key('site-card-${card.id.name}-depth'),
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: open == MiningBand.values.length
+                ? Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        _siteDepthLabel(card),
+                        key: Key('site-card-${card.id.name}-depth-label'),
+                        maxLines: 1,
+                        style: _siteDepthLabelStyle,
+                      ),
+                      const SizedBox(width: 3),
+                      Icon(
+                        Icons.all_inclusive,
+                        size: 10,
+                        color: MiningTheme.warning,
+                      ),
+                    ],
+                  )
+                : Text(
+                    _siteDepthLabel(card),
+                    key: Key('site-card-${card.id.name}-depth-label'),
+                    maxLines: 1,
+                    style: _siteDepthLabelStyle,
+                  ),
+          ),
+          const SizedBox(height: _siteDepthLabelGap),
+          Row(
+            children: [
+              for (
+                var index = 0;
+                index < MiningBand.values.length;
+                index++
+              ) ...[
+                if (index > 0) const SizedBox(width: _siteDepthSegmentGap),
+                Expanded(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(3),
+                    child: LinearProgressIndicator(
+                      key: Key(
+                        'site-card-${card.id.name}-depth-segment-$index',
+                      ),
+                      minHeight: _siteDepthSegmentHeight,
+                      value: index < open - 1
+                          ? 1
+                          : index == open - 1
+                          ? fraction
+                          : 0,
+                      color: index == MiningBand.values.length - 1
+                          ? MiningTheme.warning
+                          : MiningTheme.accent,
+                      backgroundColor: Colors.white24,
                     ),
-                    const SizedBox(width: 3),
-                    Icon(
-                      Icons.all_inclusive,
-                      size: 10,
-                      color: MiningTheme.warning,
-                    ),
-                  ],
-                )
-              : Text(
-                  _siteDepthLabel(card),
-                  key: Key('site-card-${card.id.name}-depth-label'),
-                  maxLines: 1,
-                  style: _siteDepthLabelStyle,
-                ),
-        ),
-        const SizedBox(height: _siteDepthLabelGap),
-        Row(
-          children: [
-            for (var index = 0; index < MiningBand.values.length; index++) ...[
-              if (index > 0) const SizedBox(width: _siteDepthSegmentGap),
-              Expanded(
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(3),
-                  child: LinearProgressIndicator(
-                    key: Key('site-card-${card.id.name}-depth-segment-$index'),
-                    minHeight: _siteDepthSegmentHeight,
-                    value: index < open - 1
-                        ? 1
-                        : index == open - 1
-                        ? fraction
-                        : 0,
-                    color: index == MiningBand.values.length - 1
-                        ? MiningTheme.warning
-                        : MiningTheme.accent,
-                    backgroundColor: index == MiningBand.values.length - 1
-                        ? MiningTheme.warning.withValues(alpha: .28)
-                        : Colors.black54,
                   ),
                 ),
-              ),
+              ],
             ],
-          ],
-        ),
-      ],
+          ),
+        ],
+      ),
     );
   }
 }
