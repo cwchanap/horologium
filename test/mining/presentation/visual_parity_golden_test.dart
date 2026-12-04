@@ -208,13 +208,17 @@ Future<void> _pumpSurface(
       home: Material(type: MaterialType.transparency, child: child),
     ),
   );
-  final context = tester.element(find.byType(MaterialApp));
-  final images = tester.widgetList<Image>(find.byType(Image)).toList();
-  await tester.runAsync(() async {
-    for (final image in images) {
-      await precacheImage(image.image, context);
-    }
-  });
+  // Chrome tests never resolve app image assets; their assertions cover
+  // layout, while pixel goldens stay Linux-only.
+  if (!kIsWeb) {
+    final context = tester.element(find.byType(MaterialApp));
+    final images = tester.widgetList<Image>(find.byType(Image)).toList();
+    await tester.runAsync(() async {
+      for (final image in images) {
+        await precacheImage(image.image, context);
+      }
+    });
+  }
   if (settle) {
     await tester.pumpAndSettle();
   } else {
