@@ -159,7 +159,9 @@ class SiteMiningLayout {
   /// The only band-progress copy source: names the preceding band and clamps
   /// displayed progress to the two distinct mines a band needs.
   String bandLockMessage(MiningBand band) {
-    if (band == MiningBand.pockets) return 'Unlock this site first.';
+    if (openBands == 0 || band == MiningBand.pockets) {
+      return 'Unlock this site first.';
+    }
     final previous = band.index > openBands
         ? MiningBand.values[openBands - 1]
         : MiningBand.values[band.index - 1];

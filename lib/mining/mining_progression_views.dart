@@ -11,6 +11,7 @@ class TechnologyTrackView {
     required this.nextEffect,
     required this.cost,
     required this.gateSiteName,
+    required this.gateUnlockLabel,
     required this.isGateSatisfied,
     required this.isAffordable,
     required this.isMaxLevel,
@@ -25,6 +26,7 @@ class TechnologyTrackView {
   final String? nextEffect;
   final int? cost;
   final String? gateSiteName;
+  final String? gateUnlockLabel;
   final bool isGateSatisfied;
   final bool isAffordable;
   final bool isMaxLevel;
@@ -72,6 +74,7 @@ class TechnologySheetView {
         nextEffect: null,
         cost: null,
         gateSiteName: null,
+        gateUnlockLabel: null,
         isGateSatisfied: true,
         isAffordable: true,
         isMaxLevel: true,
@@ -95,6 +98,11 @@ class TechnologySheetView {
       nextEffect: _effect(state, content, track, level + 1, isNext: true),
       cost: cost,
       gateSiteName: content.site(gateSite).name,
+      gateUnlockLabel: technologyGateUnlockLabel(
+        content,
+        gateSite,
+        state.unlockedPlanetIds,
+      ),
       isGateSatisfied: gateSatisfied,
       isAffordable: affordable,
       isMaxLevel: false,

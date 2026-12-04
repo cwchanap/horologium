@@ -182,6 +182,7 @@ Future<void> _pumpMap(
   double railRight = 8,
   double? railClearRight,
   double? railBelowClearRight,
+  double? railBelowBottom,
   double ancestorScale = 1,
   bool pumpAfterAttach = true,
   GlobalKey? repaintBoundaryKey,
@@ -204,6 +205,7 @@ Future<void> _pumpMap(
     railRight: railRight,
     railClearRight: railClearRight,
     railBelowClearRight: railBelowClearRight,
+    railBelowBottom: railBelowBottom,
   );
   if (repaintBoundaryKey != null) {
     map = RepaintBoundary(key: repaintBoundaryKey, child: map);
@@ -2437,6 +2439,67 @@ void main() {
       hp.left,
       greaterThanOrEqualTo(depositLeft - cellWidth - .5),
       reason: 'HP $hp moved more than one cell left of deposit $deposit',
+    );
+  });
+
+  testWidgets('keeps a horizontal-rail HP fallback out of bottom chrome', (
+    tester,
+  ) async {
+    final content = MiningContentRegistry.stellarMining(
+      maxMineHp: {
+        MiningSiteId.landingBasin: {2: 40},
+      },
+    );
+    final view = _view(
+      MiningSiteId.landingBasin,
+      content: content,
+      mines: minesAt(const {2: 30}),
+    );
+    await _pumpMap(
+      tester,
+      view,
+      (_) {},
+      size: const Size(390, 500),
+      viewportInsets: const EdgeInsets.only(top: 100, bottom: 100),
+      railTop: 354,
+      railBottom: 398,
+      railBelowBottom: 390,
+    );
+
+    final position = _position(tester);
+    final cellWidth = miningGridCellSize * _sceneScale(tester);
+    final depositTop = _surfaceRect(tester).top + 20 * cellWidth;
+    position.jumpTo(
+      (position.pixels + depositTop - 350)
+          .clamp(position.minScrollExtent, position.maxScrollExtent)
+          .toDouble(),
+    );
+    await tester.pump();
+
+    final hp = tester.getRect(
+      find.byKey(const Key('mining-deposit-hp-5-20-1')),
+    );
+    final surface = _surfaceRect(tester);
+    final deposit = Rect.fromLTWH(
+      surface.left + 5 * cellWidth,
+      surface.top + 20 * cellWidth,
+      cellWidth,
+      cellWidth,
+    );
+    final rail = tester.getRect(
+      find.byKey(const Key('mining-depth-rail-lodes')),
+    );
+    expect(deposit.top, closeTo(350, .5));
+    expect(
+      rail.overlaps(deposit),
+      isTrue,
+      reason:
+          'test must exercise the horizontal-rail collision: rail $rail deposit $deposit hp $hp',
+    );
+    expect(
+      hp.bottom,
+      lessThanOrEqualTo(400),
+      reason: 'HP $hp enters the bottom viewport clearance',
     );
   });
 

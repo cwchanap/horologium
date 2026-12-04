@@ -1052,6 +1052,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
                                               _depositChrome(
                                                 deposit,
                                                 railGeometry,
+                                                constraints.maxHeight,
                                               ),
                                         ],
                                       ),
@@ -1282,6 +1283,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
   Widget _depositChrome(
     MineSiteDepositView deposit,
     _RailGeometry railGeometry,
+    double viewportHeight,
   ) {
     final definition = deposit.definition;
     if (!deposit.isOpen) return const SizedBox.shrink();
@@ -1538,7 +1540,11 @@ class _MiningGridMapState extends State<MiningGridMap> {
                   _depositChromePadding.bottom * scale -
                   blockHeight * scale;
               if (rowMax < rowMin) return null;
-              final candidates = <double>{fallbackTop, rowMin, rowMax};
+              final candidates = <double>{
+                fallbackTop.clamp(rowMin, rowMax).toDouble(),
+                rowMin,
+                rowMax,
+              };
               void add(double value) {
                 candidates.add(value.clamp(rowMin, rowMax).toDouble());
               }
@@ -1547,12 +1553,28 @@ class _MiningGridMapState extends State<MiningGridMap> {
                 add(target.marker.bottom + scale);
                 add(target.marker.top - scale - blockHeight * scale);
               }
-              final clearTops = candidates.where(blockClears).toList()
-                ..sort(
-                  (a, b) => (a - preferredTop).abs().compareTo(
-                    (b - preferredTop).abs(),
-                  ),
-                );
+              bool clearsFixedChrome(double topScreen) {
+                final bottomScreen = topScreen + blockHeight * scale;
+                return (widget.viewportInsets.top <= 0 ||
+                        topScreen >= widget.viewportInsets.top) &&
+                    (widget.viewportInsets.bottom <= 0 ||
+                        bottomScreen <=
+                            viewportHeight - widget.viewportInsets.bottom);
+              }
+
+              final clearTops =
+                  candidates
+                      .where(
+                        (topScreen) =>
+                            clearsFixedChrome(topScreen) &&
+                            blockClears(topScreen),
+                      )
+                      .toList()
+                    ..sort(
+                      (a, b) => (a - preferredTop).abs().compareTo(
+                        (b - preferredTop).abs(),
+                      ),
+                    );
               return clearTops.firstOrNull;
             }
 

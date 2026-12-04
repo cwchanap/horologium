@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_progression_views.dart';
+import 'package:horologium/mining/mining_state.dart';
 import 'package:horologium/mining/presentation/mining_visuals.dart';
 import 'package:horologium/mining/presentation/technology_sheet.dart';
 
@@ -26,6 +27,7 @@ TechnologySheetView _view() => const TechnologySheetView(
       nextEffect: 'Mining rate ×1.10',
       cost: 300,
       gateSiteName: 'Landing Basin',
+      gateUnlockLabel: 'Landing Basin',
       isGateSatisfied: true,
       isAffordable: true,
       isMaxLevel: false,
@@ -39,6 +41,7 @@ TechnologySheetView _view() => const TechnologySheetView(
       nextEffect: 'Storage ×1.15 · fills in 2h 18m at T1',
       cost: 300,
       gateSiteName: 'Landing Basin',
+      gateUnlockLabel: 'Landing Basin',
       isGateSatisfied: false,
       isAffordable: true,
       isMaxLevel: false,
@@ -52,6 +55,7 @@ TechnologySheetView _view() => const TechnologySheetView(
       nextEffect: null,
       cost: null,
       gateSiteName: null,
+      gateUnlockLabel: null,
       isGateSatisfied: true,
       isAffordable: true,
       isMaxLevel: true,
@@ -118,6 +122,30 @@ void main() {
       ),
     );
     expect((title.text as TextSpan).style?.fontFamily, 'Orbitron');
+  });
+
+  testWidgets('a planet-locked starter-site gate names the planet', (
+    tester,
+  ) async {
+    final state = MiningSave.initial(
+      nowUtc: DateTime.utc(2026, 8, 18),
+    ).copyWith(technology: const TechnologyLevels(extraction: 3));
+    final view = TechnologySheetView.from(
+      state: state,
+      content: MiningContentRegistry.stellarMining(),
+    );
+
+    await tester.pumpWidget(
+      _app(
+        Scaffold(
+          body: TechnologySheet(view: view, onPurchase: (_) {}),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('Unlock Lunar Frontier'), findsOneWidget);
+    expect(find.text('Unlock Frozen Basin'), findsNothing);
   });
 
   for (final viewport in _viewports) {
@@ -625,6 +653,7 @@ void main() {
           nextEffect: 'Storage ×1.30 · fills in 2h 35m at T1',
           cost: 700,
           gateSiteName: 'Carbon Ridge',
+          gateUnlockLabel: 'Carbon Ridge',
           isGateSatisfied: true,
           isAffordable: true,
           isMaxLevel: false,
@@ -693,6 +722,7 @@ TechnologySheetView _purchasedView() => TechnologySheetView(
       nextEffect: 'Mining rate ×1.21',
       cost: 700,
       gateSiteName: 'Landing Basin',
+      gateUnlockLabel: 'Landing Basin',
       isGateSatisfied: true,
       isAffordable: true,
       isMaxLevel: false,
@@ -714,6 +744,7 @@ TechnologySheetView _highCostView() => TechnologySheetView(
         nextEffect: 'Level 5',
         cost: 750000,
         gateSiteName: null,
+        gateUnlockLabel: null,
         isGateSatisfied: true,
         isAffordable: true,
         isMaxLevel: false,
