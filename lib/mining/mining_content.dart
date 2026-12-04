@@ -160,20 +160,40 @@ String formatMiningUnits(double amount, {bool hpPrecision = false}) {
   return ((amount * 10 + 1e-9).floorToDouble() / 10).toStringAsFixed(1);
 }
 
-/// Player copy for a locked technology site gate. A planet's starter site has
-/// no separate unlock step while its planet is locked, so name the planet.
-String technologyGateUnlockMessage(
+({String label, bool namesPlanet}) _technologyGateTarget(
   MiningContentRegistry content,
   MiningSiteId gateSite,
   Set<MiningPlanetId> unlockedPlanetIds,
 ) {
   final planetId = content.planetForSite(gateSite);
   final planet = content.planets[planetId]!;
-  if (planet.sites.first.id == gateSite &&
-      !unlockedPlanetIds.contains(planetId)) {
-    return 'Unlock ${planet.name} first.';
-  }
-  return 'Unlock the ${content.site(gateSite).name} site first.';
+  final namesPlanet =
+      planet.sites.first.id == gateSite &&
+      !unlockedPlanetIds.contains(planetId);
+  return (
+    label: namesPlanet ? planet.name : content.site(gateSite).name,
+    namesPlanet: namesPlanet,
+  );
+}
+
+/// Short unlock target for a locked technology site gate. A planet's starter
+/// site has no separate unlock step while its planet is locked, so this names
+/// the planet instead.
+String technologyGateUnlockLabel(
+  MiningContentRegistry content,
+  MiningSiteId gateSite,
+  Set<MiningPlanetId> unlockedPlanetIds,
+) => _technologyGateTarget(content, gateSite, unlockedPlanetIds).label;
+
+/// Player copy for a locked technology site gate.
+String technologyGateUnlockMessage(
+  MiningContentRegistry content,
+  MiningSiteId gateSite,
+  Set<MiningPlanetId> unlockedPlanetIds,
+) {
+  final target = _technologyGateTarget(content, gateSite, unlockedPlanetIds);
+  if (target.namesPlanet) return 'Unlock ${target.label} first.';
+  return 'Unlock the ${target.label} site first.';
 }
 
 /// Formats a wait in whole minutes, rounding up so a nonzero wait never

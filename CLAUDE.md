@@ -217,7 +217,7 @@ cash — and for rewards and Relaunch. A staffed, uncommissioned site is
 operational and produces, and landscape Site Deck ONLINE counts those
 operational sites rather than commissioned ones. Technology purchases require
 the gate site's unlocked flag in both the controller and the Technology sheet,
-whose reason reads "Unlock <site>".
+whose reason names the site, or the planet for a planet-locked starter site.
 
 Rig tier and Extraction determine rate. `MiningContentRegistry.rigCost` is
 the single rig-price formula (planet `rigSpawnCost` × 2^tier index), shared

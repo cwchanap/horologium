@@ -58,6 +58,7 @@ void main() {
       expect(extraction.nextEffect, 'Mining rate ×1.10');
       expect(extraction.cost, 300);
       expect(extraction.gateSiteName, 'Landing Basin');
+      expect(extraction.gateUnlockLabel, 'Landing Basin');
       // A fresh Landing Basin is unlocked but never commissioned.
       expect(extraction.isGateSatisfied, isTrue);
       expect(extraction.isAffordable, isTrue);
@@ -77,6 +78,7 @@ void main() {
       final extraction = view.track(TechnologyTrack.extraction);
       expect(extraction.isGateSatisfied, isFalse);
       expect(extraction.canPurchase, isFalse);
+      expect(extraction.gateUnlockLabel, 'Carbon Ridge');
       expect(extraction.disabledReason, 'Unlock the Carbon Ridge site first.');
     });
 
@@ -90,10 +92,9 @@ void main() {
         content: content,
       );
 
-      expect(
-        view.track(TechnologyTrack.extraction).disabledReason,
-        'Unlock Lunar Frontier first.',
-      );
+      final extraction = view.track(TechnologyTrack.extraction);
+      expect(extraction.gateUnlockLabel, 'Lunar Frontier');
+      expect(extraction.disabledReason, 'Unlock Lunar Frontier first.');
     });
 
     test('insufficient cash blocks purchase when the gate is unlocked', () {

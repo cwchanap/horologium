@@ -679,6 +679,11 @@ void main() {
   });
 
   test('band lock copy names the preceding band and clamps progress', () {
+    final locked = layoutFor(const {}, unlocked: false);
+    for (final band in MiningBand.values) {
+      expect(locked.bandLockMessage(band), 'Unlock this site first.');
+    }
+
     final onePocket = layoutFor(const {0});
     expect(
       onePocket.bandLockMessage(MiningBand.pockets),

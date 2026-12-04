@@ -279,15 +279,6 @@ class _GoalLadder {
           rewardCash: rewardCash,
         );
       }
-      if (hasDockRig) {
-        return _plain(
-          kind: MiningGoalKind.commissionSite,
-          title: title,
-          detail: 'Deploy a rig on the Motherlode.',
-          target: target,
-          rewardCash: rewardCash,
-        );
-      }
       if (_otherHasMovableRig(planetId, site.id)) {
         return _plain(
           kind: MiningGoalKind.commissionSite,
@@ -370,19 +361,6 @@ class _GoalLadder {
               deferToAnotherSite: false,
             ),
           ),
-        ),
-        target: target,
-        rewardCash: rewardCash,
-      );
-    }
-    if (hasDockRig) {
-      // A dock rig with no free site slot is handled above; a free slot and
-      // an unoccupied needed mine always has a legal perimeter cell.
-      return _plain(
-        kind: MiningGoalKind.commissionSite,
-        title: title,
-        detail: withCount(
-          'deploy a rig on an unexhausted ${_singularBand(previousBand)}.',
         ),
         target: target,
         rewardCash: rewardCash,
