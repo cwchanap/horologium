@@ -433,8 +433,8 @@ void main() {
     expect(find.text('900/900'), findsWidgets);
     expect(
       find.text('Exhaust 2 pockets to dig deeper · 0/2'),
-      findsOneWidget,
-      reason: 'a fresh site stays at depth 1/4',
+      findsNWidgets(3),
+      reason: 'a fresh site keeps every deeper band at depth 1/4',
     );
     expect(find.byKey(const Key('mining-band-lock-lodes')), findsOneWidget);
     if (!kIsWeb && Platform.isLinux) {
