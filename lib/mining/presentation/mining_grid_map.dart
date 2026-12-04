@@ -309,7 +309,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
   /// scroll farther until that row clears it; on a short viewport the label
   /// may leave the top clearance, but a visible placement tap cannot sell. A
   /// locked band has no deployable row to rescue, so it keeps the label and
-  /// its Surveying copy at the preferred frame. Open-band targets then prefer
+  /// its depth-band copy at the preferred frame. Open-band targets then prefer
   /// the nearest clamped scroll offset whose placement centres clear the upper
   /// chrome and the actual depth-rail target rectangles. Bottom clearance and
   /// rows visible in that frame are hard constraints: when no rail-clear
@@ -499,7 +499,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
   }
 
   /// Frames the highest open band once, after the scroll view has laid out.
-  /// Surveying purchases and one-second refreshes rebuild the view behind the
+  /// Depth-band progress and one-second refreshes rebuild the view behind the
   /// same key and never move the scroll position.
   void _scheduleInitialFrame() {
     if (_framed) return;
@@ -598,7 +598,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
     }
   }
 
-  /// Non-interactive band label and locked-band Surveying chip on the empty
+  /// Non-interactive band label and locked-band depth chip on the empty
   /// gutter rows 0/7/13/18.
   Iterable<Widget> _bandLabels(double viewportHeight) sync* {
     for (final band in MiningBand.values) {
@@ -1458,20 +1458,31 @@ class _MiningGridMapState extends State<MiningGridMap> {
       // it never lands on the legal rig cells above/below. A 1x1 has no usable
       // inside strip, so it shifts one footprint left into the authored
       // gutter.
-      final markerLeft = railGeometry.targets
-          .map((target) => target.marker.left)
-          .reduce(math.min);
-      final insideClearScreen = markerLeft - 2 * scale - innerLeft;
-      if (insideClearScreen >= 30) {
-        blockWidth = insideClearScreen / scale;
-      } else {
-        final shiftScreen =
-            markerLeft - 2 * scale - (innerLeft + innerWidthScreen);
-        if (innerLeft + shiftScreen >= 0) {
-          blockLeft = shiftScreen / scale;
+      final overlappingMarkers = railGeometry.targets
+          .where(
+            (target) => target.marker.overlaps(blockRect(currentTopScreen)),
+          )
+          .toList();
+      if (overlappingMarkers.isNotEmpty) {
+        final markerLeft = overlappingMarkers
+            .map((target) => target.marker.left)
+            .reduce(math.min);
+        final insideClearScreen = markerLeft - 2 * scale - innerLeft;
+        if (insideClearScreen >= 30) {
+          blockWidth = insideClearScreen / scale;
+        } else {
+          final shiftScreen = math.max(
+            markerLeft - 2 * scale - (innerLeft + innerWidthScreen),
+            -miningGridCellSize * scale,
+          );
+          if (innerLeft + shiftScreen >= 0) {
+            blockLeft = shiftScreen / scale;
+          }
         }
       }
       if (!blockClears(currentTopScreen)) {
+        blockLeft = 0;
+        blockWidth = innerWidth;
         // Horizontal rail: the discs span the width, so use a clear vertical
         // position inside the deposit instead. Candidates are the two inside
         // edges, just above/below the slot label, and just above/below every

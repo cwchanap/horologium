@@ -463,9 +463,10 @@ void main() {
     }
     // A fresh Landing Basin exposes only pockets: each closed band names the
     // band that must be exhausted to open it.
-    expect(find.text('Exhaust 2 pockets to dig deeper · 0/2'), findsOneWidget);
-    expect(find.text('Exhaust 2 seams to dig deeper · 0/2'), findsOneWidget);
-    expect(find.text('Exhaust 2 lodes to dig deeper · 0/2'), findsOneWidget);
+    expect(
+      find.text('Exhaust 2 pockets to dig deeper · 0/2'),
+      findsNWidgets(3),
+    );
     expect(find.text('Unlock this site first.'), findsNothing);
   });
 
@@ -990,7 +991,7 @@ void main() {
       find.bySemanticsLabel(
         RegExp(
           r'Gold resource 4x4, 0 miners, 4 of 4 slots free\. '
-          r'Exhaust 2 lodes to dig deeper · 0/2',
+          r'Exhaust 2 seams to dig deeper · 0/2',
         ),
       ),
       findsOneWidget,
@@ -1081,7 +1082,7 @@ void main() {
     );
     expect(
       find.bySemanticsLabel(
-        'Jump to Motherlode band. Exhaust 2 lodes to dig deeper · 0/2',
+        'Jump to Motherlode band. Exhaust 2 seams to dig deeper · 0/2',
       ),
       findsOneWidget,
     );
@@ -1791,13 +1792,13 @@ void main() {
     expect(find.bySemanticsLabel('Jump to Pockets band'), findsOneWidget);
     expect(
       find.bySemanticsLabel(
-        'Jump to Lodes band. Exhaust 2 seams to dig deeper · 0/2',
+        'Jump to Lodes band. Exhaust 2 pockets to dig deeper · 0/2',
       ),
       findsOneWidget,
     );
     expect(
       find.bySemanticsLabel(
-        'Jump to Motherlode band. Exhaust 2 lodes to dig deeper · 0/2',
+        'Jump to Motherlode band. Exhaust 2 pockets to dig deeper · 0/2',
       ),
       findsOneWidget,
     );
@@ -2138,13 +2139,13 @@ void main() {
     final handle = tester.ensureSemantics();
     expect(
       find.bySemanticsLabel(
-        'Jump to Lodes band. Exhaust 2 seams to dig deeper · 0/2',
+        'Jump to Lodes band. Exhaust 2 pockets to dig deeper · 0/2',
       ),
       findsOneWidget,
     );
     expect(
       find.bySemanticsLabel(
-        'Jump to Motherlode band. Exhaust 2 lodes to dig deeper · 0/2',
+        'Jump to Motherlode band. Exhaust 2 pockets to dig deeper · 0/2',
       ),
       findsOneWidget,
     );
@@ -2391,6 +2392,52 @@ void main() {
         reason: '${entry.key}',
       );
     }
+  });
+
+  testWidgets('caps a horizontal-rail HP shift at one cell from its deposit', (
+    tester,
+  ) async {
+    final view = _view(
+      MiningSiteId.landingBasin,
+      content: _finiteContent,
+      mines: minesAt(const {3: 30}),
+    );
+    await _pumpMap(
+      tester,
+      view,
+      (_) {},
+      size: const Size(390, 500),
+      railTop: 380,
+      railBottom: 500,
+    );
+
+    final hp = tester.getRect(
+      find.byKey(const Key('mining-deposit-hp-7-20-1')),
+    );
+    final surface = _surfaceRect(tester);
+    final scale = _sceneScale(tester);
+    final cellWidth = miningGridCellSize * scale;
+    final depositLeft = surface.left + 7 * cellWidth;
+    final depositTop = surface.top + 20 * cellWidth;
+    final deposit = Rect.fromLTWH(
+      depositLeft,
+      depositTop,
+      cellWidth,
+      cellWidth,
+    );
+    final rail = tester.getRect(
+      find.byKey(const Key('mining-depth-rail-pockets')),
+    );
+    expect(
+      rail.overlaps(deposit),
+      isTrue,
+      reason: 'test must exercise the horizontal-rail collision',
+    );
+    expect(
+      hp.left,
+      greaterThanOrEqualTo(depositLeft - cellWidth - .5),
+      reason: 'HP $hp moved more than one cell left of deposit $deposit',
+    );
   });
 
   testWidgets('shows finite HP on a static site without an animated layer', (

@@ -160,7 +160,9 @@ class SiteMiningLayout {
   /// displayed progress to the two distinct mines a band needs.
   String bandLockMessage(MiningBand band) {
     if (band == MiningBand.pockets) return 'Unlock this site first.';
-    final previous = MiningBand.values[band.index - 1];
+    final previous = band.index > openBands
+        ? MiningBand.values[openBands - 1]
+        : MiningBand.values[band.index - 1];
     final exhausted = exhaustedCounts[previous]!.clamp(0, 2);
     return 'Exhaust 2 ${previous.label.toLowerCase()} to dig deeper · '
         '$exhausted/2';
