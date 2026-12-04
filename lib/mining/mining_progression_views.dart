@@ -101,7 +101,11 @@ class TechnologySheetView {
       disabledReason: isBusy
           ? 'Finishing previous action…'
           : !gateSatisfied
-          ? 'Unlock the ${content.site(gateSite).name} site first.'
+          ? technologyGateUnlockMessage(
+              content,
+              gateSite,
+              state.unlockedPlanetIds,
+            )
           : !affordable
           ? 'Need ${formatMiningCash(cost)} cash.'
           : null,

@@ -1322,8 +1322,8 @@ void main() {
     expect(
       find.bySemanticsLabel(
         RegExp(
-          r'resource \d+x\d+, 0 miners, \d+ of \d+ slots free\. '
-          r'Exhaust 2 seams to dig deeper · 0/2',
+          r'resource 3x3, 0 miners, \d+ of \d+ slots free\. '
+          r'Exhaust 2 pockets to dig deeper · 0/2',
         ),
       ),
       findsNWidgets(2),
@@ -1331,8 +1331,8 @@ void main() {
     expect(
       find.bySemanticsLabel(
         RegExp(
-          r'resource \d+x\d+, 0 miners, \d+ of \d+ slots free\. '
-          r'Exhaust 2 lodes to dig deeper · 0/2',
+          r'resource 4x4, 0 miners, \d+ of \d+ slots free\. '
+          r'Exhaust 2 pockets to dig deeper · 0/2',
         ),
       ),
       findsOneWidget,

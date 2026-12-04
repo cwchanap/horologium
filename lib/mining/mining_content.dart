@@ -153,11 +153,27 @@ String formatMiningUnits(double amount, {bool hpPrecision = false}) {
     if (amount >= 1000) return formatMiningCash(amount.floor());
     return amount == amount.roundToDouble()
         ? amount.toStringAsFixed(0)
-        : amount.toStringAsFixed(1);
+        : ((amount * 10 + 1e-9).floorToDouble() / 10).toStringAsFixed(1);
   }
   if (amount >= 1000) return formatMiningCash(amount.floor());
   // The epsilon keeps binary fractions such as 0.3 from truncating to 0.2.
   return ((amount * 10 + 1e-9).floorToDouble() / 10).toStringAsFixed(1);
+}
+
+/// Player copy for a locked technology site gate. A planet's starter site has
+/// no separate unlock step while its planet is locked, so name the planet.
+String technologyGateUnlockMessage(
+  MiningContentRegistry content,
+  MiningSiteId gateSite,
+  Set<MiningPlanetId> unlockedPlanetIds,
+) {
+  final planetId = content.planetForSite(gateSite);
+  final planet = content.planets[planetId]!;
+  if (planet.sites.first.id == gateSite &&
+      !unlockedPlanetIds.contains(planetId)) {
+    return 'Unlock ${planet.name} first.';
+  }
+  return 'Unlock the ${content.site(gateSite).name} site first.';
 }
 
 /// Formats a wait in whole minutes, rounding up so a nonzero wait never
@@ -331,8 +347,9 @@ class MiningContentRegistry {
     MiningSiteId.titaniumHighlands,
   ];
 
-  /// Clock safety net for offline accrual. Storage fills within four hours at
-  /// most, so this only guards against device clock jumps.
+  /// Clock safety net and offline progression horizon. Finite mines can stay
+  /// unfilled across repeated two-hour refill cycles, so this also caps real
+  /// production after 24 hours away.
   static const offlineAccrualCap = Duration(hours: 24);
 
   /// How long every site's storage holds at T1 with no technology: each

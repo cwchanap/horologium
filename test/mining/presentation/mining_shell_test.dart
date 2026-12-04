@@ -366,6 +366,7 @@ void expectThemedResultPanel(WidgetTester tester, Finder message) {
   expect(text.style?.fontFamily, 'Orbitron');
   expect(text.style?.fontSize, 13);
   expect(text.style?.fontWeight, FontWeight.w600);
+  expect(text.style?.fontFamilyFallback, const ['IBM Plex Mono']);
   expect(text.style?.color, MiningTheme.primaryText);
   expect(
     tester
@@ -1526,7 +1527,7 @@ void main() {
     );
     expect(
       find.bySemanticsLabel(
-        'Jump to Lodes band. Exhaust 2 seams to dig deeper · 0/2',
+        'Jump to Lodes band. Exhaust 2 pockets to dig deeper · 0/2',
       ),
       findsOneWidget,
     );
@@ -1584,7 +1585,7 @@ void main() {
     // selected: depth comes from digging, not from research.
     await tapGridCell(tester, _workflowLodeCell);
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('Exhaust 2 seams to dig deeper · 0/2'), findsWidgets);
+    expect(find.text('Exhaust 2 pockets to dig deeper · 0/2'), findsWidgets);
     expect(tester.takeException(), isNull);
     state = handles.controller.state;
     expect(state.sites[MiningSiteId.landingBasin]!.rigPlacements, hasLength(1));
@@ -1644,7 +1645,7 @@ void main() {
     );
     expect(
       find.bySemanticsLabel(
-        'Jump to Lodes band. Exhaust 2 seams to dig deeper · 0/2',
+        'Jump to Lodes band. Exhaust 2 pockets to dig deeper · 0/2',
       ),
       findsOneWidget,
     );

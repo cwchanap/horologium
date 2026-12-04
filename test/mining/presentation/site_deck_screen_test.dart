@@ -597,7 +597,7 @@ void main() {
           rigs: [
             MiningRigPlacement(
               tier: RigTier.t1,
-              cell: firstPlayableCell(landing, openBands: 4),
+              cell: firstPlayableCell(landing, openBands: 1),
             ),
           ],
         ),
