@@ -701,6 +701,14 @@ void main() {
       'Exhaust 2 seams to dig deeper · 0/2',
     );
     expect(
+      layoutFor(const {0}).bandLockMessage(MiningBand.lodes),
+      'Exhaust 2 pockets to dig deeper · 1/2',
+    );
+    expect(
+      layoutFor(const {0, 1}).bandLockMessage(MiningBand.motherlode),
+      'Exhaust 2 seams to dig deeper · 0/2',
+    );
+    expect(
       layoutFor(const {0, 1, 4, 5, 7}).bandLockMessage(MiningBand.motherlode),
       'Exhaust 2 lodes to dig deeper · 1/2',
     );

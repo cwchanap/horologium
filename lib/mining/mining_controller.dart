@@ -496,7 +496,11 @@ class MiningController {
     final gateSite = MiningContentRegistry.technologySiteGates[currentLevel];
     if (!candidate.state.sites[gateSite]!.unlocked) {
       return MiningActionResult.failure(
-        'Unlock the ${content.site(gateSite).name} site first.',
+        technologyGateUnlockMessage(
+          content,
+          gateSite,
+          candidate.state.unlockedPlanetIds,
+        ),
       );
     }
     final cost = MiningContentRegistry.technologyCosts[currentLevel];

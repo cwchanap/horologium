@@ -296,6 +296,8 @@ Future<void> pumpShell(
   EdgeInsets safeArea = EdgeInsets.zero,
   double textScale = 1.0,
   bool boldText = false,
+  double? letterSpacingOverride,
+  double? wordSpacingOverride,
   bool useViewSafeArea = false,
   ThemeData? theme,
 }) async {
@@ -357,15 +359,23 @@ Future<void> pumpShell(
       builder: useViewSafeArea
           ? (context, child) {
               final media = MediaQuery.of(context);
-              return MediaQuery(
-                data: media.copyWith(
-                  textScaler: TextScaler.linear(textScale),
-                  boldText: boldText || media.boldText,
-                  disableAnimations:
-                      disableAnimations || media.disableAnimations,
-                ),
-                child: child!,
-              );
+              final data = media
+                  .copyWith(
+                    textScaler: TextScaler.linear(textScale),
+                    boldText: boldText || media.boldText,
+                    disableAnimations:
+                        disableAnimations || media.disableAnimations,
+                  )
+                  .applyTextStyleOverrides(
+                    lineHeightScaleFactorOverride:
+                        media.lineHeightScaleFactorOverride,
+                    letterSpacingOverride:
+                        letterSpacingOverride ?? media.letterSpacingOverride,
+                    wordSpacingOverride:
+                        wordSpacingOverride ?? media.wordSpacingOverride,
+                    paragraphSpacingOverride: media.paragraphSpacingOverride,
+                  );
+              return MediaQuery(data: data, child: child!);
             }
           : null,
       home: useViewSafeArea

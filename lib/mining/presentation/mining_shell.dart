@@ -52,6 +52,7 @@ class MiningShell extends StatefulWidget {
   /// per platform typography and silently change wrapping).
   static const _messageStyle = TextStyle(
     fontFamily: 'Orbitron',
+    fontFamilyFallback: ['IBM Plex Mono'],
     fontSize: 13,
     fontWeight: FontWeight.w600,
     color: MiningTheme.primaryText,
@@ -1272,6 +1273,9 @@ class _MiningShellState extends State<MiningShell>
           media.size.width,
           media.textScaler,
           ambientTextStyle,
+          media.boldText,
+          media.letterSpacingOverride,
+          media.wordSpacingOverride,
         );
         final leftWidth = math.min(420.0, sellLeft - 12 - (pad.left + 16));
         if (leftWidth > 0) {

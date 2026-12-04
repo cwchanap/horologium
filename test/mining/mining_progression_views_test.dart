@@ -80,6 +80,22 @@ void main() {
       expect(extraction.disabledReason, 'Unlock the Carbon Ridge site first.');
     });
 
+    test('a planet-locked starter-site gate names the planet', () {
+      final view = TechnologySheetView.from(
+        state: stateWith(
+          now: now,
+          cash: 800,
+          technology: const TechnologyLevels(extraction: 3),
+        ),
+        content: content,
+      );
+
+      expect(
+        view.track(TechnologyTrack.extraction).disabledReason,
+        'Unlock Lunar Frontier first.',
+      );
+    });
+
     test('insufficient cash blocks purchase when the gate is unlocked', () {
       final view = TechnologySheetView.from(
         state: stateWith(now: now, cash: 200),

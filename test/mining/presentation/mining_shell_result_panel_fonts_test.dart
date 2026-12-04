@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:horologium/mining/mining_content.dart';
+import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/mining_save_repository.dart';
 import 'package:horologium/mining/mining_state.dart';
 import 'package:horologium/mining/presentation/mine_site_screen.dart';
@@ -449,6 +450,82 @@ void main() {
           'bold Text ${rendered.height} at panel width ${panel.width}',
     );
   });
+
+  testWidgets(
+    'portrait locked-band notice measures Sell with bold and spacing overrides',
+    (tester) async {
+      swallowOnlyChromeOverflows();
+      final repository = CountingMiningSaveRepository();
+      final base = MiningSave.initial(nowUtc: miningShellTestStart);
+      await repository.save(
+        base.copyWith(
+          sites: {
+            ...base.sites,
+            MiningSiteId.landingBasin: base.sites[MiningSiteId.landingBasin]!
+                .copyWith(storedAmount: 249999.75),
+          },
+        ),
+      );
+      await pumpShell(
+        tester,
+        repository: repository,
+        viewport: const Size(390, 844),
+        safeArea: EdgeInsets.zero,
+        useViewSafeArea: true,
+        boldText: true,
+        letterSpacingOverride: 3,
+        wordSpacingOverride: 6,
+      );
+
+      final enter = find.byKey(const Key('site-card-landingBasin-enter'));
+      await tester.ensureVisible(enter);
+      await tester.pump();
+      await tester.tap(enter);
+      await tester.pump();
+      await tapGridCell(tester, const MiningGridCell(0, 15));
+      await tester.pump();
+      tester.view.physicalSize = const Size(320, 480);
+      await tester.pump();
+
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('mining-result-panel')),
+          matching: find.textContaining('Exhaust 2 pockets'),
+        ),
+        findsOneWidget,
+      );
+      final panel = tester.getRect(
+        find.byKey(const Key('mining-result-panel')),
+      );
+      final sell = tester.getRect(
+        find
+            .ancestor(
+              of: find.byKey(const Key('mine-site-sell')),
+              matching: find.byType(Column),
+            )
+            .first,
+      );
+      final theme = Theme.of(tester.element(find.byType(MaterialApp)));
+      final expectedSellLeft = portraitMineSellLeft(
+        320,
+        const TextScaler.linear(1),
+        theme.textTheme.bodyMedium!,
+        true,
+        3,
+        6,
+      );
+      expect(
+        panel.width,
+        moreOrLessEquals(expectedSellLeft - 12 - 16, epsilon: .5),
+        reason: 'panel $panel must use the overridden worst-case Sell width',
+      );
+      expect(
+        panel.right,
+        lessThanOrEqualTo(sell.left - 12 + .5),
+        reason: 'panel $panel must end left of the overridden Sell $sell',
+      );
+    },
+  );
 
   testWidgets('measurement guard keeps very small usable widths finite', (
     tester,

@@ -1869,6 +1869,23 @@ void main() {
       expect(locked.state.technology.extraction, 1);
     });
 
+    test('a planet-locked starter-site gate names the planet', () async {
+      final controller = await controllerOver(
+        MiningSaveRepository(),
+        seed: seededSave(
+          clock.now,
+          cash: 500,
+          technology: const TechnologyLevels(extraction: 3),
+        ),
+      );
+
+      final blocked = await controller.purchaseTechnology(
+        TechnologyTrack.extraction,
+      );
+
+      expect(blocked.message, 'Unlock Lunar Frontier first.');
+    });
+
     test(
       'planet unlock seeds two rigs, first site, and active planet',
       () async {
