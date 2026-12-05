@@ -7581,6 +7581,62 @@ void main() {
       expect(_dragMineSite(tester).dragSource, isNull);
     });
 
+    testWidgets('a refresh that invalidates the source swallows an outside '
+        'release', (tester) async {
+      final clock = TestClock(_start);
+      final repository = CountingMiningSaveRepository();
+      await repository.save(MiningSave.initial(nowUtc: _start));
+      final effects = FakeBackgroundMusicPlayer();
+      final audio = AudioManager(
+        backgroundMusicPlayer: FakeBackgroundMusicPlayer(),
+        soundEffectPlayer: effects,
+      );
+      addTearDown(audio.dispose);
+      await pumpShell(
+        tester,
+        repository: repository,
+        clock: clock,
+        audioManager: audio,
+      );
+      await _enterLanding(tester);
+
+      final gesture = await tester.startGesture(
+        const Offset(180, 320),
+        pointer: 75,
+      );
+      final source = _dragDockSource(tester, bay: DockBayId.b1, pointer: 75);
+      await _dragBegin(tester, source);
+
+      // The source bay is consumed out of band; the next tick publishes that
+      // save and must not leave the stale source live.
+      await shellHandles(
+        tester,
+      ).controller.mergeDockRigs(DockBayId.b1, DockBayId.b2);
+      await pumpMiningTick(tester, clock);
+      expect(
+        _dragMineSite(tester).dragSource,
+        isNull,
+        reason: 'the refresh clears a source whose bay changed',
+      );
+
+      final saves = repository.saveCount;
+      final rejects = effects.playedAssets
+          .where((path) => path == 'audio/reject.wav')
+          .length;
+      await gesture.up();
+      await tester.pump();
+      _dragMineSite(tester).onDragEnd!(source);
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('Drop on a highlighted target.'), findsNothing);
+      expect(
+        effects.playedAssets.where((path) => path == 'audio/reject.wav'),
+        hasLength(rejects),
+      );
+      expect(repository.saveCount, saves);
+      expect(_dragMineSite(tester).dragSource, isNull);
+    });
+
     testWidgets('navigation during a drop save leaves no hidden selection', (
       tester,
     ) async {
@@ -7879,6 +7935,19 @@ void main() {
       final before = screen.view.movableCellsByRig[_landingMotherlodeCell]!;
       expect(before, contains(landingRigCell));
 
+      // Hold one raw hover across the tick; the blocked copy must come from the
+      // freshly published view, not a snapshot taken at hover time.
+      var hover = tester.state<MineSiteScreenState>(
+        find.byType(MineSiteScreen),
+      );
+      hover.hoverCell(landingRigCell);
+      expect(hover.hoveredCell, landingRigCell);
+      expect(
+        hover.dragHoverHint,
+        isNull,
+        reason: 'the hovered move is legal before the cargo tick',
+      );
+
       await pumpMiningTick(tester, clock);
       screen = _dragMineSite(tester);
       expect(screen.dragSource, same(source));
@@ -7887,18 +7956,72 @@ void main() {
         screen.view.movableCellsByRig[_landingMotherlodeCell]!,
         isNot(contains(landingRigCell)),
       );
+      hover = tester.state<MineSiteScreenState>(find.byType(MineSiteScreen));
+      expect(
+        hover.hoveredCell,
+        landingRigCell,
+        reason: 'the raw hover geometry survives the refresh',
+      );
+      expect(hover.dragHoverHint, 'Sell cargo before moving this rig.');
 
       final saves = repository.saveCount;
       await _dragDropCell(tester, source, landingRigCell);
       expect(find.text('Sell cargo before moving this rig.'), findsOneWidget);
       expect(repository.saveCount, saves);
       expect(_dragMineSite(tester).dragSource, isNull);
+      hover = tester.state<MineSiteScreenState>(find.byType(MineSiteScreen));
+      expect(hover.hoveredCell, isNull);
+      expect(hover.dragHoverHint, isNull);
 
       // The consumed session cannot dispatch again on a late callback.
       screen.onGridDrop!(source, landingRigCell);
       await tester.pump(const Duration(milliseconds: 300));
       expect(repository.saveCount, saves);
       expect(find.text('Sell cargo before moving this rig.'), findsOneWidget);
+    });
+
+    testWidgets('bay hover copy comes from the live view and captured tier', (
+      tester,
+    ) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(_dragTierState());
+      await pumpShell(tester, repository: repository);
+      await _enterLanding(tester);
+
+      final source = _dragDockSource(tester, bay: DockBayId.b1);
+      await _dragBegin(tester, source);
+      var hover = tester.state<MineSiteScreenState>(
+        find.byType(MineSiteScreen),
+      );
+
+      hover.hoverBay(DockBayId.b1);
+      expect(hover.dragHoverHint, 'Choose two different dock bays.');
+      hover.hoverBay(DockBayId.b3);
+      expect(hover.dragHoverHint, 'Target dock bay is empty.');
+      hover.hoverBay(DockBayId.b2);
+      expect(
+        hover.dragHoverHint,
+        'Rigs must be the same tier.',
+        reason: 'the target rig rejects the captured source tier',
+      );
+
+      hover.hoverCell(landingRigCell);
+      expect(hover.hoveredBayId, isNull);
+      expect(
+        hover.dragHoverHint,
+        isNull,
+        reason: 'the same-tier placed rig is a legal upgrade target',
+      );
+
+      hover.clearDragHover();
+      expect(hover.hoveredCell, isNull);
+      expect(hover.dragHoverHint, isNull);
+
+      _dragMineSite(tester).onDragEnd!(source);
+      await tester.pump();
+      hover = tester.state<MineSiteScreenState>(find.byType(MineSiteScreen));
+      expect(hover.hoveredCell, isNull);
+      expect(hover.dragHoverHint, isNull);
     });
   });
 }

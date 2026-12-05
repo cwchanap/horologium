@@ -353,6 +353,13 @@ class _MiningShellState extends State<MiningShell>
     if (!_initialized) return;
     if (announceCargo) _announceFullCargo(_displayState);
     _displayState = _controller.state;
+    // The published save is the drag's source of truth: when the bay, tier, or
+    // placement it captured is gone, the session can never dispatch again.
+    final drag = _dragSource;
+    if (drag != null && !_rigDragSourceIsLive(drag)) {
+      _dragSource = null;
+      _dragPointerReleased = false;
+    }
     _displayNotifier.refresh(_controller.state);
     _reducedMotion =
         MediaQuery.maybeOf(context)?.disableAnimations ?? _reducedMotion;
@@ -749,28 +756,32 @@ class _MiningShellState extends State<MiningShell>
     _showResult(message);
   }
 
-  void _dispatchRigGridDrop(MiningRigDragSource source, MiningGridCell cell) {
+  /// The one completion path for every drag. The matching session is consumed
+  /// first, a busy shell rejects before any shared action, and a source the
+  /// freshly published save no longer matches is dropped silently.
+  void _finalizeRigDrag(MiningRigDragSource source, VoidCallback action) {
     if (!_consumeRigDrag(source) || !_initialized) return;
     if (_controller.isBusy) {
       _rejectRigDrop('Finishing previous action…');
       return;
     }
     if (!_rigDragSourceIsLive(source)) return;
-    _handleSiteGridCellTap(
-      cell,
-      sourceBay: source.bayId,
-      moveFrom: source.cell,
+    action();
+  }
+
+  void _dispatchRigGridDrop(MiningRigDragSource source, MiningGridCell cell) {
+    _finalizeRigDrag(
+      source,
+      () => _handleSiteGridCellTap(
+        cell,
+        sourceBay: source.bayId,
+        moveFrom: source.cell,
+      ),
     );
   }
 
   void _dispatchRigBayDrop(MiningRigDragSource source, DockBayId bayId) {
-    if (!_consumeRigDrag(source) || !_initialized) return;
-    if (_controller.isBusy) {
-      _rejectRigDrop('Finishing previous action…');
-      return;
-    }
-    if (!_rigDragSourceIsLive(source)) return;
-    _handleDockBayTap(bayId, source: source);
+    _finalizeRigDrag(source, () => _handleDockBayTap(bayId, source: source));
   }
 
   /// Outside both drop targets. Only a matching live session's genuine
@@ -779,7 +790,10 @@ class _MiningShellState extends State<MiningShell>
     final drag = _dragSource;
     if (drag == null || !drag.sameSession(source)) return;
     if (_dragPointerReleased) {
-      _rejectOutsideRigDrop();
+      _finalizeRigDrag(
+        source,
+        () => _rejectRigDrop('Drop on a highlighted target.'),
+      );
       return;
     }
     // The framework completion and the shell Listener share one pointer
@@ -788,19 +802,14 @@ class _MiningShellState extends State<MiningShell>
       final current = _dragSource;
       if (!mounted || current == null || !current.sameSession(source)) return;
       if (_dragPointerReleased) {
-        _rejectOutsideRigDrop();
+        _finalizeRigDrag(
+          source,
+          () => _rejectRigDrop('Drop on a highlighted target.'),
+        );
       } else {
         _clearRigDrag();
       }
     });
-  }
-
-  void _rejectOutsideRigDrop() {
-    final message = _controller.isBusy
-        ? 'Finishing previous action…'
-        : 'Drop on a highlighted target.';
-    _clearRigDrag();
-    _rejectRigDrop(message);
   }
 
   void _spawnRigTier(RigTier tier) {
