@@ -117,25 +117,17 @@ class MiningRigDragHint {
 /// The drag avatar's real global position. Flutter's first update after
 /// acceptance reports the down point while the avatar has already advanced by
 /// the accumulated slop delta, so sum the reported deltas instead of trusting
-/// [DragUpdateDetails.globalPosition]. An affinity restricts the avatar exactly
-/// as [Draggable] does.
+/// [DragUpdateDetails.globalPosition]. A drag `affinity` only picks the
+/// initiating recognizer; the avatar itself follows both axes, so both deltas
+/// accumulate.
 class MiningRigDragPointer {
   Offset _position = Offset.zero;
-  Axis? _axis;
 
-  /// [position] is the down point passed to `dragAnchorStrategy`; [axis] is
-  /// the live Draggable's affinity.
-  Offset anchor(Offset position, {Axis? axis}) {
-    _axis = axis;
-    return _position = position;
-  }
+  /// [position] is the down point passed to `dragAnchorStrategy`.
+  Offset anchor(Offset position) => _position = position;
 
   /// The avatar position after this update.
-  Offset advance(DragUpdateDetails details) => _position += switch (_axis) {
-    Axis.horizontal => Offset(details.delta.dx, 0),
-    Axis.vertical => Offset(0, details.delta.dy),
-    null => details.delta,
-  };
+  Offset advance(DragUpdateDetails details) => _position += details.delta;
 }
 
 /// A [Draggable] whose avatar data is minted per gesture: when its recognizer
@@ -148,6 +140,7 @@ class MiningRigDraggable extends Draggable<MiningRigDragData>
     required this.claim,
     required this.dataBuilder,
     this.onClaim,
+    this.onDragAborted,
     required super.child,
     required super.feedback,
     super.childWhenDragging,
@@ -165,6 +158,8 @@ class MiningRigDraggable extends Draggable<MiningRigDragData>
   final MiningRigDragData Function(MiningRigDragBinding binding) dataBuilder;
   @override
   final bool Function(MiningRigDragBinding binding)? onClaim;
+  @override
+  final void Function(MiningRigDragBinding binding)? onDragAborted;
 
   @override
   MultiDragGestureRecognizer createRecognizer(
@@ -191,6 +186,7 @@ class MiningRigLongPressDraggable extends LongPressDraggable<MiningRigDragData>
     required this.claim,
     required this.dataBuilder,
     this.onClaim,
+    this.onDragAborted,
     required super.child,
     required super.feedback,
     super.childWhenDragging,
@@ -207,6 +203,8 @@ class MiningRigLongPressDraggable extends LongPressDraggable<MiningRigDragData>
   final MiningRigDragData Function(MiningRigDragBinding binding) dataBuilder;
   @override
   final bool Function(MiningRigDragBinding binding)? onClaim;
+  @override
+  final void Function(MiningRigDragBinding binding)? onDragAborted;
 
   @override
   DelayedMultiDragGestureRecognizer createRecognizer(
@@ -236,6 +234,11 @@ mixin _MiningRigDraggable on Draggable<MiningRigDragData> {
   /// from ever drawing a ghost or feeding the shared pointer notifier.
   bool Function(MiningRigDragBinding binding)? get onClaim;
 
+  /// Runs when [onClaim] accepted but the framework declined to create the
+  /// avatar (a stale `maxSimultaneousDrags`), so the source ends its claim and
+  /// rolls the shell owner back silently instead of stranding it.
+  void Function(MiningRigDragBinding binding)? get onDragAborted;
+
   @override
   MiningRigDragData? get data {
     final binding = claim.binding;
@@ -256,7 +259,14 @@ mixin _MiningRigDraggable on Draggable<MiningRigDragData> {
     }
     final drag = onStart(position);
     // The recognizer accepted but the draggable refused another avatar.
-    if (drag == null) claim.end();
+    if (drag == null) {
+      final abort = onDragAborted;
+      if (abort != null) {
+        abort(binding);
+      } else {
+        claim.end();
+      }
+    }
     return drag;
   }
 }

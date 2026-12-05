@@ -8040,6 +8040,51 @@ void main() {
       expect(screen.hoveredCell, isNull);
     });
 
+    testWidgets('a grid scroll before the owner repaint clears a pre-repaint '
+        'hover', (tester) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(MiningSave.initial(nowUtc: _start));
+      await pumpShell(tester, repository: repository);
+      await _enterLanding(tester);
+      final target = await _revealGridCell(tester, _freeLandingDeployCell);
+
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.byKey(const ValueKey<String>('b1'))),
+        pointer: 131,
+      );
+      // Enter the map target before any repaint publishes the shell's owner.
+      await gesture.moveBy(const Offset(0, -24));
+      await gesture.moveTo(target);
+      final screen = tester.state<MineSiteScreenState>(
+        find.byType(MineSiteScreen),
+      );
+      expect(screen.hoveredCell, _freeLandingDeployCell);
+      expect(
+        tester.widget<MineSiteScreen>(find.byType(MineSiteScreen)).dragSource,
+        isNull,
+        reason: 'the hover landed before the owner repaint',
+      );
+
+      // A second finger scrolls the grid before that repaint. The cached cell
+      // is no longer under the pointer even though the props still show no
+      // drag, so the scroll must invalidate it without consulting them.
+      final scroll = await tester.startGesture(
+        tester.getCenter(find.byKey(const Key('mining-grid-scroll'))),
+        pointer: 132,
+      );
+      final pixels = _mapScrollPosition(tester).pixels;
+      await scroll.moveBy(const Offset(0, 20));
+      await scroll.moveBy(const Offset(0, 60));
+      expect(_mapScrollPosition(tester).pixels, isNot(pixels));
+      expect(screen.hoveredCell, isNull);
+
+      await scroll.up();
+      await gesture.up();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(_dragMineSite(tester).dragSource, isNull);
+      expect(screen.hoveredCell, isNull);
+    });
+
     testWidgets('a placed drag recalls before the shell repaints', (
       tester,
     ) async {
@@ -8128,13 +8173,68 @@ void main() {
       await tester.pump();
       await tester.pump();
 
+      // The whole padded label box (not only its Text) stays inside the inset.
       final label = tester.getRect(
-        find.text('RELEASE TO PLACE, UPGRADE, OR MERGE'),
+        find
+            .ancestor(
+              of: find.text('RELEASE TO PLACE, UPGRADE, OR MERGE'),
+              matching: find.byType(Container),
+            )
+            .first,
       );
       expect(label.left, greaterThanOrEqualTo(8));
       expect(label.top, greaterThanOrEqualTo(8));
       expect(label.right, lessThanOrEqualTo(874 - 8));
       expect(label.bottom, lessThanOrEqualTo(402 - 8));
+
+      await gesture.cancel();
+      await tester.pump();
+      expect(_dragMineSite(tester).dragSource, isNull);
+    });
+
+    testWidgets('an overflowing dock keeps both deltas in the first ghost '
+        'label clamp', (tester) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(MiningSave.initial(nowUtc: _start));
+      await pumpShell(
+        tester,
+        repository: repository,
+        viewport: const Size(640, 360),
+      );
+      await _enterLanding(tester);
+      await tester.pump();
+      expect(
+        tester
+            .widget<Draggable<MiningRigDragData>>(
+              find.byKey(const ValueKey<String>('fleet-bay-drag-b1')),
+            )
+            .affinity,
+        Axis.horizontal,
+        reason: 'the dock actually overflows in this layout',
+      );
+
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.byKey(const ValueKey<String>('b1'))),
+        pointer: 113,
+      );
+      // One sideways-start move that also pushes to the top: the avatar
+      // follows both axes, so the clamp tracker must accumulate both.
+      await gesture.moveTo(const Offset(500, 6));
+      await tester.pump();
+      await tester.pump();
+
+      final label = tester.getRect(
+        find
+            .ancestor(
+              of: find.text('RELEASE TO PLACE, UPGRADE, OR MERGE'),
+              matching: find.byType(Container),
+            )
+            .first,
+      );
+      expect(label.left, greaterThanOrEqualTo(8));
+      expect(label.top, greaterThanOrEqualTo(8));
+      expect(label.right, lessThanOrEqualTo(640 - 8));
+      expect(label.bottom, lessThanOrEqualTo(360 - 8));
 
       await gesture.cancel();
       await tester.pump();
@@ -8382,6 +8482,61 @@ void main() {
         hasLength(1),
       );
       expect(repository.saveCount, saves);
+      expect(_dragMineSite(tester).dragSource, isNull);
+    });
+
+    testWidgets('a declined pre-repaint avatar rolls the shell claim back '
+        'silently', (tester) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(_dragTierState());
+      final effects = FakeBackgroundMusicPlayer();
+      final audio = AudioManager(
+        backgroundMusicPlayer: FakeBackgroundMusicPlayer(),
+        soundEffectPlayer: effects,
+      );
+      addTearDown(audio.dispose);
+      await pumpShell(tester, repository: repository, audioManager: audio);
+      await _enterLanding(tester);
+      final point = await _revealGridCell(tester, landingRigCell);
+      final saves = repository.saveCount;
+
+      // The placed finger waits on its long-press timer while a dock drag owns
+      // the shell.
+      final placed = await tester.startGesture(point, pointer: 141);
+      final dock = await tester.startGesture(
+        tester.getCenter(find.byKey(const ValueKey<String>('b1'))),
+        pointer: 142,
+      );
+      await dock.moveBy(const Offset(0, -24));
+      await tester.pump();
+      expect(_dragMineSite(tester).dragSource, isNotNull);
+
+      // The dock is cancelled, and the placed timer fires before the repaint
+      // that re-enables its avatar: the framework declines the new avatar but
+      // the shell already accepted the claim.
+      await dock.cancel();
+      await tester.binding.delayed(const Duration(milliseconds: 600));
+      await tester.pump();
+      await tester.pump();
+
+      expect(_dragMineSite(tester).dragSource, isNull);
+      expect(find.byKey(const Key('mining-rig-drag-ghost')), findsNothing);
+      expect(repository.saveCount, saves);
+      expect(
+        effects.playedAssets.where((path) => path == 'audio/reject.wav'),
+        isEmpty,
+        reason: 'the rollback is silent',
+      );
+      expect(find.text('Drop on a highlighted target.'), findsNothing);
+
+      // The next real drag still works.
+      await placed.up();
+      await tester.pump();
+      final again = await tester.startGesture(point, pointer: 143);
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(_dragMineSite(tester).dragSource, isNotNull);
+      await again.cancel();
+      await tester.pump();
       expect(_dragMineSite(tester).dragSource, isNull);
     });
 
