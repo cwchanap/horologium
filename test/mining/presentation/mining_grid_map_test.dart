@@ -281,6 +281,7 @@ class _DragMapHarness extends StatefulWidget {
     required this.view,
     this.onCellTap,
     this.onRigMove,
+    this.onDragPointer,
     this.initialSource,
     this.hoveredCell,
     this.upperHudHitRect,
@@ -289,6 +290,7 @@ class _DragMapHarness extends StatefulWidget {
   final MineSiteView view;
   final ValueChanged<MiningGridCell>? onCellTap;
   final void Function(MiningGridCell, MiningGridCell)? onRigMove;
+  final ValueChanged<Offset>? onDragPointer;
   final MiningRigDragSource? initialSource;
   final MiningGridCell? hoveredCell;
   final Rect? upperHudHitRect;
@@ -314,6 +316,8 @@ class _DragMapHarnessState extends State<_DragMapHarness> {
   /// Repaints with a fresh view, mirroring a shell refresh tick without
   /// replacing the drag wrapper.
   void refreshView(MineSiteView view) => setState(() => _view = view);
+
+  void cancelDrag() => setState(() => source = null);
 
   MiningRigDragSource? _resolve(Object session) {
     final current = source;
@@ -351,6 +355,7 @@ class _DragMapHarnessState extends State<_DragMapHarness> {
     },
     onGridDrop: (droppedSource, cell) => dropped.add(cell),
     onDragHover: (_, cell) => setState(() => hovered = cell),
+    onDragPointer: widget.onDragPointer,
     onRigMove: widget.onRigMove,
   );
 }
@@ -3010,6 +3015,7 @@ void main() {
       );
       final harness = await _pumpDragMap(tester, view);
       final point = await _revealCell(tester, cell);
+      harness.ended = null;
       final before = _position(tester).pixels;
       final delta = before > 0 ? const Offset(0, 60) : const Offset(0, -60);
 
@@ -3020,6 +3026,11 @@ void main() {
         harness.source,
         isNull,
         reason: 'a swipe never lifts the rig (${siteId.name})',
+      );
+      expect(
+        harness.ended,
+        isNull,
+        reason: 'a swipe never completes a rig drag (${siteId.name})',
       );
 
       final lifted = await _revealCell(tester, cell);
@@ -3060,6 +3071,49 @@ void main() {
       expect(harness.source, isNull);
       expect(harness.dropped, isEmpty);
     }
+  });
+
+  testWidgets('a force-cancelled placed drag cannot move the next drag '
+      'pointer', (tester) async {
+    const first = MiningGridCell(0, 14);
+    const second = MiningGridCell(1, 14);
+    final positions = <Offset>[];
+    final view = _view(
+      MiningSiteId.landingBasin,
+      rigs: const [
+        MiningRigPlacement(tier: RigTier.t1, cell: first),
+        MiningRigPlacement(tier: RigTier.t1, cell: second),
+      ],
+    );
+    final harness = await _pumpDragMap(
+      tester,
+      view,
+      onDragPointer: positions.add,
+    );
+
+    final stale = await _liftRig(tester, first, pointer: 71);
+    expect(harness.source!.cell, first);
+    await stale.moveBy(const Offset(8, 0));
+    await tester.pump();
+    expect(positions, isNotEmpty);
+
+    harness.cancelDrag();
+    await tester.pump();
+    expect(harness.source, isNull);
+
+    final active = await _liftRig(tester, second, pointer: 72);
+    expect(harness.source!.cell, second);
+    await active.moveBy(const Offset(8, 0));
+    await tester.pump();
+    final beforeStaleMove = positions.last;
+
+    await stale.moveBy(const Offset(32, 0));
+    await tester.pump();
+    expect(positions.last, beforeStaleMove);
+
+    await stale.cancel();
+    await active.cancel();
+    await tester.pump();
   });
 
   testWidgets('the grid target maps the scaled, scrolled pointer and rejects '
@@ -3277,10 +3331,15 @@ void main() {
         for (final deposit in firstByDeposit.keys) moveLabel(deposit),
       ]),
     );
-    final chosen = actions.entries.first;
-    chosen.value();
-    await tester.pump();
-    expect(moves.single, (cell, firstByDeposit.entries.first.value));
+    for (final entry in firstByDeposit.entries) {
+      final action = actions.entries.singleWhere(
+        (candidate) => candidate.key.label == moveLabel(entry.key),
+      );
+      moves.clear();
+      action.value();
+      await tester.pump();
+      expect(moves.single, (cell, entry.value), reason: action.key.label);
+    }
 
     final semanticsNode = tester.getSemantics(nodeFinder);
     semanticsNode.owner!.performAction(semanticsNode.id, SemanticsAction.tap);
@@ -3411,6 +3470,7 @@ Future<_DragMapHarnessState> _pumpDragMap(
   Rect? upperHudHitRect,
   ValueChanged<MiningGridCell>? onCellTap,
   void Function(MiningGridCell, MiningGridCell)? onRigMove,
+  ValueChanged<Offset>? onDragPointer,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
@@ -3429,6 +3489,7 @@ Future<_DragMapHarnessState> _pumpDragMap(
           upperHudHitRect: upperHudHitRect,
           onCellTap: onCellTap,
           onRigMove: onRigMove,
+          onDragPointer: onDragPointer,
         ),
       ),
     ),
