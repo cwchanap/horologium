@@ -3291,7 +3291,7 @@ void main() {
         landing.perimeterCellsByDeposit[landing.deposits[mineIndex]]!.toList();
 
     test(
-      'a public deploy then move saves once without dock or cash changes',
+      'public deploy, merge, upgrade, move and recall survive reload',
       () async {
         final repository = CountingMiningSaveRepository();
         final controller = await controllerOver(
@@ -3307,6 +3307,7 @@ void main() {
         );
         final pocket = cellsOn(0).first;
         final otherPocket = cellsOn(1).first;
+        final thirdPocket = cellsOn(2).first;
         expect(
           (await controller.deployRig(
             DockBayId.b1,
@@ -3346,6 +3347,77 @@ void main() {
         expect(moved.storedAmount, 1.25);
         expect(controller.state.lastAccruedAtUtc, clock.now);
 
+        // Buy, merge, then upgrade: two T1 dock rigs merge into T2, and one
+        // bought T1 fuses into the placed T1 to raise it to T2.
+        expect((await controller.spawnRig()).isSuccess, isTrue);
+        expect((await controller.spawnRig()).isSuccess, isTrue);
+        expect(controller.state.cash, 50);
+        expect(
+          (await controller.mergeDockRigs(
+            DockBayId.b1,
+            DockBayId.b2,
+          )).isSuccess,
+          isTrue,
+        );
+        expect(controller.state.docks[MiningPlanetId.homeworld], {
+          DockBayId.b1: null,
+          DockBayId.b2: RigTier.t2,
+          DockBayId.b3: null,
+          DockBayId.b4: null,
+        });
+        expect((await controller.spawnRig()).isSuccess, isTrue);
+        expect(controller.state.cash, 25);
+        expect(
+          (await controller.upgradePlacedRig(
+            DockBayId.b1,
+            MiningSiteId.landingBasin,
+            otherPocket,
+          )).isSuccess,
+          isTrue,
+        );
+        expect(
+          controller.state.sites[MiningSiteId.landingBasin]!.rigPlacements,
+          [MiningRigPlacement(tier: RigTier.t2, cell: otherPocket)],
+        );
+
+        // The upgraded tier travels with the rig, not the cell.
+        expect(
+          (await controller.moveRig(
+            MiningSiteId.landingBasin,
+            otherPocket,
+            thirdPocket,
+          )).isSuccess,
+          isTrue,
+        );
+        expect(
+          controller.state.sites[MiningSiteId.landingBasin]!.rigPlacements,
+          [MiningRigPlacement(tier: RigTier.t2, cell: thirdPocket)],
+        );
+        final savesBeforeRecall = repository.saveCount;
+
+        // Cargo cannot fit the zero-rig post-recall capacity, so sell first.
+        final sale = await controller.sellAllCargo();
+        expect(sale.isSuccess, isTrue);
+        expect(
+          (await controller.recallRig(
+            MiningSiteId.landingBasin,
+            thirdPocket,
+          )).isSuccess,
+          isTrue,
+        );
+        expect(
+          controller.state.sites[MiningSiteId.landingBasin]!.rigPlacements,
+          isEmpty,
+        );
+        expect(controller.state.docks[MiningPlanetId.homeworld], {
+          DockBayId.b1: RigTier.t2,
+          DockBayId.b2: RigTier.t2,
+          DockBayId.b3: null,
+          DockBayId.b4: null,
+        });
+        expect(controller.state.cash, 25 + sale.revenue!);
+        expect(repository.saveCount, savesBeforeRecall + 2);
+
         final reloaded = MiningController(
           content: _content,
           repository: MiningSaveRepository(),
@@ -3354,6 +3426,11 @@ void main() {
         await reloaded.initialize();
         expect(reloaded.recoveredFromInvalidSave, isFalse);
         expect(reloaded.state, controller.state);
+        expect(
+          reloaded.state.docks[MiningPlanetId.homeworld]![DockBayId.b1],
+          RigTier.t2,
+          reason: 'the recalled upgraded rig survives reload',
+        );
       },
     );
 
@@ -3447,7 +3524,18 @@ void main() {
           ),
         ),
       );
-      final before = controller.state.toJson();
+      final before = controller.state;
+      final beforeJson = before.toJson();
+
+      // A rejected move still accrues a candidate to this later instant, so
+      // publishing it would change both the cargo and the saved anchor.
+      clock.now = clock.now.add(const Duration(seconds: 10));
+      final candidate = controller.simulation.accrue(before, clock.now).state;
+      expect(candidate.lastAccruedAtUtc, clock.now);
+      expect(
+        candidate.sites[MiningSiteId.landingBasin]!.storedAmount,
+        greaterThan(before.sites[MiningSiteId.landingBasin]!.storedAmount),
+      );
 
       Future<void> expectRejected(
         MiningSiteId siteId,
@@ -3460,7 +3548,7 @@ void main() {
         expect(result.message, message);
         expect(result.masteredPlanetId, isNull);
         expect(repository.saveCount, 0, reason: message);
-        expect(controller.state.toJson(), before, reason: message);
+        expect(controller.state.toJson(), beforeJson, reason: message);
       }
 
       await expectRejected(
@@ -3516,6 +3604,12 @@ void main() {
         n1Cell,
         n2Cell,
         'Unlock this site first.',
+      );
+
+      expect(controller.state.lastAccruedAtUtc, before.lastAccruedAtUtc);
+      expect(
+        controller.state.sites[MiningSiteId.landingBasin]!.storedAmount,
+        before.sites[MiningSiteId.landingBasin]!.storedAmount,
       );
     });
 
@@ -3608,11 +3702,16 @@ void main() {
           fractionalExact,
         );
 
-        // Above the same capacity the exact amount must sell first.
+        // Above the same capacity the exact amount must sell first. The
+        // remainder is below double precision, so the display double reads
+        // exactly 1,800: only exact arithmetic can reject this move.
         final repository = CountingMiningSaveRepository();
         final overExact =
-            MiningAmount.decimal(1800) + MiningAmount.readRemainder('1/3');
+            MiningAmount.decimal(1800) +
+            MiningAmount.readRemainder('1/10000000000000');
         final overCargo = withExact(overExact);
+        expect(overCargo.storedAmount, 1800);
+        expect(overCargo.storedAmount > 1800, isFalse);
         expect(overCargo.cargoRemainder, isNotNull);
         final overController = await controllerOver(
           repository,
