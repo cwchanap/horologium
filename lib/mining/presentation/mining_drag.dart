@@ -1,5 +1,10 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/presentation/mining_theme.dart';
@@ -53,57 +58,290 @@ class MiningRigDragSource {
       cell == other.cell;
 }
 
-/// One source widget's pointer claims. The avatar payload carries this stable
-/// object; [begin] stores the session the source minted for the gesture, so a
-/// target resolves the exact gesture instead of a bay/cell+tier a later finger
-/// down on the same source could impersonate.
-class MiningRigDragClaim {
-  final List<int> _pending = <int>[];
-  Object? _session;
+/// The immutable binding of one rig drag to the gesture that started it: the
+/// pointer the source's own recognizer accepted and the session token its
+/// avatar carries. Minted once per gesture before the avatar is built and
+/// never reassigned while that avatar lives.
+@immutable
+class MiningRigDragBinding {
+  const MiningRigDragBinding({required this.pointer, required this.session});
 
-  /// Records a pointer down on the source. The oldest still-down pointer owns
-  /// the next drag, which is how a long press fires first for the first finger.
-  void down(int pointer) => _pending.add(pointer);
-
-  void up(int pointer) => _pending.remove(pointer);
-
-  /// The pointer that owns a start now: the pointer whose move event is being
-  /// dispatched when an ordinary drag wins the arena, else the oldest finger.
-  int? nextPointer({int? moving}) {
-    if (_pending.isEmpty) return null;
-    return _pending.contains(moving) ? moving : _pending.first;
-  }
-
-  /// Binds the gesture to [session] at [pointer]; false while another gesture
-  /// still owns the claim.
-  bool begin(int pointer, Object session) {
-    if (_session != null || !_pending.contains(pointer)) return false;
-    _session = session;
-    return true;
-  }
-
-  /// Releases the gesture; the avatar can never resolve this session again.
-  void end() {
-    _session = null;
-  }
-
-  bool owns(Object? session) =>
-      _session != null && identical(_session, session);
+  final int pointer;
+  final Object session;
 }
 
-/// The payload carried by a rig [Draggable]. [claim] ties the avatar to the
-/// gesture that started it; the shell-owned [MiningRigDragSource] stays the
-/// authority for the live pointer and captured tier.
-class MiningRigDragData {
-  const MiningRigDragData.dock(this.claim, DockBayId this.bayId, this.tier)
-    : cell = null;
-  const MiningRigDragData.cell(this.claim, MiningGridCell this.cell, this.tier)
-    : bayId = null;
+/// One source widget's live gesture. [bind] runs inside the source recognizer
+/// before the avatar exists and [end] after its completion, so a finger that
+/// later lands on the same bay or cell can never take over, impersonate, or
+/// clear the binding a live avatar carries.
+class MiningRigDragClaim {
+  MiningRigDragBinding? _binding;
 
-  final MiningRigDragClaim claim;
+  MiningRigDragBinding? get binding => _binding;
+
+  MiningRigDragBinding? bind(int pointer) {
+    if (_binding != null) return null;
+    return _binding = MiningRigDragBinding(pointer: pointer, session: Object());
+  }
+
+  void end() => _binding = null;
+}
+
+/// The payload carried by a rig [Draggable]. [binding] identifies the exact
+/// gesture, so both drop targets resolve its token against the shell's
+/// synchronous owner instead of a rebuilt bay/cell prop.
+class MiningRigDragData {
+  const MiningRigDragData.dock(this.binding, DockBayId this.bayId, this.tier)
+    : cell = null;
+  const MiningRigDragData.cell(
+    this.binding,
+    MiningGridCell this.cell,
+    this.tier,
+  ) : bayId = null;
+
+  final MiningRigDragBinding binding;
   final DockBayId? bayId;
   final MiningGridCell? cell;
   final RigTier tier;
+}
+
+/// Live release copy and the pointer it describes for the ghost label.
+@immutable
+class MiningRigDragHint {
+  const MiningRigDragHint({required this.label, required this.pointer});
+
+  final String? label;
+  final Offset pointer;
+}
+
+/// A [Draggable] whose avatar data is minted per gesture: when its recognizer
+/// accepts, the actual pointer is bound to [claim] and the avatar carries that
+/// immutable binding. [claim] must stay the same object for the widget's life.
+class MiningRigDraggable extends Draggable<MiningRigDragData>
+    with _MiningRigDraggable {
+  MiningRigDraggable({
+    super.key,
+    required this.claim,
+    required this.dataBuilder,
+    required super.child,
+    required super.feedback,
+    super.childWhenDragging,
+    super.affinity,
+    super.maxSimultaneousDrags,
+    super.onDragStarted,
+    super.onDragUpdate,
+    super.onDragEnd,
+    super.dragAnchorStrategy,
+  }) : super(data: null, feedbackOffset: Offset.zero, rootOverlay: true);
+
+  @override
+  final MiningRigDragClaim claim;
+  @override
+  final MiningRigDragData Function(MiningRigDragBinding binding) dataBuilder;
+
+  @override
+  MultiDragGestureRecognizer createRecognizer(
+    GestureMultiDragStartCallback onStart,
+  ) {
+    final recognizer = switch (affinity) {
+      Axis.horizontal => _RigHorizontalRecognizer(),
+      Axis.vertical => _RigVerticalRecognizer(),
+      null => _RigImmediateRecognizer(),
+    };
+    recognizer.onStart = (position) =>
+        _bindAndStart(recognizer.takeAcceptedPointer(), position, onStart);
+    return recognizer;
+  }
+}
+
+/// The long-press variant of [MiningRigDraggable]. Its delayed recognizer
+/// marks the pointer of the per-finger state whose timer actually fired, so a
+/// second finger that moved first cannot own the placed rig's lift.
+class MiningRigLongPressDraggable extends LongPressDraggable<MiningRigDragData>
+    with _MiningRigDraggable {
+  MiningRigLongPressDraggable({
+    super.key,
+    required this.claim,
+    required this.dataBuilder,
+    required super.child,
+    required super.feedback,
+    super.childWhenDragging,
+    super.maxSimultaneousDrags,
+    super.onDragStarted,
+    super.onDragUpdate,
+    super.onDragEnd,
+    super.dragAnchorStrategy,
+  }) : super(data: null, feedbackOffset: Offset.zero, rootOverlay: true);
+
+  @override
+  final MiningRigDragClaim claim;
+  @override
+  final MiningRigDragData Function(MiningRigDragBinding binding) dataBuilder;
+
+  @override
+  DelayedMultiDragGestureRecognizer createRecognizer(
+    GestureMultiDragStartCallback onStart,
+  ) {
+    final recognizer = _RigDelayedRecognizer(delay: delay);
+    recognizer.onStart = (position) {
+      final drag = _bindAndStart(
+        recognizer.takeAcceptedPointer(),
+        position,
+        onStart,
+      );
+      if (drag != null && hapticFeedbackOnStart) {
+        HapticFeedback.selectionClick();
+      }
+      return drag;
+    };
+    return recognizer;
+  }
+}
+
+mixin _MiningRigDraggable on Draggable<MiningRigDragData> {
+  MiningRigDragClaim get claim;
+  MiningRigDragData Function(MiningRigDragBinding binding) get dataBuilder;
+
+  @override
+  MiningRigDragData? get data {
+    final binding = claim.binding;
+    return binding == null ? null : dataBuilder(binding);
+  }
+
+  Drag? _bindAndStart(
+    int? pointer,
+    Offset position,
+    GestureMultiDragStartCallback onStart,
+  ) {
+    final binding = pointer == null ? null : claim.bind(pointer);
+    if (binding == null) return null;
+    final drag = onStart(position);
+    // The recognizer accepted but the draggable refused another avatar.
+    if (drag == null) claim.end();
+    return drag;
+  }
+}
+
+/// Records the pointer of the arena entry that [acceptGesture] just accepted.
+/// The immediate and directional recognizers call their starter synchronously
+/// from there, so the start callback reads exactly that pointer.
+mixin _AcceptedPointer on MultiDragGestureRecognizer {
+  int? _acceptedPointer;
+
+  @override
+  void acceptGesture(int pointer) {
+    _acceptedPointer = pointer;
+    super.acceptGesture(pointer);
+  }
+
+  int? takeAcceptedPointer() {
+    final pointer = _acceptedPointer;
+    _acceptedPointer = null;
+    return pointer;
+  }
+}
+
+class _RigImmediateRecognizer extends ImmediateMultiDragGestureRecognizer
+    with _AcceptedPointer {}
+
+class _RigHorizontalRecognizer extends HorizontalMultiDragGestureRecognizer
+    with _AcceptedPointer {}
+
+class _RigVerticalRecognizer extends VerticalMultiDragGestureRecognizer
+    with _AcceptedPointer {}
+
+/// A delayed recognizer whose per-pointer state owns its pointer, including
+/// when the arena accepted it before the long-press timer fired.
+class _RigDelayedRecognizer extends DelayedMultiDragGestureRecognizer {
+  _RigDelayedRecognizer({super.delay});
+
+  int? _acceptedPointer;
+
+  @override
+  MultiDragPointerState createNewPointerState(PointerDownEvent event) =>
+      _RigDelayedPointerState(
+        event.position,
+        event.kind,
+        gestureSettings,
+        delay,
+        event.pointer,
+        (pointer) => _acceptedPointer = pointer,
+      );
+
+  int? takeAcceptedPointer() {
+    final pointer = _acceptedPointer;
+    _acceptedPointer = null;
+    return pointer;
+  }
+}
+
+/// Mirrors Flutter's delayed pointer state so the starter can carry the
+/// state's own pointer. Only [accepted] differs: it marks that pointer
+/// immediately before the starter runs.
+class _RigDelayedPointerState extends MultiDragPointerState {
+  _RigDelayedPointerState(
+    super.initialPosition,
+    super.kind,
+    super.gestureSettings,
+    this.delay,
+    this.pointer,
+    this.markPointer,
+  ) {
+    _timer = Timer(delay, _delayPassed);
+  }
+
+  final Duration delay;
+  final int pointer;
+  final void Function(int pointer) markPointer;
+  Timer? _timer;
+  void Function()? _starter;
+
+  void _delayPassed() {
+    assert(_timer != null);
+    assert(pendingDelta != null);
+    _timer = null;
+    if (_starter != null) {
+      _starter!();
+      _starter = null;
+    } else {
+      resolve(GestureDisposition.accepted);
+    }
+  }
+
+  @override
+  void accepted(GestureMultiDragStartCallback starter) {
+    assert(_starter == null);
+    void start() {
+      markPointer(pointer);
+      starter(initialPosition);
+    }
+
+    if (_timer == null) {
+      start();
+    } else {
+      _starter = start;
+    }
+  }
+
+  @override
+  void checkForResolutionAfterMove() {
+    if (_timer == null) {
+      assert(_starter != null);
+      return;
+    }
+    if (pendingDelta!.distance > computeHitSlop(kind, gestureSettings)) {
+      resolve(GestureDisposition.rejected);
+      _timer?.cancel();
+      _timer = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _timer = null;
+    super.dispose();
+  }
 }
 
 /// The single pointer-transparent tier ghost under an active rig drag.
@@ -114,22 +352,22 @@ class MiningRigDragGhost extends StatelessWidget {
 
   /// Live release copy for layouts whose label area cannot hold the full
   /// sentence (the landscape FLEET rail). Null hides the label.
-  final ValueListenable<String?>? hint;
+  final ValueListenable<MiningRigDragHint?>? hint;
 
   @override
   Widget build(BuildContext context) {
     final hint = this.hint;
-    return FractionalTranslation(
-      translation: const Offset(-.5, -1.1),
-      child: IgnorePointer(
-        child: ExcludeSemantics(
-          child: SizedBox(
-            key: const Key('mining-rig-drag-ghost'),
-            width: 64,
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Column(
+    return SizedBox(
+      key: const Key('mining-rig-drag-ghost'),
+      width: 64,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          FractionalTranslation(
+            translation: const Offset(-.5, -1.1),
+            child: IgnorePointer(
+              child: ExcludeSemantics(
+                child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Image.asset(
@@ -154,48 +392,69 @@ class MiningRigDragGhost extends StatelessWidget {
                     ),
                   ],
                 ),
-                if (hint != null)
-                  Positioned(
-                    top: -24,
-                    left: -52,
-                    width: 168,
-                    child: ValueListenableBuilder<String?>(
-                      valueListenable: hint,
-                      builder: (context, label, _) => label == null
-                          ? const SizedBox.shrink()
-                          : Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
-                                vertical: 3,
-                              ),
-                              decoration: BoxDecoration(
-                                color: const Color(0xE6060A10),
-                                borderRadius: BorderRadius.circular(6),
-                                border: Border.all(
-                                  color: MiningTheme.accent.withValues(
-                                    alpha: .6,
-                                  ),
-                                ),
-                              ),
-                              child: Text(
-                                label,
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 9,
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: .3,
-                                  height: 1.2,
-                                ),
-                              ),
-                            ),
-                    ),
-                  ),
-              ],
+              ),
             ),
           ),
-        ),
+          if (hint != null) _GhostHintLabel(hint: hint),
+        ],
       ),
     );
   }
+}
+
+/// The full release copy beside the ghost. The feedback's origin is the
+/// pointer, so the label is clamped into the viewport from the live pointer
+/// instead of extending off-screen at an edge.
+class _GhostHintLabel extends StatelessWidget {
+  const _GhostHintLabel({required this.hint});
+
+  final ValueListenable<MiningRigDragHint?> hint;
+
+  @override
+  Widget build(BuildContext context) =>
+      ValueListenableBuilder<MiningRigDragHint?>(
+        valueListenable: hint,
+        builder: (context, value, _) {
+          final label = value?.label;
+          if (label == null) return const SizedBox.shrink();
+          final pointer = value!.pointer;
+          final viewport = MediaQuery.sizeOf(context);
+          final width = math.min(168.0, viewport.width - 16);
+          final left = (pointer.dx - width / 2).clamp(
+            8.0,
+            math.max(8.0, viewport.width - width - 8),
+          );
+          // Above the ghost unless the pointer is too close to the top.
+          final top = (pointer.dy >= 128 ? pointer.dy - 120 : pointer.dy + 24)
+              .clamp(8.0, math.max(8.0, viewport.height - 48));
+          return Positioned(
+            left: left - pointer.dx,
+            top: top - pointer.dy,
+            width: width,
+            child: ExcludeSemantics(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                decoration: BoxDecoration(
+                  color: const Color(0xE6060A10),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(
+                    color: MiningTheme.accent.withValues(alpha: .6),
+                  ),
+                ),
+                child: Text(
+                  label,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 9,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: .3,
+                    height: 1.2,
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      );
 }
