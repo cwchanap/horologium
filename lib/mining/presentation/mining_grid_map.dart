@@ -316,10 +316,10 @@ class _MiningGridMapState extends State<MiningGridMap> {
   }
 
   /// A moving grid invalidates the raw hover: the cell under the pointer is no
-  /// longer the target the release hint described.
-  void _handleDragScroll() {
-    if (widget.dragSource != null) widget.onDragHover?.call(null, null);
-  }
+  /// longer the target the release hint described. This must not consult the
+  /// painted source: a hover resolved synchronously before the owner repaint
+  /// still belongs to a live drag.
+  void _handleDragScroll() => widget.onDragHover?.call(null, null);
 
   MiningRigDragClaim _claimFor(MiningGridCell cell) =>
       _cellClaims.putIfAbsent(cell, MiningRigDragClaim.new);
@@ -2063,6 +2063,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
         claim: claim,
         dataBuilder: (binding) => MiningRigDragData.cell(binding, cell, tier),
         onClaim: (binding) => _claimCellDrag(cell, binding),
+        onDragAborted: (_) => _endCellDrag(cell),
         maxSimultaneousDrags: widget.dragSource == null ? 1 : 0,
         dragAnchorStrategy: (draggable, context, position) {
           widget.onDragPointer?.call(_dragPointer.anchor(position));
