@@ -7988,6 +7988,58 @@ void main() {
       expect(_dragMineSite(tester).dragSource, isNull);
     });
 
+    testWidgets('a target hover resolved before the repaint survives it', (
+      tester,
+    ) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(MiningSave.initial(nowUtc: _start));
+      await pumpShell(tester, repository: repository);
+      await _enterLanding(tester);
+      final target = await _revealGridCell(tester, _freeLandingDeployCell);
+
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.byKey(const ValueKey<String>('b1'))),
+        pointer: 103,
+      );
+      // Enter the map target before any repaint publishes the shell's owner.
+      await gesture.moveBy(const Offset(0, -24));
+      await gesture.moveTo(target);
+      var screen = tester.state<MineSiteScreenState>(
+        find.byType(MineSiteScreen),
+      );
+      expect(
+        tester.widget<MineSiteScreen>(find.byType(MineSiteScreen)).dragSource,
+        isNull,
+        reason: 'the target resolved the owner before the props caught up',
+      );
+      expect(screen.hoveredCell, _freeLandingDeployCell);
+
+      // The owner repaint must keep the valid hover and derive its copy.
+      await tester.pump();
+      screen = tester.state<MineSiteScreenState>(find.byType(MineSiteScreen));
+      expect(
+        tester.widget<MineSiteScreen>(find.byType(MineSiteScreen)).dragSource,
+        isNotNull,
+      );
+      expect(screen.hoveredCell, _freeLandingDeployCell);
+      expect(screen.dragReleaseHint, startsWith('RELEASE TO PLACE'));
+      expect(
+        tester.widget<MiningGridMap>(find.byType(MiningGridMap)).hoveredCell,
+        _freeLandingDeployCell,
+        reason: 'the highlight also survives the repaint',
+      );
+
+      // Holding still keeps it; no further move is needed.
+      await tester.pump(const Duration(milliseconds: 100));
+      screen = tester.state<MineSiteScreenState>(find.byType(MineSiteScreen));
+      expect(screen.hoveredCell, _freeLandingDeployCell);
+
+      await gesture.up();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(_dragMineSite(tester).dragSource, isNull);
+      expect(screen.hoveredCell, isNull);
+    });
+
     testWidgets('a placed drag recalls before the shell repaints', (
       tester,
     ) async {
@@ -8052,6 +8104,93 @@ void main() {
       await gesture.cancel();
       await tester.pump();
       expect(_dragMineSite(tester).dragSource, isNull);
+    });
+
+    testWidgets('a landscape dock drag clamps the ghost label on the first '
+        'accepted move', (tester) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(MiningSave.initial(nowUtc: _start));
+      await pumpShell(
+        tester,
+        repository: repository,
+        viewport: const Size(874, 402),
+      );
+      await _enterLanding(tester);
+
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.byKey(const ValueKey<String>('b1'))),
+        pointer: 112,
+      );
+      // This single move both accepts the drag and moves the avatar to the
+      // top-right corner; the label must clamp from the avatar, not the down
+      // point it started from.
+      await gesture.moveTo(const Offset(868, 6));
+      await tester.pump();
+      await tester.pump();
+
+      final label = tester.getRect(
+        find.text('RELEASE TO PLACE, UPGRADE, OR MERGE'),
+      );
+      expect(label.left, greaterThanOrEqualTo(8));
+      expect(label.top, greaterThanOrEqualTo(8));
+      expect(label.right, lessThanOrEqualTo(874 - 8));
+      expect(label.bottom, lessThanOrEqualTo(402 - 8));
+
+      await gesture.cancel();
+      await tester.pump();
+      expect(_dragMineSite(tester).dragSource, isNull);
+    });
+
+    testWidgets('a same-frame rival builds no ghost and cannot move the '
+        "owner's landscape label", (tester) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(MiningSave.initial(nowUtc: _start));
+      await pumpShell(
+        tester,
+        repository: repository,
+        viewport: const Size(874, 402),
+      );
+      await _enterLanding(tester);
+      final saves = repository.saveCount;
+
+      final bay1 = tester.getCenter(find.byKey(const ValueKey<String>('b1')));
+      final bay2 = tester.getCenter(find.byKey(const ValueKey<String>('b2')));
+      final owner = await tester.startGesture(bay1, pointer: 121);
+      await owner.moveBy(const Offset(0, -24));
+      final rival = await tester.startGesture(bay2, pointer: 122);
+      await rival.moveBy(const Offset(0, -24));
+      await tester.pump();
+
+      final source = _dragMineSite(tester).dragSource;
+      expect(source, isNotNull);
+      expect(source!.pointer, 121);
+      expect(source.bayId, DockBayId.b1);
+      expect(
+        find.byKey(const Key('mining-rig-drag-ghost')),
+        findsOneWidget,
+        reason: 'the rejected rival never builds an avatar',
+      );
+
+      await owner.moveTo(const Offset(868, 6));
+      await tester.pump();
+      await tester.pump();
+      final label = find.text('RELEASE TO PLACE, UPGRADE, OR MERGE');
+      expect(label, findsOneWidget);
+      final before = tester.getRect(label);
+
+      // Moving the rejected finger must not feed the shared label notifier.
+      await rival.moveTo(const Offset(400, 300));
+      await tester.pump();
+      expect(find.byKey(const Key('mining-rig-drag-ghost')), findsOneWidget);
+      expect(_dragMineSite(tester).dragSource, same(source));
+      expect(find.text('RELEASE TO PLACE, UPGRADE, OR MERGE'), findsOneWidget);
+      expect(tester.getRect(label), before);
+
+      await rival.cancel();
+      await owner.cancel();
+      await tester.pump();
+      expect(_dragMineSite(tester).dragSource, isNull);
+      expect(repository.saveCount, saves);
     });
 
     testWidgets('a resize across the overflow threshold keeps the recognizer '
