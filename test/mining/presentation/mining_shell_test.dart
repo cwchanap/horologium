@@ -9842,6 +9842,84 @@ void main() {
       expect(reward(), findsNothing);
     });
 
+    testWidgets('a merge resolving after the shell is popped stays silent', (
+      tester,
+    ) async {
+      final clock = TestClock(_start);
+      final repository = DelayedMiningSaveRepository();
+      await repository.save(MiningSave.initial(nowUtc: _start));
+      final audio = RecordingAudioManager();
+      addTearDown(audio.dispose);
+      final alerts = StorageAlerts(platform: FakeStorageAlertPlatform());
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              key: const Key('test-menu'),
+              body: Center(
+                child: TextButton(
+                  key: const Key('open-shell'),
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => MiningShell(
+                        repository: repository,
+                        nowUtc: clock.call,
+                        audioManager: audio,
+                        storageAlerts: alerts,
+                      ),
+                    ),
+                  ),
+                  child: const Text('open'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byKey(const Key('open-shell')));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      await tester.pump();
+      await _enterLanding(tester);
+      await _selectBay(tester, DockBayId.b1);
+
+      repository.delayNextSave = true;
+      await tester.tap(find.byKey(const ValueKey<String>('b2')));
+      await repository.saveStarted.future;
+
+      tester.state<NavigatorState>(find.byType(Navigator)).pop();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(
+        find.byType(MiningShell),
+        findsOneWidget,
+        reason: 'the outgoing shell is still mounted during its exit frame',
+      );
+
+      repository.allowSave.complete();
+      await tester.pump();
+      await tester.pump();
+
+      expect(reward(), findsNothing);
+      expect(_dragMineSite(tester).mergeReward, isNull);
+      expect(find.text('T2!'), findsNothing);
+      expect(
+        audio.count(GameSound.merge),
+        0,
+        reason: 'a merge resolving on the popped shell stays silent',
+      );
+      expect(
+        _dragMineSite(tester).fleetDock.selectedBayId,
+        isNull,
+        reason: 'the popped shell cannot select a reward target',
+      );
+
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('test-menu')), findsOneWidget);
+      expect(find.byType(MiningShell), findsNothing);
+      expect(reward(), findsNothing);
+    });
+
     testWidgets('opening Settings clears the live reward', (tester) async {
       final repository = CountingMiningSaveRepository();
       await repository.save(MiningSave.initial(nowUtc: _start));
