@@ -17,9 +17,11 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
   propagation, and Flutter navigation/action sheets.
 - Planet mastery feedback is a transient shell card driven by `MiningActionResult.masteredPlanetId`; it is not persisted.
 - `MiningController` is the sole public mutation boundary. Unlock, spawn,
-  merge, deploy, recall, upgrade, sale, technology, planet unlock/travel,
+  merge, deploy, recall, upgrade, move, sale, technology, planet unlock/travel,
   and lifecycle checkpoint operations accrue current state, mutate in order, and persist
-  through the repository. `relaunch` is the deliberate exception: it gates on
+  through the repository. Move is one atomic same-site mutation: it keeps the
+  rig's tier and placement order, never touches a dock bay or charges cash, and
+  shares deploy's Motherlode arrival/mastery/reward path. `relaunch` is the deliberate exception: it gates on
   the current state's commissioned flags and resets immediately without
   accruing, because accrual cannot change mastery and the reset discards
   accrued cargo anyway. `refresh()` accrues and publishes the current state
@@ -43,8 +45,28 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
 - The active mining presentation is Flutter code: Site Deck, Mine Site, Fleet
   Dock, Stellar Map, Technology, Settings, and offline-return surfaces. There
   is no Flame runtime in this ownership path.
-
-- `MiningNextGoalView` is a stateless Site Deck read model derived from the display state; the strip only navigates through existing shell paths and never mutates, persists, or adds tutorial state.
+- `MiningShell` owns the one transient drag source beside the tap-selected bay;
+  `MineSiteScreen` holds only raw hover geometry. Both views rebuild from live
+  display state, so legal targets and release copy come from the existing view
+  outcomes, never from a stored preview or a second rules table. A dock drag
+  lifts immediately; a placed rig lifts only on long-press, so a plain swipe
+  over a placed rig still scrolls the map. One shell drop dispatcher consumes
+  the matching session and calls the same validated action handlers
+  (deploy/merge/upgrade/move/recall); an invalid release restores committed
+  state and the pre-drag tap selection, plays the reject cue once and makes no
+  controller call. A vertical fleet dock uses unrestricted drag when its
+  content fits and horizontal affinity only when it actually overflows, so a
+  straight vertical bay merge works when it fits and a vertical swipe scrolls
+  when it overflows.
+- Legal drag targets reuse the grid painter's teal deployable cells and gold
+  upgrade rings. The source keeps its committed art with a dim/dashed
+  presentation marker, hover is never persisted, and a drag survives the
+  one-second refresh. The map and dock keep their native scroll, tap fallback
+  and reduced motion. Each visible placed-rig node keeps tap and gains
+  legal-only custom move actions (one per other deposit's first legal cell)
+  only while no dock rig is selected, no drag is active and no mutation is
+  busy; those actions dispatch through the same shell move path.
+- `MiningNextGoalView` is a stateless Site Deck read model derived from the display state; the strip only navigates through existing shell paths and never mutates, persists, or adds tutorial state. Its same-site direct-move guidance uses the shared move evaluator and prefers a legal move before the cross-site recall/sell fallback; `_canMoveRigEventually` and `_otherHasMovableRig` still predict recall sequences, not move legality.
 - A non-null `MiningVisuals.depositFramesFor` result identifies an approved animated mining site; other sites use the static layer. An animated site's transient shell-owned `impactSequence` presents passive one-second deterministic production; animation is not an economy clock.
 - `MiningController`, `MiningSimulation`, `MineSiteView`, and `_displayState` remain authoritative. User-initiated mutations may publish their accrued state immediately and do not fabricate mining impacts.
 - Animated-site robot/deposit animation never calls the controller or persists animation/variant state. Cold-load/resume production is never replayed as historical strikes.
@@ -55,9 +77,11 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
 - Mine Site renders real HP/slot/countdown chrome only for open finite
   deposits; unlimited deposits expose true slot fractions but never HP or
   damage. Dry deposits keep rubble art with a bounded DRY countdown and IDLE
-  rig badges, and the shell shows a noninteractive idle hint strip. Site Deck
-  cards add a compact dry/idle warning, and an all-dry staffed card stays
-  operational. All of that is presentation state, never persisted.
+  rig badges, and the shell shows a noninteractive
+  `RIG(S) IDLE - LONG-PRESS TO MOVE` hint strip with the count and
+  pluralization. Site Deck cards add a compact dry/idle warning, and an
+  all-dry staffed card stays operational. All of that is presentation state,
+  never persisted.
 - Each planet authors pocket HP and baseline T1 HP drain per second in the
   same player-visible unit (no display multiplier or second HP unit); every
   site inherits those values, adds ×4 seam / ×16 lode HP, and leaves the
@@ -74,7 +98,16 @@ deposits in four depth-gated bands; geometry is not persisted. Rigs occupy one
 cell and mine their unique orthogonally adjacent deposit; each deposit's rigs
 work in parallel with every other deposit and all cargo shares one site pool.
 Placement needs a free unique perimeter cell, a free site slot (four per
-site), and a free deposit slot (the deposit's width, 1–4). Occupied slots
+site), and a free deposit slot (the deposit's width, 1–4). A same-site move is
+one atomic controller mutation, not recall plus deploy: the same placement
+predicate runs with the source excluded from occupancy (so a full site or a
+capped mine can relocate its own rig), then the source is reinserted at its
+original list index for the weighted post-move capacity. It rejects only when
+the exact stored cargo would not fit that capacity, and it preserves tier,
+order, per-mine HP/refill/history and cargo without selling, healing or
+resetting. A full dock never blocks it, and a first Motherlode arrival
+commissions and awards mastery exactly like a deploy. Cross-site travel still
+uses recall then deploy. Occupied slots
 include rigs on a dry deposit; a dry deposit stays a legal target when a slot
 is free, and its rig idles until refill. Static perimeter geometry is cached
 with content, placement legality stays centralized in mining_grid.dart, and
@@ -137,6 +170,9 @@ nonzero or null HP has no deadline. Each dock stores a `RigTier` or null.
   an atomic per-key store; there is deliberately no compensating write.
 - Relaunch replaces the save with a fresh initial state and keeps only
   `relaunchCount`.
+- Move changes no key or shape: it rewrites the existing `rigPlacements` and
+  keeps the same `accrualRemainders` and mine entries. There is no drag, hover,
+  selection or reward field anywhere in the save.
 - `accrualRemainders` is null or a validated cargo remainder and sparse HP
   remainders, stored as reduced rational strings alongside the public
   doubles. No other owner, save key, or migration. Keep remainders on copies
@@ -289,6 +325,12 @@ An animated site's visual reports its visible strike through `onMiningImpact`;
 the shell decides whether to play it. Cargo-full cues are foreground transitions,
 and commissioning/mastery cues follow successful persistence. Taps and mining
 must not interrupt action/milestone audio; offline accrual never replays SFX.
+A successful merge or upgrade from tap or drag stages one shell-owned transient
+reward at the target bay/cell: a brief gold burst and T2!–T5! tier pop after the
+save resolves, with the existing merge cue. Reduced motion shows the static
+tier label with no burst or scale. Nothing is persisted, and a rejected action,
+failed save or late result on a superseded surface produces no reward or
+selection.
 
 Flutter's `MediaQuery.disableAnimations` is the reduced-motion source of truth.
 The shell propagates it to presentation feedback. Do not query accessibility
@@ -318,10 +360,13 @@ flutter build ios --simulator --debug
 ```
 
 CI pins Flutter 3.47.4 (`.github/workflows/flutter_ci.yml`). Pixel golden
-baselines are Linux-only and generated and verified with that pinned SDK; the
-host SDK may differ by renderer revision. Run the golden file in the pinned
-environment and never regenerate baselines with the host SDK. Normal
-widget/layout assertions stay active on macOS and Chrome.
+baselines are Linux x64-only and generated and verified with that pinned SDK;
+the host SDK or CPU architecture may differ by renderer revision (arm64 Linux
+shows small anti-aliasing diffs), so verify on the canonical x64 runner and
+never regenerate baselines with the host SDK. Regenerate only the intentionally
+changed frame there, confirm the pixel diff is confined to that change, and
+keep every other baseline byte-identical. Normal widget/layout assertions stay
+active on macOS and Chrome.
 
 The public-action journey is
 `test/integration/merge_mining_journey_test.dart`; it must initialize a fresh
@@ -332,6 +377,8 @@ again. Run both existing visit cadences (2h and 6h) with their timing bands
 unchanged. On the frozen policy, run1 masters Io at 110.22h with 2h visits and
 312.22h with 6h visits; second-run ratios are 0.728 and 0.750. The Mars
 6,750,000 pocket HP and Io 4,000,000 T1 rig price are the measured tuning; do
-not retune the policy or those values without an approved design change.
+not retune the policy or those values without an approved design change. The
+journey stays unchanged and never uses move; move's public-action coverage with
+a real repository and reload lives in the controller test suite.
 
 `AGENTS.md` is the repository-relative symlink to this guidance file.
