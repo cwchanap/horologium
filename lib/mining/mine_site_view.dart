@@ -94,6 +94,23 @@ class MineSiteGridTapOutcome {
   final String? message;
 }
 
+enum MineSiteMoveAction { move, blocked }
+
+class MineSiteMoveOutcome {
+  const MineSiteMoveOutcome.move(this.target)
+    : action = MineSiteMoveAction.move,
+      message = null;
+  const MineSiteMoveOutcome.blocked(this.message)
+    : action = MineSiteMoveAction.blocked,
+      target = null;
+
+  final MineSiteMoveAction action;
+  final MiningDepositDefinition? target;
+  final String? message;
+
+  bool get isLegal => action == MineSiteMoveAction.move;
+}
+
 class MineSiteView {
   MineSiteView({
     required this.siteId,
@@ -117,8 +134,16 @@ class MineSiteView {
     required this.isBusy,
     required Set<MiningGridCell> deployableCells,
     required Set<MiningGridCell> upgradeableCells,
+    required Map<MiningGridCell, Set<MiningGridCell>> movableCellsByRig,
+    required Map<MiningGridCell, Map<MiningDepositDefinition, MiningGridCell>>
+    firstMoveCellByDeposit,
+    required RigMoveEvaluation Function(MiningGridCell from, MiningGridCell to)
+    evaluateMove,
   }) : deployableCells = Set.unmodifiable(deployableCells),
-       upgradeableCells = Set.unmodifiable(upgradeableCells);
+       upgradeableCells = Set.unmodifiable(upgradeableCells),
+       movableCellsByRig = Map.unmodifiable(movableCellsByRig),
+       firstMoveCellByDeposit = Map.unmodifiable(firstMoveCellByDeposit),
+       _evaluateMove = evaluateMove;
 
   final MiningSiteId siteId;
   final MiningPlanetId planetId;
@@ -129,6 +154,16 @@ class MineSiteView {
   final List<MineSiteRigView> rigs;
   final Set<MiningGridCell> deployableCells;
   final Set<MiningGridCell> upgradeableCells;
+
+  /// Legal move destinations per placed rig cell from the shared exact
+  /// evaluator; empty while busy, locked, or off the active planet.
+  final Map<MiningGridCell, Set<MiningGridCell>> movableCellsByRig;
+
+  /// First legal destination cell per other deposit, per placed rig, in
+  /// authored deposit order. Same-deposit relocation stays legal by physical
+  /// drag but is not a gameplay-value destination.
+  final Map<MiningGridCell, Map<MiningDepositDefinition, MiningGridCell>>
+  firstMoveCellByDeposit;
   final List<RigTier> deployedRigs;
   final double rate;
   final double capacity;
@@ -144,6 +179,8 @@ class MineSiteView {
   final DockBayId? selectedBayId;
   final RigTier? selectedRig;
   final bool isBusy;
+  final RigMoveEvaluation Function(MiningGridCell from, MiningGridCell to)
+  _evaluateMove;
 
   String get name => definition.name;
 
@@ -171,6 +208,45 @@ class MineSiteView {
         openBands: openBands,
         maxRigCount: MiningContentRegistry.maxDeployedRigsPerSite,
       );
+
+  String _placementMessage(MiningPlacementResult placement) {
+    final target = placement.target;
+    return placement.rejection == MiningPlacementRejection.bandLocked &&
+            target != null
+        ? bandLockMessage(bandForDeposit(target))
+        : miningPlacementRejectionMessage(placement);
+  }
+
+  /// Exact same-site move legality, delegated to the one shared evaluator over
+  /// the saved progress and Logistics; never derived from display cargo.
+  MineSiteMoveOutcome moveOutcome(MiningGridCell from, MiningGridCell to) {
+    if (isBusy) {
+      return const MineSiteMoveOutcome.blocked('Finishing previous action…');
+    }
+    if (!isUnlocked) {
+      return const MineSiteMoveOutcome.blocked('Unlock this site first.');
+    }
+    if (!isActivePlanet) {
+      return const MineSiteMoveOutcome.blocked('Travel to this planet first.');
+    }
+    final evaluation = _evaluateMove(from, to);
+    switch (evaluation.rejection) {
+      case null:
+        return MineSiteMoveOutcome.move(evaluation.target!);
+      case RigMoveRejection.noSource:
+        return MineSiteMoveOutcome.blocked(
+          from == to ? 'Choose a different grid cell.' : 'Grid cell is empty.',
+        );
+      case RigMoveRejection.placement:
+        return MineSiteMoveOutcome.blocked(
+          _placementMessage(evaluation.placement!),
+        );
+      case RigMoveRejection.cargo:
+        return const MineSiteMoveOutcome.blocked(
+          'Sell cargo before moving this rig.',
+        );
+    }
+  }
 
   MineSiteGridTapOutcome gridTapOutcome(MiningGridCell cell) {
     if (isBusy) {
@@ -221,13 +297,7 @@ class MineSiteView {
     final placement = placementAt(cell);
     if (placement.isAllowed) return const MineSiteGridTapOutcome.deploy();
 
-    final target = placement.target;
-    return MineSiteGridTapOutcome.blocked(
-      placement.rejection == MiningPlacementRejection.bandLocked &&
-              target != null
-          ? bandLockMessage(bandForDeposit(target))
-          : miningPlacementRejectionMessage(placement),
-    );
+    return MineSiteGridTapOutcome.blocked(_placementMessage(placement));
   }
 
   /// True while the shell is not busy and cargo remains on any unlocked
@@ -400,6 +470,51 @@ class MineSiteView {
         if (rig.canUpgradeWithSelection) rig.placement.cell,
     };
 
+    RigMoveEvaluation evaluateMove(MiningGridCell from, MiningGridCell to) =>
+        evaluateRigMove(
+          content: content,
+          site: definition,
+          progress: progress,
+          technology: state.technology,
+          from: from,
+          to: to,
+        );
+
+    final movableCellsByRig = <MiningGridCell, Set<MiningGridCell>>{};
+    final firstMoveCellByDeposit =
+        <MiningGridCell, Map<MiningDepositDefinition, MiningGridCell>>{};
+    if (!isBusy && progress.unlocked && active) {
+      final openDepositCells = <MiningDepositDefinition, List<MiningGridCell>>{
+        for (final deposit in definition.deposits)
+          if (isMiningBandOpen(
+            footprint: deposit.size,
+            openBands: layout.openBands,
+          ))
+            deposit: definition.perimeterCellsByDeposit[deposit]!.toList(
+              growable: false,
+            ),
+      };
+      for (final rig in rigViews) {
+        final legal = <MiningGridCell>{};
+        final firstByDeposit = <MiningDepositDefinition, MiningGridCell>{};
+        for (final entry in openDepositCells.entries) {
+          for (final candidate in entry.value) {
+            if (!evaluateMove(rig.placement.cell, candidate).isAllowed) {
+              continue;
+            }
+            legal.add(candidate);
+            if (entry.key != rig.target) {
+              firstByDeposit.putIfAbsent(entry.key, () => candidate);
+            }
+          }
+        }
+        movableCellsByRig[rig.placement.cell] = Set.unmodifiable(legal);
+        firstMoveCellByDeposit[rig.placement.cell] = Map.unmodifiable(
+          firstByDeposit,
+        );
+      }
+    }
+
     return MineSiteView(
       siteId: siteId,
       planetId: planetId,
@@ -410,6 +525,9 @@ class MineSiteView {
       rigs: rigViews,
       deployableCells: deployableCells,
       upgradeableCells: upgradeableCells,
+      movableCellsByRig: movableCellsByRig,
+      firstMoveCellByDeposit: firstMoveCellByDeposit,
+      evaluateMove: evaluateMove,
       deployedRigs: List<RigTier>.unmodifiable(metrics.deployedRigs),
       rate: metrics.rate,
       capacity: metrics.capacity,

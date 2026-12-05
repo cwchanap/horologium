@@ -143,6 +143,9 @@ class MiningNextGoalView {
   }
 }
 
+/// Whether a same-site long-press move can reach a needed mine now.
+enum _DirectMoveState { none, cargoOnly, legal }
+
 class _GoalLadder {
   _GoalLadder(this.state, this.content, this.sellableValue)
     : commissioned = {
@@ -264,6 +267,16 @@ class _GoalLadder {
           rewardCash: rewardCash,
         );
       }
+      final directMove = _directMoveState(site, progress, [motherlodeIndex]);
+      if (directMove != _DirectMoveState.none) {
+        return _plain(
+          kind: MiningGoalKind.commissionSite,
+          title: title,
+          detail: _directMoveDetail('the Motherlode', directMove),
+          target: target,
+          rewardCash: rewardCash,
+        );
+      }
       if (progress.rigPlacements.isNotEmpty) {
         return _plain(
           kind: MiningGoalKind.commissionSite,
@@ -347,6 +360,23 @@ class _GoalLadder {
         rewardCash: rewardCash,
       );
     }
+    final directMove = _directMoveState(site, progress, needed);
+    if (directMove != _DirectMoveState.none) {
+      return _plain(
+        kind: MiningGoalKind.commissionSite,
+        title: title,
+        detail: withCount(
+          _lowerFirst(
+            _directMoveDetail(
+              'an unexhausted ${_singularBand(previousBand)}',
+              directMove,
+            ),
+          ),
+        ),
+        target: target,
+        rewardCash: rewardCash,
+      );
+    }
     if (progress.rigPlacements.isNotEmpty) {
       return _plain(
         kind: MiningGoalKind.commissionSite,
@@ -398,6 +428,47 @@ class _GoalLadder {
       rewardCash: rewardCash,
     );
   }
+
+  /// Whether a same-site long-press move can reach one of [mineIndices] now,
+  /// through the one shared evaluator and the authored perimeter cells. A
+  /// same-deposit shuffle never counts as progress.
+  _DirectMoveState _directMoveState(
+    MiningSiteDefinition site,
+    SiteProgress progress,
+    Iterable<int> mineIndices,
+  ) {
+    var cargoOnly = false;
+    for (final index in mineIndices) {
+      final deposit = site.deposits[index];
+      for (final cell in site.perimeterCellsByDeposit[deposit]!) {
+        for (final placement in progress.rigPlacements) {
+          if (uniqueAdjacentDeposit(
+                deposits: site.deposits,
+                cell: placement.cell,
+              ) ==
+              deposit) {
+            continue;
+          }
+          final evaluation = evaluateRigMove(
+            content: content,
+            site: site,
+            progress: progress,
+            technology: state.technology,
+            from: placement.cell,
+            to: cell,
+          );
+          if (evaluation.isAllowed) return _DirectMoveState.legal;
+          if (evaluation.cargoBlocked) cargoOnly = true;
+        }
+      }
+    }
+    return cargoOnly ? _DirectMoveState.cargoOnly : _DirectMoveState.none;
+  }
+
+  String _directMoveDetail(String destination, _DirectMoveState move) =>
+      move == _DirectMoveState.cargoOnly
+      ? 'Sell cargo, then long-press a rig to move it onto $destination.'
+      : 'Long-press a rig to move it onto $destination.';
 
   bool _isStorageFull(
     MiningSiteDefinition site,
