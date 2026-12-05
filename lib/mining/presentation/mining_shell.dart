@@ -16,6 +16,7 @@ import 'package:horologium/mining/mining_save_repository.dart';
 import 'package:horologium/mining/mining_simulation.dart';
 import 'package:horologium/mining/mining_state.dart';
 import 'package:horologium/mining/next_goal_view.dart';
+import 'package:horologium/mining/presentation/mining_drag.dart';
 import 'package:horologium/mining/presentation/mining_navigation.dart';
 import 'package:horologium/mining/presentation/mining_sheet_frame.dart';
 import 'package:horologium/mining/presentation/mining_settings_sheet.dart';
@@ -177,6 +178,16 @@ class _MiningShellState extends State<MiningShell>
   bool _reducedMotion = false;
   bool _recoverySnackBarScheduled = false;
   DockBayId? _selectedBayId;
+
+  /// The single transient drag session, beside the tap selection it projects
+  /// over. Null whenever no drag is committed.
+  MiningRigDragSource? _dragSource;
+
+  /// Set by the shell Listener when the owning pointer goes up, so an
+  /// outside-target completion can reject once without trusting framework
+  /// acceptance alone. A cancel clears the source instead.
+  bool _dragPointerReleased = false;
+
   MiningSiteId? _openSiteId;
   int _miningImpactSequence = 0;
 
@@ -378,6 +389,7 @@ class _MiningShellState extends State<MiningShell>
   }
 
   Future<void> _showModalSheet(Widget child) async {
+    _clearRigDrag();
     final route = ModalRoute.of(context);
     // A popped shell can stay mounted through its exit animation. It must not
     // push a sheet over the menu that already replaced it; a covering sheet
@@ -402,6 +414,7 @@ class _MiningShellState extends State<MiningShell>
   /// it reaches the dismissible barrier. The card itself centers roomy portrait
   /// content above a HUD-safe floor and bottom-anchors compact layouts.
   Future<void> _showMasteryCardBuilder(WidgetBuilder builder) async {
+    _clearRigDrag();
     await showGeneralDialog<void>(
       context: context,
       barrierDismissible: true,
@@ -489,6 +502,7 @@ class _MiningShellState extends State<MiningShell>
   @override
   void openSettings() {
     if (!_initialized) return;
+    _clearRigDrag();
     unawaited(_audioManager.playSound(GameSound.tap));
     unawaited(_audioManager.maybeStartBgm());
     final settingsSheet = MiningSettingsSheet(
@@ -506,6 +520,7 @@ class _MiningShellState extends State<MiningShell>
   @override
   void openTechnology({TechnologyTrack? initialTrack}) {
     if (!_initialized) return;
+    _clearRigDrag();
     unawaited(_audioManager.playSound(GameSound.tap));
     unawaited(_audioManager.maybeStartBgm());
     unawaited(
@@ -600,6 +615,7 @@ class _MiningShellState extends State<MiningShell>
 
   void _openRelaunchSheet() {
     if (!_initialized) return;
+    _clearRigDrag();
     unawaited(_audioManager.playSound(GameSound.tap));
     unawaited(
       _showModalSheet(
@@ -642,7 +658,153 @@ class _MiningShellState extends State<MiningShell>
 
   void _spawnRig() => _spawnRigTier(RigTier.t1);
 
+  /// Claims the one drag session synchronously. A competing or stale source
+  /// gets false and can neither clear nor dispatch for the current owner.
+  bool _beginRigDrag(MiningRigDragSource source) {
+    if (!_initialized || _controller.isBusy || _dragSource != null) {
+      return false;
+    }
+    final state = _controller.state;
+    if (source.siteId != _openSiteId ||
+        source.planetId != state.activePlanetId) {
+      return false;
+    }
+    if (source.isDockSource) {
+      final dock = state.docks[source.planetId];
+      if (dock == null || dock[source.bayId] != source.tier) return false;
+    } else {
+      final site = state.sites[source.siteId];
+      if (site == null ||
+          !site.rigPlacements.any(
+            (placement) =>
+                placement.cell == source.cell && placement.tier == source.tier,
+          )) {
+        return false;
+      }
+    }
+    setState(() {
+      _dragSource = source;
+      _dragPointerReleased = false;
+    });
+    return true;
+  }
+
+  /// Drops the session without feedback: release/cleanup paths only.
+  void _clearRigDrag({bool notify = true}) {
+    if (_dragSource == null && !_dragPointerReleased) return;
+    if (notify && mounted) {
+      setState(() {
+        _dragSource = null;
+        _dragPointerReleased = false;
+      });
+    } else {
+      _dragSource = null;
+      _dragPointerReleased = false;
+    }
+  }
+
+  void _handleShellPointerUp(PointerUpEvent event) {
+    final drag = _dragSource;
+    if (drag != null && drag.pointer == event.pointer) {
+      _dragPointerReleased = true;
+    }
+  }
+
+  /// A system cancel of the owning pointer is silent. An unrelated finger's
+  /// cancel must not clear or reject the current session.
+  void _handleShellPointerCancel(PointerCancelEvent event) {
+    final drag = _dragSource;
+    if (drag != null && drag.pointer == event.pointer) _clearRigDrag();
+  }
+
+  /// Takes the matching session away from the shell before any shared action
+  /// runs, so normal tap guards cannot block it and late callbacks no-op.
+  bool _consumeRigDrag(MiningRigDragSource source) {
+    final drag = _dragSource;
+    if (drag == null || !drag.sameSession(source)) return false;
+    _clearRigDrag();
+    return true;
+  }
+
+  /// Rechecks the captured source against freshly accrued state at release.
+  bool _rigDragSourceIsLive(MiningRigDragSource source) {
+    final state = _controller.state;
+    if (source.siteId != _openSiteId ||
+        source.planetId != state.activePlanetId) {
+      return false;
+    }
+    if (source.isDockSource) {
+      return state.docks[source.planetId]?[source.bayId] == source.tier;
+    }
+    final site = state.sites[source.siteId];
+    return site != null &&
+        site.rigPlacements.any(
+          (placement) =>
+              placement.cell == source.cell && placement.tier == source.tier,
+        );
+  }
+
+  void _rejectRigDrop(String message) {
+    unawaited(_audioManager.playSound(GameSound.reject));
+    _showResult(message);
+  }
+
+  void _dispatchRigGridDrop(MiningRigDragSource source, MiningGridCell cell) {
+    if (!_consumeRigDrag(source) || !_initialized) return;
+    if (_controller.isBusy) {
+      _rejectRigDrop('Finishing previous action…');
+      return;
+    }
+    if (!_rigDragSourceIsLive(source)) return;
+    _handleSiteGridCellTap(
+      cell,
+      sourceBay: source.bayId,
+      moveFrom: source.cell,
+    );
+  }
+
+  void _dispatchRigBayDrop(MiningRigDragSource source, DockBayId bayId) {
+    if (!_consumeRigDrag(source) || !_initialized) return;
+    if (_controller.isBusy) {
+      _rejectRigDrop('Finishing previous action…');
+      return;
+    }
+    if (!_rigDragSourceIsLive(source)) return;
+    _handleDockBayTap(bayId, source: source);
+  }
+
+  /// Outside both drop targets. Only a matching live session's genuine
+  /// pointer-up rejects; a system cancel or stale completion stays silent.
+  void _endRigDrag(MiningRigDragSource source) {
+    final drag = _dragSource;
+    if (drag == null || !drag.sameSession(source)) return;
+    if (_dragPointerReleased) {
+      _rejectOutsideRigDrop();
+      return;
+    }
+    // The framework completion and the shell Listener share one pointer
+    // event; let that dispatch finish before deciding cancellation.
+    scheduleMicrotask(() {
+      final current = _dragSource;
+      if (!mounted || current == null || !current.sameSession(source)) return;
+      if (_dragPointerReleased) {
+        _rejectOutsideRigDrop();
+      } else {
+        _clearRigDrag();
+      }
+    });
+  }
+
+  void _rejectOutsideRigDrop() {
+    final message = _controller.isBusy
+        ? 'Finishing previous action…'
+        : 'Drop on a highlighted target.';
+    _clearRigDrag();
+    _rejectRigDrop(message);
+  }
+
   void _spawnRigTier(RigTier tier) {
+    if (_dragSource != null) return;
     _runSheetAction(
       () => _controller.spawnRig(tier: tier),
       successMessage: '${tier.name.toUpperCase()} rig spawned.',
@@ -651,8 +813,21 @@ class _MiningShellState extends State<MiningShell>
     );
   }
 
-  void _handleDockBayTap(DockBayId bayId) {
-    if (!_initialized || _controller.isBusy) return;
+  void _handleDockBayTap(DockBayId bayId, {MiningRigDragSource? source}) {
+    if (!_initialized) return;
+    final dragSource = source;
+    if (dragSource == null) {
+      // Ordinary taps cannot mutate or toggle selection during a drag.
+      if (_dragSource != null) return;
+      if (_controller.isBusy) return;
+    } else {
+      if (dragSource.isDockSource) {
+        _mergeDockDrag(dragSource, bayId);
+        return;
+      }
+      _recallDrag(dragSource);
+      return;
+    }
     final dockView = FleetDockView.from(
       state: _controller.state,
       content: _content,
@@ -690,8 +865,69 @@ class _MiningShellState extends State<MiningShell>
     unawaited(_audioManager.playSound(GameSound.tap));
   }
 
+  /// Dock-to-dock is merge-or-reject from the explicit source bay. It never
+  /// falls back to the tap handler's selection toggle.
+  void _mergeDockDrag(MiningRigDragSource source, DockBayId targetBay) {
+    if (source.bayId == targetBay) {
+      _rejectRigDrop('Choose two different dock bays.');
+      return;
+    }
+    final view = FleetDockView.from(
+      state: _controller.state,
+      content: _content,
+      selectedBayId: source.bayId,
+      isBusy: _controller.isBusy,
+    );
+    final target = view.bay(targetBay);
+    if (!target.canMergeWithSelection) {
+      final targetRig = target.rig;
+      _rejectRigDrop(
+        targetRig == null
+            ? 'Target dock bay is empty.'
+            : rigMergeFailure(source.tier, targetRig) ?? 'Rigs cannot merge.',
+      );
+      return;
+    }
+    _runSheetAction(
+      () => _controller.mergeDockRigs(source.bayId!, targetBay),
+      successMessage: 'Rigs merged.',
+      sound: GameSound.merge,
+      onSuccess: (_) => _selectedBayId = targetBay,
+    );
+  }
+
+  /// A placed rig dropped on the bay strip recalls to the first empty bay,
+  /// exactly as the existing recall action; the strip is not a bay selector.
+  void _recallDrag(MiningRigDragSource source) {
+    final siteId = _openSiteId;
+    if (siteId == null) return;
+    final view = MineSiteView.from(
+      state: _controller.state,
+      content: _content,
+      siteId: siteId,
+      selectedBayId: null,
+      isBusy: _controller.isBusy,
+      movingFrom: source.cell,
+    );
+    final rig = view.rigAt(source.cell!);
+    if (rig == null) {
+      _rejectRigDrop('Grid cell is empty.');
+      return;
+    }
+    if (!rig.canRecall) {
+      _rejectRigDrop(rig.disabledReason ?? 'Finishing previous action…');
+      return;
+    }
+    _runSheetAction(
+      () => _controller.recallRig(siteId, source.cell!),
+      successMessage: 'Rig recalled.',
+      sound: GameSound.rig,
+    );
+  }
+
   void _enterSite(MiningSiteId id) {
     if (!_initialized || _controller.isBusy) return;
+    _clearRigDrag();
     unawaited(_audioManager.playSound(GameSound.tap));
     unawaited(_audioManager.maybeStartBgm());
     setState(() => _openSiteId = id);
@@ -718,25 +954,60 @@ class _MiningShellState extends State<MiningShell>
     setState(() {
       _openSiteId = null;
       _selectedBayId = null;
+      _dragSource = null;
+      _dragPointerReleased = false;
     });
   }
 
-  void _handleSiteGridCellTap(MiningGridCell cell) {
+  void _handleSiteGridCellTap(
+    MiningGridCell cell, {
+    DockBayId? sourceBay,
+    MiningGridCell? moveFrom,
+  }) {
     final siteId = _openSiteId;
     if (!_initialized || siteId == null) return;
+    final explicitSource = sourceBay != null || moveFrom != null;
+    // Ordinary taps cannot mutate or select during a drag; the drop
+    // dispatcher consumes the session before re-entering this handler.
+    if (!explicitSource && _dragSource != null) return;
+
+    if (moveFrom != null) {
+      final moveView = MineSiteView.from(
+        state: _controller.state,
+        content: _content,
+        siteId: siteId,
+        selectedBayId: null,
+        isBusy: _controller.isBusy,
+        movingFrom: moveFrom,
+      );
+      final outcome = moveView.moveOutcome(moveFrom, cell);
+      switch (outcome.action) {
+        case MineSiteMoveAction.move:
+          _runSheetAction(
+            () => _controller.moveRig(siteId, moveFrom, cell),
+            successMessage: 'Rig moved.',
+            sound: GameSound.rig,
+          );
+          break;
+        case MineSiteMoveAction.blocked:
+          _rejectRigDrop(outcome.message!);
+          break;
+      }
+      return;
+    }
 
     final view = MineSiteView.from(
       state: _controller.state,
       content: _content,
       siteId: siteId,
-      selectedBayId: _selectedBayId,
+      selectedBayId: sourceBay ?? _selectedBayId,
       isBusy: _controller.isBusy,
     );
     final outcome = view.gridTapOutcome(cell);
 
     switch (outcome.action) {
       case MineSiteGridTapAction.deploy:
-        final bay = _selectedBayId!;
+        final bay = sourceBay ?? _selectedBayId!;
         _runSheetAction(
           () => _controller.deployRig(bay, siteId, cell),
           successMessage: 'Rig deployed.',
@@ -751,7 +1022,7 @@ class _MiningShellState extends State<MiningShell>
         );
         break;
       case MineSiteGridTapAction.upgrade:
-        final bay = _selectedBayId!;
+        final bay = sourceBay ?? _selectedBayId!;
         _runSheetAction(
           () => _controller.upgradePlacedRig(bay, siteId, cell),
           successMessage: 'Rig upgraded.',
@@ -759,14 +1030,14 @@ class _MiningShellState extends State<MiningShell>
         );
         break;
       case MineSiteGridTapAction.blocked:
-        unawaited(_audioManager.playSound(GameSound.reject));
-        _showResult(outcome.message!);
+        _rejectRigDrop(outcome.message!);
         break;
     }
   }
 
   void _sellCargo() {
     if (!_initialized) return;
+    if (_dragSource != null) return;
     if (_controller.isBusy) {
       unawaited(_audioManager.playSound(GameSound.reject));
       _showResult('Finishing previous action…');
@@ -834,6 +1105,8 @@ class _MiningShellState extends State<MiningShell>
       _selectedDestination = destination;
       _openSiteId = null;
       _selectedBayId = null;
+      _dragSource = null;
+      _dragPointerReleased = false;
     });
   }
 
@@ -1023,6 +1296,9 @@ class _MiningShellState extends State<MiningShell>
         // schedules.
         if (_initialized && !_backgrounded) {
           _backgrounded = true;
+          // Any drag belongs to the foreground surface; backgrounding clears
+          // it silently before a late completion can dispatch.
+          _clearRigDrag(notify: false);
           // Any live or deferred strike belongs to the foreground; invalidate
           // it before a possible resume/rehide race can leave tickers running.
           _impactEpoch++;
@@ -1054,6 +1330,8 @@ class _MiningShellState extends State<MiningShell>
   void dispose() {
     _refreshTimer?.cancel();
     _messageTimer?.cancel();
+    _dragSource = null;
+    _dragPointerReleased = false;
     _displayNotifier.dispose();
     WidgetsBinding.instance.removeObserver(this);
     if (_initialized) {
@@ -1509,18 +1787,25 @@ class _MiningShellState extends State<MiningShell>
           onGoalSelected: _openGoal,
         );
       } else {
+        final drag = _dragSource;
+        // A dock source projects its own bay over the tap selection; a placed
+        // source projects no bay at all so deploy/upgrade/merge never light up.
+        final projectedBayId = drag == null
+            ? _selectedBayId
+            : drag.projectedBayId;
         final fleetDock = FleetDockView.from(
           state: _displayState,
           content: _content,
-          selectedBayId: _selectedBayId,
+          selectedBayId: projectedBayId,
           isBusy: _controller.isBusy,
         );
         final mineSite = MineSiteView.from(
           state: _displayState,
           content: _content,
           siteId: siteId,
-          selectedBayId: _selectedBayId,
+          selectedBayId: projectedBayId,
           isBusy: _controller.isBusy,
+          movingFrom: drag?.cell,
         );
         surface = MineSiteScreen(
           view: mineSite,
@@ -1532,6 +1817,11 @@ class _MiningShellState extends State<MiningShell>
           onMiningImpact: () => _playMiningImpact(impactEpoch),
           onGridCellTap: _handleSiteGridCellTap,
           onBayTap: _handleDockBayTap,
+          dragSource: drag,
+          onDragStart: _beginRigDrag,
+          onDragEnd: _endRigDrag,
+          onGridDrop: _dispatchRigGridDrop,
+          onBayDrop: _dispatchRigBayDrop,
           onSpawnRig: _spawnRig,
           onBuildRig: _spawnRigTier,
           onSellCargo: _sellCargo,
@@ -1551,6 +1841,8 @@ class _MiningShellState extends State<MiningShell>
               onPointerDown: (_) {
                 if (_initialized) unawaited(_audioManager.maybeStartBgm());
               },
+              onPointerUp: _handleShellPointerUp,
+              onPointerCancel: _handleShellPointerCancel,
               child: surface,
             ),
           ),
