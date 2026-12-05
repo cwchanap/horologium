@@ -6,6 +6,7 @@ import 'package:horologium/mining/mine_site_view.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/presentation/fleet_dock.dart';
+import 'package:horologium/mining/presentation/mining_drag.dart';
 import 'package:horologium/mining/presentation/mining_grid_map.dart';
 import 'package:horologium/mining/presentation/mining_hex.dart';
 import 'package:horologium/mining/presentation/mining_hud.dart';
@@ -131,6 +132,11 @@ class MineSiteScreen extends StatefulWidget {
     required this.onBack,
     required this.onSettings,
     this.onDestinationSelected,
+    this.dragSource,
+    this.onDragStart,
+    this.onDragEnd,
+    this.onGridDrop,
+    this.onBayDrop,
     this.cash = 0,
     this.reducedMotion = false,
     this.impactSequence = 0,
@@ -148,6 +154,24 @@ class MineSiteScreen extends StatefulWidget {
   final VoidCallback onBack;
   final VoidCallback onSettings;
   final ValueChanged<MiningNavigationDestination>? onDestinationSelected;
+
+  /// The shell-owned drag source, read-only here. The screen keeps no second
+  /// copy; hover geometry is local to the gesture targets.
+  final MiningRigDragSource? dragSource;
+
+  /// Claims the drag synchronously; false when busy or another session owns it.
+  final bool Function(MiningRigDragSource source)? onDragStart;
+
+  /// Completion outside both drop targets, for the shell's one dispatcher.
+  final void Function(MiningRigDragSource source)? onDragEnd;
+
+  /// A grid-target release, forwarded to the shell's explicit-source action.
+  final void Function(MiningRigDragSource source, MiningGridCell cell)?
+  onGridDrop;
+
+  /// A bay-strip release, forwarded to the shell's explicit-source action.
+  final void Function(MiningRigDragSource source, DockBayId bayId)? onBayDrop;
+
   final int cash;
   final bool reducedMotion;
   final int impactSequence;

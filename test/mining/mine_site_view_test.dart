@@ -103,12 +103,14 @@ void main() {
     DockBayId? selectedBayId,
     bool isBusy = false,
     MiningContentRegistry? registry,
+    MiningGridCell? movingFrom,
   }) => MineSiteView.from(
     state: state,
     content: registry ?? content,
     siteId: siteId,
     selectedBayId: selectedBayId,
     isBusy: isBusy,
+    movingFrom: movingFrom,
   );
 
   test('projects grid deployable cells and blocked tap outcomes', () {
@@ -171,6 +173,29 @@ void main() {
     expect(
       view.gridTapOutcome(_landingRigCell).message,
       'Select a rig from the dock.',
+    );
+  });
+
+  test('a placed drag exposes its moving source without dock projections', () {
+    final view = viewFor(
+      stateWith(
+        landing: progress(
+          rigs: [MiningRigPlacement(tier: RigTier.t1, cell: _landingRigCell)],
+        ),
+      ),
+      movingFrom: _landingRigCell,
+    );
+
+    expect(view.movingFrom, _landingRigCell);
+    expect(view.selectedBayId, isNull);
+    expect(view.selectedRig, isNull);
+    expect(view.deployableCells, isEmpty);
+    expect(view.upgradeableCells, isEmpty);
+    expect(view.canSell, isFalse);
+    // The source's own same-cell drop is still an ordinary blocked move.
+    expect(
+      view.moveOutcome(_landingRigCell, _landingRigCell).message,
+      'Choose a different grid cell.',
     );
   });
 
