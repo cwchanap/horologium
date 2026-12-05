@@ -193,4 +193,30 @@ void main() {
     expect(busy.bays[DockBayId.b2]!.canMergeWithSelection, isFalse);
     expect(busy.bays[DockBayId.b2]!.hint, isNot(contains('Merge')));
   });
+
+  test('projects the explicit drag bay over an unrelated tap selection', () {
+    // A dragged T1 must not inherit the T5 tap selection's deploy-only hint
+    // or its swap-only merge rule.
+    final view = FleetDockView.from(
+      state: stateWith(bays: {DockBayId.b2: RigTier.t1}),
+      content: content,
+      selectedBayId: DockBayId.b2,
+      isBusy: false,
+    );
+
+    expect(view.selectedBayId, DockBayId.b2);
+    expect(view.bays[DockBayId.b2]!.isSelected, isTrue);
+    expect(view.bays[DockBayId.b1]!.isSelected, isFalse);
+    expect(view.bays[DockBayId.b1]!.canMergeWithSelection, isTrue);
+    expect(view.dockHint, 'DEPLOY · UPGRADE · MERGE');
+
+    final t5Source = FleetDockView.from(
+      state: stateWith(bays: {DockBayId.b1: RigTier.t5}),
+      content: content,
+      selectedBayId: DockBayId.b1,
+      isBusy: false,
+    );
+    expect(t5Source.dockHint, 'TAP A HIGHLIGHTED CELL');
+    expect(t5Source.bays[DockBayId.b2]!.canMergeWithSelection, isFalse);
+  });
 }

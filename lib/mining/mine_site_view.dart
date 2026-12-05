@@ -132,6 +132,7 @@ class MineSiteView {
     required this.selectedBayId,
     required this.selectedRig,
     required this.isBusy,
+    this.movingFrom,
     required Set<MiningGridCell> deployableCells,
     required Set<MiningGridCell> upgradeableCells,
     required Map<MiningGridCell, Set<MiningGridCell>> movableCellsByRig,
@@ -179,6 +180,11 @@ class MineSiteView {
   final DockBayId? selectedBayId;
   final RigTier? selectedRig;
   final bool isBusy;
+
+  /// The placed rig cell currently being dragged, or null. Presentation-only:
+  /// it marks/dims the source without changing tap or move legality.
+  final MiningGridCell? movingFrom;
+
   final RigMoveEvaluation Function(MiningGridCell from, MiningGridCell to)
   _evaluateMove;
 
@@ -310,6 +316,7 @@ class MineSiteView {
     required MiningSiteId siteId,
     required DockBayId? selectedBayId,
     required bool isBusy,
+    MiningGridCell? movingFrom,
   }) {
     final definition = content.site(siteId);
     final planetId = content.planetForSite(siteId);
@@ -552,6 +559,7 @@ class MineSiteView {
       selectedBayId: selectedBayId,
       selectedRig: selectedRig,
       isBusy: isBusy,
+      movingFrom: movingFrom,
     );
   }
 }
