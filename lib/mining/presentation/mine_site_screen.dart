@@ -63,11 +63,11 @@ const double _mapSellGap = 4;
 /// the bottom map row stays reachable below the rail at maximum scroll.
 const double _portraitRailSellGap = 12;
 
-/// Copy of the compact, noninteractive idle strip. The row reads recall and
-/// redeploy because drag-and-drop does not exist yet.
+/// Copy of the compact, noninteractive idle strip. A long press is the direct
+/// move gesture, so old recall-only guidance stays out of the strip.
 String mineSiteIdleHintLabel(int idleRigCount) =>
     '$idleRigCount RIG${idleRigCount == 1 ? '' : 'S'} IDLE - '
-    'RECALL TO REDEPLOY';
+    'LONG-PRESS TO MOVE';
 
 /// Worst-case rendered height of the idle hint strip at [textScaler]. The
 /// strip is measured, not fixed, so large text reserves its real row instead
@@ -132,6 +132,7 @@ class MineSiteScreen extends StatefulWidget {
     required this.onBack,
     required this.onSettings,
     this.onDestinationSelected,
+    this.onRigMove,
     this.dragSource,
     this.onDragStart,
     this.onDragEnd,
@@ -154,6 +155,9 @@ class MineSiteScreen extends StatefulWidget {
   final VoidCallback onBack;
   final VoidCallback onSettings;
   final ValueChanged<MiningNavigationDestination>? onDestinationSelected;
+
+  /// A legal direct move dispatched from a placed rig's semantics action.
+  final void Function(MiningGridCell from, MiningGridCell to)? onRigMove;
 
   /// The shell-owned drag source, read-only here. The screen keeps no second
   /// copy; hover geometry is local to the gesture targets.
@@ -190,6 +194,7 @@ class MineSiteScreen extends StatefulWidget {
 class MineSiteScreenState extends State<MineSiteScreen> {
   final GlobalKey _cashChipHitKey = GlobalKey();
   final GlobalKey _cargoGaugeHitKey = GlobalKey();
+  final GlobalKey _sellControlHitKey = GlobalKey();
 
   MiningGridCell? _hoveredCell;
   DockBayId? _hoveredBayId;
@@ -247,6 +252,55 @@ class MineSiteScreenState extends State<MineSiteScreen> {
     });
   }
 
+  /// The dock target reports the raw bay under the pointer, or null when the
+  /// pointer is over Spawn/Build/gaps/empty dock space.
+  void hoverDockBay(DockBayId? bayId) {
+    if (bayId == null) {
+      clearDragHover();
+    } else {
+      hoverBay(bayId);
+    }
+  }
+
+  void hoverGridCell(MiningGridCell? cell) {
+    if (cell == null) {
+      clearDragHover();
+    } else {
+      hoverCell(cell);
+    }
+  }
+
+  /// The release copy for the current raw hover, derived from the same
+  /// outcomes the dispatch revalidates. Null while no drag is live.
+  String? get dragReleaseHint {
+    final source = widget.dragSource;
+    if (source == null) return null;
+    final blocked = dragHoverHint;
+    if (blocked != null) return blocked;
+    final tier = source.tier.name.toUpperCase();
+    final cell = _hoveredCell;
+    if (cell != null) {
+      if (source.cell != null) return 'RELEASE TO MOVE HERE';
+      if (widget.view.upgradeableCells.contains(cell)) {
+        final next = RigTier.values[source.tier.index + 1].name.toUpperCase();
+        return 'RELEASE TO UPGRADE · $tier + $tier → $next';
+      }
+      final resource = MiningContentRegistry
+          .resourceSilhouettes[widget.view.definition.resource]!
+          .name
+          .toUpperCase();
+      return 'RELEASE TO PLACE · MINES $resource';
+    }
+    if (_hoveredBayId != null) {
+      if (source.cell != null) return 'RELEASE TO RECALL';
+      final next = RigTier.values[source.tier.index + 1].name.toUpperCase();
+      return 'RELEASE TO MERGE · $tier + $tier → $next';
+    }
+    return source.cell != null
+        ? 'RELEASE TO MOVE OR RECALL'
+        : 'RELEASE TO PLACE, UPGRADE, OR MERGE';
+  }
+
   /// Clears the raw geometry on target exit, scroll, or layout changes.
   void clearDragHover() {
     if (_hoveredCell == null && _hoveredBayId == null) return;
@@ -292,6 +346,12 @@ class MineSiteScreenState extends State<MineSiteScreen> {
     final impactSequence = widget.impactSequence;
     final impactEpoch = widget.impactEpoch;
     final onMiningImpact = widget.onMiningImpact;
+    final dragSource = widget.dragSource;
+    final movingCell = dragSource?.cell;
+    final recallGlow =
+        movingCell != null && (view.rigAt(movingCell)?.canRecall ?? false);
+    final dragHint = dragReleaseHint;
+    final hoveredBayId = _hoveredBayId;
     final pad = MediaQuery.paddingOf(context);
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -387,6 +447,14 @@ class MineSiteScreenState extends State<MineSiteScreen> {
                   landscapeCargoTop: landscapeCargoTop,
                   cashChipHitKey: _cashChipHitKey,
                   cargoGaugeHitKey: _cargoGaugeHitKey,
+                  sellControlHitKey: _sellControlHitKey,
+                  dragSource: dragSource,
+                  hoveredCell: _hoveredCell,
+                  onDragStart: widget.onDragStart,
+                  onDragEnd: widget.onDragEnd,
+                  onGridDrop: widget.onGridDrop,
+                  onDragHover: hoverGridCell,
+                  onRigMove: widget.onRigMove,
                 ),
               ),
               if (idleRigCount > 0)
@@ -477,6 +545,16 @@ class MineSiteScreenState extends State<MineSiteScreen> {
                       child: FleetDock(
                         view: fleetDock,
                         axis: FleetDockAxis.vertical,
+                        siteId: view.siteId,
+                        planetId: view.planetId,
+                        dragSource: dragSource,
+                        hoveredBayId: hoveredBayId,
+                        dragHint: dragHint,
+                        recallGlow: recallGlow,
+                        onDragStart: widget.onDragStart,
+                        onDragEnd: widget.onDragEnd,
+                        onHoverBay: hoverDockBay,
+                        onBayDrop: widget.onBayDrop,
                         onBayTap: onBayTap,
                         onSpawnRig: onSpawnRig,
                         onBuildRig: onBuildRig,
@@ -507,6 +585,16 @@ class MineSiteScreenState extends State<MineSiteScreen> {
                   child: FleetDock(
                     view: fleetDock,
                     axis: FleetDockAxis.horizontal,
+                    siteId: view.siteId,
+                    planetId: view.planetId,
+                    dragSource: dragSource,
+                    hoveredBayId: hoveredBayId,
+                    dragHint: dragHint,
+                    recallGlow: recallGlow,
+                    onDragStart: widget.onDragStart,
+                    onDragEnd: widget.onDragEnd,
+                    onHoverBay: hoverDockBay,
+                    onBayDrop: widget.onBayDrop,
                     onBayTap: onBayTap,
                     onSpawnRig: onSpawnRig,
                     onBuildRig: onBuildRig,
@@ -546,6 +634,14 @@ class _CavernScene extends StatelessWidget {
     this.landscapeCargoTop = _landscapeCargoTop,
     required this.cashChipHitKey,
     required this.cargoGaugeHitKey,
+    required this.sellControlHitKey,
+    this.dragSource,
+    this.hoveredCell,
+    this.onDragStart,
+    this.onDragEnd,
+    this.onGridDrop,
+    this.onDragHover,
+    this.onRigMove,
   });
 
   final MineSiteView view;
@@ -562,6 +658,15 @@ class _CavernScene extends StatelessWidget {
   final double landscapeCargoTop;
   final GlobalKey cashChipHitKey;
   final GlobalKey cargoGaugeHitKey;
+  final GlobalKey sellControlHitKey;
+  final MiningRigDragSource? dragSource;
+  final MiningGridCell? hoveredCell;
+  final bool Function(MiningRigDragSource source)? onDragStart;
+  final void Function(MiningRigDragSource source)? onDragEnd;
+  final void Function(MiningRigDragSource source, MiningGridCell cell)?
+  onGridDrop;
+  final ValueChanged<MiningGridCell?>? onDragHover;
+  final void Function(MiningGridCell from, MiningGridCell to)? onRigMove;
 
   @override
   Widget build(BuildContext context) {
@@ -591,6 +696,14 @@ class _CavernScene extends StatelessWidget {
                 topChromeShift: topChromeShift,
                 cashChipHitKey: cashChipHitKey,
                 cargoGaugeHitKey: cargoGaugeHitKey,
+                sellControlHitKey: sellControlHitKey,
+                dragSource: dragSource,
+                hoveredCell: hoveredCell,
+                onDragStart: onDragStart,
+                onDragEnd: onDragEnd,
+                onGridDrop: onGridDrop,
+                onDragHover: onDragHover,
+                onRigMove: onRigMove,
                 cavernWidth: constraints.maxWidth,
                 railTop: landscape
                     ? math.max(
@@ -642,6 +755,7 @@ class _CavernScene extends StatelessWidget {
                         _portraitDockHeight +
                         _portraitSellDockGap,
               child: _SellControl(
+                key: sellControlHitKey,
                 view: view,
                 compact: landscape,
                 onSellCargo: onSellCargo,
@@ -667,6 +781,14 @@ class _MineCavern extends StatelessWidget {
     this.topChromeShift = 0,
     required this.cashChipHitKey,
     required this.cargoGaugeHitKey,
+    required this.sellControlHitKey,
+    this.dragSource,
+    this.hoveredCell,
+    this.onDragStart,
+    this.onDragEnd,
+    this.onGridDrop,
+    this.onDragHover,
+    this.onRigMove,
     this.cavernWidth = 0,
     this.railTop = 0,
     this.railBottom = double.infinity,
@@ -685,6 +807,15 @@ class _MineCavern extends StatelessWidget {
   final double topChromeShift;
   final GlobalKey cashChipHitKey;
   final GlobalKey cargoGaugeHitKey;
+  final GlobalKey sellControlHitKey;
+  final MiningRigDragSource? dragSource;
+  final MiningGridCell? hoveredCell;
+  final bool Function(MiningRigDragSource source)? onDragStart;
+  final void Function(MiningRigDragSource source)? onDragEnd;
+  final void Function(MiningRigDragSource source, MiningGridCell cell)?
+  onGridDrop;
+  final ValueChanged<MiningGridCell?>? onDragHover;
+  final void Function(MiningGridCell from, MiningGridCell to)? onRigMove;
   final double cavernWidth;
   final double railTop;
   final double railBottom;
@@ -761,7 +892,14 @@ class _MineCavern extends StatelessWidget {
             onMiningImpact: onMiningImpact,
             reducedMotion: reducedMotion,
             viewportInsets: viewportInsets,
-            hudHitKeys: [cashChipHitKey, cargoGaugeHitKey],
+            hudHitKeys: [cashChipHitKey, cargoGaugeHitKey, sellControlHitKey],
+            dragSource: dragSource,
+            hoveredCell: hoveredCell,
+            onDragStart: onDragStart,
+            onDragEnd: onDragEnd,
+            onGridDrop: onGridDrop,
+            onDragHover: onDragHover,
+            onRigMove: onRigMove,
             upperHudHitRect: landscape
                 ? null
                 : Rect.fromLTWH(
@@ -856,6 +994,7 @@ class _MineCavern extends StatelessWidget {
 
 class _SellControl extends StatelessWidget {
   const _SellControl({
+    super.key,
     required this.view,
     required this.compact,
     required this.onSellCargo,
