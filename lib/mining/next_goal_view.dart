@@ -494,10 +494,22 @@ class _GoalLadder {
     ),
   );
 
-  bool _hasRecallableRig(MiningSiteDefinition site, SiteProgress progress) =>
-      progress.rigPlacements.any(
-        (placement) => _fitsAfterRecall(site, progress, placement.cell),
+  /// A lone rig on a live mine is not reliably recallable: accrual adds
+  /// cargo before the controller re-checks the zero post-recall capacity.
+  bool _hasRecallableRig(MiningSiteDefinition site, SiteProgress progress) {
+    if (progress.rigPlacements.length == 1) {
+      final layout = SiteMiningLayout.of(
+        content: content,
+        site: site,
+        progress: progress,
       );
+      final mineIndex = layout.rigMineIndex.single;
+      if (mineIndex >= 0 && layout.isWorking(mineIndex)) return false;
+    }
+    return progress.rigPlacements.any(
+      (placement) => _fitsAfterRecall(site, progress, placement.cell),
+    );
+  }
 
   /// Whether a sale makes a recall possible on the next tick, and whether
   /// that possibility expires when a dry finite mine refills. Any rig left
@@ -551,7 +563,7 @@ class _GoalLadder {
 
   /// Whether a rig on another site can be moved now or after the finite-mine
   /// wait/sale sequence the goal is allowed to name. A lone unlimited-mine rig
-  /// with cargo in the way never runs dry, so it is not such a rig.
+  /// never runs dry, so it is not such a rig.
   bool _canMoveRigEventually(MiningSiteDefinition site, SiteProgress progress) {
     if (progress.rigPlacements.isEmpty) return false;
     if (_hasRecallableRig(site, progress)) return true;
@@ -623,8 +635,8 @@ class _GoalLadder {
       return 'Sell cargo, then recall a rig$from to $destination'
           '$beforeRefill.';
     }
-    return 'Sell cargo, then recall a rig$from to $destination '
-        'once its mine is dry.';
+    return 'Wait until its mine is dry, sell cargo, then recall a rig$from '
+        'to $destination before refill.';
   }
 
   String _singularBand(MiningBand band) => switch (band) {

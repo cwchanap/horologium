@@ -1966,7 +1966,11 @@ void main() {
         final selected = <MiningGoalTarget>[];
         final state = _ioRewardState();
         final goal = _goalFor(state);
-        expect(goal.detail, 'Recall a rig and deploy it on the Motherlode.');
+        expect(
+          goal.detail,
+          'Wait until its mine is dry, sell cargo, then recall a rig to the '
+          'Motherlode before refill.',
+        );
         expect(goal.rewardLabel, '+90.00M');
 
         await _pumpDeck(

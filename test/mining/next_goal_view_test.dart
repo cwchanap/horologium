@@ -206,8 +206,8 @@ void main() {
       expect(goal.title, 'Reach the Landing Basin Motherlode');
       expect(
         goal.detail,
-        'Exhaust 2 more seams: recall a rig and deploy it on an unexhausted '
-        'seam.',
+        'Exhaust 2 more seams: wait until its mine is dry, sell cargo, '
+        'then recall a rig to an unexhausted seam before refill.',
       );
       expect(goal.isCashGated, isFalse);
     });
@@ -310,18 +310,18 @@ void main() {
               MiningSiteId.landingBasin: _progress(
                 unlocked: true,
                 mines: _exhausted({0, 1}),
-              ).copyWith(storedAmount: 900, rigPlacements: [_rig(0)]),
+              ).copyWith(storedAmount: 0, rigPlacements: [_rig(0)]),
             },
           ),
         );
 
         // Recalling the only rig leaves zero capacity, and its live pocket
-        // produces again before the recall is processed, so the sale alone
-        // never frees it.
+        // produces again before the recall is processed. The wait comes
+        // first because it keeps producing cargo while the mine drains.
         expect(
           goal.detail,
-          'Exhaust 2 more seams: sell cargo, then recall a rig to an '
-          'unexhausted seam once its mine is dry.',
+          'Exhaust 2 more seams: wait until its mine is dry, sell cargo, '
+          'then recall a rig to an unexhausted seam before refill.',
         );
         expect(goal.isCashGated, isFalse);
       },
@@ -371,8 +371,9 @@ void main() {
 
       expect(
         goal.detail,
-        'Exhaust 2 more pockets: sell cargo, then recall a rig from another '
-        'site to an unexhausted pocket once its mine is dry.',
+        'Exhaust 2 more pockets: wait until its mine is dry, sell cargo, '
+        'then recall a rig from another site to an unexhausted pocket '
+        'before refill.',
       );
       expect(goal.isCashGated, isFalse);
     });
@@ -521,8 +522,9 @@ void main() {
       expect(goal.title, 'Reach the Landing Basin Motherlode');
       expect(
         goal.detail,
-        'Exhaust 2 more pockets: recall a rig from another site and deploy '
-        'it on an unexhausted pocket.',
+        'Exhaust 2 more pockets: wait until its mine is dry, sell cargo, '
+        'then recall a rig from another site to an unexhausted pocket '
+        'before refill.',
       );
       expect(goal.isCashGated, isFalse);
     });
@@ -536,7 +538,7 @@ void main() {
             docks: {MiningPlanetId.homeworld: _dock()},
             sites: {
               MiningSiteId.landingBasin: _commissioned().copyWith(
-                storedAmount: 5,
+                storedAmount: 0,
                 rigPlacements: [_rig(9)],
               ),
               MiningSiteId.carbonRidge: _progress(unlocked: true),
@@ -581,15 +583,19 @@ void main() {
       );
 
       expect(goal.title, 'Reach the Osmium Caldera Motherlode');
-      expect(goal.detail, 'Recall a rig and deploy it on the Motherlode.');
+      expect(
+        goal.detail,
+        'Wait until its mine is dry, sell cargo, then recall a rig to the '
+        'Motherlode before refill.',
+      );
       expect(goal.isCashGated, isFalse);
       expect(goal.rewardCash, 90_000_000);
       expect(goal.rewardLabel, '+90.00M');
       expect(
         goal.semanticsLabel,
         'Next goal: Reach the Osmium Caldera Motherlode. '
-        'Recall a rig and deploy it on the Motherlode. '
-        'Mastery pays 90.00M cash.',
+        'Wait until its mine is dry, sell cargo, then recall a rig to the '
+        'Motherlode before refill. Mastery pays 90.00M cash.',
       );
       expect(
         goal.target,
