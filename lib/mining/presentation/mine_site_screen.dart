@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -134,6 +135,7 @@ class MineSiteScreen extends StatefulWidget {
     this.onDestinationSelected,
     this.onRigMove,
     this.dragSource,
+    this.resolveDragSource,
     this.onDragStart,
     this.onDragEnd,
     this.onGridDrop,
@@ -162,6 +164,11 @@ class MineSiteScreen extends StatefulWidget {
   /// The shell-owned drag source, read-only here. The screen keeps no second
   /// copy; hover geometry is local to the gesture targets.
   final MiningRigDragSource? dragSource;
+
+  /// Resolves a payload's gesture claim against the shell's synchronous owner,
+  /// so a drop never depends on the screen having repainted first.
+  final MiningRigDragSource? Function(MiningRigDragClaim claim)?
+  resolveDragSource;
 
   /// Claims the drag synchronously; false when busy or another session owns it.
   final bool Function(MiningRigDragSource source)? onDragStart;
@@ -195,6 +202,10 @@ class MineSiteScreenState extends State<MineSiteScreen> {
   final GlobalKey _cashChipHitKey = GlobalKey();
   final GlobalKey _cargoGaugeHitKey = GlobalKey();
   final GlobalKey _sellControlHitKey = GlobalKey();
+
+  /// Live release copy for the landscape ghost label, which bypasses the
+  /// widget tree and rebuilds from this notifier instead.
+  final ValueNotifier<String?> _dragHint = ValueNotifier<String?>(null);
 
   MiningGridCell? _hoveredCell;
   DockBayId? _hoveredBayId;
@@ -242,6 +253,7 @@ class MineSiteScreenState extends State<MineSiteScreen> {
       _hoveredCell = cell;
       _hoveredBayId = null;
     });
+    _syncDragHint();
   }
 
   void hoverBay(DockBayId bayId) {
@@ -250,6 +262,7 @@ class MineSiteScreenState extends State<MineSiteScreen> {
       _hoveredCell = null;
       _hoveredBayId = bayId;
     });
+    _syncDragHint();
   }
 
   /// The dock target reports the raw bay under the pointer, or null when the
@@ -308,6 +321,15 @@ class MineSiteScreenState extends State<MineSiteScreen> {
       _hoveredCell = null;
       _hoveredBayId = null;
     });
+    _syncDragHint();
+  }
+
+  void _syncDragHint() => _dragHint.value = dragReleaseHint;
+
+  @override
+  void dispose() {
+    _dragHint.dispose();
+    super.dispose();
   }
 
   @override
@@ -319,6 +341,12 @@ class MineSiteScreenState extends State<MineSiteScreen> {
       _hoveredCell = null;
       _hoveredBayId = null;
     }
+    // Legality is derived from the live views, so a refresh tick updates the
+    // landscape ghost copy without a second rules table. Deferred: notifying
+    // the overlay now would mark it dirty during this build.
+    scheduleMicrotask(() {
+      if (mounted) _syncDragHint();
+    });
   }
 
   void _navigate(MiningNavigationDestination destination) {
@@ -351,7 +379,9 @@ class MineSiteScreenState extends State<MineSiteScreen> {
     final recallGlow =
         movingCell != null && (view.rigAt(movingCell)?.canRecall ?? false);
     final dragHint = dragReleaseHint;
-    final hoveredBayId = _hoveredBayId;
+    // Blocked targets keep their raw hover for the copy but never light up as
+    // if the drop were legal.
+    final legalHoveredBayId = dragHoverHint == null ? _hoveredBayId : null;
     final pad = MediaQuery.paddingOf(context);
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -455,6 +485,7 @@ class MineSiteScreenState extends State<MineSiteScreen> {
                   onGridDrop: widget.onGridDrop,
                   onDragHover: hoverGridCell,
                   onRigMove: widget.onRigMove,
+                  resolveDragSource: widget.resolveDragSource,
                 ),
               ),
               if (idleRigCount > 0)
@@ -548,8 +579,9 @@ class MineSiteScreenState extends State<MineSiteScreen> {
                         siteId: view.siteId,
                         planetId: view.planetId,
                         dragSource: dragSource,
-                        hoveredBayId: hoveredBayId,
+                        legalHoveredBayId: legalHoveredBayId,
                         dragHint: dragHint,
+                        dragHintListenable: _dragHint,
                         recallGlow: recallGlow,
                         onDragStart: widget.onDragStart,
                         onDragEnd: widget.onDragEnd,
@@ -558,6 +590,7 @@ class MineSiteScreenState extends State<MineSiteScreen> {
                         onBayTap: onBayTap,
                         onSpawnRig: onSpawnRig,
                         onBuildRig: onBuildRig,
+                        resolveDragSource: widget.resolveDragSource,
                       ),
                     ),
                   ),
@@ -588,8 +621,9 @@ class MineSiteScreenState extends State<MineSiteScreen> {
                     siteId: view.siteId,
                     planetId: view.planetId,
                     dragSource: dragSource,
-                    hoveredBayId: hoveredBayId,
+                    legalHoveredBayId: legalHoveredBayId,
                     dragHint: dragHint,
+                    dragHintListenable: _dragHint,
                     recallGlow: recallGlow,
                     onDragStart: widget.onDragStart,
                     onDragEnd: widget.onDragEnd,
@@ -598,6 +632,7 @@ class MineSiteScreenState extends State<MineSiteScreen> {
                     onBayTap: onBayTap,
                     onSpawnRig: onSpawnRig,
                     onBuildRig: onBuildRig,
+                    resolveDragSource: widget.resolveDragSource,
                   ),
                 ),
                 Positioned(
@@ -636,6 +671,7 @@ class _CavernScene extends StatelessWidget {
     required this.cargoGaugeHitKey,
     required this.sellControlHitKey,
     this.dragSource,
+    this.resolveDragSource,
     this.hoveredCell,
     this.onDragStart,
     this.onDragEnd,
@@ -660,6 +696,8 @@ class _CavernScene extends StatelessWidget {
   final GlobalKey cargoGaugeHitKey;
   final GlobalKey sellControlHitKey;
   final MiningRigDragSource? dragSource;
+  final MiningRigDragSource? Function(MiningRigDragClaim claim)?
+  resolveDragSource;
   final MiningGridCell? hoveredCell;
   final bool Function(MiningRigDragSource source)? onDragStart;
   final void Function(MiningRigDragSource source)? onDragEnd;
@@ -704,6 +742,7 @@ class _CavernScene extends StatelessWidget {
                 onGridDrop: onGridDrop,
                 onDragHover: onDragHover,
                 onRigMove: onRigMove,
+                resolveDragSource: resolveDragSource,
                 cavernWidth: constraints.maxWidth,
                 railTop: landscape
                     ? math.max(
@@ -783,6 +822,7 @@ class _MineCavern extends StatelessWidget {
     required this.cargoGaugeHitKey,
     required this.sellControlHitKey,
     this.dragSource,
+    this.resolveDragSource,
     this.hoveredCell,
     this.onDragStart,
     this.onDragEnd,
@@ -809,6 +849,8 @@ class _MineCavern extends StatelessWidget {
   final GlobalKey cargoGaugeHitKey;
   final GlobalKey sellControlHitKey;
   final MiningRigDragSource? dragSource;
+  final MiningRigDragSource? Function(MiningRigDragClaim claim)?
+  resolveDragSource;
   final MiningGridCell? hoveredCell;
   final bool Function(MiningRigDragSource source)? onDragStart;
   final void Function(MiningRigDragSource source)? onDragEnd;
@@ -900,6 +942,7 @@ class _MineCavern extends StatelessWidget {
             onGridDrop: onGridDrop,
             onDragHover: onDragHover,
             onRigMove: onRigMove,
+            resolveDragSource: resolveDragSource,
             upperHudHitRect: landscape
                 ? null
                 : Rect.fromLTWH(
