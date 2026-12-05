@@ -176,6 +176,10 @@ class _MiningShellState extends State<MiningShell>
   MiningMergeReward? _mergeReward;
   int _mergeRewardSequence = 0;
   Timer? _mergeRewardTimer;
+
+  /// Bumped whenever the visible surface changes. A merge/upgrade resolving
+  /// after its initiating surface is gone must stay silent and reward-free.
+  int _surfaceEpoch = 0;
   bool _initialized = false;
   bool _initializationFailed = false;
   // Set by the first paused/hidden event and cleared on resume: the only
@@ -517,6 +521,10 @@ class _MiningShellState extends State<MiningShell>
   void openSettings() {
     if (!_initialized) return;
     _clearRigDrag();
+    // The sheet covers the site without changing _openSiteId, so it is its
+    // own surface change for any in-flight merge reward.
+    _surfaceEpoch++;
+    _clearMergeReward();
     unawaited(_audioManager.playSound(GameSound.tap));
     unawaited(_audioManager.maybeStartBgm());
     final settingsSheet = MiningSettingsSheet(
@@ -535,6 +543,9 @@ class _MiningShellState extends State<MiningShell>
   void openTechnology({TechnologyTrack? initialTrack}) {
     if (!_initialized) return;
     _clearRigDrag();
+    // See openSettings: the covering sheet invalidates an in-flight reward.
+    _surfaceEpoch++;
+    _clearMergeReward();
     unawaited(_audioManager.playSound(GameSound.tap));
     unawaited(_audioManager.maybeStartBgm());
     unawaited(
@@ -1010,6 +1021,7 @@ class _MiningShellState extends State<MiningShell>
     if (!_initialized || _controller.isBusy) return;
     _clearRigDrag();
     _clearMergeReward(notify: false);
+    _surfaceEpoch++;
     unawaited(_audioManager.playSound(GameSound.tap));
     unawaited(_audioManager.maybeStartBgm());
     setState(() => _openSiteId = id);
@@ -1034,6 +1046,7 @@ class _MiningShellState extends State<MiningShell>
     if (!mounted) return;
     unawaited(_audioManager.playSound(GameSound.tap));
     _clearMergeReward(notify: false);
+    _surfaceEpoch++;
     setState(() {
       _openSiteId = null;
       _selectedBayId = null;
@@ -1189,6 +1202,7 @@ class _MiningShellState extends State<MiningShell>
     if (!_initialized) return;
     unawaited(_audioManager.playSound(GameSound.tap));
     _clearMergeReward(notify: false);
+    _surfaceEpoch++;
     setState(() {
       _selectedDestination = destination;
       _openSiteId = null;
@@ -1207,18 +1221,22 @@ class _MiningShellState extends State<MiningShell>
   }) async {
     if (!_initialized || _controller.isBusy) return;
     final before = _controller.state;
-    // Selection callbacks are Mine-Site-local: if the surface changed while
-    // persistence was in flight, a late success must not recreate a hidden
-    // selection that could deploy in another site.
+    // Selection and reward callbacks are Mine-Site-local: if the surface
+    // changed while persistence was in flight, a late success must not
+    // recreate a hidden selection or reward that could deploy in another site.
     final actionSiteId = _openSiteId;
+    final actionSurfaceEpoch = _surfaceEpoch;
+    final mergeAction = sound == GameSound.merge;
     final pendingOperation = operation();
     _refreshPresentation();
     try {
       final result = await pendingOperation;
       if (!mounted) return;
-      if (result.isSuccess &&
-          actionSiteId != null &&
-          _openSiteId == actionSiteId) {
+      final siteCurrent = actionSiteId != null && _openSiteId == actionSiteId;
+      // A merge cue and its reward belong to the surface that started them;
+      // Settings/Technology cover that surface without changing _openSiteId.
+      final surfaceCurrent = siteCurrent && actionSurfaceEpoch == _surfaceEpoch;
+      if (result.isSuccess && (mergeAction ? surfaceCurrent : siteCurrent)) {
         onSuccess?.call(result);
       }
       if (result.isSuccess &&
@@ -1249,9 +1267,14 @@ class _MiningShellState extends State<MiningShell>
               entry.value.commissioned &&
               !before.sites[entry.key]!.commissioned,
         );
-        unawaited(
-          _audioManager.playSound(commissioned ? GameSound.milestone : sound),
-        );
+        // A late merge on a surface that is gone stays silent; milestone
+        // precedence and every other action's cue are unchanged.
+        final cue = commissioned
+            ? GameSound.milestone
+            : mergeAction && !surfaceCurrent
+            ? null
+            : sound;
+        if (cue != null) unawaited(_audioManager.playSound(cue));
         final masteredPlanetId = result.masteredPlanetId;
         if (masteredPlanetId != null) {
           unawaited(_showPlanetMastered(masteredPlanetId));

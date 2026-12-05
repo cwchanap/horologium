@@ -77,6 +77,10 @@ class MiningMergeRewardOverlay extends StatelessWidget {
                     child: Image.asset(
                       MiningVisuals.mergeBurst,
                       fit: BoxFit.contain,
+                      // The shipped burst is cyan/pink; tint it with the
+                      // label's gold so the reward reads as one gold cue.
+                      color: MiningTheme.warning,
+                      colorBlendMode: BlendMode.srcIn,
                       errorBuilder: (context, error, stackTrace) =>
                           const SizedBox.shrink(),
                     ),
