@@ -7,9 +7,9 @@
 ## Task 0 — Confirm baseline and contracts
 
 - [x] Planning source review against merged #59 (`49b92f2f`): `CLAUDE.md`, `MiningController.deployRig/recallRig/upgradePlacedRig`, `_projectCargo`, `SiteProgress.cargoExceeds`, `MineSiteView`, `evaluateMiningPlacement`, `MiningShell._runSheetAction`, `next_goal_view.dart`. Deploy still embeds Motherlode arrival and mastery/reward calculation; extract that calculation for both operations (not a new subsystem). Weighted capacity = `effectiveSiteCapacity` of `miningRigContributions` and saved Logistics. No remaining dependency.
-- [ ] Reconfirm against implementation checkout, read relevant tests and both HPA-1244 docs; use the existing APIs and tests, not the old pre-balance baseline.
-- [ ] Fetch both Linear drag mockups, compare frames A–D with current Mine Site, confirm asset `MiningVisuals.mergeBurst` and GameSound.merge. Current HTML markup already confirms teal/gold colors, ghost and hint/reward states. PNG not yet rendered in this planning pass.
-- [ ] Run focused baseline controller/grid/view/shell tests and public journey. Capture current portrait/landscape behavior for regression; do not change the balance bands or move economy scope here.
+- [x] Reconfirm against implementation checkout, read relevant tests and both HPA-1244 docs; use the existing APIs and tests, not the old pre-balance baseline.
+- [x] Fetch both Linear drag mockups, compare frames A–D with current Mine Site, confirm asset `MiningVisuals.mergeBurst` and GameSound.merge. Current HTML markup already confirms teal/gold colors, ghost and hint/reward states. PNG fetched and inspected at reconfirmation; rendered Mine Site parity remains Task 5 acceptance, not claimed here.
+- [x] Run focused baseline controller/grid/view/shell tests and public journey. Capture current portrait/landscape behavior for regression; do not change the balance bands or move economy scope here.
 
 ## Task 1 — Atomic move and one shared legality evaluation (test first)
 
