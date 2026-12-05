@@ -757,15 +757,16 @@ class _MiningShellState extends State<MiningShell>
   }
 
   /// The one completion path for every drag. The matching session is consumed
-  /// first, a busy shell rejects before any shared action, and a source the
-  /// freshly published save no longer matches is dropped silently.
+  /// first. A source the latest save no longer matches is dropped silently
+  /// before the busy check, so an out-of-band mutation that consumed it cannot
+  /// also play the unrelated busy rejection.
   void _finalizeRigDrag(MiningRigDragSource source, VoidCallback action) {
     if (!_consumeRigDrag(source) || !_initialized) return;
+    if (!_rigDragSourceIsLive(source)) return;
     if (_controller.isBusy) {
       _rejectRigDrop('Finishing previous action…');
       return;
     }
-    if (!_rigDragSourceIsLive(source)) return;
     action();
   }
 
