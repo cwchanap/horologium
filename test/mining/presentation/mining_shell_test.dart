@@ -8085,6 +8085,60 @@ void main() {
       expect(screen.hoveredCell, isNull);
     });
 
+    testWidgets('a grid scroll before the owner repaint keeps a pre-repaint '
+        'dock bay hover', (tester) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(deployedLandingState(_start));
+      await pumpShell(tester, repository: repository);
+      await _enterLanding(tester);
+      final point = await _revealGridCell(tester, landingRigCell);
+      final saves = repository.saveCount;
+
+      final gesture = await tester.startGesture(point, pointer: 133);
+      // Fire the long-press timer without a frame, then hover the dock bay:
+      // the shell claim and the bay hover both resolve synchronously.
+      await tester.binding.delayed(const Duration(milliseconds: 600));
+      final bay = tester.getCenter(find.byKey(const ValueKey<String>('b2')));
+      await gesture.moveTo(bay);
+      final screen = tester.state<MineSiteScreenState>(
+        find.byType(MineSiteScreen),
+      );
+      expect(screen.hoveredBayId, DockBayId.b2);
+      expect(screen.hoveredCell, isNull);
+      expect(screen.dragReleaseHint, 'RELEASE TO RECALL');
+      expect(
+        tester.widget<MineSiteScreen>(find.byType(MineSiteScreen)).dragSource,
+        isNull,
+        reason: 'the bay hover landed before the owner repaint',
+      );
+
+      // A second finger scrolls the grid before that repaint. The dock target
+      // did not move, so this may invalidate only the cached grid cell.
+      final scroll = await tester.startGesture(
+        tester.getCenter(find.byKey(const Key('mining-grid-scroll'))),
+        pointer: 134,
+      );
+      final pixels = _mapScrollPosition(tester).pixels;
+      await scroll.moveBy(const Offset(0, 20));
+      await scroll.moveBy(const Offset(0, 60));
+      expect(_mapScrollPosition(tester).pixels, isNot(pixels));
+      expect(screen.hoveredBayId, DockBayId.b2);
+      expect(screen.hoveredCell, isNull);
+      expect(screen.dragReleaseHint, 'RELEASE TO RECALL');
+
+      // The preserved hover still describes the real drop: recall once.
+      await scroll.up();
+      await gesture.moveTo(bay);
+      await gesture.up();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(repository.saveCount, saves + 1);
+      final state = shellHandles(tester).controller.state;
+      expect(state.sites[MiningSiteId.landingBasin]!.rigPlacements, isEmpty);
+      expect(state.docks[MiningPlanetId.homeworld]![DockBayId.b1], RigTier.t1);
+      expect(screen.hoveredBayId, isNull);
+      expect(_dragMineSite(tester).dragSource, isNull);
+    });
+
     testWidgets('a placed drag recalls before the shell repaints', (
       tester,
     ) async {

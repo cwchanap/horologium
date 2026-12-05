@@ -299,11 +299,19 @@ class MineSiteScreenState extends State<MineSiteScreen> {
   }
 
   void hoverGridCell(MiningGridCell? cell, [MiningRigDragSource? source]) {
-    if (cell == null) {
-      clearDragHover();
-    } else {
+    if (cell != null) {
       hoverCell(cell, source);
+      return;
     }
+    // A grid-side clear invalidates only the grid cell: a live dock bay hover
+    // is a different target, so a grid scroll before the owner repaint must
+    // not erase its highlight or hint.
+    if (_hoveredCell == null) return;
+    setState(() {
+      _hoveredCell = null;
+      _hoverSource = null;
+    });
+    _syncDragHint();
   }
 
   /// The release copy for the current raw hover, derived from the same
