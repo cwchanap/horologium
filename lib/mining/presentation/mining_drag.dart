@@ -108,10 +108,18 @@ class MiningRigDragData {
 /// Live release copy and the pointer it describes for the ghost label.
 @immutable
 class MiningRigDragHint {
-  const MiningRigDragHint({required this.label, required this.pointer});
+  const MiningRigDragHint({
+    required this.label,
+    required this.pointer,
+    this.overBay = false,
+  });
 
   final String? label;
   final Offset pointer;
+
+  /// Whether the pointer is over a dock bay, whose hint row carries the copy
+  /// above the bay row. The portrait ghost lifts its art clear of that row.
+  final bool overBay;
 }
 
 /// The drag avatar's real global position. Flutter's first update after
@@ -395,60 +403,103 @@ class _RigDelayedPointerState extends MultiDragPointerState {
 
 /// The single pointer-transparent tier ghost under an active rig drag.
 class MiningRigDragGhost extends StatelessWidget {
-  const MiningRigDragGhost({super.key, required this.tier, this.hint});
+  const MiningRigDragGhost({
+    super.key,
+    required this.tier,
+    this.hint,
+    this.showHintLabel = true,
+    this.claim,
+    this.visibleSession,
+  });
 
   final RigTier tier;
 
-  /// Live release copy for layouts whose label area cannot hold the full
-  /// sentence (the landscape FLEET rail). Null hides the label.
+  /// Live release copy and pointer. Landscape draws the full label beside the
+  /// art; the portrait dock keeps that copy in its own hint row.
   final ValueListenable<MiningRigDragHint?>? hint;
+
+  /// Whether [hint] draws its label beside the art. The portrait dock lifts
+  /// the art clear of its hint row instead.
+  final bool showHintLabel;
+
+  /// The source claim whose session must match [visibleSession].
+  final MiningRigDragClaim? claim;
+
+  /// The shell-owned visible session: a forced cancellation hides the
+  /// matching root-overlay avatar before its source pointer lifts.
+  final ValueListenable<Object?>? visibleSession;
 
   @override
   Widget build(BuildContext context) {
+    final visibleSession = this.visibleSession;
+    final claim = this.claim;
+    if (visibleSession == null || claim == null) return _build();
+    return ValueListenableBuilder<Object?>(
+      valueListenable: visibleSession,
+      builder: (context, session, _) => claim.binding?.session == session
+          ? _build()
+          : const SizedBox.shrink(),
+    );
+  }
+
+  Widget _build() {
     final hint = this.hint;
-    return SizedBox(
-      key: const Key('mining-rig-drag-ghost'),
-      width: 64,
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          FractionalTranslation(
-            translation: const Offset(-.5, -1.1),
-            child: IgnorePointer(
-              child: ExcludeSemantics(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Image.asset(
-                      MiningVisuals.rigAsset(tier),
-                      width: 56,
-                      height: 56,
-                      fit: BoxFit.contain,
-                      errorBuilder: (context, error, stackTrace) => const Icon(
-                        Icons.precision_manufacturing_rounded,
-                        color: MiningTheme.accent,
-                        size: 40,
-                      ),
-                    ),
-                    Text(
-                      tier.name.toUpperCase(),
-                      style: const TextStyle(
-                        color: Color(0xFF04121A),
-                        backgroundColor: MiningTheme.accent,
-                        fontSize: 9,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          if (hint != null) _GhostHintLabel(hint: hint),
-        ],
+    if (hint == null) return _ghost(verticalTranslation: -1.1);
+    return ValueListenableBuilder<MiningRigDragHint?>(
+      valueListenable: hint,
+      builder: (context, value, _) => _ghost(
+        // The dock hint row sits directly above the bay row in portrait, so a
+        // bay hover lifts the art clear of the release copy instead of
+        // covering its tail. Landscape keeps the art beside its own label.
+        verticalTranslation: !showHintLabel && (value?.overBay ?? false)
+            ? -2.5
+            : -1.1,
       ),
     );
   }
+
+  Widget _ghost({required double verticalTranslation}) => SizedBox(
+    key: const Key('mining-rig-drag-ghost'),
+    width: 64,
+    child: Stack(
+      clipBehavior: Clip.none,
+      children: [
+        FractionalTranslation(
+          translation: Offset(-.5, verticalTranslation),
+          child: IgnorePointer(
+            child: ExcludeSemantics(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Image.asset(
+                    MiningVisuals.rigAsset(tier),
+                    width: 56,
+                    height: 56,
+                    fit: BoxFit.contain,
+                    errorBuilder: (context, error, stackTrace) => const Icon(
+                      Icons.precision_manufacturing_rounded,
+                      color: MiningTheme.accent,
+                      size: 40,
+                    ),
+                  ),
+                  Text(
+                    tier.name.toUpperCase(),
+                    style: const TextStyle(
+                      color: Color(0xFF04121A),
+                      backgroundColor: MiningTheme.accent,
+                      fontSize: 9,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (showHintLabel && hint != null) _GhostHintLabel(hint: hint!),
+      ],
+    ),
+  );
 }
 
 /// The full release copy beside the ghost. The feedback's origin is the

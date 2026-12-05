@@ -199,6 +199,13 @@ class _MiningShellState extends State<MiningShell>
   /// acceptance alone. A cancel clears the source instead.
   bool _dragPointerReleased = false;
 
+  /// The session whose root-overlay ghost may draw. A forced cancellation
+  /// clears this before the source pointer lifts, so navigation never leaves
+  /// a ghost over the next surface.
+  final ValueNotifier<Object?> _visibleDragSession = ValueNotifier<Object?>(
+    null,
+  );
+
   MiningSiteId? _openSiteId;
   int _miningImpactSequence = 0;
 
@@ -368,8 +375,7 @@ class _MiningShellState extends State<MiningShell>
     // placement it captured is gone, the session can never dispatch again.
     final drag = _dragSource;
     if (drag != null && !_rigDragSourceIsLive(drag)) {
-      _dragSource = null;
-      _dragPointerReleased = false;
+      _cancelRigDrag(notify: false);
     }
     _displayNotifier.refresh(_controller.state);
     _reducedMotion =
@@ -407,7 +413,7 @@ class _MiningShellState extends State<MiningShell>
   }
 
   Future<void> _showModalSheet(Widget child) async {
-    _clearRigDrag();
+    _cancelRigDrag();
     final route = ModalRoute.of(context);
     // A popped shell can stay mounted through its exit animation. It must not
     // push a sheet over the menu that already replaced it; a covering sheet
@@ -432,7 +438,7 @@ class _MiningShellState extends State<MiningShell>
   /// it reaches the dismissible barrier. The card itself centers roomy portrait
   /// content above a HUD-safe floor and bottom-anchors compact layouts.
   Future<void> _showMasteryCardBuilder(WidgetBuilder builder) async {
-    _clearRigDrag();
+    _cancelRigDrag();
     await showGeneralDialog<void>(
       context: context,
       barrierDismissible: true,
@@ -520,7 +526,7 @@ class _MiningShellState extends State<MiningShell>
   @override
   void openSettings() {
     if (!_initialized) return;
-    _clearRigDrag();
+    _cancelRigDrag();
     // The sheet covers the site without changing _openSiteId, so it is its
     // own surface change for any in-flight merge reward.
     _surfaceEpoch++;
@@ -542,7 +548,7 @@ class _MiningShellState extends State<MiningShell>
   @override
   void openTechnology({TechnologyTrack? initialTrack}) {
     if (!_initialized) return;
-    _clearRigDrag();
+    _cancelRigDrag();
     // See openSettings: the covering sheet invalidates an in-flight reward.
     _surfaceEpoch++;
     _clearMergeReward();
@@ -640,7 +646,7 @@ class _MiningShellState extends State<MiningShell>
 
   void _openRelaunchSheet() {
     if (!_initialized) return;
-    _clearRigDrag();
+    _cancelRigDrag();
     unawaited(_audioManager.playSound(GameSound.tap));
     unawaited(
       _showModalSheet(
@@ -707,6 +713,7 @@ class _MiningShellState extends State<MiningShell>
         return false;
       }
     }
+    _visibleDragSession.value = source.session;
     setState(() {
       _dragSource = source;
       _dragPointerReleased = false;
@@ -728,18 +735,35 @@ class _MiningShellState extends State<MiningShell>
     }
   }
 
+  /// Forced cancellation, distinct from a drop's [_consumeRigDrag]: the owner
+  /// goes away and the matching root-overlay avatar is hidden here, so a
+  /// surface change cannot leave it until the original pointer lifts.
+  void _cancelRigDrag({bool notify = true}) {
+    _visibleDragSession.value = null;
+    _clearRigDrag(notify: notify);
+  }
+
   void _handleShellPointerUp(PointerUpEvent event) {
     final drag = _dragSource;
-    if (drag != null && drag.pointer == event.pointer) {
-      _dragPointerReleased = true;
-    }
+    if (drag == null || drag.pointer != event.pointer) return;
+    _dragPointerReleased = true;
+    // A source unmounted across the orientation breakpoint never delivers its
+    // Draggable completion, so nothing consumes the session. Drop targets and
+    // onDragEnd run later in this same pointer dispatch; clear what remains
+    // after them, silently, instead of stranding every site action.
+    scheduleMicrotask(() {
+      final current = _dragSource;
+      if (!mounted || current == null || !_dragPointerReleased) return;
+      if (current.pointer != event.pointer) return;
+      _cancelRigDrag();
+    });
   }
 
   /// A system cancel of the owning pointer is silent. An unrelated finger's
   /// cancel must not clear or reject the current session.
   void _handleShellPointerCancel(PointerCancelEvent event) {
     final drag = _dragSource;
-    if (drag != null && drag.pointer == event.pointer) _clearRigDrag();
+    if (drag != null && drag.pointer == event.pointer) _cancelRigDrag();
   }
 
   /// The synchronous owner for a payload's per-gesture token: the shell field,
@@ -1019,7 +1043,7 @@ class _MiningShellState extends State<MiningShell>
 
   void _enterSite(MiningSiteId id) {
     if (!_initialized || _controller.isBusy) return;
-    _clearRigDrag();
+    _cancelRigDrag();
     _clearMergeReward(notify: false);
     _surfaceEpoch++;
     unawaited(_audioManager.playSound(GameSound.tap));
@@ -1047,11 +1071,10 @@ class _MiningShellState extends State<MiningShell>
     unawaited(_audioManager.playSound(GameSound.tap));
     _clearMergeReward(notify: false);
     _surfaceEpoch++;
+    _cancelRigDrag(notify: false);
     setState(() {
       _openSiteId = null;
       _selectedBayId = null;
-      _dragSource = null;
-      _dragPointerReleased = false;
     });
   }
 
@@ -1203,12 +1226,11 @@ class _MiningShellState extends State<MiningShell>
     unawaited(_audioManager.playSound(GameSound.tap));
     _clearMergeReward(notify: false);
     _surfaceEpoch++;
+    _cancelRigDrag(notify: false);
     setState(() {
       _selectedDestination = destination;
       _openSiteId = null;
       _selectedBayId = null;
-      _dragSource = null;
-      _dragPointerReleased = false;
     });
   }
 
@@ -1416,7 +1438,7 @@ class _MiningShellState extends State<MiningShell>
           _backgrounded = true;
           // Any drag belongs to the foreground surface; backgrounding clears
           // it silently before a late completion can dispatch.
-          _clearRigDrag(notify: false);
+          _cancelRigDrag(notify: false);
           // Any live or deferred strike belongs to the foreground; invalidate
           // it before a possible resume/rehide race can leave tickers running.
           _impactEpoch++;
@@ -1452,6 +1474,8 @@ class _MiningShellState extends State<MiningShell>
     _mergeReward = null;
     _dragSource = null;
     _dragPointerReleased = false;
+    _visibleDragSession.value = null;
+    _visibleDragSession.dispose();
     _displayNotifier.dispose();
     WidgetsBinding.instance.removeObserver(this);
     if (_initialized) {
@@ -1941,6 +1965,7 @@ class _MiningShellState extends State<MiningShell>
           dragSource: drag,
           mergeReward: _mergeReward,
           resolveDragSource: _resolveRigDragToken,
+          visibleDragSession: _visibleDragSession,
           onDragStart: _beginRigDrag,
           onDragEnd: _endRigDrag,
           onGridDrop: _dispatchRigGridDrop,

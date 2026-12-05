@@ -153,6 +153,7 @@ class MiningGridMap extends StatefulWidget {
     this.dragSource,
     this.mergeReward,
     this.resolveDragSource,
+    this.visibleDragSession,
     this.hoveredCell,
     this.onDragStart,
     this.onDragEnd,
@@ -243,6 +244,10 @@ class MiningGridMap extends StatefulWidget {
   /// owner, so a drop that completes before the shell repaints still belongs
   /// to its own gesture.
   final MiningRigDragSource? Function(Object session)? resolveDragSource;
+
+  /// The shell's visible drag session: a forced cancellation hides the
+  /// matching root-overlay ghost before its source pointer lifts.
+  final ValueListenable<Object?>? visibleDragSession;
 
   /// Raw hovered cell owned by the screen; painted as the hovered outline.
   final MiningGridCell? hoveredCell;
@@ -2095,6 +2100,8 @@ class _MiningGridMapState extends State<MiningGridMap> {
         feedback: MiningRigDragGhost(
           tier: tier,
           hint: widget.dragHintListenable,
+          claim: claim,
+          visibleSession: widget.visibleDragSession,
         ),
         onDragEnd: (_) => _endCellDrag(cell),
         child: Listener(
