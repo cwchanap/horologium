@@ -92,6 +92,23 @@ class DelayedAudioPrefsManager extends AudioManager {
   }
 }
 
+/// Records every effect cue the shell requests, so reward tests never depend
+/// on player timing. BGM is a no-op fake and needle drops never reach audio.
+class RecordingAudioManager extends AudioManager {
+  RecordingAudioManager()
+    : super(backgroundMusicPlayer: FakeBackgroundMusicPlayer());
+
+  final sounds = <GameSound>[];
+
+  int count(GameSound sound) => sounds.where((cue) => cue == sound).length;
+
+  @override
+  Future<void> maybeStartBgm() async {}
+
+  @override
+  Future<void> playSound(GameSound sound) async => sounds.add(sound);
+}
+
 final _start = miningShellTestStart;
 
 /// A legal Surveying-0 Landing Basin deploy cell.
@@ -8962,6 +8979,11 @@ void main() {
         effects.playedAssets.where((path) => path == 'audio/reject.wav'),
         hasLength(4),
       );
+      expect(_dragMineSite(tester).mergeReward, isNull);
+      expect(
+        effects.playedAssets.where((path) => path == 'audio/merge.wav'),
+        isEmpty,
+      );
     });
 
     testWidgets('a busy drop rejects before the shared action runner', (
@@ -9590,6 +9612,401 @@ void main() {
       hover = tester.state<MineSiteScreenState>(find.byType(MineSiteScreen));
       expect(hover.hoveredCell, isNull);
       expect(hover.dragHoverHint, isNull);
+    });
+  });
+
+  group('merge and upgrade rewards', () {
+    Finder reward() => find.byKey(const Key('mining-merge-reward'));
+
+    Future<void> settleReward(WidgetTester tester, [int ms = 100]) async {
+      await tester.binding.idle();
+      await tester.pump(Duration(milliseconds: ms));
+    }
+
+    Future<void> mergeTap(
+      WidgetTester tester,
+      DockBayId from,
+      DockBayId to,
+    ) async {
+      await _selectBay(tester, from);
+      await tester.tap(find.byKey(ValueKey<String>(to.name)));
+      await settleReward(tester);
+    }
+
+    testWidgets('a tap merge rewards its target bay once after the save', (
+      tester,
+    ) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(MiningSave.initial(nowUtc: _start));
+      final audio = RecordingAudioManager();
+      addTearDown(audio.dispose);
+      await pumpShell(tester, repository: repository, audioManager: audio);
+      await _enterLanding(tester);
+      final saves = repository.saveCount;
+
+      await mergeTap(tester, DockBayId.b1, DockBayId.b2);
+
+      final shown = _dragMineSite(tester).mergeReward!;
+      expect(shown.bayId, DockBayId.b2);
+      expect(shown.cell, isNull);
+      expect(shown.tier, RigTier.t2);
+      expect(reward(), findsOneWidget);
+      expect(find.text('T2!'), findsOneWidget);
+      expect(audio.count(GameSound.merge), 1);
+      expect(repository.saveCount, saves + 1);
+      expect(_dragMineSite(tester).fleetDock.selectedBayId, DockBayId.b2);
+
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(reward(), findsNothing);
+      expect(_dragMineSite(tester).mergeReward, isNull);
+    });
+
+    testWidgets('a dock drag merge rewards its target bay once', (
+      tester,
+    ) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(MiningSave.initial(nowUtc: _start));
+      final audio = RecordingAudioManager();
+      addTearDown(audio.dispose);
+      await pumpShell(tester, repository: repository, audioManager: audio);
+      await _enterLanding(tester);
+
+      final source = _dragDockSource(tester);
+      await _dragBegin(tester, source);
+      await _dragDropBay(tester, source, DockBayId.b2);
+
+      final shown = _dragMineSite(tester).mergeReward!;
+      expect(shown.bayId, DockBayId.b2);
+      expect(shown.cell, isNull);
+      expect(shown.tier, RigTier.t2);
+      expect(reward(), findsOneWidget);
+      expect(find.text('T2!'), findsOneWidget);
+      expect(audio.count(GameSound.merge), 1);
+      expect(_dragMineSite(tester).fleetDock.selectedBayId, DockBayId.b2);
+    });
+
+    testWidgets('a tap upgrade rewards the placed cell with its new tier', (
+      tester,
+    ) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(_dragTierState());
+      final audio = RecordingAudioManager();
+      addTearDown(audio.dispose);
+      await pumpShell(tester, repository: repository, audioManager: audio);
+      await _enterLanding(tester);
+      await _selectBay(tester, DockBayId.b1);
+
+      await tapGridCell(tester, landingRigCell);
+      await settleReward(tester);
+
+      final shown = _dragMineSite(tester).mergeReward!;
+      expect(shown.bayId, isNull);
+      expect(shown.cell, landingRigCell);
+      expect(shown.tier, RigTier.t3);
+      expect(reward(), findsOneWidget);
+      expect(find.text('T3!'), findsOneWidget);
+      expect(audio.count(GameSound.merge), 1);
+      expect(
+        shellHandles(tester)
+            .controller
+            .state
+            .sites[MiningSiteId.landingBasin]!
+            .rigPlacements
+            .single,
+        MiningRigPlacement(tier: RigTier.t3, cell: landingRigCell),
+      );
+      expect(_dragMineSite(tester).fleetDock.selectedBayId, isNull);
+    });
+
+    testWidgets('a dock drag upgrade rewards the placed cell', (tester) async {
+      final base = deployedLandingState(_start);
+      final repository = CountingMiningSaveRepository();
+      await repository.save(
+        base.copyWith(
+          docks: {
+            ...base.docks,
+            MiningPlanetId.homeworld: {
+              ...base.docks[MiningPlanetId.homeworld]!,
+              DockBayId.b1: RigTier.t1,
+            },
+          },
+        ),
+      );
+      final audio = RecordingAudioManager();
+      addTearDown(audio.dispose);
+      await pumpShell(tester, repository: repository, audioManager: audio);
+      await _enterLanding(tester);
+
+      final source = _dragDockSource(tester);
+      await _dragBegin(tester, source);
+      await _dragDropCell(tester, source, landingRigCell);
+
+      final shown = _dragMineSite(tester).mergeReward!;
+      expect(shown.bayId, isNull);
+      expect(shown.cell, landingRigCell);
+      expect(shown.tier, RigTier.t2);
+      expect(reward(), findsOneWidget);
+      expect(find.text('T2!'), findsOneWidget);
+      expect(audio.count(GameSound.merge), 1);
+    });
+
+    testWidgets('no reward or merge cue exists while the save is in flight', (
+      tester,
+    ) async {
+      final repository = DelayedMiningSaveRepository();
+      await repository.save(MiningSave.initial(nowUtc: _start));
+      final audio = RecordingAudioManager();
+      addTearDown(audio.dispose);
+      await pumpShell(tester, repository: repository, audioManager: audio);
+      await _enterLanding(tester);
+      await _selectBay(tester, DockBayId.b1);
+
+      repository.delayNextSave = true;
+      await tester.tap(find.byKey(const ValueKey<String>('b2')));
+      await repository.saveStarted.future;
+      await tester.pump();
+
+      expect(_dragMineSite(tester).mergeReward, isNull);
+      expect(reward(), findsNothing);
+      expect(audio.count(GameSound.merge), 0);
+      expect(_dragMineSite(tester).fleetDock.selectedBayId, DockBayId.b1);
+
+      repository.allowSave.complete();
+      await settleReward(tester);
+      expect(_dragMineSite(tester).mergeReward!.bayId, DockBayId.b2);
+      expect(audio.count(GameSound.merge), 1);
+      expect(_dragMineSite(tester).fleetDock.selectedBayId, DockBayId.b2);
+    });
+
+    testWidgets('a rejected save leaves no reward and keeps the source bay', (
+      tester,
+    ) async {
+      final repository = FailingMiningSaveRepository();
+      await repository.save(MiningSave.initial(nowUtc: _start));
+      final audio = RecordingAudioManager();
+      addTearDown(audio.dispose);
+      await pumpShell(tester, repository: repository, audioManager: audio);
+      await _enterLanding(tester);
+
+      repository.failSaves = true;
+      await mergeTap(tester, DockBayId.b1, DockBayId.b2);
+
+      expect(find.text('Action failed.'), findsOneWidget);
+      expect(_dragMineSite(tester).mergeReward, isNull);
+      expect(reward(), findsNothing);
+      expect(audio.count(GameSound.merge), 0);
+      expect(audio.count(GameSound.reject), 1);
+      expect(_dragMineSite(tester).fleetDock.selectedBayId, DockBayId.b1);
+    });
+
+    testWidgets('a late success on another surface creates no reward', (
+      tester,
+    ) async {
+      final repository = DelayedMiningSaveRepository();
+      await repository.save(MiningSave.initial(nowUtc: _start));
+      await pumpShell(tester, repository: repository);
+      await _enterLanding(tester);
+      await _selectBay(tester, DockBayId.b1);
+
+      repository.delayNextSave = true;
+      final source = _dragDockSource(tester);
+      await _dragBegin(tester, source);
+      _dragMineSite(tester).onBayDrop!(source, DockBayId.b2);
+      await repository.saveStarted.future;
+
+      await tester.tap(find.byKey(const Key('mine-site-back')));
+      await tester.pump();
+      expect(find.byKey(const Key('site-deck-scroll')), findsOneWidget);
+
+      repository.allowSave.complete();
+      await tester.binding.idle();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(find.byKey(const Key('site-deck-scroll')), findsOneWidget);
+      expect(reward(), findsNothing);
+      expect(
+        shellHandles(
+          tester,
+        ).controller.state.sites[MiningSiteId.landingBasin]!.rigPlacements,
+        isEmpty,
+      );
+      // Re-entering cannot replay the consumed reward.
+      await _enterLanding(tester);
+      expect(reward(), findsNothing);
+    });
+
+    testWidgets('reduced motion shows only the static tier label', (
+      tester,
+    ) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(MiningSave.initial(nowUtc: _start));
+      await pumpShell(tester, repository: repository, disableAnimations: true);
+      await _enterLanding(tester);
+
+      await mergeTap(tester, DockBayId.b1, DockBayId.b2);
+
+      expect(reward(), findsOneWidget);
+      expect(find.text('T2!'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: reward(),
+          matching: find.byType(TweenAnimationBuilder<double>),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: reward(), matching: find.byType(Image)),
+        findsNothing,
+        reason: 'no burst under reduced motion',
+      );
+    });
+
+    testWidgets('toggling reduced motion during a reward swaps to the label', (
+      tester,
+    ) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(MiningSave.initial(nowUtc: _start));
+      await pumpShell(tester, repository: repository, useViewSafeArea: true);
+      addTearDown(
+        tester.binding.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      await _enterLanding(tester);
+
+      await mergeTap(tester, DockBayId.b1, DockBayId.b2);
+      expect(
+        find.descendant(
+          of: reward(),
+          matching: find.byType(TweenAnimationBuilder<double>),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: reward(), matching: find.byType(Image)),
+        findsOneWidget,
+      );
+
+      tester.binding.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('T2!'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: reward(),
+          matching: find.byType(TweenAnimationBuilder<double>),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: reward(), matching: find.byType(Image)),
+        findsNothing,
+      );
+
+      tester.binding.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures();
+      await tester.pump();
+      expect(
+        find.descendant(
+          of: reward(),
+          matching: find.byType(TweenAnimationBuilder<double>),
+        ),
+        findsOneWidget,
+      );
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(reward(), findsNothing);
+    });
+
+    testWidgets('a second merge replaces the one live reward', (tester) async {
+      final base = MiningSave.initial(nowUtc: _start);
+      final repository = CountingMiningSaveRepository();
+      await repository.save(
+        base.copyWith(
+          docks: {
+            ...base.docks,
+            MiningPlanetId.homeworld: {
+              for (final bay in DockBayId.values) bay: RigTier.t1,
+            },
+          },
+        ),
+      );
+      final audio = RecordingAudioManager();
+      addTearDown(audio.dispose);
+      await pumpShell(tester, repository: repository, audioManager: audio);
+      await _enterLanding(tester);
+
+      await mergeTap(tester, DockBayId.b1, DockBayId.b2);
+      final first = _dragMineSite(tester).mergeReward!;
+
+      await mergeTap(tester, DockBayId.b3, DockBayId.b4);
+      final second = _dragMineSite(tester).mergeReward!;
+
+      expect(second.sequence, greaterThan(first.sequence));
+      expect(second.bayId, DockBayId.b4);
+      expect(reward(), findsOneWidget);
+      expect(find.text('T2!'), findsOneWidget);
+      expect(audio.count(GameSound.merge), 2);
+      expect(_dragMineSite(tester).fleetDock.selectedBayId, DockBayId.b4);
+
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(reward(), findsOneWidget, reason: 'the replacement restarted');
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(reward(), findsNothing);
+    });
+
+    testWidgets('leaving the site clears the reward without replay', (
+      tester,
+    ) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(MiningSave.initial(nowUtc: _start));
+      await pumpShell(tester, repository: repository);
+      await _enterLanding(tester);
+
+      await mergeTap(tester, DockBayId.b1, DockBayId.b2);
+      expect(reward(), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('mine-site-back')));
+      await tester.pump();
+      expect(reward(), findsNothing);
+
+      await _enterLanding(tester);
+      expect(reward(), findsNothing);
+      expect(_dragMineSite(tester).mergeReward, isNull);
+    });
+
+    testWidgets('disposing the shell cancels the reward timer', (tester) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(MiningSave.initial(nowUtc: _start));
+      await pumpShell(tester, repository: repository);
+      await _enterLanding(tester);
+
+      await mergeTap(tester, DockBayId.b1, DockBayId.b2);
+      expect(reward(), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(reward(), findsNothing);
+    });
+
+    testWidgets('commissioning keeps milestone precedence and no reward', (
+      tester,
+    ) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(nearHomeworldMasteryState(_start));
+      final audio = RecordingAudioManager();
+      addTearDown(audio.dispose);
+      await pumpShell(tester, repository: repository, audioManager: audio);
+
+      await deployIntoMastery(
+        tester,
+        MiningSiteId.graniteCrater,
+        graniteCraterDeployCell,
+      );
+
+      expect(find.byKey(const Key('planet-mastery-card')), findsOneWidget);
+      expect(audio.count(GameSound.milestone), greaterThan(0));
+      expect(audio.count(GameSound.merge), 0);
+      expect(reward(), findsNothing);
     });
   });
 }

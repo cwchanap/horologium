@@ -9,6 +9,7 @@ import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/presentation/animated_mining_grid_visual_layer.dart';
 import 'package:horologium/mining/presentation/mining_drag.dart';
+import 'package:horologium/mining/presentation/mining_merge_reward.dart';
 import 'package:horologium/mining/presentation/mining_theme.dart';
 import 'package:horologium/mining/presentation/mining_visuals.dart';
 
@@ -150,6 +151,7 @@ class MiningGridMap extends StatefulWidget {
     this.bandLabelClearLeft,
     this.bandLabelClearRight,
     this.dragSource,
+    this.mergeReward,
     this.resolveDragSource,
     this.hoveredCell,
     this.onDragStart,
@@ -233,6 +235,9 @@ class MiningGridMap extends StatefulWidget {
   /// The shell-owned drag session, read-only here. It decides whether the
   /// grid target transports a drop and which highlights are legal.
   final MiningRigDragSource? dragSource;
+
+  /// The shell's one confirmed upgrade reward, mounted over its target cell.
+  final MiningMergeReward? mergeReward;
 
   /// Resolves a payload's per-gesture token against the shell's synchronous
   /// owner, so a drop that completes before the shell repaints still belongs
@@ -1301,6 +1306,22 @@ class _MiningGridMapState extends State<MiningGridMap> {
                                         if (rig.isIdle) _rigIdleChip(rig),
                                       if (movingFrom != null)
                                         _rigSourceOverlay(movingFrom),
+                                      if (widget.mergeReward case final reward?
+                                          when reward.cell != null)
+                                        Positioned(
+                                          left:
+                                              reward.cell!.x *
+                                              miningGridCellSize,
+                                          top:
+                                              reward.cell!.y *
+                                              miningGridCellSize,
+                                          width: miningGridCellSize,
+                                          height: miningGridCellSize,
+                                          child: MiningMergeRewardOverlay(
+                                            reward: reward,
+                                            reducedMotion: widget.reducedMotion,
+                                          ),
+                                        ),
                                       for (final rig in view.rigs)
                                         _rigLongPress(rig),
                                     ],
