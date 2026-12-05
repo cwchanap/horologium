@@ -424,6 +424,9 @@ class _FleetDockState extends State<FleetDock> {
       onTap: () => widget.onBayTap(bayId),
       hovered: widget.legalHoveredBayId == bayId,
       dragSource: widget.dragSource?.bayId == bayId,
+      goldMergeTarget:
+          widget.dragSource?.isDockSource == true &&
+          widget.view.bay(bayId).canMergeWithSelection,
       recallTarget: widget.recallGlow,
       reward: widget.mergeReward?.bayId == bayId ? widget.mergeReward : null,
       reducedMotion: widget.reducedMotion,
@@ -604,6 +607,7 @@ class _BayButton extends StatelessWidget {
     required this.onTap,
     this.hovered = false,
     this.dragSource = false,
+    this.goldMergeTarget = false,
     this.recallTarget = false,
     this.reward,
     this.reducedMotion = false,
@@ -613,6 +617,10 @@ class _BayButton extends StatelessWidget {
   final VoidCallback onTap;
   final bool hovered;
   final bool dragSource;
+
+  /// A legal merge target of the live dock drag: gold outranks the generic
+  /// teal hover. Tap-selected merge targets keep the tier-coloured style.
+  final bool goldMergeTarget;
   final bool recallTarget;
 
   /// This bay's confirmed merge reward, or null.
@@ -634,12 +642,16 @@ class _BayButton extends StatelessWidget {
       child: MiningHex(
         fill: view.isSelected || dragSource
             ? const Color.fromRGBO(24, 255, 255, .16)
+            : goldMergeTarget
+            ? MiningTheme.warning.withValues(alpha: .28)
             : isMergeTarget
             ? tierColor.withValues(alpha: .28)
             : rig == null
             ? const Color.fromRGBO(255, 255, 255, .05)
             : tierColor.withValues(alpha: .14),
-        border: hovered
+        border: goldMergeTarget
+            ? MiningTheme.warning
+            : hovered
             ? MiningTheme.highlight
             : view.isSelected
             ? MiningTheme.highlight
