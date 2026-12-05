@@ -5699,10 +5699,56 @@ void main() {
       findsOneWidget,
       reason: 'the reward reuses the shipped merge burst',
     );
+    final burst = tester.widget<Image>(
+      find.descendant(of: reward, matching: find.byType(Image)),
+    );
+    expect(
+      burst.color,
+      MiningTheme.warning,
+      reason: 'the shipped burst is tinted with the game gold',
+    );
+    expect(burst.colorBlendMode, BlendMode.srcIn);
 
     await tester.tapAt(tester.getCenter(reward));
     await tester.pump();
     expect(tapped, DockBayId.b2, reason: 'the reward never swallows a tap');
+  });
+
+  testWidgets('a bay tap survives the reward expiring mid-gesture', (
+    tester,
+  ) async {
+    final state = _stateWith(cash: 100);
+    DockBayId? tapped;
+    await _pumpMineSite(
+      tester,
+      view: _siteView(state),
+      dock: _dockView(state),
+      mergeReward: const MiningMergeReward(
+        sequence: 1,
+        tier: RigTier.t2,
+        bayId: DockBayId.b2,
+      ),
+      onBayTap: (bay) => tapped = bay,
+    );
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byKey(const ValueKey<String>('b2'))),
+    );
+    await tester.pump();
+
+    // The shell's reward timer fires while the finger is still down; the hex
+    // must keep its element (and recognizer) instead of being remounted.
+    await _pumpMineSite(
+      tester,
+      view: _siteView(state),
+      dock: _dockView(state),
+      onBayTap: (bay) => tapped = bay,
+    );
+    expect(find.byKey(const Key('mining-merge-reward')), findsNothing);
+
+    await gesture.up();
+    await tester.pump();
+    expect(tapped, DockBayId.b2, reason: 'the same hex kept the live tap');
   });
 
   testWidgets('mounts an upgrade reward over its placed cell without '
