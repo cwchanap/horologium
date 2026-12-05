@@ -516,7 +516,7 @@ class _GoalLadder {
   /// behind keeps capacity, and a dry lone rig produces nothing until refill.
   /// A sale leaves no capacity at all for a lone rig on a live mine, and that
   /// mine produces again before the recall is processed.
-  ({bool saleFrees, bool refillDeadline}) _saleRecallState(
+  ({bool saleFrees, bool refillDeadline, bool storageFull}) _saleRecallState(
     MiningSiteDefinition site,
     SiteProgress progress,
   ) {
@@ -524,6 +524,7 @@ class _GoalLadder {
       return (
         saleFrees: progress.rigPlacements.isNotEmpty,
         refillDeadline: false,
+        storageFull: false,
       );
     }
     final layout = SiteMiningLayout.of(
@@ -536,26 +537,33 @@ class _GoalLadder {
     return (
       saleFrees: dry,
       refillDeadline: dry && progress.mines[mineIndex].refillAtUtc != null,
+      storageFull: _isStorageFull(site, progress, layout),
     );
   }
 
-  ({bool saleFrees, bool refillDeadline}) _otherSaleRecallState(
-    MiningPlanetId planetId,
-    MiningSiteId except,
-  ) {
+  ({bool saleFrees, bool refillDeadline, bool storageFull})
+  _otherSaleRecallState(MiningPlanetId planetId, MiningSiteId except) {
     var deadlineOnly = false;
+    var storageFull = false;
     for (final candidate in content.planet(planetId).sites) {
       if (candidate.id == except) continue;
       final progress = state.sites[candidate.id]!;
       if (progress.rigPlacements.isEmpty) continue;
       final recall = _saleRecallState(candidate, progress);
-      if (!recall.saleFrees) continue;
+      if (!recall.saleFrees) {
+        storageFull = storageFull || recall.storageFull;
+        continue;
+      }
       if (!recall.refillDeadline) {
-        return (saleFrees: true, refillDeadline: false);
+        return (saleFrees: true, refillDeadline: false, storageFull: false);
       }
       deadlineOnly = true;
     }
-    return (saleFrees: deadlineOnly, refillDeadline: deadlineOnly);
+    return (
+      saleFrees: deadlineOnly,
+      refillDeadline: deadlineOnly,
+      storageFull: storageFull,
+    );
   }
 
   bool _hasEmptyDockBay(MiningPlanetId planetId) =>
@@ -634,6 +642,11 @@ class _GoalLadder {
           : '';
       return 'Sell cargo, then recall a rig$from to $destination'
           '$beforeRefill.';
+    }
+    if (recall.storageFull) {
+      return 'Sell cargo first, keep storage below full until its mine is '
+          'dry, then sell again and recall a rig$from to $destination '
+          'before refill.';
     }
     return 'Wait until its mine is dry, sell cargo, then recall a rig$from '
         'to $destination before refill.';

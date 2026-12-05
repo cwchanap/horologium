@@ -327,6 +327,30 @@ void main() {
       },
     );
 
+    test('a full lone live rig sells before waiting for dry', () {
+      final goal = _goal(
+        _stateWith(
+          docks: {MiningPlanetId.homeworld: _dock()},
+          sites: {
+            MiningSiteId.landingBasin: _progress(
+              unlocked: true,
+              mines: _exhausted({0, 1}),
+            ).copyWith(storedAmount: 900, rigPlacements: [_rig(0)]),
+          },
+        ),
+      );
+
+      // One pocket T1 holds exactly 900. Full storage stops HP drain, so the
+      // first sale has to happen before the dry wait can advance.
+      expect(
+        goal.detail,
+        'Exhaust 2 more seams: sell cargo first, keep storage below full '
+        'until its mine is dry, then sell again and recall a rig to an '
+        'unexhausted seam before refill.',
+      );
+      expect(goal.isCashGated, isFalse);
+    });
+
     test('a lone dry rig still sells then recalls', () {
       final mines = _exhausted({1});
       mines[0] = MineProgress(
@@ -374,6 +398,29 @@ void main() {
         'Exhaust 2 more pockets: wait until its mine is dry, sell cargo, '
         'then recall a rig from another site to an unexhausted pocket '
         'before refill.',
+      );
+      expect(goal.isCashGated, isFalse);
+    });
+
+    test('a full lone live rig on another site sells before waiting', () {
+      final goal = _goal(
+        _stateWith(
+          docks: {MiningPlanetId.homeworld: _dock()},
+          sites: {
+            MiningSiteId.landingBasin: _progress(unlocked: true),
+            MiningSiteId.carbonRidge: _staffed(
+              MiningSiteId.carbonRidge,
+            ).copyWith(storedAmount: 1350),
+          },
+        ),
+      );
+
+      // Carbon Ridge's pocket-weighted T1 capacity is exactly 1,350.
+      expect(
+        goal.detail,
+        'Exhaust 2 more pockets: sell cargo first, keep storage below full '
+        'until its mine is dry, then sell again and recall a rig from another '
+        'site to an unexhausted pocket before refill.',
       );
       expect(goal.isCashGated, isFalse);
     });
