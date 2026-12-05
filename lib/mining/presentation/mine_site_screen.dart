@@ -182,12 +182,87 @@ class MineSiteScreen extends StatefulWidget {
   final VoidCallback? onMiningImpact;
 
   @override
-  State<MineSiteScreen> createState() => _MineSiteScreenState();
+  State<MineSiteScreen> createState() => MineSiteScreenState();
 }
 
-class _MineSiteScreenState extends State<MineSiteScreen> {
+/// Owns only the raw hover geometry of the live drag; legality and copy stay
+/// derived from the current views, so a refresh never needs a second rule set.
+class MineSiteScreenState extends State<MineSiteScreen> {
   final GlobalKey _cashChipHitKey = GlobalKey();
   final GlobalKey _cargoGaugeHitKey = GlobalKey();
+
+  MiningGridCell? _hoveredCell;
+  DockBayId? _hoveredBayId;
+
+  /// Raw hover geometry, or null when no target is hovered.
+  MiningGridCell? get hoveredCell => _hoveredCell;
+  DockBayId? get hoveredBayId => _hoveredBayId;
+
+  /// The blocked copy for the hovered raw target, derived from the current
+  /// live view and the source's captured tier. Null while the drop is legal.
+  String? get dragHoverHint {
+    final source = widget.dragSource;
+    if (source == null) return null;
+    final cell = _hoveredCell;
+    if (cell != null) {
+      return source.cell == null
+          ? widget.view.gridTapOutcome(cell).message
+          : widget.view.moveOutcome(source.cell!, cell).message;
+    }
+    final bayId = _hoveredBayId;
+    if (bayId == null) return null;
+    if (source.bayId != null) {
+      if (bayId == source.bayId) return 'Choose two different dock bays.';
+      final target = widget.fleetDock.bay(bayId);
+      if (target.canMergeWithSelection) return null;
+      final targetRig = target.rig;
+      return targetRig == null
+          ? 'Target dock bay is empty.'
+          : rigMergeFailure(source.tier, targetRig) ?? 'Rigs cannot merge.';
+    }
+    final rig = widget.view.rigAt(source.cell!);
+    if (rig == null) return 'Grid cell is empty.';
+    return rig.canRecall
+        ? null
+        : rig.disabledReason ?? 'Finishing previous action…';
+  }
+
+  /// Hover never commits and never outlives its session.
+  void hoverCell(MiningGridCell cell) {
+    if (widget.dragSource == null || _hoveredCell == cell) return;
+    setState(() {
+      _hoveredCell = cell;
+      _hoveredBayId = null;
+    });
+  }
+
+  void hoverBay(DockBayId bayId) {
+    if (widget.dragSource == null || _hoveredBayId == bayId) return;
+    setState(() {
+      _hoveredCell = null;
+      _hoveredBayId = bayId;
+    });
+  }
+
+  /// Clears the raw geometry on target exit, scroll, or layout changes.
+  void clearDragHover() {
+    if (_hoveredCell == null && _hoveredBayId == null) return;
+    setState(() {
+      _hoveredCell = null;
+      _hoveredBayId = null;
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant MineSiteScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final previous = oldWidget.dragSource;
+    final current = widget.dragSource;
+    if (current == null || previous == null || !previous.sameSession(current)) {
+      _hoveredCell = null;
+      _hoveredBayId = null;
+    }
+  }
 
   void _navigate(MiningNavigationDestination destination) {
     if (destination == MiningNavigationDestination.settings) {
