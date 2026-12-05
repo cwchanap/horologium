@@ -102,11 +102,12 @@ site), and a free deposit slot (the deposit's width, 1–4). A same-site move is
 one atomic controller mutation, not recall plus deploy: the same placement
 predicate runs with the source excluded from occupancy (so a full site or a
 capped mine can relocate its own rig), then the source is reinserted at its
-original list index for the weighted post-move capacity. It rejects only when
-the exact stored cargo would not fit that capacity, and it preserves tier,
-order, per-mine HP/refill/history and cargo without selling, healing or
-resetting. A full dock never blocks it, and a first Motherlode arrival
-commissions and awards mastery exactly like a deploy. Cross-site travel still
+original list index for the weighted post-move capacity. It validates the
+source and placement first; only then does it reject when the exact stored
+cargo would not fit that capacity, and it preserves tier, order, per-mine
+HP/refill/history and cargo without selling, healing or resetting. A full
+dock never blocks it, and a first Motherlode arrival commissions and awards
+mastery exactly like a deploy. Cross-site travel still
 uses recall then deploy. Occupied slots
 include rigs on a dry deposit; a dry deposit stays a legal target when a slot
 is free, and its rig idles until refill. Static perimeter geometry is cached
@@ -171,8 +172,9 @@ nonzero or null HP has no deadline. Each dock stores a `RigTier` or null.
 - Relaunch replaces the save with a fresh initial state and keeps only
   `relaunchCount`.
 - Move changes no key or shape: it rewrites the existing `rigPlacements` and
-  keeps the same `accrualRemainders` and mine entries. There is no drag, hover,
-  selection or reward field anywhere in the save.
+  keeps mine entries. The exact cargo amount is preserved, but the stored
+  remainder may be re-encoded by the weighted capacity projection. There is
+  no drag, hover, selection or reward field anywhere in the save.
 - `accrualRemainders` is null or a validated cargo remainder and sparse HP
   remainders, stored as reduced rational strings alongside the public
   doubles. No other owner, save key, or migration. Keep remainders on copies
