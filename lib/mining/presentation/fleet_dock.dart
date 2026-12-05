@@ -62,7 +62,11 @@ class FleetDock extends StatefulWidget {
 
   /// Raw pointer of the live drag, for the clamped ghost label.
   final ValueChanged<Offset>? onDragPointer;
-  final ValueChanged<DockBayId?>? onHoverBay;
+
+  /// The raw bay under the owner's pointer, or null on exit/scroll. The
+  /// resolved source is carried so the screen keeps a pre-repaint hover.
+  final void Function(MiningRigDragSource? source, DockBayId? bayId)?
+  onHoverBay;
   final void Function(MiningRigDragSource source, DockBayId bay)? onBayDrop;
 
   /// Resolves a payload's per-gesture token against the shell's synchronous
@@ -98,6 +102,10 @@ class _FleetDockState extends State<FleetDock> {
   Axis? _appliedAffinity;
   int _activeDrags = 0;
   bool _overflowCheckScheduled = false;
+
+  /// The live avatar origin, tracked from deltas (the first update reports the
+  /// down point).
+  final MiningRigDragPointer _dragPointer = MiningRigDragPointer();
 
   ScrollController get _verticalScrollController =>
       _scrollController ??= ScrollController()..addListener(_handleScroll);
@@ -138,7 +146,7 @@ class _FleetDockState extends State<FleetDock> {
   bool get _canStartDrag => !widget.view.isBusy && widget.dragSource == null;
 
   void _handleScroll() {
-    widget.onHoverBay?.call(null);
+    widget.onHoverBay?.call(null, null);
   }
 
   void _scheduleOverflowCheck() {
@@ -169,11 +177,12 @@ class _FleetDockState extends State<FleetDock> {
     if (_activeDrags == 0) _appliedAffinity = _affinity;
   }
 
-  void _startBayDrag(DockBayId id) {
-    _activeDrags++;
-    final binding = _bayClaims[id]!.binding;
+  /// Claims the shell session before the avatar exists, so a losing source in
+  /// a same-frame race never builds a ghost or feeds the pointer notifier. The
+  /// rig is read from the live view: the recognizer outlives builds.
+  bool _claimBayDrag(DockBayId id, MiningRigDragBinding binding) {
     final rig = widget.view.bay(id).rig;
-    if (rig == null || binding == null) return;
+    if (rig == null) return false;
     final source = MiningRigDragSource(
       session: binding.session,
       pointer: binding.pointer,
@@ -182,7 +191,11 @@ class _FleetDockState extends State<FleetDock> {
       planetId: widget.planetId,
       bayId: id,
     );
-    widget.onDragStart?.call(source);
+    return widget.onDragStart?.call(source) ?? true;
+  }
+
+  void _startBayDrag() {
+    _activeDrags++;
   }
 
   void _endBayDrag(DockBayId id) {
@@ -230,8 +243,8 @@ class _FleetDockState extends State<FleetDock> {
     return null;
   }
 
-  void _updateHover(Offset global) {
-    widget.onHoverBay?.call(widget.view.isBusy ? null : _bayAt(global));
+  void _updateHover(Offset global, MiningRigDragSource source) {
+    widget.onHoverBay?.call(source, widget.view.isBusy ? null : _bayAt(global));
   }
 
   void _acceptBayDrop(MiningRigDragBinding binding, Offset global) {
@@ -256,19 +269,18 @@ class _FleetDockState extends State<FleetDock> {
       // gesture and a concrete blocked outcome.
       onWillAcceptWithDetails: (_) => true,
       onMove: (details) {
-        if (widget.resolveDragSource?.call(details.data.binding.session) ==
-            null) {
-          return;
-        }
-        _updateHover(details.offset);
+        final source = widget.resolveDragSource?.call(
+          details.data.binding.session,
+        );
+        if (source == null) return;
+        _updateHover(details.offset, source);
       },
       onLeave: (data) {
         // A non-owner leaving must not erase the owner's hover.
         final session = data?.binding.session;
-        if (session != null &&
-            widget.resolveDragSource?.call(session) != null) {
-          widget.onHoverBay?.call(null);
-        }
+        if (session == null) return;
+        final source = widget.resolveDragSource?.call(session);
+        if (source != null) widget.onHoverBay?.call(source, null);
       },
       onAcceptWithDetails: (details) =>
           _acceptBayDrop(details.data.binding, details.offset),
@@ -416,21 +428,24 @@ class _FleetDockState extends State<FleetDock> {
           key: ValueKey<String>('fleet-bay-drag-${bayId.name}'),
           claim: claim,
           dataBuilder: (binding) => MiningRigDragData.dock(binding, bayId, rig),
+          onClaim: (binding) => _claimBayDrag(bayId, binding),
           affinity: _appliedAffinity,
           maxSimultaneousDrags: _canStartDrag ? 1 : 0,
           dragAnchorStrategy: (draggable, context, position) {
-            widget.onDragPointer?.call(position);
+            widget.onDragPointer?.call(
+              _dragPointer.anchor(position, axis: _appliedAffinity),
+            );
             return Offset.zero;
           },
           onDragUpdate: (details) =>
-              widget.onDragPointer?.call(details.globalPosition),
+              widget.onDragPointer?.call(_dragPointer.advance(details)),
           feedback: MiningRigDragGhost(
             tier: rig,
             hint: widget.axis == FleetDockAxis.vertical
                 ? widget.dragHintListenable
                 : null,
           ),
-          onDragStarted: () => _startBayDrag(bayId),
+          onDragStarted: _startBayDrag,
           onDragEnd: (_) => _endBayDrag(bayId),
           childWhenDragging: Opacity(opacity: .35, child: bay),
           child: bay,

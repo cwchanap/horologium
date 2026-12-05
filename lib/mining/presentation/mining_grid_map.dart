@@ -255,8 +255,10 @@ class MiningGridMap extends StatefulWidget {
   final void Function(MiningRigDragSource source, MiningGridCell cell)?
   onGridDrop;
 
-  /// Raw hover geometry for the screen; null clears it.
-  final ValueChanged<MiningGridCell?>? onDragHover;
+  /// Raw hovered cell of the owner's drag, with the shell-resolved source so
+  /// the screen keeps a pre-repaint hover; null clears it.
+  final void Function(MiningRigDragSource? source, MiningGridCell? cell)?
+  onDragHover;
 
   /// Live release copy for the landscape ghost label.
   final ValueListenable<MiningRigDragHint?>? dragHintListenable;
@@ -281,6 +283,10 @@ class _MiningGridMapState extends State<MiningGridMap> {
   /// One claim per placed cell, referenced by its avatar payload. The claim
   /// mints the per-gesture binding from the recognizer's actual pointer.
   final Map<MiningGridCell, MiningRigDragClaim> _cellClaims = {};
+
+  /// The live avatar origin, tracked from deltas (the first update reports the
+  /// down point).
+  final MiningRigDragPointer _dragPointer = MiningRigDragPointer();
 
   bool _framed = false;
   bool _initialFrameVisible = false;
@@ -312,7 +318,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
   /// A moving grid invalidates the raw hover: the cell under the pointer is no
   /// longer the target the release hint described.
   void _handleDragScroll() {
-    if (widget.dragSource != null) widget.onDragHover?.call(null);
+    if (widget.dragSource != null) widget.onDragHover?.call(null, null);
   }
 
   MiningRigDragClaim _claimFor(MiningGridCell cell) =>
@@ -321,19 +327,21 @@ class _MiningGridMapState extends State<MiningGridMap> {
   MiningRigDragSource? _resolve(Object session) =>
       widget.resolveDragSource?.call(session);
 
-  void _startCellDrag(MiningGridCell cell) {
-    final rig = widget.view.rigAt(cell);
-    final binding = _claimFor(cell).binding;
-    if (rig == null || binding == null) return;
+  /// Claims the shell session before the avatar exists, so a losing source in
+  /// a same-frame race never builds a ghost or feeds the pointer notifier. The
+  /// tier is read from the live view: the recognizer outlives builds.
+  bool _claimCellDrag(MiningGridCell cell, MiningRigDragBinding binding) {
+    final tier = widget.view.rigAt(cell)?.placement.tier;
+    if (tier == null) return false;
     final source = MiningRigDragSource(
       session: binding.session,
       pointer: binding.pointer,
-      tier: rig.placement.tier,
+      tier: tier,
       siteId: widget.view.siteId,
       planetId: widget.view.planetId,
       cell: cell,
     );
-    widget.onDragStart?.call(source);
+    return widget.onDragStart?.call(source) ?? true;
   }
 
   void _endCellDrag(MiningGridCell cell) {
@@ -381,8 +389,8 @@ class _MiningGridMapState extends State<MiningGridMap> {
     );
   }
 
-  void _updateGridHover(Offset globalPointer) {
-    widget.onDragHover?.call(_resolveGridCell(globalPointer));
+  void _updateGridHover(Offset globalPointer, MiningRigDragSource source) {
+    widget.onDragHover?.call(source, _resolveGridCell(globalPointer));
   }
 
   void _acceptGridDrop(MiningRigDragBinding binding, Offset globalPointer) {
@@ -1122,7 +1130,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
           if (widget.dragSource != null) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
               if (mounted && widget.dragSource != null) {
-                widget.onDragHover?.call(null);
+                widget.onDragHover?.call(null, null);
               }
             });
           }
@@ -1139,14 +1147,16 @@ class _MiningGridMapState extends State<MiningGridMap> {
           onWillAcceptWithDetails: (_) => true,
           onMove: (details) {
             // A non-owner's move must neither set nor clear the owner's hover.
-            if (_resolve(details.data.binding.session) == null) return;
-            _updateGridHover(details.offset);
+            final source = _resolve(details.data.binding.session);
+            if (source == null) return;
+            _updateGridHover(details.offset, source);
           },
           onLeave: (data) {
             // A non-owner leaving must not erase the owner's hover.
             final session = data?.binding.session;
-            if (session == null || _resolve(session) == null) return;
-            widget.onDragHover?.call(null);
+            if (session == null) return;
+            final source = _resolve(session);
+            if (source != null) widget.onDragHover?.call(source, null);
           },
           onAcceptWithDetails: (details) =>
               _acceptGridDrop(details.data.binding, details.offset),
@@ -2052,18 +2062,18 @@ class _MiningGridMapState extends State<MiningGridMap> {
       child: MiningRigLongPressDraggable(
         claim: claim,
         dataBuilder: (binding) => MiningRigDragData.cell(binding, cell, tier),
+        onClaim: (binding) => _claimCellDrag(cell, binding),
         maxSimultaneousDrags: widget.dragSource == null ? 1 : 0,
         dragAnchorStrategy: (draggable, context, position) {
-          widget.onDragPointer?.call(position);
+          widget.onDragPointer?.call(_dragPointer.anchor(position));
           return Offset.zero;
         },
         onDragUpdate: (details) =>
-            widget.onDragPointer?.call(details.globalPosition),
+            widget.onDragPointer?.call(_dragPointer.advance(details)),
         feedback: MiningRigDragGhost(
           tier: tier,
           hint: widget.dragHintListenable,
         ),
-        onDragStarted: () => _startCellDrag(cell),
         onDragEnd: (_) => _endCellDrag(cell),
         child: Listener(
           behavior: HitTestBehavior.opaque,
