@@ -312,9 +312,11 @@ class _DragMapHarnessState extends State<_DragMapHarness> {
   /// replacing the drag wrapper.
   void refreshView(MineSiteView view) => setState(() => _view = view);
 
-  MiningRigDragSource? _resolve(MiningRigDragClaim claim) {
+  MiningRigDragSource? _resolve(Object session) {
     final current = source;
-    return current != null && claim.owns(current.session) ? current : null;
+    return current != null && identical(current.session, session)
+        ? current
+        : null;
   }
 
   @override

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:horologium/mining/fleet_dock_view.dart';
 import 'package:horologium/mining/mine_site_view.dart';
@@ -165,10 +166,9 @@ class MineSiteScreen extends StatefulWidget {
   /// copy; hover geometry is local to the gesture targets.
   final MiningRigDragSource? dragSource;
 
-  /// Resolves a payload's gesture claim against the shell's synchronous owner,
-  /// so a drop never depends on the screen having repainted first.
-  final MiningRigDragSource? Function(MiningRigDragClaim claim)?
-  resolveDragSource;
+  /// Resolves a payload's per-gesture token against the shell's synchronous
+  /// owner, so a drop never depends on the screen having repainted first.
+  final MiningRigDragSource? Function(Object session)? resolveDragSource;
 
   /// Claims the drag synchronously; false when busy or another session owns it.
   final bool Function(MiningRigDragSource source)? onDragStart;
@@ -205,7 +205,8 @@ class MineSiteScreenState extends State<MineSiteScreen> {
 
   /// Live release copy for the landscape ghost label, which bypasses the
   /// widget tree and rebuilds from this notifier instead.
-  final ValueNotifier<String?> _dragHint = ValueNotifier<String?>(null);
+  final ValueNotifier<MiningRigDragHint?> _dragHint =
+      ValueNotifier<MiningRigDragHint?>(null);
 
   MiningGridCell? _hoveredCell;
   DockBayId? _hoveredBayId;
@@ -324,7 +325,21 @@ class MineSiteScreenState extends State<MineSiteScreen> {
     _syncDragHint();
   }
 
-  void _syncDragHint() => _dragHint.value = dragReleaseHint;
+  void _syncDragHint() {
+    final pointer = _dragHint.value?.pointer ?? Offset.zero;
+    _dragHint.value = MiningRigDragHint(
+      label: dragReleaseHint,
+      pointer: pointer,
+    );
+  }
+
+  /// Keeps the ghost label clamped to the viewport as the pointer moves.
+  void _updateDragPointer(Offset pointer) {
+    _dragHint.value = MiningRigDragHint(
+      label: _dragHint.value?.label,
+      pointer: pointer,
+    );
+  }
 
   @override
   void dispose() {
@@ -484,6 +499,8 @@ class MineSiteScreenState extends State<MineSiteScreen> {
                   onDragEnd: widget.onDragEnd,
                   onGridDrop: widget.onGridDrop,
                   onDragHover: hoverGridCell,
+                  onDragPointer: _updateDragPointer,
+                  dragHintListenable: _dragHint,
                   onRigMove: widget.onRigMove,
                   resolveDragSource: widget.resolveDragSource,
                 ),
@@ -585,6 +602,7 @@ class MineSiteScreenState extends State<MineSiteScreen> {
                         recallGlow: recallGlow,
                         onDragStart: widget.onDragStart,
                         onDragEnd: widget.onDragEnd,
+                        onDragPointer: _updateDragPointer,
                         onHoverBay: hoverDockBay,
                         onBayDrop: widget.onBayDrop,
                         onBayTap: onBayTap,
@@ -627,6 +645,7 @@ class MineSiteScreenState extends State<MineSiteScreen> {
                     recallGlow: recallGlow,
                     onDragStart: widget.onDragStart,
                     onDragEnd: widget.onDragEnd,
+                    onDragPointer: _updateDragPointer,
                     onHoverBay: hoverDockBay,
                     onBayDrop: widget.onBayDrop,
                     onBayTap: onBayTap,
@@ -677,6 +696,8 @@ class _CavernScene extends StatelessWidget {
     this.onDragEnd,
     this.onGridDrop,
     this.onDragHover,
+    this.onDragPointer,
+    this.dragHintListenable,
     this.onRigMove,
   });
 
@@ -696,14 +717,15 @@ class _CavernScene extends StatelessWidget {
   final GlobalKey cargoGaugeHitKey;
   final GlobalKey sellControlHitKey;
   final MiningRigDragSource? dragSource;
-  final MiningRigDragSource? Function(MiningRigDragClaim claim)?
-  resolveDragSource;
+  final MiningRigDragSource? Function(Object session)? resolveDragSource;
   final MiningGridCell? hoveredCell;
   final bool Function(MiningRigDragSource source)? onDragStart;
   final void Function(MiningRigDragSource source)? onDragEnd;
   final void Function(MiningRigDragSource source, MiningGridCell cell)?
   onGridDrop;
   final ValueChanged<MiningGridCell?>? onDragHover;
+  final ValueChanged<Offset>? onDragPointer;
+  final ValueListenable<MiningRigDragHint?>? dragHintListenable;
   final void Function(MiningGridCell from, MiningGridCell to)? onRigMove;
 
   @override
@@ -741,6 +763,8 @@ class _CavernScene extends StatelessWidget {
                 onDragEnd: onDragEnd,
                 onGridDrop: onGridDrop,
                 onDragHover: onDragHover,
+                onDragPointer: onDragPointer,
+                dragHintListenable: dragHintListenable,
                 onRigMove: onRigMove,
                 resolveDragSource: resolveDragSource,
                 cavernWidth: constraints.maxWidth,
@@ -828,6 +852,8 @@ class _MineCavern extends StatelessWidget {
     this.onDragEnd,
     this.onGridDrop,
     this.onDragHover,
+    this.onDragPointer,
+    this.dragHintListenable,
     this.onRigMove,
     this.cavernWidth = 0,
     this.railTop = 0,
@@ -849,14 +875,15 @@ class _MineCavern extends StatelessWidget {
   final GlobalKey cargoGaugeHitKey;
   final GlobalKey sellControlHitKey;
   final MiningRigDragSource? dragSource;
-  final MiningRigDragSource? Function(MiningRigDragClaim claim)?
-  resolveDragSource;
+  final MiningRigDragSource? Function(Object session)? resolveDragSource;
   final MiningGridCell? hoveredCell;
   final bool Function(MiningRigDragSource source)? onDragStart;
   final void Function(MiningRigDragSource source)? onDragEnd;
   final void Function(MiningRigDragSource source, MiningGridCell cell)?
   onGridDrop;
   final ValueChanged<MiningGridCell?>? onDragHover;
+  final ValueChanged<Offset>? onDragPointer;
+  final ValueListenable<MiningRigDragHint?>? dragHintListenable;
   final void Function(MiningGridCell from, MiningGridCell to)? onRigMove;
   final double cavernWidth;
   final double railTop;
@@ -941,6 +968,8 @@ class _MineCavern extends StatelessWidget {
             onDragEnd: onDragEnd,
             onGridDrop: onGridDrop,
             onDragHover: onDragHover,
+            onDragPointer: onDragPointer,
+            dragHintListenable: landscape ? dragHintListenable : null,
             onRigMove: onRigMove,
             resolveDragSource: resolveDragSource,
             upperHudHitRect: landscape

@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:horologium/mining/fleet_dock_view.dart';
@@ -28,6 +26,7 @@ class FleetDock extends StatefulWidget {
     this.recallGlow = false,
     this.onDragStart,
     this.onDragEnd,
+    this.onDragPointer,
     this.onHoverBay,
     this.onBayDrop,
     this.resolveDragSource,
@@ -53,21 +52,24 @@ class FleetDock extends StatefulWidget {
 
   /// Live release copy for the landscape ghost label, which the 56dp FLEET
   /// rail has no room to show at a readable size.
-  final ValueListenable<String?>? dragHintListenable;
+  final ValueListenable<MiningRigDragHint?>? dragHintListenable;
 
   /// A placed rig can recall, so the bay strip glows as a legal target.
   final bool recallGlow;
 
   final bool Function(MiningRigDragSource source)? onDragStart;
   final void Function(MiningRigDragSource source)? onDragEnd;
+
+  /// Raw pointer of the live drag, for the clamped ghost label.
+  final ValueChanged<Offset>? onDragPointer;
   final ValueChanged<DockBayId?>? onHoverBay;
   final void Function(MiningRigDragSource source, DockBayId bay)? onBayDrop;
 
-  /// Resolves a payload against the shell's synchronous owner. Targets use this
-  /// instead of their rebuilt [dragSource], so a drop that finishes before the
-  /// shell repaints still belongs to the avatar that started it.
-  final MiningRigDragSource? Function(MiningRigDragClaim claim)?
-  resolveDragSource;
+  /// Resolves a payload's per-gesture token against the shell's synchronous
+  /// owner. Targets use this instead of their rebuilt [dragSource], so a drop
+  /// that finishes before the shell repaints still belongs to the avatar that
+  /// started it.
+  final MiningRigDragSource? Function(Object session)? resolveDragSource;
 
   static const double horizontalHeight = 96;
 
@@ -81,15 +83,12 @@ class _FleetDockState extends State<FleetDock> {
   };
   final GlobalKey _scrollViewportKey = GlobalKey();
 
-  /// One claim per bay, referenced by its avatar payload. Pointer downs are
-  /// recorded here so a second finger on the same bay cannot steal the gesture.
+  /// One claim per bay, referenced by its avatar payload. The claim mints the
+  /// per-gesture binding from the recognizer's actual pointer; it must stay the
+  /// same object for the bay's lifetime.
   final Map<DockBayId, MiningRigDragClaim> _bayClaims = {
     for (final id in DockBayId.values) id: MiningRigDragClaim(),
   };
-
-  /// Pointer of the move event being dispatched, so an ordinary drag start
-  /// attributes the gesture to the finger that actually moved.
-  int? _movingPointer;
 
   ScrollController? _scrollController;
   bool _verticalOverflow = false;
@@ -170,24 +169,14 @@ class _FleetDockState extends State<FleetDock> {
     if (_activeDrags == 0) _appliedAffinity = _affinity;
   }
 
-  void _notePointerMove(PointerMoveEvent event) {
-    _movingPointer = event.pointer;
-    scheduleMicrotask(() {
-      if (_movingPointer == event.pointer) _movingPointer = null;
-    });
-  }
-
   void _startBayDrag(DockBayId id) {
     _activeDrags++;
-    final claim = _bayClaims[id]!;
+    final binding = _bayClaims[id]!.binding;
     final rig = widget.view.bay(id).rig;
-    final pointer = claim.nextPointer(moving: _movingPointer);
-    if (rig == null || pointer == null) return;
-    final session = Object();
-    if (!claim.begin(pointer, session)) return;
+    if (rig == null || binding == null) return;
     final source = MiningRigDragSource(
-      session: session,
-      pointer: pointer,
+      session: binding.session,
+      pointer: binding.pointer,
       tier: rig,
       siteId: widget.siteId,
       planetId: widget.planetId,
@@ -198,7 +187,10 @@ class _FleetDockState extends State<FleetDock> {
 
   void _endBayDrag(DockBayId id) {
     final claim = _bayClaims[id]!;
-    final source = widget.resolveDragSource?.call(claim);
+    final binding = claim.binding;
+    final source = binding == null
+        ? null
+        : widget.resolveDragSource?.call(binding.session);
     claim.end();
     if (_activeDrags > 0) _activeDrags--;
     if (mounted && _activeDrags == 0 && _appliedAffinity != _affinity) {
@@ -242,8 +234,8 @@ class _FleetDockState extends State<FleetDock> {
     widget.onHoverBay?.call(widget.view.isBusy ? null : _bayAt(global));
   }
 
-  void _acceptBayDrop(MiningRigDragClaim claim, Offset global) {
-    final source = widget.resolveDragSource?.call(claim);
+  void _acceptBayDrop(MiningRigDragBinding binding, Offset global) {
+    final source = widget.resolveDragSource?.call(binding.session);
     if (source == null) return;
     final bay = widget.view.isBusy ? null : _bayAt(global);
     if (bay == null) {
@@ -264,12 +256,22 @@ class _FleetDockState extends State<FleetDock> {
       // gesture and a concrete blocked outcome.
       onWillAcceptWithDetails: (_) => true,
       onMove: (details) {
-        if (widget.resolveDragSource?.call(details.data.claim) == null) return;
+        if (widget.resolveDragSource?.call(details.data.binding.session) ==
+            null) {
+          return;
+        }
         _updateHover(details.offset);
       },
-      onLeave: (_) => widget.onHoverBay?.call(null),
+      onLeave: (data) {
+        // A non-owner leaving must not erase the owner's hover.
+        final session = data?.binding.session;
+        if (session != null &&
+            widget.resolveDragSource?.call(session) != null) {
+          widget.onHoverBay?.call(null);
+        }
+      },
       onAcceptWithDetails: (details) =>
-          _acceptBayDrop(details.data.claim, details.offset),
+          _acceptBayDrop(details.data.binding, details.offset),
       builder: (context, _, _) => Container(
         key: const Key('fleet-dock'),
         height: widget.axis == FleetDockAxis.horizontal
@@ -408,34 +410,30 @@ class _FleetDockState extends State<FleetDock> {
     }
     return KeyedSubtree(
       key: measured,
-      child: Listener(
-        onPointerDown: (event) => claim.down(event.pointer),
-        onPointerMove: _notePointerMove,
-        onPointerUp: (event) => claim.up(event.pointer),
-        onPointerCancel: (event) => claim.up(event.pointer),
-        // Draggable builds its gesture recognizer once, so an overflow
-        // measurement that changes the affinity must recreate the state.
-        child: KeyedSubtree(
-          key: ValueKey<String>('fleet-bay-affinity-${_appliedAffinity?.name}'),
-          child: Draggable<MiningRigDragData>(
-            key: ValueKey<String>('fleet-bay-drag-${bayId.name}'),
-            data: MiningRigDragData.dock(claim, bayId, rig),
-            affinity: _appliedAffinity,
-            maxSimultaneousDrags: _canStartDrag ? 1 : 0,
-            dragAnchorStrategy: pointerDragAnchorStrategy,
-            feedbackOffset: Offset.zero,
-            rootOverlay: true,
-            feedback: MiningRigDragGhost(
-              tier: rig,
-              hint: widget.axis == FleetDockAxis.vertical
-                  ? widget.dragHintListenable
-                  : null,
-            ),
-            onDragStarted: () => _startBayDrag(bayId),
-            onDragEnd: (_) => _endBayDrag(bayId),
-            childWhenDragging: Opacity(opacity: .35, child: bay),
-            child: bay,
+      child: KeyedSubtree(
+        key: ValueKey<String>('fleet-bay-affinity-${_appliedAffinity?.name}'),
+        child: MiningRigDraggable(
+          key: ValueKey<String>('fleet-bay-drag-${bayId.name}'),
+          claim: claim,
+          dataBuilder: (binding) => MiningRigDragData.dock(binding, bayId, rig),
+          affinity: _appliedAffinity,
+          maxSimultaneousDrags: _canStartDrag ? 1 : 0,
+          dragAnchorStrategy: (draggable, context, position) {
+            widget.onDragPointer?.call(position);
+            return Offset.zero;
+          },
+          onDragUpdate: (details) =>
+              widget.onDragPointer?.call(details.globalPosition),
+          feedback: MiningRigDragGhost(
+            tier: rig,
+            hint: widget.axis == FleetDockAxis.vertical
+                ? widget.dragHintListenable
+                : null,
           ),
+          onDragStarted: () => _startBayDrag(bayId),
+          onDragEnd: (_) => _endBayDrag(bayId),
+          childWhenDragging: Opacity(opacity: .35, child: bay),
+          child: bay,
         ),
       ),
     );

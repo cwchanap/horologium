@@ -214,7 +214,7 @@ Future<void> _pumpMineSite(
   double textScale = 1.3,
   bool freshMount = false,
   MiningRigDragSource? dragSource,
-  MiningRigDragSource? Function(MiningRigDragClaim claim)? resolveDragSource,
+  MiningRigDragSource? Function(Object session)? resolveDragSource,
   bool Function(MiningRigDragSource source)? onDragStart,
   void Function(MiningRigDragSource source)? onDragEnd,
   void Function(MiningRigDragSource source, MiningGridCell cell)? onGridDrop,
@@ -5473,7 +5473,8 @@ void main() {
       view: _siteView(state),
       dock: _dockView(state),
       size: const Size(874, 220),
-      resolveDragSource: (claim) => claim.owns(owner?.session) ? owner : null,
+      resolveDragSource: (session) =>
+          identical(owner?.session, session) ? owner : null,
       onDragStart: (source) {
         owner = source;
         return true;
@@ -5517,29 +5518,31 @@ void main() {
     expect(droppedBays, isEmpty);
   });
 
-  testWidgets('a release over HUD, disabled Sell, or the rail is excluded in '
-      'map space', (tester) async {
+  testWidgets('a real release over HUD, disabled Sell, or the rail is '
+      'excluded in map space', (tester) async {
     final state = _stateWith(landing: _progress(unlocked: true));
     final view = _siteView(state);
-    final source = _screenDockSource(view);
+    MiningRigDragSource? owner;
     final dropped = <MiningGridCell>[];
     final ended = <MiningRigDragSource>[];
     await _pumpMineSite(
       tester,
       view: view,
       dock: _dockView(state),
-      dragSource: source,
-      resolveDragSource: (claim) => claim.owns(source.session) ? source : null,
+      resolveDragSource: (session) =>
+          owner != null && identical(owner!.session, session) ? owner : null,
+      onDragStart: (source) {
+        owner = source;
+        return true;
+      },
+      onDragEnd: (source) {
+        ended.add(source);
+        if (identical(owner?.session, source.session)) owner = null;
+      },
       onGridDrop: (_, cell) => dropped.add(cell),
-      onDragEnd: ended.add,
     );
-    final target = tester.widget<DragTarget<MiningRigDragData>>(
-      find.byKey(const Key('mining-grid-drag-target')),
-    );
-    final claim = MiningRigDragClaim()
-      ..down(source.pointer)
-      ..begin(source.pointer, source.session);
-    final data = MiningRigDragData.dock(claim, DockBayId.b1, RigTier.t1);
+    final bay = tester.getCenter(find.byKey(const ValueKey<String>('b1')));
+    var pointer = 120;
     for (final finder in [
       find.byKey(const Key('mining-cash-chip')),
       find.byKey(const Key('mine-site-sell')),
@@ -5550,16 +5553,98 @@ void main() {
         findsOneWidget,
         reason: '${tester.getCenter(finder)} must be measureable',
       );
-      target.onAcceptWithDetails!(
-        DragTargetDetails<MiningRigDragData>(
-          data: data,
-          offset: tester.getCenter(finder),
-        ),
-      );
+      final gesture = await tester.startGesture(bay, pointer: pointer++);
       await tester.pump();
+      await gesture.moveBy(const Offset(0, -24));
+      await tester.pump();
+      await gesture.moveTo(tester.getCenter(finder));
+      await tester.pump();
+      await gesture.up();
+      await tester.pump();
+      expect(
+        owner,
+        isNull,
+        reason: 'the one completion path finalized the drag',
+      );
     }
     expect(dropped, isEmpty);
     expect(ended, hasLength(3));
+  });
+
+  testWidgets('a non-owner move or leave cannot clear the owner hover', (
+    tester,
+  ) async {
+    final state = _stateWith(landing: _progress(unlocked: true));
+    final view = _siteView(state);
+    final owner = _screenDockSource(view);
+    await _pumpMineSite(
+      tester,
+      view: view,
+      dock: _dockView(state, selectedBayId: DockBayId.b1),
+      dragSource: owner,
+      resolveDragSource: (session) =>
+          identical(owner.session, session) ? owner : null,
+    );
+    final screen = tester.state<MineSiteScreenState>(
+      find.byType(MineSiteScreen),
+    );
+    final ownerData = MiningRigDragData.dock(
+      MiningRigDragBinding(pointer: owner.pointer, session: owner.session),
+      DockBayId.b1,
+      RigTier.t1,
+    );
+    final foreignData = MiningRigDragData.dock(
+      MiningRigDragBinding(pointer: 9, session: Object()),
+      DockBayId.b2,
+      RigTier.t1,
+    );
+    final mapCenter = tester.getCenter(
+      find.byKey(const Key('mining-grid-map')),
+    );
+
+    final grid = tester.widget<DragTarget<MiningRigDragData>>(
+      find.byKey(const Key('mining-grid-drag-target')),
+    );
+    grid.onMove!(
+      DragTargetDetails<MiningRigDragData>(data: ownerData, offset: mapCenter),
+    );
+    await tester.pump();
+    final owned = screen.hoveredCell;
+    expect(owned, isNotNull);
+
+    // The rejected source's move and leave must not erase the owner's hover.
+    grid.onMove!(
+      DragTargetDetails<MiningRigDragData>(
+        data: foreignData,
+        offset: mapCenter + const Offset(40, 40),
+      ),
+    );
+    await tester.pump();
+    expect(screen.hoveredCell, owned, reason: 'a non-owner move');
+    grid.onLeave!(foreignData);
+    await tester.pump();
+    expect(screen.hoveredCell, owned, reason: 'a non-owner leave');
+    grid.onLeave!(ownerData);
+    await tester.pump();
+    expect(screen.hoveredCell, isNull);
+
+    final dock = tester.widget<DragTarget<MiningRigDragData>>(
+      find.byKey(const Key('fleet-dock-drag-target')),
+    );
+    dock.onMove!(
+      DragTargetDetails<MiningRigDragData>(
+        data: ownerData,
+        offset: tester.getCenter(find.byKey(const ValueKey<String>('b2'))),
+      ),
+    );
+    await tester.pump();
+    expect(screen.hoveredBayId, DockBayId.b2);
+    dock.onLeave!(foreignData);
+    await tester.pump();
+    expect(screen.hoveredBayId, DockBayId.b2, reason: 'a non-owner leave');
+    dock.onLeave!(ownerData);
+    await tester.pump();
+    expect(screen.hoveredBayId, isNull);
   });
 }
 
