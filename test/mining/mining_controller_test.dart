@@ -3347,6 +3347,33 @@ void main() {
         expect(moved.storedAmount, 1.25);
         expect(controller.state.lastAccruedAtUtc, clock.now);
 
+        // The move itself must be on disk: reload before any other mutation, so
+        // a later sale/recall cannot mask a save that kept the old placement.
+        final reloadedAfterMove = MiningController(
+          content: _content,
+          repository: MiningSaveRepository(),
+          nowUtc: clock.call,
+        );
+        await reloadedAfterMove.initialize();
+        expect(reloadedAfterMove.recoveredFromInvalidSave, isFalse);
+        expect(reloadedAfterMove.state, controller.state);
+        expect(
+          reloadedAfterMove
+              .state
+              .sites[MiningSiteId.landingBasin]!
+              .rigPlacements,
+          [MiningRigPlacement(tier: RigTier.t1, cell: otherPocket)],
+          reason: 'the moved tier and cell persist',
+        );
+        expect(
+          reloadedAfterMove
+              .state
+              .sites[MiningSiteId.landingBasin]!
+              .storedAmount,
+          1.25,
+          reason: 'exact cargo persists with the move',
+        );
+
         // Buy, merge, then upgrade: two T1 dock rigs merge into T2, and one
         // bought T1 fuses into the placed T1 to raise it to T2.
         expect((await controller.spawnRig()).isSuccess, isTrue);
