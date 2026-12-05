@@ -8457,6 +8457,296 @@ void main() {
       expect(state.docks[MiningPlanetId.homeworld]![DockBayId.b2], RigTier.t2);
     });
 
+    testWidgets('a portrait-to-landscape release clears a stranded owner '
+        'silently and every later action works', (tester) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(MiningSave.initial(nowUtc: _start));
+      final effects = FakeBackgroundMusicPlayer();
+      final audio = AudioManager(
+        backgroundMusicPlayer: FakeBackgroundMusicPlayer(),
+        soundEffectPlayer: effects,
+      );
+      addTearDown(audio.dispose);
+      await pumpShell(tester, repository: repository, audioManager: audio);
+      await _enterLanding(tester);
+      final saves = repository.saveCount;
+
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.byKey(const ValueKey<String>('b1'))),
+        pointer: 141,
+      );
+      await tester.pump();
+      await gesture.moveBy(const Offset(0, -24));
+      await tester.pump();
+      final source = _dragMineSite(tester).dragSource;
+      expect(source, isNotNull);
+      expect(source!.bayId, DockBayId.b1);
+
+      // Portrait -> landscape swaps the two dock layouts, unmounting the
+      // source Draggable so its onDragEnd can never consume the session.
+      tester.view.physicalSize = const Size(874, 402);
+      await tester.pump();
+      await tester.pump();
+      expect(_dragMineSite(tester).dragSource, same(source));
+      expect(
+        find.byKey(const ValueKey<String>('fleet-bay-drag-b1')),
+        findsOneWidget,
+        reason: 'the landscape dock mounted a fresh source',
+      );
+
+      // The release happens with no target callback for the disposed source.
+      await gesture.up();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(_dragMineSite(tester).dragSource, isNull);
+      expect(find.byKey(const Key('mining-rig-drag-ghost')), findsNothing);
+      expect(
+        effects.playedAssets.where((path) => path == 'audio/reject.wav'),
+        isEmpty,
+        reason: 'the stranded fallback clears without an outside rejection',
+      );
+      expect(repository.saveCount, saves);
+
+      // The site is not locked: Spawn and a fresh drag both work.
+      await tester.tap(find.byKey(const Key('fleet-dock-spawn')));
+      await tester.pump(const Duration(milliseconds: 300));
+      var state = shellHandles(tester).controller.state;
+      expect(state.cash, 75);
+      expect(state.docks[MiningPlanetId.homeworld]![DockBayId.b3], RigTier.t1);
+      expect(repository.saveCount, saves + 1);
+
+      final next = await tester.startGesture(
+        tester.getCenter(find.byKey(const ValueKey<String>('b1'))),
+        pointer: 142,
+      );
+      await tester.pump();
+      await next.moveBy(const Offset(0, -24));
+      await tester.pump();
+      expect(_dragMineSite(tester).dragSource, isNotNull);
+      await next.moveTo(
+        tester.getCenter(find.byKey(const ValueKey<String>('b2'))),
+      );
+      await tester.pump();
+      await next.up();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      state = shellHandles(tester).controller.state;
+      expect(repository.saveCount, saves + 2);
+      expect(state.docks[MiningPlanetId.homeworld]![DockBayId.b1], isNull);
+      expect(state.docks[MiningPlanetId.homeworld]![DockBayId.b2], RigTier.t2);
+    });
+
+    testWidgets('navigation during a drag hides its ghost before the source '
+        'pointer lifts and a new site drag can start', (tester) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(MiningSave.initial(nowUtc: _start));
+      final effects = FakeBackgroundMusicPlayer();
+      final audio = AudioManager(
+        backgroundMusicPlayer: FakeBackgroundMusicPlayer(),
+        soundEffectPlayer: effects,
+      );
+      addTearDown(audio.dispose);
+      await pumpShell(tester, repository: repository, audioManager: audio);
+      await _enterLanding(tester);
+      final saves = repository.saveCount;
+
+      final first = await tester.startGesture(
+        tester.getCenter(find.byKey(const ValueKey<String>('b1'))),
+        pointer: 151,
+      );
+      await tester.pump();
+      await first.moveBy(const Offset(0, -24));
+      await tester.pump();
+      expect(_dragMineSite(tester).dragSource, isNotNull);
+      expect(find.byKey(const Key('mining-rig-drag-ghost')), findsOneWidget);
+
+      // A second finger leaves for the Site Deck while the first stays down.
+      final back = await tester.startGesture(
+        tester.getCenter(find.byKey(const Key('mine-site-back'))),
+        pointer: 152,
+      );
+      await back.up();
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(MineSiteScreen), findsNothing);
+      expect(
+        find.byKey(const Key('mining-rig-drag-ghost')),
+        findsNothing,
+        reason: 'the forced cancellation hides the matching root avatar',
+      );
+      expect(
+        effects.playedAssets.where((path) => path == 'audio/reject.wav'),
+        isEmpty,
+      );
+      expect(repository.saveCount, saves);
+
+      // Re-enter and start a fresh drag while the old finger is still down.
+      await _enterLanding(tester);
+      final fresh = await tester.startGesture(
+        tester.getCenter(find.byKey(const ValueKey<String>('b1'))),
+        pointer: 153,
+      );
+      await tester.pump();
+      await fresh.moveBy(const Offset(0, -24));
+      await tester.pump();
+      final second = _dragMineSite(tester).dragSource;
+      expect(second, isNotNull);
+      expect(second!.pointer, 153);
+      expect(
+        find.byKey(const Key('mining-rig-drag-ghost')),
+        findsOneWidget,
+        reason: 'the superseded avatar stays hidden',
+      );
+
+      // Lifting the old finger must not clear or dispatch the new session.
+      await first.up();
+      await tester.pump();
+      expect(_dragMineSite(tester).dragSource, same(second));
+
+      final target = await _revealGridCell(tester, _freeLandingDeployCell);
+      await fresh.moveTo(target);
+      await tester.pump();
+      await fresh.up();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(repository.saveCount, saves + 1);
+      expect(
+        shellHandles(
+          tester,
+        ).controller.state.sites[MiningSiteId.landingBasin]!.rigPlacements,
+        [MiningRigPlacement(tier: RigTier.t1, cell: _freeLandingDeployCell)],
+      );
+    });
+
+    testWidgets('a portrait bay hover lifts the ghost clear of the full '
+        'merge hint', (tester) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(MiningSave.initial(nowUtc: _start));
+      await pumpShell(
+        tester,
+        repository: repository,
+        viewport: const Size(412, 915),
+      );
+      await _enterLanding(tester);
+
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.byKey(const ValueKey<String>('b1'))),
+        pointer: 161,
+      );
+      await tester.pump();
+      await gesture.moveBy(const Offset(0, -24));
+      await tester.pump();
+      await gesture.moveTo(
+        tester.getCenter(find.byKey(const ValueKey<String>('b2'))),
+      );
+      await tester.pump();
+
+      final hint = find.byKey(const Key('fleet-dock-hint'));
+      expect(tester.widget<Text>(hint).data, 'RELEASE TO MERGE · T1 + T1 → T2');
+      final art = find.descendant(
+        of: find.byKey(const Key('mining-rig-drag-ghost')),
+        matching: find.byType(Image),
+      );
+      expect(art, findsOneWidget);
+      expect(
+        tester.getRect(art).bottom,
+        lessThanOrEqualTo(tester.getRect(hint).top),
+        reason: 'the lifted art leaves the →T2 hint tail readable',
+      );
+
+      await gesture.cancel();
+      await tester.pump();
+      expect(_dragMineSite(tester).dragSource, isNull);
+    });
+
+    testWidgets('a second-finger dock scroll keeps the owner\'s grid hover and '
+        'release copy', (tester) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(MiningSave.initial(nowUtc: _start));
+      await pumpShell(
+        tester,
+        repository: repository,
+        viewport: const Size(640, 360),
+      );
+      await _enterLanding(tester);
+      // The measured overflow lands in a post-frame setState, then rebuilds.
+      await tester.pump();
+      expect(
+        tester
+            .widget<Draggable<MiningRigDragData>>(
+              find.byKey(const ValueKey<String>('fleet-bay-drag-b1')),
+            )
+            .affinity,
+        Axis.horizontal,
+      );
+
+      final target = await _revealGridCell(tester, _freeLandingDeployCell);
+      final saves = repository.saveCount;
+      final owner = await tester.startGesture(
+        tester.getCenter(find.byKey(const ValueKey<String>('b1'))),
+        pointer: 171,
+      );
+      await tester.pump();
+      await owner.moveBy(const Offset(-40, 0));
+      await tester.pump();
+      await owner.moveTo(target);
+      await tester.pump();
+
+      final screen = tester.state<MineSiteScreenState>(
+        find.byType(MineSiteScreen),
+      );
+      expect(screen.hoveredCell, _freeLandingDeployCell);
+      expect(screen.hoveredBayId, isNull);
+      final copy = screen.dragReleaseHint;
+      expect(copy, startsWith('RELEASE TO PLACE'));
+
+      // A second finger scrolls the overflowing dock. Only the bay channel is
+      // invalidated; the owner's grid hover and copy survive.
+      final dockScroll = tester
+          .state<ScrollableState>(
+            find
+                .descendant(
+                  of: find.byKey(const Key('fleet-dock')),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          )
+          .position;
+      final pixels = dockScroll.pixels;
+      final scroll = await tester.startGesture(
+        tester.getCenter(find.byKey(const Key('fleet-dock-spawn'))),
+        pointer: 172,
+      );
+      // The reversed dock scrolls toward its earlier content on a downward
+      // drag; two moves clear the slop before the extent clamps.
+      await scroll.moveBy(const Offset(0, 20));
+      await tester.pump();
+      await scroll.moveBy(const Offset(0, 20));
+      await tester.pump();
+      expect(dockScroll.pixels, isNot(pixels));
+      expect(screen.hoveredCell, _freeLandingDeployCell);
+      expect(screen.hoveredBayId, isNull);
+      expect(screen.dragReleaseHint, copy);
+      expect(
+        tester.widget<MiningGridMap>(find.byType(MiningGridMap)).hoveredCell,
+        _freeLandingDeployCell,
+      );
+      await scroll.up();
+      await tester.pump();
+
+      // The preserved hover still describes the real drop.
+      await owner.moveTo(target);
+      await tester.pump();
+      await owner.up();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(repository.saveCount, saves + 1);
+      expect(
+        shellHandles(
+          tester,
+        ).controller.state.sites[MiningSiteId.landingBasin]!.rigPlacements,
+        [MiningRigPlacement(tier: RigTier.t1, cell: _freeLandingDeployCell)],
+      );
+      expect(_dragMineSite(tester).dragSource, isNull);
+    });
+
     testWidgets('a drag survives a tick and an off-centre grab lands the '
         'exact scaled and scrolled cell', (tester) async {
       final clock = TestClock(_start);

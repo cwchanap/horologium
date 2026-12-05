@@ -33,6 +33,7 @@ class FleetDock extends StatefulWidget {
     this.onHoverBay,
     this.onBayDrop,
     this.resolveDragSource,
+    this.visibleDragSession,
   });
 
   final FleetDockView view;
@@ -84,6 +85,10 @@ class FleetDock extends StatefulWidget {
   /// that finishes before the shell repaints still belongs to the avatar that
   /// started it.
   final MiningRigDragSource? Function(Object session)? resolveDragSource;
+
+  /// The shell's visible drag session: a forced cancellation hides the
+  /// matching root-overlay ghost immediately.
+  final ValueListenable<Object?>? visibleDragSession;
 
   static const double horizontalHeight = 96;
 
@@ -455,9 +460,10 @@ class _FleetDockState extends State<FleetDock> {
               widget.onDragPointer?.call(_dragPointer.advance(details)),
           feedback: MiningRigDragGhost(
             tier: rig,
-            hint: widget.axis == FleetDockAxis.vertical
-                ? widget.dragHintListenable
-                : null,
+            hint: widget.dragHintListenable,
+            showHintLabel: widget.axis == FleetDockAxis.vertical,
+            claim: claim,
+            visibleSession: widget.visibleDragSession,
           ),
           onDragStarted: _startBayDrag,
           onDragEnd: (_) => _endBayDrag(bayId),
