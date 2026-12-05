@@ -5386,7 +5386,12 @@ void main() {
           )
           .first,
     );
-    expect(hoveredHex.border, MiningTheme.highlight);
+    expect(
+      hoveredHex.border,
+      MiningTheme.warning,
+      reason: 'a dock-drag merge target is gold, not the generic hover teal',
+    );
+    expect(hoveredHex.fill, MiningTheme.warning.withValues(alpha: .28));
 
     screen.hoverDockBay(DockBayId.b1);
     expect(screen.dragReleaseHint, 'Choose two different dock bays.');
@@ -5462,6 +5467,75 @@ void main() {
     );
     expect(find.text('DRAG'), findsOneWidget);
     expect(find.text('FLEET'), findsNothing);
+  });
+
+  testWidgets('dock-drag merge targets are gold over the hover teal; '
+      'tap-only targets keep the tier colour', (tester) async {
+    final state = _stateWith(
+      landing: _progress(
+        commissioned: true,
+        mines: _motherlodeHistory,
+        rigs: [
+          MiningRigPlacement(tier: RigTier.t1, cell: _landingRigCells.first),
+        ],
+      ),
+    );
+    MiningHex bayHex(DockBayId bay) => tester.widget<MiningHex>(
+      find
+          .ancestor(
+            of: find.byKey(ValueKey<String>(bay.name)),
+            matching: find.byType(MiningHex),
+          )
+          .first,
+    );
+
+    // A tap-selected merge target keeps the shipped tier-coloured styling.
+    final tapView = _siteView(state, selectedBayId: DockBayId.b1);
+    await _pumpMineSite(
+      tester,
+      view: tapView,
+      dock: _dockView(state, selectedBayId: DockBayId.b1),
+    );
+    expect(bayHex(DockBayId.b2).border, MiningTheme.accent.withValues(alpha: .9));
+    expect(bayHex(DockBayId.b2).fill, MiningTheme.accent.withValues(alpha: .28));
+
+    // The live dock drag turns every legal merge target gold, hover or not.
+    final dragView = _siteView(state, selectedBayId: DockBayId.b1);
+    await _pumpMineSite(
+      tester,
+      view: dragView,
+      dock: _dockView(state, selectedBayId: DockBayId.b1),
+      dragSource: _screenDockSource(dragView),
+      freshMount: true,
+    );
+    expect(bayHex(DockBayId.b2).border, MiningTheme.warning);
+    expect(bayHex(DockBayId.b2).fill, MiningTheme.warning.withValues(alpha: .28));
+
+    final screen = tester.state<MineSiteScreenState>(
+      find.byType(MineSiteScreen),
+    );
+    screen.hoverDockBay(DockBayId.b2);
+    await tester.pump();
+    expect(
+      bayHex(DockBayId.b2).border,
+      MiningTheme.warning,
+      reason: 'gold outranks the generic legal-hover border',
+    );
+
+    // A placed source is a recall, never a merge: bays stay teal.
+    final placedView = _siteView(
+      state,
+      movingFrom: _landingRigCells.first,
+    );
+    await _pumpMineSite(
+      tester,
+      view: placedView,
+      dock: _dockView(state),
+      dragSource: _screenPlacedSource(placedView, _landingRigCells.first),
+      freshMount: true,
+    );
+    expect(bayHex(DockBayId.b2).border, isNot(MiningTheme.warning));
+    expect(tester.widget<FleetDock>(find.byType(FleetDock)).recallGlow, isTrue);
   });
 
   testWidgets('a real release on a clipped dock bay rejects outside the '
