@@ -214,6 +214,7 @@ Future<void> _pumpMineSite(
   double textScale = 1.3,
   bool freshMount = false,
   MiningRigDragSource? dragSource,
+  MiningRigDragSource? Function(MiningRigDragClaim claim)? resolveDragSource,
   bool Function(MiningRigDragSource source)? onDragStart,
   void Function(MiningRigDragSource source)? onDragEnd,
   void Function(MiningRigDragSource source, MiningGridCell cell)? onGridDrop,
@@ -251,6 +252,7 @@ Future<void> _pumpMineSite(
           reducedMotion: disableAnimations,
           impactSequence: impactSequence,
           dragSource: dragSource,
+          resolveDragSource: resolveDragSource,
           onDragStart: onDragStart,
           onDragEnd: onDragEnd,
           onGridDrop: onGridDrop,
@@ -5386,6 +5388,20 @@ void main() {
     screen.hoverDockBay(DockBayId.b1);
     expect(screen.dragReleaseHint, 'Choose two different dock bays.');
 
+    // Blocked bays keep their copy but never take the legal hover border.
+    MiningHex bayHex(DockBayId bay) => tester.widget<MiningHex>(
+      find
+          .ancestor(
+            of: find.byKey(ValueKey<String>(bay.name)),
+            matching: find.byType(MiningHex),
+          )
+          .first,
+    );
+    screen.hoverDockBay(DockBayId.b3);
+    await tester.pump();
+    expect(screen.dragReleaseHint, 'Target dock bay is empty.');
+    expect(bayHex(DockBayId.b3).border, isNot(MiningTheme.highlight));
+
     // A placed source shows the move copy, the source overlay, and the recall
     // glow on the bay strip.
     final placedView = _siteView(state, movingFrom: rigCell);
@@ -5402,6 +5418,25 @@ void main() {
       findsOneWidget,
     );
     expect(tester.widget<FleetDock>(find.byType(FleetDock)).recallGlow, isTrue);
+    final glow = find.byWidgetPredicate((widget) {
+      if (widget is! DecoratedBox) return false;
+      final decoration = widget.decoration;
+      return decoration is BoxDecoration &&
+          (decoration.boxShadow?.any((shadow) => shadow.blurRadius == 12) ??
+              false);
+    });
+    expect(
+      glow,
+      findsNWidgets(4),
+      reason: 'only the four bays are recall targets',
+    );
+    for (final nonTarget in ['fleet-dock-spawn', 'fleet-dock-build']) {
+      expect(
+        find.ancestor(of: find.byKey(Key(nonTarget)), matching: glow),
+        findsNothing,
+        reason: '$nonTarget is not a recall target',
+      );
+    }
     final placedScreen = tester.state<MineSiteScreenState>(
       find.byType(MineSiteScreen),
     );
@@ -5426,6 +5461,62 @@ void main() {
     expect(find.text('FLEET'), findsNothing);
   });
 
+  testWidgets('a real release on a clipped dock bay rejects outside the '
+      'measured target strip', (tester) async {
+    final state = MiningSave.initial(nowUtc: _start);
+    MiningRigDragSource? owner;
+    final ended = <MiningRigDragSource>[];
+    final dropped = <MiningGridCell>[];
+    final droppedBays = <DockBayId>[];
+    await _pumpMineSite(
+      tester,
+      view: _siteView(state),
+      dock: _dockView(state),
+      size: const Size(874, 220),
+      resolveDragSource: (claim) => claim.owns(owner?.session) ? owner : null,
+      onDragStart: (source) {
+        owner = source;
+        return true;
+      },
+      onDragEnd: ended.add,
+      onGridDrop: (_, cell) => dropped.add(cell),
+      onBayDrop: (_, bay) => droppedBays.add(bay),
+    );
+
+    final dock = find.byKey(const Key('fleet-dock'));
+    final scrollable = find
+        .descendant(of: dock, matching: find.byType(Scrollable))
+        .first;
+    final position = tester.state<ScrollableState>(scrollable).position;
+    expect(position.maxScrollExtent, greaterThan(127));
+    position.jumpTo(0);
+    await tester.pump();
+    final clippedBay = tester.getRect(find.byKey(const ValueKey<String>('b1')));
+    expect(
+      clippedBay.top,
+      lessThan(tester.getRect(scrollable).top),
+      reason: 'the first bay is scrolled out of the visible target strip',
+    );
+
+    final visible = tester.getCenter(find.byKey(const ValueKey<String>('b2')));
+    final gesture = await tester.startGesture(visible, pointer: 111);
+    await tester.pump();
+    await gesture.moveBy(const Offset(-40, 0));
+    await tester.pump();
+    expect(owner, isNotNull);
+    // The dock container's top padding is inside the target but outside the
+    // scroll viewport, so this is the clipped sliver of the first bay.
+    await gesture.moveTo(Offset(clippedBay.center.dx, 1));
+    await tester.pump();
+    await gesture.up();
+    await tester.pump();
+
+    expect(ended, isNotEmpty);
+    expect(ended.every((end) => identical(end, owner)), isTrue);
+    expect(dropped, isEmpty);
+    expect(droppedBays, isEmpty);
+  });
+
   testWidgets('a release over HUD, disabled Sell, or the rail is excluded in '
       'map space', (tester) async {
     final state = _stateWith(landing: _progress(unlocked: true));
@@ -5438,13 +5529,17 @@ void main() {
       view: view,
       dock: _dockView(state),
       dragSource: source,
+      resolveDragSource: (claim) => claim.owns(source.session) ? source : null,
       onGridDrop: (_, cell) => dropped.add(cell),
       onDragEnd: ended.add,
     );
     final target = tester.widget<DragTarget<MiningRigDragData>>(
       find.byKey(const Key('mining-grid-drag-target')),
     );
-    final data = MiningRigDragData.dock(DockBayId.b1, RigTier.t1);
+    final claim = MiningRigDragClaim()
+      ..down(source.pointer)
+      ..begin(source.pointer, source.session);
+    final data = MiningRigDragData.dock(claim, DockBayId.b1, RigTier.t1);
     for (final finder in [
       find.byKey(const Key('mining-cash-chip')),
       find.byKey(const Key('mine-site-sell')),
