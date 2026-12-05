@@ -7999,8 +7999,10 @@ void main() {
       final saves = repository.saveCount;
 
       final gesture = await tester.startGesture(point, pointer: 106);
-      await tester.pump(const Duration(milliseconds: 600));
-      expect(_dragMineSite(tester).dragSource, isNotNull);
+      // Fire the long-press timer without a frame: the shell projects its
+      // owner synchronously inside the timer, so this release proves the bay
+      // target resolved that owner without any repaint of the widget props.
+      await tester.binding.delayed(const Duration(milliseconds: 600));
       // No pump from here to release: the bay target must resolve the placed
       // gesture from the shell's synchronous owner.
       await gesture.moveTo(
@@ -8014,6 +8016,41 @@ void main() {
       expect(state.sites[MiningSiteId.landingBasin]!.rigPlacements, isEmpty);
       expect(state.docks[MiningPlanetId.homeworld]![DockBayId.b1], RigTier.t1);
       expect(find.text('Rig recalled.'), findsOneWidget);
+      expect(_dragMineSite(tester).dragSource, isNull);
+    });
+
+    testWidgets('a placed landscape drag shows the full copy and clamps it to '
+        'the viewport', (tester) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(deployedLandingState(_start));
+      await pumpShell(
+        tester,
+        repository: repository,
+        viewport: const Size(874, 402),
+      );
+      await _enterLanding(tester);
+      final point = await _revealGridCell(tester, landingRigCell);
+
+      final gesture = await tester.startGesture(point, pointer: 108);
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump();
+      expect(
+        find.text('RELEASE TO MOVE OR RECALL'),
+        findsOneWidget,
+        reason: 'a placed drag also carries the full release copy',
+      );
+
+      // Near the top-right corner the label must clamp inside the viewport.
+      await gesture.moveTo(const Offset(868, 6));
+      await tester.pump();
+      final label = tester.getRect(find.text('RELEASE TO MOVE OR RECALL'));
+      expect(label.left, greaterThanOrEqualTo(8));
+      expect(label.top, greaterThanOrEqualTo(8));
+      expect(label.right, lessThanOrEqualTo(874 - 8));
+      expect(label.bottom, lessThanOrEqualTo(402 - 8));
+
+      await gesture.cancel();
+      await tester.pump();
       expect(_dragMineSite(tester).dragSource, isNull);
     });
 
@@ -8843,49 +8880,79 @@ void main() {
       expect(_dragMineSite(tester).fleetDock.selectedBayId, DockBayId.b2);
     });
 
-    testWidgets('an unrelated pointer cannot claim, cancel, or clear the '
-        'owner', (tester) async {
+    testWidgets('a second real drag cannot claim, hover, or clear the owner', (
+      tester,
+    ) async {
       final repository = CountingMiningSaveRepository();
       await repository.save(MiningSave.initial(nowUtc: _start));
       await pumpShell(tester, repository: repository);
       await _enterLanding(tester);
       await _selectBay(tester, DockBayId.b1);
+      final target = await _revealGridCell(tester, _freeLandingDeployCell);
+      final saves = repository.saveCount;
+      final bay1 = tester.getCenter(find.byKey(const ValueKey<String>('b1')));
+      final bay2 = tester.getCenter(find.byKey(const ValueKey<String>('b2')));
+      final bay3 = tester.getCenter(find.byKey(const ValueKey<String>('b3')));
 
-      final first = await tester.startGesture(
-        const Offset(180, 320),
-        pointer: 71,
-      );
-      final source = _dragDockSource(tester, bay: DockBayId.b2, pointer: 71);
-      await _dragBegin(tester, source);
+      // Two real sources claim in the same frame, before the shell can rebuild
+      // the second bay as disabled. Only the first becomes the owner.
+      final owner = await tester.startGesture(bay1, pointer: 71);
+      await owner.moveBy(const Offset(0, -24));
+      final rival = await tester.startGesture(bay2, pointer: 72);
+      await rival.moveBy(const Offset(0, -24));
+      expect(repository.saveCount, saves);
+      await tester.pump();
 
-      final competing = await tester.startGesture(
-        const Offset(150, 380),
-        pointer: 72,
+      final source = _dragMineSite(tester).dragSource;
+      expect(source, isNotNull);
+      expect(source!.pointer, 71);
+      expect(source.bayId, DockBayId.b1);
+
+      final screen = tester.state<MineSiteScreenState>(
+        find.byType(MineSiteScreen),
       );
+      await owner.moveTo(target);
+      await tester.pump();
+      expect(screen.hoveredCell, _freeLandingDeployCell);
+
+      // The rejected source's raw move and leave must not erase the owner's
+      // hover or mutate anything.
+      await rival.moveTo(target);
+      await tester.pump();
       expect(
-        _dragMineSite(tester).onDragStart!(
-          _dragDockSource(
-            tester,
-            bay: DockBayId.b2,
-            pointer: 72,
-            session: Object(),
-          ),
-        ),
-        isFalse,
+        screen.hoveredCell,
+        _freeLandingDeployCell,
+        reason: 'a non-owner move must not clear the owner hover',
       );
-      expect(_dragMineSite(tester).dragSource, same(source));
-      await competing.cancel();
+      await rival.moveTo(bay3);
+      await tester.pump();
+      expect(
+        screen.hoveredCell,
+        _freeLandingDeployCell,
+        reason: 'a non-owner leave must not clear the owner hover',
+      );
+      await rival.up();
       await tester.pump();
       expect(_dragMineSite(tester).dragSource, same(source));
+      expect(repository.saveCount, saves);
+      expect(
+        shellHandles(
+          tester,
+        ).controller.state.docks[MiningPlanetId.homeworld]![DockBayId.b3],
+        isNull,
+      );
 
-      await _dragDropCell(tester, source, _freeLandingDeployCell);
+      // The owner still commits exactly once.
+      await owner.moveTo(target);
+      await owner.up();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(repository.saveCount, saves + 1);
       expect(
         shellHandles(
           tester,
         ).controller.state.sites[MiningSiteId.landingBasin]!.rigPlacements,
-        hasLength(1),
+        [MiningRigPlacement(tier: RigTier.t1, cell: _freeLandingDeployCell)],
       );
-      await first.cancel();
     });
 
     testWidgets('completion alone cannot reject; a genuine outside release '
