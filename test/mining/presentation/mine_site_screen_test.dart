@@ -5496,8 +5496,14 @@ void main() {
       view: tapView,
       dock: _dockView(state, selectedBayId: DockBayId.b1),
     );
-    expect(bayHex(DockBayId.b2).border, MiningTheme.accent.withValues(alpha: .9));
-    expect(bayHex(DockBayId.b2).fill, MiningTheme.accent.withValues(alpha: .28));
+    expect(
+      bayHex(DockBayId.b2).border,
+      MiningTheme.accent.withValues(alpha: .9),
+    );
+    expect(
+      bayHex(DockBayId.b2).fill,
+      MiningTheme.accent.withValues(alpha: .28),
+    );
 
     // The live dock drag turns every legal merge target gold, hover or not.
     final dragView = _siteView(state, selectedBayId: DockBayId.b1);
@@ -5509,7 +5515,10 @@ void main() {
       freshMount: true,
     );
     expect(bayHex(DockBayId.b2).border, MiningTheme.warning);
-    expect(bayHex(DockBayId.b2).fill, MiningTheme.warning.withValues(alpha: .28));
+    expect(
+      bayHex(DockBayId.b2).fill,
+      MiningTheme.warning.withValues(alpha: .28),
+    );
 
     final screen = tester.state<MineSiteScreenState>(
       find.byType(MineSiteScreen),
@@ -5523,10 +5532,7 @@ void main() {
     );
 
     // A placed source is a recall, never a merge: bays stay teal.
-    final placedView = _siteView(
-      state,
-      movingFrom: _landingRigCells.first,
-    );
+    final placedView = _siteView(state, movingFrom: _landingRigCells.first);
     await _pumpMineSite(
       tester,
       view: placedView,
