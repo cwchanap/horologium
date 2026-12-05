@@ -7355,12 +7355,13 @@ void main() {
       final scroll = _mapScrollPosition(tester);
 
       // A quick vertical swipe starting on the rig is a scroll, not a lift.
-      final swipe = await tester.startGesture(sourcePoint, pointer: 92);
-      await swipe.moveBy(const Offset(0, -70));
+      final beforeSwipe = scroll.pixels;
+      final swipeDelta = beforeSwipe < scroll.maxScrollExtent
+          ? const Offset(0, -70)
+          : const Offset(0, 70);
+      await tester.dragFrom(sourcePoint, swipeDelta, pointer: 92);
       await tester.pump();
-      await swipe.up();
-      await tester.pump();
-      expect(scroll.pixels, greaterThan(0));
+      expect(scroll.pixels, isNot(beforeSwipe));
       expect(_dragMineSite(tester).dragSource, isNull);
 
       // Re-reveal the pair after the swipe, then long-press to lift it.
@@ -8988,6 +8989,41 @@ void main() {
       expect(find.text('Grid cell is empty.'), findsOneWidget);
       expect(repository.saveCount, afterMove);
       handle.dispose();
+    });
+
+    testWidgets('a stale per-rig semantics move cannot fire after a dock '
+        'selection', (tester) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(deployedLandingState(_start));
+      await pumpShell(tester, repository: repository);
+      await _enterLanding(tester);
+      final source = landingRigCell;
+      await _revealGridCell(tester, source);
+      final rigNodeFinder = find.byKey(
+        Key('mining-rig-action-${source.x}-${source.y}'),
+      );
+      final rigNode = tester.widget<Semantics>(
+        find
+            .descendant(of: rigNodeFinder, matching: find.byType(Semantics))
+            .first,
+      );
+      final staleAction =
+          rigNode.properties.customSemanticsActions!.entries.first.value;
+
+      await _selectBay(tester, DockBayId.b2);
+      expect(_dragMineSite(tester).view.selectedBayId, DockBayId.b2);
+      final saveCount = repository.saveCount;
+      staleAction();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(repository.saveCount, saveCount);
+      expect(
+        shellHandles(
+          tester,
+        ).controller.state.sites[MiningSiteId.landingBasin]!.rigPlacements,
+        [MiningRigPlacement(tier: RigTier.t1, cell: source)],
+      );
+      expect(find.text('Rig moved.'), findsNothing);
     });
 
     testWidgets('a dock drag projects its own bay over the tap selection', (

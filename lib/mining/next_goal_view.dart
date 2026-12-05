@@ -272,7 +272,11 @@ class _GoalLadder {
         return _plain(
           kind: MiningGoalKind.commissionSite,
           title: title,
-          detail: _directMoveDetail('the Motherlode', directMove),
+          detail: _directMoveDetail(
+            'the Motherlode',
+            directMove,
+            actionLabel: 'Move to Motherlode',
+          ),
           target: target,
           rewardCash: rewardCash,
         );
@@ -465,10 +469,19 @@ class _GoalLadder {
     return cargoOnly ? _DirectMoveState.cargoOnly : _DirectMoveState.none;
   }
 
-  String _directMoveDetail(String destination, _DirectMoveState move) =>
-      move == _DirectMoveState.cargoOnly
-      ? 'Sell cargo, then long-press a rig to move it onto $destination.'
-      : 'Long-press a rig to move it onto $destination.';
+  String _directMoveDetail(
+    String destination,
+    _DirectMoveState move, {
+    String? actionLabel,
+  }) {
+    final instruction = move == _DirectMoveState.cargoOnly
+        ? 'Sell cargo, then long-press a rig to move it onto $destination.'
+        : 'Long-press a rig to move it onto $destination.';
+    final alternative = actionLabel == null
+        ? ''
+        : ' Assistive navigation can use the rig\'s "$actionLabel" action instead.';
+    return '$instruction$alternative';
+  }
 
   bool _isStorageFull(
     MiningSiteDefinition site,

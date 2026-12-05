@@ -4017,6 +4017,7 @@ void main() {
           lode[0],
           seam[0],
         );
+        expect(rejected.isSuccess, isFalse);
         expect(rejected.message, 'Sell cargo before moving this rig.');
 
         expect((await controller.sellAllCargo()).isSuccess, isTrue);

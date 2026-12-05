@@ -1960,7 +1960,10 @@ class _MiningShellState extends State<MiningShell>
           impactEpoch: impactEpoch,
           onMiningImpact: () => _playMiningImpact(impactEpoch),
           onGridCellTap: _handleSiteGridCellTap,
-          onRigMove: (from, to) => _handleSiteGridCellTap(to, moveFrom: from),
+          onRigMove: (from, to) {
+            if (_selectedBayId != null) return;
+            _handleSiteGridCellTap(to, moveFrom: from);
+          },
           onBayTap: _handleDockBayTap,
           dragSource: drag,
           mergeReward: _mergeReward,

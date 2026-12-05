@@ -10,36 +10,40 @@ void main() {
   ) async {
     final claim = MiningRigDragClaim();
     MiningRigDragSource? owner;
+    DragTargetDetails<MiningRigDragData>? dropDetails;
     const cell = MiningGridCell(1, 1);
 
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: Center(
-            child: MiningRigLongPressDraggable(
-              claim: claim,
-              dataBuilder: (binding) =>
-                  MiningRigDragData.cell(binding, cell, RigTier.t1),
-              dragAnchorStrategy: pointerDragAnchorStrategy,
-              feedback: const MiningRigDragGhost(tier: RigTier.t1),
-              onDragEnd: (_) => claim.end(),
-              onDragStarted: () {
-                final binding = claim.binding!;
-                owner = MiningRigDragSource(
-                  session: binding.session,
-                  pointer: binding.pointer,
-                  tier: RigTier.t1,
-                  siteId: MiningSiteId.landingBasin,
-                  planetId: MiningPlanetId.homeworld,
-                  cell: cell,
-                );
-              },
-              child: Listener(
-                behavior: HitTestBehavior.opaque,
-                child: SizedBox(
-                  key: const Key('rig-source'),
-                  width: 160,
-                  height: 160,
+          body: DragTarget<MiningRigDragData>(
+            onAcceptWithDetails: (details) => dropDetails = details,
+            builder: (context, candidateData, rejectedData) => Center(
+              child: MiningRigLongPressDraggable(
+                claim: claim,
+                dataBuilder: (binding) =>
+                    MiningRigDragData.cell(binding, cell, RigTier.t1),
+                dragAnchorStrategy: pointerDragAnchorStrategy,
+                feedback: const MiningRigDragGhost(tier: RigTier.t1),
+                onDragEnd: (_) => claim.end(),
+                onDragStarted: () {
+                  final binding = claim.binding!;
+                  owner = MiningRigDragSource(
+                    session: binding.session,
+                    pointer: binding.pointer,
+                    tier: RigTier.t1,
+                    siteId: MiningSiteId.landingBasin,
+                    planetId: MiningPlanetId.homeworld,
+                    cell: cell,
+                  );
+                },
+                child: Listener(
+                  behavior: HitTestBehavior.opaque,
+                  child: SizedBox(
+                    key: const Key('rig-source'),
+                    width: 160,
+                    height: 160,
+                  ),
                 ),
               ),
             ),
@@ -76,6 +80,12 @@ void main() {
 
     await firing.up();
     await tester.pump();
+    expect(dropDetails, isNotNull);
+    expect(dropDetails!.data.binding.pointer, 12);
+    expect(
+      identical(dropDetails!.data.binding.session, owner!.session),
+      isTrue,
+    );
     expect(claim.binding, isNull, reason: 'completion ends the binding');
   });
 }
