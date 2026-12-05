@@ -28,8 +28,9 @@ class MiningActionResult {
   /// action and for failures.
   final DockBayId? dockBayId;
 
-  /// The planet a successful [deployRig] just mastered; null for every other
-  /// action, for failures, and for deploys on an already-mastered planet.
+  /// The planet a successful [deployRig] or [moveRig] just mastered; null for
+  /// every other action, for failures, and for an arrival on an already
+  /// mastered planet.
   final MiningPlanetId? masteredPlanetId;
 }
 
@@ -258,6 +259,57 @@ class MiningController {
     return const MiningActionResult.success();
   });
 
+  /// The one shared successful rig arrival: commissions on a Motherlode
+  /// arrival, projects exact cargo against the new capacity, awards the first
+  /// mastery reward, saves once, then publishes. Move leaves [docks] untouched.
+  Future<MiningActionResult> _persistRigArrival({
+    required MiningSave candidate,
+    required MiningSiteId siteId,
+    required MiningDepositDefinition arrivedOn,
+    required List<MiningRigPlacement> placements,
+    Map<MiningPlanetId, Map<DockBayId, RigTier?>>? docks,
+  }) async {
+    final planetId = candidate.activePlanetId;
+    final progress = candidate.sites[siteId]!;
+    final updated = progress.copyWith(
+      // Digging starts production; commissioning is reserved for arriving on
+      // the Motherlode and never reverts on a later recall.
+      commissioned:
+          progress.commissioned ||
+          bandForDeposit(arrivedOn) == MiningBand.motherlode,
+      rigPlacements: placements,
+    );
+    final sites = <MiningSiteId, SiteProgress>{...candidate.sites};
+    sites[siteId] = _projectCargo(siteId, updated, candidate.technology);
+    final wasMastered = content.isPlanetMastered(
+      planetId,
+      _commissionedSiteIds(candidate),
+    );
+    final isMastered = content.isPlanetMastered(
+      planetId,
+      sites.entries
+          .where((entry) => entry.value.commissioned)
+          .map((entry) => entry.key),
+    );
+    final planet = content.planet(planetId);
+    final masteryReward =
+        !wasMastered && isMastered && planet.masteryRewardCash > 0;
+    final next = candidate.copyWith(
+      cash: candidate.cash + (masteryReward ? planet.masteryRewardCash : 0),
+      docks: docks,
+      sites: sites,
+    );
+    await repository.save(next);
+    _state = next;
+    return MiningActionResult.success(
+      message: masteryReward
+          ? '${planet.name.split(' ').first} mastered — '
+                '+${formatMiningCash(planet.masteryRewardCash)} cash.'
+          : null,
+      masteredPlanetId: !wasMastered && isMastered ? planetId : null,
+    );
+  }
+
   Future<MiningActionResult> deployRig(
     DockBayId sourceBay,
     MiningSiteId siteId,
@@ -307,52 +359,78 @@ class MiningController {
       );
     }
 
-    final placedTarget = placement.target!;
     final docks = <MiningPlanetId, Map<DockBayId, RigTier?>>{
       for (final entry in candidate.state.docks.entries)
         entry.key: <DockBayId, RigTier?>{...entry.value},
     };
     docks[planetId]![sourceBay] = null;
-    final sites = <MiningSiteId, SiteProgress>{...candidate.state.sites};
-    final deployed = progress.copyWith(
-      // Digging starts production; commissioning is reserved for arriving on
-      // the Motherlode and never reverts on a later recall.
-      commissioned:
-          progress.commissioned ||
-          bandForDeposit(placedTarget) == MiningBand.motherlode,
-      rigPlacements: [
+    return _persistRigArrival(
+      candidate: candidate.state,
+      siteId: siteId,
+      arrivedOn: placement.target!,
+      placements: [
         ...progress.rigPlacements,
         MiningRigPlacement(tier: sourceTier, cell: cell),
       ],
-    );
-    sites[siteId] = _projectCargo(siteId, deployed, candidate.state.technology);
-    final wasMastered = content.isPlanetMastered(
-      planetId,
-      _commissionedSiteIds(candidate.state),
-    );
-    final isMastered = content.isPlanetMastered(
-      planetId,
-      sites.entries
-          .where((entry) => entry.value.commissioned)
-          .map((entry) => entry.key),
-    );
-    final planet = content.planet(planetId);
-    final masteryReward =
-        !wasMastered && isMastered && planet.masteryRewardCash > 0;
-    final next = candidate.state.copyWith(
-      cash:
-          candidate.state.cash + (masteryReward ? planet.masteryRewardCash : 0),
       docks: docks,
-      sites: sites,
     );
-    await repository.save(next);
-    _state = next;
-    return MiningActionResult.success(
-      message: masteryReward
-          ? '${planet.name.split(' ').first} mastered — '
-                '+${formatMiningCash(planet.masteryRewardCash)} cash.'
-          : null,
-      masteredPlanetId: !wasMastered && isMastered ? planetId : null,
+  });
+
+  Future<MiningActionResult> moveRig(
+    MiningSiteId siteId,
+    MiningGridCell from,
+    MiningGridCell to,
+  ) => _enqueueMutation(() async {
+    final candidate = simulation.accrue(_state, _nowUtc().toUtc());
+    final activePlanetFailure = _activePlanetSiteFailure(
+      siteId,
+      candidate.state,
+    );
+    if (activePlanetFailure != null) return activePlanetFailure;
+
+    final definition = content.site(siteId);
+    final progress = candidate.state.sites[siteId]!;
+    if (!progress.unlocked) {
+      return const MiningActionResult.failure('Unlock this site first.');
+    }
+    final evaluation = evaluateRigMove(
+      content: content,
+      site: definition,
+      progress: progress,
+      technology: candidate.state.technology,
+      from: from,
+      to: to,
+    );
+    switch (evaluation.rejection) {
+      case null:
+        break;
+      case RigMoveRejection.noSource:
+        return MiningActionResult.failure(
+          from == to ? 'Choose a different grid cell.' : 'Grid cell is empty.',
+        );
+      case RigMoveRejection.placement:
+        final target = evaluation.target;
+        return MiningActionResult.failure(
+          evaluation.placement!.rejection ==
+                      MiningPlacementRejection.bandLocked &&
+                  target != null
+              ? SiteMiningLayout.of(
+                  content: content,
+                  site: definition,
+                  progress: progress,
+                ).bandLockMessage(bandForDeposit(target))
+              : miningPlacementRejectionMessage(evaluation.placement!),
+        );
+      case RigMoveRejection.cargo:
+        return const MiningActionResult.failure(
+          'Sell cargo before moving this rig.',
+        );
+    }
+    return _persistRigArrival(
+      candidate: candidate.state,
+      siteId: siteId,
+      arrivedOn: evaluation.target!,
+      placements: evaluation.placements!,
     );
   });
 
