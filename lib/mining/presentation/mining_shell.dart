@@ -1233,9 +1233,14 @@ class _MiningShellState extends State<MiningShell>
       final result = await pendingOperation;
       if (!mounted) return;
       final siteCurrent = actionSiteId != null && _openSiteId == actionSiteId;
+      // A popped shell stays mounted through its exit animation, so route
+      // liveness is the only evidence the menu has replaced it; a covering
+      // sheet keeps the route active and the surface epoch owns that case.
+      final shellCurrent = ModalRoute.of(context)?.isActive ?? true;
       // A merge cue and its reward belong to the surface that started them;
       // Settings/Technology cover that surface without changing _openSiteId.
-      final surfaceCurrent = siteCurrent && actionSurfaceEpoch == _surfaceEpoch;
+      final surfaceCurrent =
+          siteCurrent && actionSurfaceEpoch == _surfaceEpoch && shellCurrent;
       if (result.isSuccess && (mergeAction ? surfaceCurrent : siteCurrent)) {
         onSuccess?.call(result);
       }
