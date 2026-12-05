@@ -10,7 +10,7 @@ class MineSiteDepositView {
     required this.definition,
     required this.minerCount,
     required this.slotCount,
-    required this.isSurveyed,
+    required this.isOpen,
     required this.maxHp,
     required this.remainingHp,
     required this.refillAtUtc,
@@ -22,7 +22,9 @@ class MineSiteDepositView {
 
   /// Authored rig capacity (the deposit width), never the perimeter length.
   final int slotCount;
-  final bool isSurveyed;
+
+  /// True when this deposit's band is open at the site's current depth.
+  final bool isOpen;
 
   /// Authored finite max HP; null for an unlimited mine.
   final double? maxHp;
@@ -98,7 +100,7 @@ class MineSiteView {
     required this.planetId,
     required this.definition,
     required this.isUnlocked,
-    required this.surveyingLevel,
+    required this.layout,
     required this.deposits,
     required this.rigs,
     required this.deployedRigs,
@@ -122,7 +124,7 @@ class MineSiteView {
   final MiningPlanetId planetId;
   final MiningSiteDefinition definition;
   final bool isUnlocked;
-  final int surveyingLevel;
+  final SiteMiningLayout layout;
   final List<MineSiteDepositView> deposits;
   final List<MineSiteRigView> rigs;
   final Set<MiningGridCell> deployableCells;
@@ -145,6 +147,13 @@ class MineSiteView {
 
   String get name => definition.name;
 
+  /// 0 for a locked site, then 1-4 as bands open sequentially.
+  int get openBands => layout.openBands;
+
+  /// Band-progress copy for a locked deposit or perimeter cell.
+  String bandLockMessage(MiningBand band) =>
+      isUnlocked ? layout.bandLockMessage(band) : 'Unlock this site first.';
+
   MineSiteRigView? rigAt(MiningGridCell cell) {
     for (final rig in rigs) {
       if (rig.placement.cell == cell) return rig;
@@ -159,7 +168,7 @@ class MineSiteView {
         deposits: definition.deposits,
         occupiedRigCells: rigs.map((rig) => rig.placement.cell),
         candidate: cell,
-        surveyingLevel: surveyingLevel,
+        openBands: openBands,
         maxRigCount: MiningContentRegistry.maxDeployedRigsPerSite,
       );
 
@@ -175,9 +184,12 @@ class MineSiteView {
         .where((deposit) => deposit.contains(cell))
         .toList(growable: false);
     if (containing.length == 1 &&
-        surveyingLevel < containing.single.requiredSurveyingLevel) {
+        !isMiningBandOpen(
+          footprint: containing.single.size,
+          openBands: openBands,
+        )) {
       return MineSiteGridTapOutcome.blocked(
-        'Requires Surveying ${containing.single.requiredSurveyingLevel}.',
+        bandLockMessage(bandForDeposit(containing.single)),
       );
     }
 
@@ -209,8 +221,12 @@ class MineSiteView {
     final placement = placementAt(cell);
     if (placement.isAllowed) return const MineSiteGridTapOutcome.deploy();
 
+    final target = placement.target;
     return MineSiteGridTapOutcome.blocked(
-      miningPlacementRejectionMessage(placement),
+      placement.rejection == MiningPlacementRejection.bandLocked &&
+              target != null
+          ? bandLockMessage(bandForDeposit(target))
+          : miningPlacementRejectionMessage(placement),
     );
   }
 
@@ -237,7 +253,6 @@ class MineSiteView {
     final dock = state.docks[state.activePlanetId]!;
     final selectedRig = selectedBayId == null ? null : dock[selectedBayId];
     final hasEmptyDockBay = DockBayId.values.any((id) => dock[id] == null);
-    final surveyingLevel = state.technology.surveying;
     final metrics = SiteMetrics.of(
       content: content,
       site: definition,
@@ -275,9 +290,10 @@ class MineSiteView {
           definition: definition.deposits[index],
           minerCount: minerCountByDeposit[definition.deposits[index]] ?? 0,
           slotCount: definition.deposits[index].capacity,
-          isSurveyed:
-              surveyingLevel >=
-              definition.deposits[index].requiredSurveyingLevel,
+          isOpen: isMiningBandOpen(
+            footprint: definition.deposits[index].size,
+            openBands: layout.openBands,
+          ),
           maxHp: layout.maxHp[index],
           remainingHp: layout.remainingHp[index],
           refillAtUtc: progress.mines[index].refillAtUtc,
@@ -299,9 +315,11 @@ class MineSiteView {
         () {
           final recallCapacity = content.effectiveSiteCapacity(
             siteId,
-            progress.rigPlacements
-                .where((other) => other.cell != placement.cell)
-                .map((other) => other.tier),
+            miningRigContributions(
+              site: definition,
+              placements: progress.rigPlacements,
+              excludingCell: placement.cell,
+            ),
             state.technology.logistics,
           );
           final cargoBlocked = progress.cargoExceeds(recallCapacity);
@@ -343,6 +361,7 @@ class MineSiteView {
                 : isIdle
                 ? 0.0
                 : content.mineDrainPerSecond(
+                    planetId,
                     placement.tier,
                     state.technology.extraction,
                   ),
@@ -355,7 +374,10 @@ class MineSiteView {
     final candidateCells = canDeployAnywhere
         ? <MiningGridCell>{
             for (final deposit in definition.deposits)
-              if (surveyingLevel >= deposit.requiredSurveyingLevel)
+              if (isMiningBandOpen(
+                footprint: deposit.size,
+                openBands: layout.openBands,
+              ))
                 ...definition.perimeterCellsByDeposit[deposit]!,
           }
         : const <MiningGridCell>{};
@@ -368,7 +390,7 @@ class MineSiteView {
             deposits: definition.deposits,
             occupiedRigCells: rigViews.map((rig) => rig.placement.cell),
             candidate: candidate,
-            surveyingLevel: surveyingLevel,
+            openBands: layout.openBands,
             maxRigCount: MiningContentRegistry.maxDeployedRigsPerSite,
           ).isAllowed)
             candidate,
@@ -383,7 +405,7 @@ class MineSiteView {
       planetId: planetId,
       definition: definition,
       isUnlocked: progress.unlocked,
-      surveyingLevel: surveyingLevel,
+      layout: layout,
       deposits: deposits,
       rigs: rigViews,
       deployableCells: deployableCells,

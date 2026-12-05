@@ -31,6 +31,7 @@ final _graniteCell = firstPlayableCell(
 
 MiningSave _stateWith({
   int? cash,
+  TechnologyLevels? technology,
   Map<MiningSiteId, SiteProgress>? sites,
   Set<MiningPlanetId>? unlockedPlanetIds,
   MiningPlanetId? activePlanetId,
@@ -38,6 +39,7 @@ MiningSave _stateWith({
   final initial = MiningSave.initial(nowUtc: _start);
   return initial.copyWith(
     cash: cash,
+    technology: technology,
     unlockedPlanetIds: unlockedPlanetIds,
     activePlanetId: activePlanetId,
     sites: sites == null ? null : {...initial.sites, ...sites},
@@ -75,6 +77,19 @@ final _finiteContent = MiningContentRegistry.stellarMining(
 );
 
 final _carbonCell = firstPlayableCell(_content.site(MiningSiteId.carbonRidge));
+
+/// Landing Basin's authored Motherlode cell; an unlimited Motherlode rig
+/// keeps the historical full-tier 0.50/s and 3,600 capacity.
+final _motherlodeCell = () {
+  final site = _content.site(MiningSiteId.landingBasin);
+  return site.perimeterCellsByDeposit[site.deposits.last]!.first;
+}();
+
+/// Refilled history opening every band, including the Motherlode.
+List<MineProgress> _openMotherlodeHistory() => [
+  for (var index = 0; index < MiningContentRegistry.minesPerSite; index++)
+    MineProgress(everExhausted: const {0, 1, 4, 5, 7, 8}.contains(index)),
+];
 final _landingPocketCell = _landingCells.firstWhere(
   (cell) =>
       uniqueAdjacentDeposit(
@@ -99,6 +114,16 @@ List<MineProgress> _mineStates(
   return mines;
 }
 
+/// Refilled exhaustion history at exactly [indices]; every other mine stays
+/// pristine. Only authored finite deposits are legal here.
+List<MineProgress> _history(Set<int> indices) => [
+  for (var index = 0; index < MiningContentRegistry.minesPerSite; index++)
+    if (indices.contains(index))
+      const MineProgress(everExhausted: true)
+    else
+      const MineProgress(),
+];
+
 SiteDeckView _deckView(
   MiningSave state, {
   bool isBusy = false,
@@ -115,14 +140,16 @@ MiningNextGoalView _goalFor(MiningSave state) => MiningNextGoalView.from(
   sellableValue: _deckView(state).sale.projectedValue,
 );
 
-/// The longest authored strip copy: Io's last site names its reward.
+/// The longest authored strip copy: a cross-site recall and the reserved Io
+/// completion reward beside the cash gate.
 const _longGoal = MiningNextGoalView(
   kind: MiningGoalKind.commissionSite,
-  title: 'Commission Titanium Highlands',
-  detail: 'Last Io Frontier site: mastery pays +90.00M cash.',
+  title: 'Reach the Titanium Highlands Motherlode',
+  detail: 'Recall a rig from another site and deploy it on the Motherlode.',
   target: MiningGoalTarget.mineSite(MiningSiteId.titaniumHighlands),
   cash: 12_000,
   cashCost: 25_000,
+  rewardCash: 90_000_000,
 );
 
 /// A commissioned Lunar Frontier state so portrait header tests can exercise a
@@ -143,14 +170,45 @@ MiningSave _lunarState() => _stateWith(
   },
 );
 
-/// Landing Basin with one T1 rig: rate 0.50/s, capacity 3,600. Stored at
-/// capacity makes the card cargo-full.
+/// Landing Basin with one T1 rig on the Motherlode: rate 0.50/s, capacity
+/// 3,600. Stored at capacity makes the card cargo-full.
 SiteProgress _fullLandingBasin() => _progress(
   unlocked: true,
   commissioned: true,
   storedAmount: 3600,
-  rigs: [MiningRigPlacement(tier: RigTier.t1, cell: _landingCells[0])],
+  mines: _openMotherlodeHistory(),
+  rigs: [MiningRigPlacement(tier: RigTier.t1, cell: _motherlodeCell)],
 );
+
+SiteProgress _legalCommissioned() => _progress(
+  unlocked: true,
+  commissioned: true,
+  mines: _openMotherlodeHistory(),
+);
+
+/// Every earlier planet and Io site commissioned, with io's last site fully
+/// dug in but uncommissioned and staffed by one rig. The Io dock is empty.
+MiningSave _ioRewardState() {
+  final osmium = _content.site(MiningSiteId.osmiumCaldera);
+  final rigCell = osmium.perimeterCellsByDeposit[osmium.deposits.first]!.first;
+  return _stateWith(
+    technology: const TechnologyLevels(surveying: 5),
+    unlockedPlanetIds: MiningPlanetId.values.toSet(),
+    activePlanetId: MiningPlanetId.ioFrontier,
+    sites: {
+      for (final planetId in MiningPlanetId.values)
+        for (final site in _content.planet(planetId).sites)
+          if (site.id != MiningSiteId.osmiumCaldera)
+            site.id: _legalCommissioned(),
+      MiningSiteId.osmiumCaldera:
+          _progress(unlocked: true, mines: _openMotherlodeHistory()).copyWith(
+            rigPlacements: [
+              MiningRigPlacement(tier: RigTier.t1, cell: rigCell),
+            ],
+          ),
+    },
+  );
+}
 
 Future<void> _pumpDeck(
   WidgetTester tester, {
@@ -264,9 +322,16 @@ void main() {
     final third = tester.getRect(
       find.byKey(const Key('site-card-graniteCrater')),
     );
-    expect(first, const Rect.fromLTWH(14, 164, 374, 216));
-    expect(second, const Rect.fromLTWH(14, 391, 374, 170));
-    expect(third, const Rect.fromLTWH(14, 572, 374, 104));
+    // The open featured card grows by its measured depth reserve; locked cards
+    // keep their authored heights. Only the fixed parts are asserted exactly so
+    // the composition check holds under both the test font and Orbitron.
+    expect(first.topLeft, const Offset(14, 164));
+    expect(first.width, 374);
+    expect(first.height, greaterThan(216));
+    expect(second.top, first.bottom + 11);
+    expect(second.size, const Size(374, 170));
+    expect(third.top, second.bottom + 11);
+    expect(third.size, const Size(374, 104));
 
     final cash = tester.getRect(find.byKey(const Key('mining-cash-chip')));
     final gauge = tester.getRect(find.byKey(const Key('mining-cargo-gauge')));
@@ -291,6 +356,354 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets('renders reached depth segments without commissioning', (
+    tester,
+  ) async {
+    final landing = _content.site(MiningSiteId.landingBasin);
+    final state = _stateWith(
+      sites: {
+        MiningSiteId.landingBasin: _progress(
+          unlocked: true,
+          mines: _history({0, 1, 4}),
+          rigs: [
+            MiningRigPlacement(
+              tier: RigTier.t1,
+              cell: firstPlayableCell(landing, openBands: 2),
+            ),
+          ],
+        ),
+        MiningSiteId.carbonRidge: _progress(unlocked: true),
+      },
+    );
+    final view = _deckView(state);
+    expect(view.commissionedCount, 0, reason: 'depth is not commissioning');
+    expect(
+      view.sites.where((card) => card.isOperational).length,
+      1,
+      reason: 'a staffed site is operational before mastery',
+    );
+    await _pumpDeck(tester, view: view);
+
+    expect(find.text('DEPTH 2/4 · SEAMS · 1/2 EXHAUSTED'), findsOneWidget);
+    for (final (index, value) in const [1.0, .5, 0.0, 0.0].indexed) {
+      final segment = tester.widget<LinearProgressIndicator>(
+        find.byKey(Key('site-card-landingBasin-depth-segment-$index')),
+      );
+      expect(segment.value, value, reason: 'segment $index');
+      expect(segment.backgroundColor, Colors.white24, reason: 'segment track');
+      if (index == MiningBand.values.length - 1) {
+        expect(segment.color, MiningTheme.warning);
+      } else {
+        expect(segment.color, MiningTheme.accent);
+      }
+    }
+    expect(find.text('DEPTH 1/4 · POCKETS · 0/2 EXHAUSTED'), findsOneWidget);
+    expect(
+      find.byKey(const Key('site-card-graniteCrater-depth')),
+      findsNothing,
+    );
+    final semantics = tester.ensureSemantics();
+    expect(
+      find.bySemanticsLabel(
+        RegExp(r'Landing Basin, OPERATIONAL site, depth 2 of 4, seams'),
+      ),
+      findsOneWidget,
+    );
+    // The visual label/segments are excluded so assistive tech hears the
+    // depth once from the parent card, not twice.
+    expect(find.bySemanticsLabel(RegExp('DEPTH 2/4')), findsNothing);
+    semantics.dispose();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('renders the depth-3 current-gate fraction', (tester) async {
+    final state = _stateWith(
+      sites: {
+        MiningSiteId.landingBasin: _progress(
+          unlocked: true,
+          mines: _history({0, 1, 4, 5, 7}),
+        ),
+      },
+    );
+    final view = _deckView(state);
+    expect(view.commissionedCount, 0);
+    await _pumpDeck(tester, view: view);
+
+    expect(find.text('DEPTH 3/4 · LODES · 1/2 EXHAUSTED'), findsOneWidget);
+    for (final (index, value) in const [1.0, 1.0, .5, 0.0].indexed) {
+      final segment = tester.widget<LinearProgressIndicator>(
+        find.byKey(Key('site-card-landingBasin-depth-segment-$index')),
+      );
+      expect(segment.value, value, reason: 'segment $index');
+      expect(segment.backgroundColor, Colors.white24, reason: 'segment track');
+      expect(
+        segment.color,
+        index == MiningBand.values.length - 1
+            ? MiningTheme.warning
+            : MiningTheme.accent,
+      );
+    }
+    final semantics = tester.ensureSemantics();
+    expect(
+      find.bySemanticsLabel(
+        RegExp(r'Landing Basin, AVAILABLE site, depth 3 of 4, lodes'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.bySemanticsLabel(RegExp('DEPTH 3/4')), findsNothing);
+    semantics.dispose();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'grows the third 104px portrait card for depth and a dry warning',
+    (tester) async {
+      final granite = _content.site(MiningSiteId.graniteCrater);
+      final pockets = granite.deposits
+          .where((deposit) => deposit.size == 1)
+          .toList();
+      final dryPocket = pockets.first;
+      final refilledPocket = pockets[1];
+      final dryIndex = granite.deposits.indexOf(dryPocket);
+      final refilledIndex = granite.deposits.indexOf(refilledPocket);
+      final mines = _history({dryIndex, refilledIndex, 4});
+      mines[dryIndex] = MineProgress(
+        remainingHp: 0,
+        refillAtUtc: _start.add(const Duration(hours: 1)),
+        everExhausted: true,
+      );
+      final cell = deployableMiningCells(granite, openBands: 2).firstWhere(
+        (candidate) =>
+            uniqueAdjacentDeposit(
+              deposits: granite.deposits,
+              cell: candidate,
+            ) ==
+            dryPocket,
+      );
+      final state = _stateWith(
+        sites: {
+          MiningSiteId.landingBasin: _progress(unlocked: true),
+          MiningSiteId.carbonRidge: _progress(unlocked: true),
+          MiningSiteId.graniteCrater: _progress(
+            unlocked: true,
+            mines: mines,
+            rigs: [MiningRigPlacement(tier: RigTier.t1, cell: cell)],
+          ),
+        },
+      );
+      await _pumpDeck(tester, view: _deckView(state));
+
+      final card = tester.getRect(
+        find.byKey(const Key('site-card-graniteCrater')),
+      );
+      expect(card.height, greaterThan(104));
+      expect(find.text('DEPTH 2/4 · SEAMS · 1/2 EXHAUSTED'), findsOneWidget);
+      expect(
+        find.byKey(const Key('site-card-graniteCrater-dry-warning')),
+        findsOneWidget,
+      );
+      final depth = tester.getRect(
+        find.byKey(const Key('site-card-graniteCrater-depth')),
+      );
+      for (final key in const [
+        'site-card-graniteCrater-resource-pill',
+        'site-card-graniteCrater-enter',
+      ]) {
+        final chrome = tester.getRect(find.byKey(Key(key)));
+        expect(
+          depth.overlaps(chrome),
+          isFalse,
+          reason: 'depth $depth overlaps $key $chrome',
+        );
+      }
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'compact landscape card keeps depth and dry warning clear of chrome',
+    (tester) async {
+      final landing = _content.site(MiningSiteId.landingBasin);
+      final pockets = landing.deposits
+          .where((deposit) => deposit.size == 1)
+          .toList();
+      final dryIndex = landing.deposits.indexOf(pockets.first);
+      final refilledIndex = landing.deposits.indexOf(pockets[1]);
+      final mines = _history({dryIndex, refilledIndex, 4});
+      mines[dryIndex] = MineProgress(
+        remainingHp: 0,
+        refillAtUtc: _start.add(const Duration(hours: 1)),
+        everExhausted: true,
+      );
+      final cell = deployableMiningCells(landing, openBands: 2).firstWhere(
+        (candidate) =>
+            uniqueAdjacentDeposit(
+              deposits: landing.deposits,
+              cell: candidate,
+            ) ==
+            pockets.first,
+      );
+      final state = _stateWith(
+        sites: {
+          MiningSiteId.landingBasin: _progress(
+            unlocked: true,
+            storedAmount: 100,
+            mines: mines,
+            rigs: [MiningRigPlacement(tier: RigTier.t1, cell: cell)],
+          ),
+        },
+      );
+      await _pumpDeck(
+        tester,
+        view: _deckView(state),
+        size: const Size(874, 402),
+      );
+
+      expect(find.text('DEPTH 2/4 · SEAMS · 1/2 EXHAUSTED'), findsOneWidget);
+      expect(
+        find.byKey(const Key('site-card-landingBasin-dry-warning')),
+        findsOneWidget,
+      );
+      final depth = tester.getRect(
+        find.byKey(const Key('site-card-landingBasin-depth')),
+      );
+      for (final key in const [
+        'site-card-landingBasin-enter',
+        'site-card-landingBasin-cargo-gauge',
+      ]) {
+        final chrome = tester.getRect(find.byKey(Key(key)));
+        expect(
+          depth.overlaps(chrome),
+          isFalse,
+          reason: 'depth $depth overlaps $key $chrome',
+        );
+      }
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('depth reached stays distinct from a 4/4 commissioning', (
+    tester,
+  ) async {
+    final landing = _content.site(MiningSiteId.landingBasin);
+    final state = _stateWith(
+      sites: {
+        // Depth 4 is exhaustion history, not commissioning: this rig is
+        // still on a lower band and the site remains uncommissioned.
+        MiningSiteId.landingBasin: _progress(
+          unlocked: true,
+          mines: _history({0, 1, 4, 5, 7, 8}),
+          rigs: [
+            MiningRigPlacement(
+              tier: RigTier.t1,
+              cell: firstPlayableCell(landing, openBands: 1),
+            ),
+          ],
+        ),
+        MiningSiteId.carbonRidge: _progress(
+          unlocked: true,
+          mines: _history({0, 1}),
+          rigs: [
+            MiningRigPlacement(
+              tier: RigTier.t1,
+              cell: firstPlayableCell(
+                _content.site(MiningSiteId.carbonRidge),
+                openBands: 2,
+              ),
+            ),
+          ],
+        ),
+        // A separate commissioned site keeps the count non-zero, so the
+        // uncommissioned depth-4 card proves it does not add to commissioning.
+        MiningSiteId.graniteCrater: _progress(
+          unlocked: true,
+          commissioned: true,
+          mines: _history({0, 1, 4, 5, 7, 8}),
+        ),
+      },
+    );
+    final view = _deckView(state);
+    expect(view.commissionedCount, 1);
+    expect(view.sites.where((card) => card.isOperational).length, 2);
+    await _pumpDeck(tester, view: view);
+
+    final landingDepth = find.byKey(const Key('site-card-landingBasin-depth'));
+    expect(
+      find.descendant(
+        of: landingDepth,
+        matching: find.text('DEPTH 4/4 · MOTHERLODE'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: landingDepth,
+        matching: find.byIcon(Icons.all_inclusive),
+      ),
+      findsOneWidget,
+    );
+    for (var index = 0; index < MiningBand.values.length; index++) {
+      final segment = tester.widget<LinearProgressIndicator>(
+        find.byKey(Key('site-card-landingBasin-depth-segment-$index')),
+      );
+      expect(segment.value, 1, reason: 'motherlode segment $index');
+      expect(segment.backgroundColor, Colors.white24);
+      expect(
+        segment.color,
+        index == MiningBand.values.length - 1
+            ? MiningTheme.warning
+            : MiningTheme.accent,
+      );
+    }
+    expect(find.text('DEPTH 2/4 · SEAMS · 0/2 EXHAUSTED'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final scale in const [1.3, 2.0]) {
+    testWidgets('reserves the depth label and segments at text scale $scale', (
+      tester,
+    ) async {
+      final landing = _content.site(MiningSiteId.landingBasin);
+      final state = _stateWith(
+        sites: {
+          MiningSiteId.landingBasin: _progress(
+            unlocked: true,
+            mines: _history({0, 1, 4}),
+            rigs: [
+              MiningRigPlacement(
+                tier: RigTier.t1,
+                cell: firstPlayableCell(landing, openBands: 2),
+              ),
+            ],
+          ),
+        },
+      );
+      await _pumpDeck(
+        tester,
+        view: _deckView(state),
+        size: const Size(360, 640),
+        textScale: scale,
+      );
+      expect(tester.takeException(), isNull);
+      final card = tester.getRect(
+        find.byKey(const Key('site-card-landingBasin')),
+      );
+      final label = tester.getRect(
+        find.byKey(const Key('site-card-landingBasin-depth-label')),
+      );
+      expect(card.contains(label.topLeft), isTrue);
+      expect(card.contains(label.bottomRight - const Offset(.01, .01)), isTrue);
+      final action = tester.getRect(
+        find.byKey(const Key('site-card-landingBasin-enter')),
+      );
+      expect(
+        label.overlaps(action),
+        isFalse,
+        reason: 'depth $label overlaps action $action',
+      );
+    });
+  }
 
   testWidgets('navigation hexes use prototype selection and panel alpha', (
     tester,
@@ -718,7 +1131,8 @@ void main() {
           unlocked: true,
           commissioned: true,
           storedAmount: 1800,
-          rigs: [MiningRigPlacement(tier: RigTier.t1, cell: _landingCells[0])],
+          mines: _openMotherlodeHistory(),
+          rigs: [MiningRigPlacement(tier: RigTier.t1, cell: _motherlodeCell)],
         ),
       },
     );
@@ -753,7 +1167,8 @@ void main() {
           unlocked: true,
           commissioned: true,
           storedAmount: 1800,
-          rigs: [MiningRigPlacement(tier: RigTier.t1, cell: _landingCells[0])],
+          mines: _openMotherlodeHistory(),
+          rigs: [MiningRigPlacement(tier: RigTier.t1, cell: _motherlodeCell)],
         ),
       },
     );
@@ -776,9 +1191,8 @@ void main() {
             unlocked: true,
             commissioned: true,
             storedAmount: stored,
-            rigs: [
-              MiningRigPlacement(tier: RigTier.t1, cell: _landingCells[0]),
-            ],
+            mines: _openMotherlodeHistory(),
+            rigs: [MiningRigPlacement(tier: RigTier.t1, cell: _motherlodeCell)],
           ),
         },
       );
@@ -818,6 +1232,93 @@ void main() {
       find.text('FULL · 0.50/s · 3,600 / 3,600\nSELL TO RESUME'),
       findsOneWidget,
       reason: 'Full status keeps rate and cargo numbers plus recovery copy.',
+    );
+  });
+
+  testWidgets('landscape ONLINE counts staffed sites before commissioning', (
+    tester,
+  ) async {
+    final uncommissioned = _stateWith(
+      sites: {
+        MiningSiteId.landingBasin: _progress(
+          unlocked: true,
+          rigs: [
+            MiningRigPlacement(tier: RigTier.t1, cell: _landingCells.first),
+          ],
+        ),
+        MiningSiteId.carbonRidge: _progress(unlocked: true),
+      },
+    );
+    final uncommissionedView = _deckView(uncommissioned);
+    expect(uncommissionedView.commissionedCount, 0);
+    expect(
+      uncommissionedView.sites.where((card) => card.isOperational).length,
+      1,
+    );
+    await _pumpDeck(
+      tester,
+      view: uncommissionedView,
+      size: const Size(874, 402),
+    );
+
+    expect(find.textContaining('1/3 ONLINE'), findsOneWidget);
+    expect(find.textContaining('2/3 ONLINE'), findsNothing);
+
+    // Portrait mastery pips stay commissioned-only: the staffed, unmastered
+    // Land Basin is ONLINE but lighting no pip proves it.
+    await _pumpDeck(tester, view: uncommissionedView);
+    for (var index = 0; index < 3; index++) {
+      expect(
+        tester.widget<Container>(find.byKey(Key('site-deck-pip-$index'))).color,
+        Colors.white24,
+      );
+    }
+    expect(find.textContaining('ONLINE'), findsNothing);
+
+    // A separate legal state has more commissioned sites than operational
+    // ones: ONLINE still counts only the staffed site while two pips light.
+    final commissioned = _stateWith(
+      sites: {
+        MiningSiteId.landingBasin: _progress(
+          unlocked: true,
+          rigs: [
+            MiningRigPlacement(tier: RigTier.t1, cell: _landingCells.first),
+          ],
+        ),
+        MiningSiteId.carbonRidge: _progress(
+          unlocked: true,
+          commissioned: true,
+          mines: _history({0, 1, 4, 5, 7, 8}),
+        ),
+        MiningSiteId.graniteCrater: _progress(
+          unlocked: true,
+          commissioned: true,
+          mines: _history({0, 1, 4, 5, 7, 8}),
+        ),
+      },
+    );
+    final commissionedView = _deckView(commissioned);
+    expect(commissionedView.commissionedCount, 2);
+    expect(
+      commissionedView.sites.where((card) => card.isOperational).length,
+      1,
+    );
+    await _pumpDeck(tester, view: commissionedView, size: const Size(874, 402));
+    expect(find.textContaining('1/3 ONLINE'), findsOneWidget);
+    expect(find.textContaining('3/3 ONLINE'), findsNothing);
+
+    await _pumpDeck(tester, view: commissionedView);
+    expect(
+      tester.widget<Container>(find.byKey(const Key('site-deck-pip-0'))).color,
+      MiningTheme.accent,
+    );
+    expect(
+      tester.widget<Container>(find.byKey(const Key('site-deck-pip-1'))).color,
+      MiningTheme.accent,
+    );
+    expect(
+      tester.widget<Container>(find.byKey(const Key('site-deck-pip-2'))).color,
+      Colors.white24,
     );
   });
 
@@ -1459,6 +1960,54 @@ void main() {
       expect(selected, hasLength(1));
     });
 
+    testWidgets(
+      'narrow landscape reserves the Io reward beside the goal tap target',
+      (tester) async {
+        final selected = <MiningGoalTarget>[];
+        final state = _ioRewardState();
+        final goal = _goalFor(state);
+        expect(
+          goal.detail,
+          'Wait until its mine is dry, sell cargo, then recall a rig to the '
+          'Motherlode before refill.',
+        );
+        expect(goal.rewardLabel, '+90.00M');
+
+        await _pumpDeck(
+          tester,
+          view: _deckView(state),
+          nextGoal: goal,
+          onGoalSelected: selected.add,
+          size: const Size(590, 390),
+          textScale: 1.3,
+        );
+        expect(tester.takeException(), isNull);
+
+        final strip = tester.getRect(
+          find.byKey(const Key('site-deck-next-goal')),
+        );
+        expect(strip.height, 48);
+        expect(strip.right, lessThanOrEqualTo(590));
+        final reward = find.byKey(const Key('next-goal-reward'));
+        expect(reward, findsOneWidget);
+        expect(tester.widget<Text>(reward).data, '+90.00M');
+        expect(
+          tester.renderObject<RenderParagraph>(reward).didExceedMaxLines,
+          isFalse,
+          reason: 'the authored Io reward must never be ellipsized',
+        );
+        final rewardRect = tester.getRect(reward);
+        expect(strip.contains(rewardRect.center), isTrue);
+        expect(find.byKey(const Key('next-goal-chevron')), findsOneWidget);
+
+        await tester.tapAt(rewardRect.center);
+        await tester.pump();
+        expect(selected, [
+          const MiningGoalTarget.mineSite(MiningSiteId.osmiumCaldera),
+        ]);
+      },
+    );
+
     // The Lunar deck's own header fits up to 1.3; the fresh deck fits at 1.5,
     // where the strip switches to its single-line layout.
     for (final (textScale, state) in [
@@ -1552,7 +2101,7 @@ void main() {
       );
       expect(find.text('1 MINE DRY - 1 RIG IDLE'), findsOneWidget);
       expect(
-        find.text('0.00/s  ·  100.0 / 3,600\nFULL IN 2H 57M'),
+        find.text('0.00/s  ·  100.0 / 900.0\nFULL IN 2H 47M'),
         findsOneWidget,
         reason: 'zero rate keeps actual cargo/capacity and a real FULL IN',
       );
@@ -1573,7 +2122,7 @@ void main() {
           MiningSiteId.landingBasin: _progress(
             unlocked: true,
             commissioned: true,
-            storedAmount: 3600,
+            storedAmount: 900,
             mines: _mineStates({
               _leftPocketIndex: 0,
             }, refillAtUtc: _start.add(const Duration(hours: 1))),
@@ -1600,7 +2149,7 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.text('FULL · 0.00/s · 3,600 / 3,600\nSELL TO RESUME'),
+        find.text('FULL · 0.00/s · 900.0 / 900.0\nSELL TO RESUME'),
         findsOneWidget,
       );
       expect(find.text('1 MINE DRY - 1 RIG IDLE'), findsOneWidget);

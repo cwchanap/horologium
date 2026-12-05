@@ -9,6 +9,7 @@ import 'package:horologium/mining/mining_state.dart';
 import 'package:horologium/mining/presentation/animated_mining_grid_visual_layer.dart';
 import 'package:horologium/mining/presentation/mining_grid_map.dart';
 import 'package:horologium/mining/presentation/mining_visuals.dart';
+import 'package:horologium/mining/site_mining_layout.dart';
 
 import '../../support/mining_grid_fixtures.dart';
 import '../../support/mining_visual_frames.dart';
@@ -34,7 +35,7 @@ final _minedIndex = _landing.deposits.indexOf(_minedDeposit);
 final _unminedDeposit = _landing.deposits.firstWhere(
   (deposit) =>
       deposit != _minedDeposit &&
-      deposit.requiredSurveyingLevel == 0 &&
+      deposit.size == 1 &&
       _landing.perimeterCellsByDeposit[deposit]!.isNotEmpty,
 );
 final _unminedIndex = _landing.deposits.indexOf(_unminedDeposit);
@@ -44,6 +45,11 @@ final _finiteContent = MiningContentRegistry.stellarMining(
   maxMineHp: {
     MiningSiteId.landingBasin: {_minedIndex: 40},
   },
+);
+
+/// Unlimited-pocket mechanics fixture: no HP or drain chrome.
+final _unlimitedContent = MiningContentRegistry.stellarMining(
+  maxMineHp: const {},
 );
 
 /// Two independent finite deposits, both reachable by one rig.
@@ -142,6 +148,23 @@ List<MineProgress> _mines(Map<int, double> remainingHp) {
   return mines;
 }
 
+/// Refilled exhaustion history for the first two authored mines of every band
+/// before [openBands]; derives the indices from the authored band order.
+List<MineProgress> _openedBandMines(MiningSiteDefinition site, int openBands) {
+  final mines = [...MineProgress.pristineList];
+  for (var band = 1; band < openBands; band++) {
+    final previous = MiningBand.values[band - 1];
+    final indices = [
+      for (var index = 0; index < site.deposits.length; index++)
+        if (bandForDeposit(site.deposits[index]) == previous) index,
+    ];
+    for (final index in indices.take(2)) {
+      mines[index] = const MineProgress(everExhausted: true);
+    }
+  }
+  return mines;
+}
+
 MineSiteView _view({
   RigTier rigTier = RigTier.t1,
   MiningGridCell? cell,
@@ -150,7 +173,7 @@ MineSiteView _view({
   MiningContentRegistry? content,
   double storedAmount = 0,
   List<MineProgress>? mines,
-  int surveying = 0,
+  int openBands = 1,
 }) {
   final registry = content ?? _content;
   final placements = [
@@ -159,18 +182,26 @@ MineSiteView _view({
     else if (withRig)
       MiningRigPlacement(tier: rigTier, cell: cell ?? _defaultCell),
   ];
+  final mineList = _openedBandMines(
+    registry.site(MiningSiteId.landingBasin),
+    openBands,
+  );
+  if (mines != null) {
+    for (var index = 0; index < mines.length; index++) {
+      mineList[index] = mines[index];
+    }
+  }
   final initial = MiningSave.initial(nowUtc: _start);
   final state = initial.copyWith(
-    technology: TechnologyLevels(surveying: surveying),
     sites: {
       ...initial.sites,
       MiningSiteId.landingBasin: initial.sites[MiningSiteId.landingBasin]!
           .copyWith(
             unlocked: true,
-            commissioned: true,
+            commissioned: false,
             storedAmount: storedAmount,
             rigPlacements: placements,
-            mines: mines,
+            mines: mineList,
           ),
     },
   );
@@ -194,7 +225,7 @@ Future<void> _pumpLayer(
   VoidCallback? onMiningImpact,
   bool reducedMotion = false,
   AssetBundle? assetBundle,
-  int surveying = 0,
+  int openBands = 1,
   double textScale = 1,
   MiningContentRegistry? content,
   double storedAmount = 0,
@@ -215,7 +246,7 @@ Future<void> _pumpLayer(
       content: content,
       storedAmount: storedAmount,
       mines: mines,
-      surveying: surveying,
+      openBands: openBands,
     ),
     frames: MiningDepositFrames.gold,
     impactSequence: impactSequence,
@@ -322,6 +353,35 @@ void main() {
     imageCache.clear();
     imageCache.clearLiveImages();
   });
+
+  test(
+    'fixture opens the authored prerequisite mines, never the Motherlode',
+    () {
+      final mines = _openedBandMines(_landing, 4);
+      expect(
+        [
+          for (var index = 0; index < mines.length; index++)
+            if (mines[index].everExhausted) index,
+        ],
+        [0, 1, 4, 5, 7, 8],
+      );
+      expect(mines[9].isPristine, isTrue);
+      expect(
+        SiteMiningLayout.of(
+          content: _content,
+          site: _landing,
+          progress: SiteProgress(
+            unlocked: true,
+            commissioned: false,
+            storedAmount: 0,
+            rigPlacements: const [],
+            mines: mines,
+          ),
+        ).openBands,
+        4,
+      );
+    },
+  );
 
   group('impact planning (cross-platform)', () {
     test('one mine exhausts while its neighbour keeps hitting', () {
@@ -599,6 +659,123 @@ void main() {
       expect(find.byKey(_damageKey(_defaultCell)), findsOneWidget);
       expect(_damageText(tester, _defaultCell), '-<0.1');
     });
+
+    testWidgets('fits a synthetic 100,000 T1 strike inside the 48px box', (
+      tester,
+    ) async {
+      useControlledFrames();
+      // Io's authored T1 damage is 100,000/s; use the same magnitude as one
+      // observed strike so a large, grouped damage label is exercised without
+      // fabricating damage on an unlimited mine.
+      final largeContent = MiningContentRegistry.stellarMining(
+        maxMineHp: {
+          MiningSiteId.landingBasin: {_minedIndex: 1000000},
+        },
+      );
+      await _pumpLayer(
+        tester,
+        content: largeContent,
+        mines: _mines({_minedIndex: 1000000}),
+      );
+      await _pumpLayer(
+        tester,
+        content: largeContent,
+        mines: _mines({_minedIndex: 900000}),
+        impactSequence: 1,
+      );
+      await tester.pump(const Duration(milliseconds: 470));
+      expect(_damageText(tester, _defaultCell), '-100,000');
+      final text = find.descendant(
+        of: find.byKey(_damageKey(_defaultCell)),
+        matching: find.byType(Text),
+      );
+      expect(tester.widget<Text>(text).maxLines, 1);
+      expect(
+        find.ancestor(of: text, matching: find.byType(FittedBox)),
+        findsOneWidget,
+      );
+      expect(tester.getRect(text).width, lessThanOrEqualTo(48));
+      expect(tester.getRect(find.byKey(_damageKey(_defaultCell))).width, 48);
+    });
+
+    testWidgets('a coalesced Lunar strike labels both rigs on one seam', (
+      tester,
+    ) async {
+      useControlledFrames();
+      final lunar = _content.site(MiningSiteId.frozenBasin);
+      final seam = lunar.deposits.firstWhere((deposit) => deposit.size == 2);
+      final seamIndex = lunar.deposits.indexOf(seam);
+      final cells = lunar.perimeterCellsByDeposit[seam]!
+          .take(2)
+          .toList(growable: false);
+      expect(cells, hasLength(2));
+      final frames = MiningVisuals.depositFramesFor(MiningSiteId.frozenBasin)!;
+      final prefix = MiningVisuals.siteKeyPrefix(MiningSiteId.frozenBasin);
+
+      MineSiteView view(double hp) {
+        final initial = MiningSave.initial(nowUtc: _start);
+        final mines = _openedBandMines(lunar, 2);
+        mines[seamIndex] = MineProgress(remainingHp: hp);
+        final state = initial.copyWith(
+          sites: {
+            ...initial.sites,
+            MiningSiteId.frozenBasin: initial.sites[MiningSiteId.frozenBasin]!
+                .copyWith(
+                  unlocked: true,
+                  mines: mines,
+                  rigPlacements: [
+                    MiningRigPlacement(tier: RigTier.t1, cell: cells[0]),
+                    MiningRigPlacement(tier: RigTier.t1, cell: cells[1]),
+                  ],
+                ),
+          },
+        );
+        return MineSiteView.from(
+          state: state,
+          content: _content,
+          siteId: MiningSiteId.frozenBasin,
+          selectedBayId: null,
+          isBusy: false,
+        );
+      }
+
+      Future<void> pump({required double hp, int impactSequence = 0}) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(430, 932);
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+        await tester.pumpWidget(
+          MaterialApp(
+            home: AnimatedMiningGridVisualLayer(
+              view: view(hp),
+              frames: frames,
+              impactSequence: impactSequence,
+              reducedMotion: false,
+              cellSize: 56,
+            ),
+          ),
+        );
+        await tester.pump();
+      }
+
+      await pump(hp: 2_880_000);
+      await pump(hp: 2_879_980, impactSequence: 1);
+      await tester.pump(const Duration(milliseconds: 470));
+      for (final cell in cells) {
+        final finder = find.byKey(Key('$prefix-damage-${cell.x}-${cell.y}'));
+        expect(finder, findsOneWidget, reason: 'coalesced strike at $cell');
+        expect(
+          tester
+              .widget<Text>(
+                find.descendant(of: finder, matching: find.byType(Text)),
+              )
+              .data,
+          '-10',
+        );
+      }
+    });
   });
 
   group('real HP strike eligibility', () {
@@ -753,15 +930,30 @@ void main() {
       'unlimited art stays healthy and only swings on real cargo growth',
       (tester) async {
         await warmDepositFrames(tester, MiningDepositFrames.gold);
-        await _pumpLayer(tester, storedAmount: 3000, impactSequence: 0);
-        await _pumpLayer(tester, storedAmount: 3000, impactSequence: 1);
+        await _pumpLayer(
+          tester,
+          content: _unlimitedContent,
+          storedAmount: 3000,
+          impactSequence: 0,
+        );
+        await _pumpLayer(
+          tester,
+          content: _unlimitedContent,
+          storedAmount: 3000,
+          impactSequence: 1,
+        );
         await tester.pump(const Duration(milliseconds: 470));
         expect({
           for (var f = 1; f <= 4; f++) MiningDepositFrames.gold.idle(f),
         }, contains(_depositAsset(tester)));
         expect(find.byKey(_damageKey(_defaultCell)), findsNothing);
 
-        await _pumpLayer(tester, storedAmount: 3001, impactSequence: 2);
+        await _pumpLayer(
+          tester,
+          content: _unlimitedContent,
+          storedAmount: 3001,
+          impactSequence: 2,
+        );
         await tester.pump(const Duration(milliseconds: 240));
         expect(_depositAsset(tester), MiningDepositFrames.gold.hit(1));
         await tester.pump(const Duration(milliseconds: 230));
@@ -1153,7 +1345,7 @@ void main() {
       tester,
     ) async {
       final unsurveyed = _landing.deposits.firstWhere(
-        (deposit) => deposit.requiredSurveyingLevel > 0,
+        (deposit) => deposit.size > 1,
       );
       await _pumpLayer(tester, reducedMotion: true);
 
@@ -1264,7 +1456,7 @@ void main() {
         (
           _perimeterCellWhere(
             (cell, deposit) =>
-                deposit.requiredSurveyingLevel == 0 &&
+                deposit.size == 1 &&
                 cell.x == deposit.x + deposit.size &&
                 cell.y >= deposit.y &&
                 cell.y < deposit.y + deposit.size,
@@ -1274,7 +1466,7 @@ void main() {
         (
           _perimeterCellWhere(
             (cell, deposit) =>
-                deposit.requiredSurveyingLevel == 0 &&
+                deposit.size == 1 &&
                 cell.x == deposit.x - 1 &&
                 cell.y >= deposit.y &&
                 cell.y < deposit.y + deposit.size,
@@ -1308,7 +1500,7 @@ void main() {
           tester,
           cell: cell,
           reducedMotion: true,
-          surveying: target.requiredSurveyingLevel,
+          openBands: target.size,
         );
         final flip = _robotFlipTransform(tester, cell).transform.storage[0];
         expect(flip, expectedMirror ? -1 : 1, reason: '$cell');
@@ -1487,12 +1679,12 @@ void main() {
         final targetOnRight = _sideRigCell(targetOnRight: true);
         final targetOnLeft = _sideRigCell(targetOnRight: false);
         final rigs = [(RigTier.t1, targetOnRight), (RigTier.t1, targetOnLeft)];
-        final surveying = [
+        final openBands = [
           for (final (_, cell) in rigs)
             uniqueAdjacentDeposit(
               deposits: _landing.deposits,
               cell: cell,
-            )!.requiredSurveyingLevel,
+            )!.size,
         ].reduce((a, b) => a > b ? a : b);
         final indexes = [
           for (final (_, cell) in rigs)
@@ -1512,7 +1704,7 @@ void main() {
           mines: _mines({for (final index in indexes) index: 40}),
           rigs: rigs,
           impactSequence: 0,
-          surveying: surveying,
+          openBands: openBands,
           textScale: textScale,
         );
         await _pumpLayer(
@@ -1521,7 +1713,7 @@ void main() {
           mines: _mines({for (final index in indexes) index: 30}),
           rigs: rigs,
           impactSequence: 1,
-          surveying: surveying,
+          openBands: openBands,
           textScale: textScale,
         );
 
@@ -1899,9 +2091,6 @@ void main() {
           everExhausted: hp == 0,
         );
         final state = initial.copyWith(
-          technology: TechnologyLevels(
-            surveying: site.deposits.first.requiredSurveyingLevel,
-          ),
           sites: {
             ...initial.sites,
             siteId: initial.sites[siteId]!.copyWith(

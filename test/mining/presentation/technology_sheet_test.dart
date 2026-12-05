@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_progression_views.dart';
+import 'package:horologium/mining/mining_state.dart';
 import 'package:horologium/mining/presentation/mining_visuals.dart';
 import 'package:horologium/mining/presentation/technology_sheet.dart';
 
@@ -26,6 +27,7 @@ TechnologySheetView _view() => const TechnologySheetView(
       nextEffect: 'Mining rate ×1.10',
       cost: 300,
       gateSiteName: 'Landing Basin',
+      gateUnlockLabel: 'Landing Basin',
       isGateSatisfied: true,
       isAffordable: true,
       isMaxLevel: false,
@@ -39,19 +41,21 @@ TechnologySheetView _view() => const TechnologySheetView(
       nextEffect: 'Storage ×1.15 · fills in 2h 18m at T1',
       cost: 300,
       gateSiteName: 'Landing Basin',
+      gateUnlockLabel: 'Landing Basin',
       isGateSatisfied: false,
       isAffordable: true,
       isMaxLevel: false,
-      disabledReason: 'Commission the Landing Basin site first.',
+      disabledReason: 'Unlock the Landing Basin site first.',
     ),
     TechnologyTrackView(
       track: TechnologyTrack.surveying,
       name: 'Surveying',
       level: 5,
-      currentEffect: '9 of 9 sites revealable',
+      currentEffect: 'No site or frontier at this level',
       nextEffect: null,
       cost: null,
       gateSiteName: null,
+      gateUnlockLabel: null,
       isGateSatisfied: true,
       isAffordable: true,
       isMaxLevel: true,
@@ -120,6 +124,30 @@ void main() {
     expect((title.text as TextSpan).style?.fontFamily, 'Orbitron');
   });
 
+  testWidgets('a planet-locked starter-site gate names the planet', (
+    tester,
+  ) async {
+    final state = MiningSave.initial(
+      nowUtc: DateTime.utc(2026, 8, 18),
+    ).copyWith(technology: const TechnologyLevels(extraction: 3));
+    final view = TechnologySheetView.from(
+      state: state,
+      content: MiningContentRegistry.stellarMining(),
+    );
+
+    await tester.pumpWidget(
+      _app(
+        Scaffold(
+          body: TechnologySheet(view: view, onPurchase: (_) {}),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('Unlock Lunar Frontier'), findsOneWidget);
+    expect(find.text('Unlock Frozen Basin'), findsNothing);
+  });
+
   for (final viewport in _viewports) {
     testWidgets('renders track affordances from the view at $viewport', (
       tester,
@@ -149,10 +177,10 @@ void main() {
       expect(find.text('×1.10'), findsOneWidget);
       await tester.tap(find.byKey(const Key('technology-track-logistics')));
       await tester.pump();
-      expect(find.text('Commission Landing Basin'), findsOneWidget);
+      expect(find.text('Unlock Landing Basin'), findsOneWidget);
       await tester.tap(find.byKey(const Key('technology-track-surveying')));
       await tester.pump();
-      expect(find.text('9 of 9 sites revealable'), findsOneWidget);
+      expect(find.text('No site or frontier at this level'), findsOneWidget);
       expect(find.text('Max Level'), findsOneWidget);
 
       expect(tester.takeException(), isNull);
@@ -231,7 +259,7 @@ void main() {
         const Key('mining-technology-buy-logistics'),
       );
       expect(logistics.hitTestable(), findsOneWidget);
-      expect(find.text('Commission Landing Basin'), findsOneWidget);
+      expect(find.text('Unlock Landing Basin'), findsOneWidget);
       expect(
         tester.getRect(logistics).bottom,
         lessThanOrEqualTo(viewport.height),
@@ -532,7 +560,7 @@ void main() {
     await tester.tap(find.byKey(const Key('technology-node-logistics-1')));
     await tester.pump();
     expect(selectionCalls, 1);
-    expect(find.text('Commission Landing Basin'), findsOneWidget);
+    expect(find.text('Unlock Landing Basin'), findsOneWidget);
 
     // Re-tapping a node on the already-selected track stays quiet.
     await tester.tap(find.byKey(const Key('technology-node-logistics-2')));
@@ -574,7 +602,7 @@ void main() {
       find.byKey(const Key('mining-technology-buy-surveying')),
       findsOneWidget,
     );
-    expect(find.text('9 of 9 sites revealable'), findsOneWidget);
+    expect(find.text('No site or frontier at this level'), findsOneWidget);
     expect(
       find.byKey(const Key('mining-technology-buy-extraction')),
       findsNothing,
@@ -582,7 +610,7 @@ void main() {
 
     await tester.tap(find.byKey(const Key('technology-track-logistics')));
     await tester.pump();
-    expect(find.text('Commission Landing Basin'), findsOneWidget);
+    expect(find.text('Unlock Landing Basin'), findsOneWidget);
   });
 
   testWidgets('keeps its selected track when the view updates live', (
@@ -612,7 +640,7 @@ void main() {
 
     await tester.tap(find.byKey(const Key('technology-track-logistics')));
     await tester.pump();
-    expect(find.text('Commission Landing Basin'), findsOneWidget);
+    expect(find.text('Unlock Landing Basin'), findsOneWidget);
 
     live.value = TechnologySheetView(
       tracks: [
@@ -625,6 +653,7 @@ void main() {
           nextEffect: 'Storage ×1.30 · fills in 2h 35m at T1',
           cost: 700,
           gateSiteName: 'Carbon Ridge',
+          gateUnlockLabel: 'Carbon Ridge',
           isGateSatisfied: true,
           isAffordable: true,
           isMaxLevel: false,
@@ -693,6 +722,7 @@ TechnologySheetView _purchasedView() => TechnologySheetView(
       nextEffect: 'Mining rate ×1.21',
       cost: 700,
       gateSiteName: 'Landing Basin',
+      gateUnlockLabel: 'Landing Basin',
       isGateSatisfied: true,
       isAffordable: true,
       isMaxLevel: false,
@@ -714,6 +744,7 @@ TechnologySheetView _highCostView() => TechnologySheetView(
         nextEffect: 'Level 5',
         cost: 750000,
         gateSiteName: null,
+        gateUnlockLabel: null,
         isGateSatisfied: true,
         isAffordable: true,
         isMaxLevel: false,

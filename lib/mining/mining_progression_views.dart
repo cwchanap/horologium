@@ -11,6 +11,7 @@ class TechnologyTrackView {
     required this.nextEffect,
     required this.cost,
     required this.gateSiteName,
+    required this.gateUnlockLabel,
     required this.isGateSatisfied,
     required this.isAffordable,
     required this.isMaxLevel,
@@ -25,6 +26,7 @@ class TechnologyTrackView {
   final String? nextEffect;
   final int? cost;
   final String? gateSiteName;
+  final String? gateUnlockLabel;
   final bool isGateSatisfied;
   final bool isAffordable;
   final bool isMaxLevel;
@@ -72,6 +74,7 @@ class TechnologySheetView {
         nextEffect: null,
         cost: null,
         gateSiteName: null,
+        gateUnlockLabel: null,
         isGateSatisfied: true,
         isAffordable: true,
         isMaxLevel: true,
@@ -81,7 +84,9 @@ class TechnologySheetView {
     }
 
     final gateSite = MiningContentRegistry.technologySiteGates[level];
-    final gateSatisfied = state.sites[gateSite]?.commissioned == true;
+    // Digging starts production before commissioning: the gate is unlocking
+    // the site, not mastering it.
+    final gateSatisfied = state.sites[gateSite]?.unlocked == true;
     final cost = MiningContentRegistry.technologyCosts[level];
     final affordable = state.cash >= cost;
 
@@ -93,13 +98,22 @@ class TechnologySheetView {
       nextEffect: _effect(state, content, track, level + 1, isNext: true),
       cost: cost,
       gateSiteName: content.site(gateSite).name,
+      gateUnlockLabel: technologyGateUnlockLabel(
+        content,
+        gateSite,
+        state.unlockedPlanetIds,
+      ),
       isGateSatisfied: gateSatisfied,
       isAffordable: affordable,
       isMaxLevel: false,
       disabledReason: isBusy
           ? 'Finishing previous action…'
           : !gateSatisfied
-          ? 'Commission the ${content.site(gateSite).name} site first.'
+          ? technologyGateUnlockMessage(
+              content,
+              gateSite,
+              state.unlockedPlanetIds,
+            )
           : !affordable
           ? 'Need ${formatMiningCash(cost)} cash.'
           : null,
@@ -143,10 +157,6 @@ class TechnologySheetView {
                 state.sites[site.id]?.unlocked != true)
               site.name,
         ];
-        final deposits = planet.sites
-            .expand((site) => site.deposits)
-            .where((deposit) => deposit.requiredSurveyingLevel == level)
-            .length;
         MiningPlanetDefinition? frontier;
         for (final candidate in content.planets.values) {
           if (!state.unlockedPlanetIds.contains(candidate.id) &&
@@ -158,22 +168,16 @@ class TechnologySheetView {
         if (isNext) {
           return [
             for (final name in sites) 'Reveals $name',
-            if (deposits > 0)
-              'Surveys $deposits new ${planet.name} '
-                  '${deposits == 1 ? 'deposit' : 'deposits'}',
             if (frontier != null) 'Needed for ${frontier.name}',
-            if (sites.isEmpty && deposits == 0 && frontier == null)
-              'No new ${planet.name} deposits',
+            if (sites.isEmpty && frontier == null)
+              'No new site or frontier at this level',
           ].join(' · ');
         }
         return [
           for (final name in sites) '$name revealed',
-          if (deposits > 0)
-            'Surveys $deposits ${planet.name} '
-                '${deposits == 1 ? 'deposit' : 'deposits'}',
           if (frontier != null) 'Permits ${frontier.name}',
-          if (sites.isEmpty && deposits == 0 && frontier == null)
-            'No ${planet.name} deposits',
+          if (sites.isEmpty && frontier == null)
+            'No site or frontier at this level',
         ].join(' · ');
     }
   }

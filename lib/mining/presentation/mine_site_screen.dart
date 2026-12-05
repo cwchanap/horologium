@@ -595,13 +595,54 @@ class _MineCavern extends StatelessWidget {
     // map the same anchor the Sell control is placed at. Landscape needs it
     // for the row's own band; portrait only bounds the below-grid strip the
     // relocated row shares with Sell, which is stacked above the map.
+    final textScaler = MediaQuery.textScalerOf(context);
+    final baseStyle = Theme.of(context).textTheme.bodyMedium;
+    final boldText = MediaQuery.boldTextOf(context);
+    final letterSpacing = MediaQuery.maybeLetterSpacingOverrideOf(context);
+    final wordSpacing = MediaQuery.maybeWordSpacingOverrideOf(context);
     final sellLeft = landscape
         ? landscapeMineSellLeft(cavernWidth)
         : portraitMineSellLeft(
             cavernWidth,
-            MediaQuery.textScalerOf(context),
-            Theme.of(context).textTheme.bodyMedium,
+            textScaler,
+            baseStyle,
+            boldText,
+            letterSpacing,
+            wordSpacing,
           );
+    // The actual Sell column is at least its hex width and can grow with the
+    // projected-value label. Reserve that whole span for a band heading so the
+    // heading can use the wider free area on the other side at full size.
+    final sellLabel = '+${formatMiningCash(view.sale.projectedValue)}';
+    final sellWidth = landscape
+        ? math.max(
+            56.0,
+            _sellLabelWidth(
+              compact: true,
+              textScaler: textScaler,
+              baseStyle: baseStyle,
+              label: sellLabel,
+              boldText: boldText,
+              letterSpacing: letterSpacing,
+              wordSpacing: wordSpacing,
+            ),
+          )
+        : math.max(
+            _portraitSellHexWidth,
+            _sellLabelWidth(
+              compact: false,
+              textScaler: textScaler,
+              baseStyle: baseStyle,
+              label: sellLabel,
+              boldText: boldText,
+              letterSpacing: letterSpacing,
+              wordSpacing: wordSpacing,
+            ),
+          );
+    final actualSellRight = landscape
+        ? sellLeft + sellWidth
+        : cavernWidth - _portraitSellRight;
+    final actualSellLeft = actualSellRight - sellWidth;
     return Container(
       key: const Key('mine-site-cavern'),
       clipBehavior: Clip.antiAlias,
@@ -639,6 +680,8 @@ class _MineCavern extends StatelessWidget {
             railBelowClearRight: sellLeft,
             railBelowLeft: MediaQuery.paddingOf(context).left,
             railBelowBottom: railBelowBottom,
+            bandLabelClearLeft: actualSellLeft,
+            bandLabelClearRight: actualSellRight,
           ),
           if (!landscape) ...[
             const Positioned(
@@ -804,18 +847,26 @@ TextPainter _sellLabelPainter({
   required bool compact,
   required TextScaler textScaler,
   TextStyle? baseStyle,
-}) => TextPainter(
-  text: TextSpan(
-    text: _worstCaseSellLabel,
-    // The label inherits the ambient DefaultTextStyle; merge the authored
-    // size and weight over it exactly as the Text widget does.
-    style: (baseStyle ?? const TextStyle()).merge(
-      _sellLabelStyle(compact: compact),
-    ),
-  ),
-  textDirection: TextDirection.ltr,
-  textScaler: textScaler,
-)..layout();
+  String? label,
+  bool boldText = false,
+  double? letterSpacing,
+  double? wordSpacing,
+}) {
+  var style = (baseStyle ?? const TextStyle()).merge(
+    _sellLabelStyle(compact: compact),
+  );
+  if (boldText) {
+    style = style.merge(const TextStyle(fontWeight: FontWeight.bold));
+  }
+  style = style.merge(
+    TextStyle(letterSpacing: letterSpacing, wordSpacing: wordSpacing),
+  );
+  return TextPainter(
+    text: TextSpan(text: label ?? _worstCaseSellLabel, style: style),
+    textDirection: TextDirection.ltr,
+    textScaler: textScaler,
+  )..layout();
+}
 
 double _sellLabelHeight({
   required bool compact,
@@ -836,11 +887,19 @@ double _sellLabelWidth({
   required bool compact,
   required TextScaler textScaler,
   TextStyle? baseStyle,
+  String? label,
+  bool boldText = false,
+  double? letterSpacing,
+  double? wordSpacing,
 }) {
   final painter = _sellLabelPainter(
     compact: compact,
     textScaler: textScaler,
     baseStyle: baseStyle,
+    label: label,
+    boldText: boldText,
+    letterSpacing: letterSpacing,
+    wordSpacing: wordSpacing,
   );
   final width = painter.width;
   painter.dispose();
@@ -909,6 +968,9 @@ double portraitMineSellLeft(
   double width,
   TextScaler textScaler, [
   TextStyle? baseStyle,
+  bool boldText = false,
+  double? letterSpacing,
+  double? wordSpacing,
 ]) =>
     width -
     _portraitSellRight -
@@ -918,6 +980,9 @@ double portraitMineSellLeft(
         compact: false,
         textScaler: textScaler,
         baseStyle: baseStyle,
+        boldText: boldText,
+        letterSpacing: letterSpacing,
+        wordSpacing: wordSpacing,
       ),
     );
 

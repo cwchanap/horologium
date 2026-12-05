@@ -13,7 +13,6 @@ import 'package:horologium/mining/presentation/mining_shell.dart';
 
 import '../../support/fake_background_music_player.dart';
 import '../../support/fake_storage_alert_platform.dart';
-import '../../support/mining_grid_fixtures.dart';
 
 class CountingMiningSaveRepository extends MiningSaveRepository {
   CountingMiningSaveRepository({super.content});
@@ -38,14 +37,27 @@ class TestClock {
 const Size miningShellTestViewport = Size(360, 640);
 final DateTime miningShellTestStart = DateTime.utc(2026, 8, 26, 12);
 
-/// Legal deploy cell for each planet's last authored site, whose deploy
-/// masters that planet on the near-mastery fixtures.
-final MiningGridCell graniteCraterDeployCell = deployableMiningCells(
-  MiningContentRegistry.stellarMining().site(MiningSiteId.graniteCrater),
-).first;
-final MiningGridCell osmiumDeployCell = firstPlayableCell(
-  MiningContentRegistry.stellarMining().site(MiningSiteId.osmiumCaldera),
+/// First perimeter cell of a site's authored Motherlode. Deploying there is
+/// the arrival that commissions a site, so it masters the near-mastery
+/// fixtures' last site.
+MiningGridCell motherlodeDeployCell(MiningSiteId siteId) {
+  final site = MiningContentRegistry.stellarMining().site(siteId);
+  return site.perimeterCellsByDeposit[site.deposits.last]!.first;
+}
+
+final MiningGridCell graniteCraterDeployCell = motherlodeDeployCell(
+  MiningSiteId.graniteCrater,
 );
+final MiningGridCell osmiumDeployCell = motherlodeDeployCell(
+  MiningSiteId.osmiumCaldera,
+);
+
+/// Refilled history for the two authored mines in each band below the
+/// Motherlode: the minimum legal state for a commissioned site.
+List<MineProgress> commissionedMineHistory() => [
+  for (var index = 0; index < MiningContentRegistry.minesPerSite; index++)
+    MineProgress(everExhausted: const {0, 1, 4, 5, 7, 8}.contains(index)),
+];
 
 /// Every Homeworld site commissioned, as after Homeworld mastery.
 MiningSave homeworldMasteredState(
@@ -66,6 +78,7 @@ MiningSave homeworldMasteredState(
         site.id: base.sites[site.id]!.copyWith(
           unlocked: true,
           commissioned: true,
+          mines: commissionedMineHistory(),
         ),
     },
   );
@@ -87,6 +100,7 @@ MiningSave finalPlanetMasteredState(DateTime now) {
           site.id: base.sites[site.id]!.copyWith(
             unlocked: true,
             commissioned: true,
+            mines: commissionedMineHistory(),
           ),
     },
   );
@@ -282,6 +296,8 @@ Future<void> pumpShell(
   EdgeInsets safeArea = EdgeInsets.zero,
   double textScale = 1.0,
   bool boldText = false,
+  double? letterSpacingOverride,
+  double? wordSpacingOverride,
   bool useViewSafeArea = false,
   ThemeData? theme,
 }) async {
@@ -343,15 +359,23 @@ Future<void> pumpShell(
       builder: useViewSafeArea
           ? (context, child) {
               final media = MediaQuery.of(context);
-              return MediaQuery(
-                data: media.copyWith(
-                  textScaler: TextScaler.linear(textScale),
-                  boldText: boldText || media.boldText,
-                  disableAnimations:
-                      disableAnimations || media.disableAnimations,
-                ),
-                child: child!,
-              );
+              final data = media
+                  .copyWith(
+                    textScaler: TextScaler.linear(textScale),
+                    boldText: boldText || media.boldText,
+                    disableAnimations:
+                        disableAnimations || media.disableAnimations,
+                  )
+                  .applyTextStyleOverrides(
+                    lineHeightScaleFactorOverride:
+                        media.lineHeightScaleFactorOverride,
+                    letterSpacingOverride:
+                        letterSpacingOverride ?? media.letterSpacingOverride,
+                    wordSpacingOverride:
+                        wordSpacingOverride ?? media.wordSpacingOverride,
+                    paragraphSpacingOverride: media.paragraphSpacingOverride,
+                  );
+              return MediaQuery(data: data, child: child!);
             }
           : null,
       home: useViewSafeArea

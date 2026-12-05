@@ -7,6 +7,7 @@ import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/mining_save_repository.dart';
 import 'package:horologium/mining/mining_simulation.dart';
 import 'package:horologium/mining/mining_state.dart';
+import 'package:horologium/mining/site_mining_layout.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/mining_content_fixtures.dart';
@@ -48,7 +49,9 @@ MiningSave stateWithLandingRigs({
   );
 }
 
-final _content = MiningContentRegistry.stellarMining();
+/// Unlimited-pocket mechanics fixture: rate/capacity arithmetic without
+/// finite HP boundaries. Production HP has its own group.
+final _content = MiningContentRegistry.stellarMining(maxMineHp: const {});
 
 /// First row-major legal deploy cell for [id] at its first playable
 /// Surveying level.
@@ -133,9 +136,14 @@ MiningSave eventState({
   Map<int, MineProgress> mines = const {},
   int extraction = 0,
   int logistics = 0,
+  bool commissioned = false,
 }) {
   final base = MiningSave.initial(nowUtc: now);
-  final landing = progress(storedAmount: storedAmount, rigs: rigs);
+  final landing = progress(
+    storedAmount: storedAmount,
+    rigs: rigs,
+    commissioned: commissioned,
+  );
   final mineList = [...landing.mines];
   for (final entry in mines.entries) {
     mineList[entry.key] = entry.value;
@@ -238,7 +246,7 @@ void expectEquivalentAdvance(MiningSave actual, MiningSave expected) {
 }
 
 void main() {
-  final content = MiningContentRegistry.stellarMining();
+  final content = MiningContentRegistry.stellarMining(maxMineHp: const {});
   final simulation = MiningSimulation(content);
   final start = DateTime.utc(2026, 8, 26, 12);
   final landingCells = deployableMiningCells(
@@ -258,15 +266,15 @@ void main() {
     expect(almost.summary.fullSites, isEmpty);
     expect(
       almost.state.sites[MiningSiteId.landingBasin]!.storedAmount,
-      closeTo(3599.5, 1e-9),
+      closeTo(899.875, 1e-9),
     );
 
     final result = simulation.accrue(
       state,
       state.lastAccruedAtUtc.add(const Duration(hours: 3)),
     );
-    expect(result.state.sites[MiningSiteId.landingBasin]!.storedAmount, 3600);
-    expect(result.summary.produced[ResourceType.gold], 3600);
+    expect(result.state.sites[MiningSiteId.landingBasin]!.storedAmount, 900);
+    expect(result.summary.produced[ResourceType.gold], 900);
     expect(result.summary.fullSites, contains(MiningSiteId.landingBasin));
   });
 
@@ -286,7 +294,7 @@ void main() {
       state,
       state.lastAccruedAtUtc.add(const Duration(hours: 4)),
     );
-    expect(result.state.sites[MiningSiteId.landingBasin]!.storedAmount, 7200);
+    expect(result.state.sites[MiningSiteId.landingBasin]!.storedAmount, 1800);
     expect(result.summary.fullSites, contains(MiningSiteId.landingBasin));
   });
 
@@ -304,14 +312,14 @@ void main() {
       state.lastAccruedAtUtc.add(const Duration(hours: 4)),
     );
 
-    // 18/s fills 115,200 in 6,400 s, so the old 160 s curve scales by 40.
-    expect(result.state.sites[MiningSiteId.landingBasin]!.storedAmount, 115200);
-    expect(result.summary.produced[ResourceType.gold], 115200);
+    // 4.5/s fills the weighted 28,800 in 6,400 s.
+    expect(result.state.sites[MiningSiteId.landingBasin]!.storedAmount, 28800);
+    expect(result.summary.produced[ResourceType.gold], 28800);
     final early = simulation.accrue(
       state,
       state.lastAccruedAtUtc.add(const Duration(seconds: 160)),
     );
-    expect(early.summary.produced[ResourceType.gold], closeTo(2880, 1e-9));
+    expect(early.summary.produced[ResourceType.gold], closeTo(720, 1e-9));
   });
 
   test('mixed rig tiers sum rate and capacity shares', () {
@@ -327,8 +335,8 @@ void main() {
       state.lastAccruedAtUtc.add(const Duration(seconds: 180)),
     );
 
-    expect(result.state.sites[MiningSiteId.landingBasin]!.storedAmount, 225);
-    expect(result.summary.produced[ResourceType.gold], 225);
+    expect(result.state.sites[MiningSiteId.landingBasin]!.storedAmount, 56.25);
+    expect(result.summary.produced[ResourceType.gold], 56.25);
   });
 
   test('docked rigs produce nothing and add no site capacity', () {
@@ -358,25 +366,25 @@ void main() {
 
       expect(
         result.state.sites[MiningSiteId.landingBasin]!.storedAmount,
-        closeTo(5.5, 0.0001),
+        closeTo(1.375, 0.0001),
       );
       expect(
         result.state.sites[MiningSiteId.frozenBasin]!.storedAmount,
-        closeTo(11, 0.0001),
+        closeTo(2.75, 0.0001),
       );
       expect(
         result.state.sites[MiningSiteId.ochreBasin]!.storedAmount,
-        closeTo(8.25, 0.0001),
+        closeTo(2.0625, 0.0001),
       );
       expect(
         result.summary.productionByPlanet[MiningPlanetId
             .lunarFrontier]![ResourceType.waterIce],
-        closeTo(11, 0.0001),
+        closeTo(2.75, 0.0001),
       );
       expect(
         result.summary.productionByPlanet[MiningPlanetId
             .marsFrontier]![ResourceType.ironOre],
-        closeTo(8.25, 0.0001),
+        closeTo(2.0625, 0.0001),
       );
     },
   );
@@ -396,7 +404,7 @@ void main() {
             rigs: [t1(MiningSiteId.nickelShoals)],
           ),
           MiningSiteId.platinumRift: progress(
-            storedAmount: 3238,
+            storedAmount: 808.875,
             rigs: [t1(MiningSiteId.platinumRift)],
           ),
           MiningSiteId.sulfurFlats: progress(
@@ -411,20 +419,20 @@ void main() {
 
       expect(
         result.state.sites[MiningSiteId.landingBasin]!.storedAmount,
-        closeTo(5, 0.0001),
+        closeTo(1.25, 0.0001),
       );
       expect(
         result.state.sites[MiningSiteId.ochreBasin]!.storedAmount,
-        closeTo(7.5, 0.0001),
+        closeTo(1.875, 0.0001),
       );
       expect(
         result.state.sites[MiningSiteId.nickelShoals]!.storedAmount,
-        closeTo(6, 0.0001),
+        closeTo(1.5, 0.0001),
       );
-      expect(result.state.sites[MiningSiteId.platinumRift]!.storedAmount, 3240);
+      expect(result.state.sites[MiningSiteId.platinumRift]!.storedAmount, 810);
       expect(
         result.state.sites[MiningSiteId.sulfurFlats]!.storedAmount,
-        closeTo(6, 0.0001),
+        closeTo(1.5, 0.0001),
       );
       expect(result.summary.fullSites, {MiningSiteId.platinumRift});
       expect(
@@ -432,11 +440,11 @@ void main() {
         MiningPlanetId.values.toSet(),
       );
       expect(result.summary.productionByPlanet[MiningPlanetId.ceresFrontier], {
-        ResourceType.nickelOre: closeTo(6, 0.0001),
-        ResourceType.platinum: closeTo(2, 0.0001),
+        ResourceType.nickelOre: closeTo(1.5, 0.0001),
+        ResourceType.platinum: closeTo(1.125, 0.0001),
       });
       expect(result.summary.productionByPlanet[MiningPlanetId.ioFrontier], {
-        ResourceType.sulfur: closeTo(6, 0.0001),
+        ResourceType.sulfur: closeTo(1.5, 0.0001),
       });
     },
   );
@@ -492,7 +500,7 @@ void main() {
     expect(result.state.sites[MiningSiteId.carbonRidge]!.storedAmount, 4);
     expect(result.state.sites[MiningSiteId.graniteCrater]!.storedAmount, 8);
     expect(result.summary.productionByPlanet[MiningPlanetId.homeworld], {
-      ResourceType.gold: 5,
+      ResourceType.gold: 1.25,
     });
   });
 
@@ -533,14 +541,14 @@ void main() {
       stateWithLandingRigs(
         now: start,
         rigs: placements([(landingCells[0], RigTier.t1)]),
-        storedAmount: 3600,
+        storedAmount: 900,
       ),
       start.add(const Duration(seconds: 10)),
     );
 
     expect(result.summary.fullSites, contains(MiningSiteId.landingBasin));
     expect(result.summary.produced[ResourceType.gold], 0);
-    expect(result.state.sites[MiningSiteId.landingBasin]!.storedAmount, 3600);
+    expect(result.state.sites[MiningSiteId.landingBasin]!.storedAmount, 900);
   });
 
   test('offline accrual caps at 24 hours whatever the Logistics level', () {
@@ -577,7 +585,7 @@ void main() {
       result.state.sites[MiningSiteId.landingBasin]!.storedAmount,
       closeTo(
         content.effectiveSiteCapacity(MiningSiteId.landingBasin, const [
-          RigTier.t1,
+          (tier: RigTier.t1, depositSize: 1),
         ], 2),
         0.0001,
       ),
@@ -615,7 +623,7 @@ void main() {
       );
 
       final half = accrueEvent(state, const Duration(milliseconds: 500));
-      expect(eventSite(half.state).storedAmount, 0.5);
+      expect(eventSite(half.state).storedAmount, 0.125);
       expect(eventMine(half.state, 0).remainingHp, 15);
       expect(eventMine(half.state, 0).refillAtUtc, isNull);
       expect(eventMine(half.state, 0).everExhausted, isFalse);
@@ -627,10 +635,10 @@ void main() {
       expect(eventMine(half.state, 1).everExhausted, isTrue);
 
       final oneSecond = accrueEvent(state, const Duration(seconds: 1));
-      expect(eventSite(oneSecond.state).storedAmount, 0.75);
+      expect(eventSite(oneSecond.state).storedAmount, 0.1875);
       expect(eventMine(oneSecond.state, 0).remainingHp, 10);
       expect(eventMine(oneSecond.state, 1).remainingHp, 0);
-      expect(oneSecond.summary.produced[ResourceType.gold], 0.75);
+      expect(oneSecond.summary.produced[ResourceType.gold], 0.1875);
       await expectRepositoryRoundTrip(oneSecond.state);
     });
 
@@ -643,10 +651,14 @@ void main() {
           MiningRigPlacement(tier: RigTier.t1, cell: cells[0]),
           MiningRigPlacement(tier: RigTier.t1, cell: cells[1]),
         ],
+        mines: const {
+          0: MineProgress(everExhausted: true),
+          1: MineProgress(everExhausted: true),
+        },
       );
 
       final dry = accrueEvent(state, const Duration(seconds: 10));
-      expect(eventSite(dry.state).storedAmount, 10);
+      expect(eventSite(dry.state).storedAmount, 5);
       expect(eventMine(dry.state, 4).remainingHp, 0);
       expect(
         eventMine(dry.state, 4).refillAtUtc,
@@ -671,7 +683,7 @@ void main() {
         start.add(const Duration(milliseconds: 250, hours: 2)),
       );
       expect(eventMine(dry.state, 2).everExhausted, isTrue);
-      expect(eventSite(dry.state).storedAmount, 0.125);
+      expect(eventSite(dry.state).storedAmount, 0.03125);
       await expectRepositoryRoundTrip(before.state);
       await expectRepositoryRoundTrip(dry.state);
     });
@@ -685,6 +697,8 @@ void main() {
           now: start,
           rigs: [MiningRigPlacement(tier: RigTier.t1, cell: cells[0])],
           mines: {
+            0: const MineProgress(everExhausted: true),
+            1: const MineProgress(everExhausted: true),
             4: MineProgress(
               remainingHp: 0,
               refillAtUtc: deadline,
@@ -694,7 +708,7 @@ void main() {
         );
         final capacity = _eventContent.effectiveSiteCapacity(
           MiningSiteId.landingBasin,
-          const [RigTier.t1],
+          const [(tier: RigTier.t1, depositSize: 2)],
           0,
         );
 
@@ -713,8 +727,10 @@ void main() {
         expect(
           _eventContent.effectiveSiteCapacity(
             MiningSiteId.landingBasin,
-            result.state.sites[MiningSiteId.landingBasin]!.rigPlacements.map(
-              (placement) => placement.tier,
+            miningRigContributions(
+              site: _eventSite,
+              placements:
+                  result.state.sites[MiningSiteId.landingBasin]!.rigPlacements,
             ),
             0,
           ),
@@ -727,7 +743,10 @@ void main() {
           deposits: _eventSite.deposits,
           occupiedRigCells: [cells[0]],
           candidate: cells[1],
-          surveyingLevel: 0,
+          openBands: SiteMiningLayout.openBandsOf(
+            site: _eventSite,
+            progress: eventSite(result.state),
+          ),
           maxRigCount: MiningContentRegistry.maxDeployedRigsPerSite,
         );
         expect(placement.isAllowed, isTrue);
@@ -776,8 +795,8 @@ void main() {
         );
         expect(eventMine(after.state, 0).remainingHp, 10);
         expect(eventMine(after.state, 0).everExhausted, isTrue);
-        expect(eventSite(after.state).storedAmount, 0.5);
-        expect(after.summary.produced[ResourceType.gold], 0.5);
+        expect(eventSite(after.state).storedAmount, 0.125);
+        expect(after.summary.produced[ResourceType.gold], 0.125);
         await expectRepositoryRoundTrip(after.state);
         await expectRepositoryRoundTrip(before.state);
       },
@@ -798,7 +817,7 @@ void main() {
     test('refills while storage is full without producing', () async {
       final capacity = _eventContent.effectiveSiteCapacity(
         MiningSiteId.landingBasin,
-        const [RigTier.t1],
+        const [(tier: RigTier.t1, depositSize: 1)],
         0,
       );
       final state = eventState(
@@ -856,7 +875,7 @@ void main() {
 
       final result = accrueEvent(state, const Duration(hours: 24));
 
-      expect(eventSite(result.state).storedAmount, 12);
+      expect(eventSite(result.state).storedAmount, 3);
       expect(eventMine(result.state, 0).remainingHp, 0);
       expect(
         eventMine(result.state, 0).refillAtUtc,
@@ -866,7 +885,7 @@ void main() {
       expect(result.summary.elapsedAway, const Duration(hours: 24));
       expect(result.summary.elapsedUsed, const Duration(hours: 24));
       expect(result.summary.wasOfflineCapped, isFalse);
-      expect(result.summary.produced[ResourceType.gold], 12);
+      expect(result.summary.produced[ResourceType.gold], 3);
       await expectRepositoryRoundTrip(result.state);
     });
 
@@ -878,7 +897,7 @@ void main() {
 
       final result = accrueEvent(state, const Duration(seconds: 3));
 
-      expect(eventSite(result.state).storedAmount, 2.5);
+      expect(eventSite(result.state).storedAmount, 0.625);
       expect(eventMine(result.state, 0).remainingHp, 0);
       expect(
         eventMine(result.state, 0).refillAtUtc,
@@ -886,24 +905,28 @@ void main() {
       );
       expect(eventMine(result.state, 0).everExhausted, isTrue);
       expect(eventMine(result.state, 3), const MineProgress());
-      expect(result.summary.produced[ResourceType.gold], 2.5);
+      expect(result.summary.produced[ResourceType.gold], 0.625);
       await expectRepositoryRoundTrip(result.state);
     });
 
     test('depletion and cargo full land on the same instant', () async {
       final capacity = _eventContent.effectiveSiteCapacity(
         MiningSiteId.landingBasin,
-        const [RigTier.t1],
+        const [(tier: RigTier.t1, depositSize: 2)],
         0,
       );
       final state = eventState(
         now: start,
-        storedAmount: capacity - 10,
+        storedAmount: capacity - 5,
         rigs: [eventRig(4, RigTier.t1)],
+        mines: const {
+          0: MineProgress(everExhausted: true),
+          1: MineProgress(everExhausted: true),
+        },
       );
 
       final nearly = accrueEvent(state, const Duration(seconds: 19));
-      expect(eventSite(nearly.state).storedAmount, capacity - 0.5);
+      expect(eventSite(nearly.state).storedAmount, capacity - 0.25);
       expect(eventMine(nearly.state, 4).remainingHp, 10);
       expect(eventMine(nearly.state, 4).everExhausted, isFalse);
 
@@ -915,7 +938,7 @@ void main() {
         start.add(const Duration(seconds: 20, hours: 2)),
       );
       expect(eventMine(both.state, 4).everExhausted, isTrue);
-      expect(both.summary.produced[ResourceType.gold], 10);
+      expect(both.summary.produced[ResourceType.gold], 5);
       expect(both.summary.fullSites, contains(MiningSiteId.landingBasin));
       await expectRepositoryRoundTrip(both.state);
     });
@@ -931,10 +954,10 @@ void main() {
         final tieSite = tieContent.site(MiningSiteId.carbonRidge);
         final tieCapacity = tieContent.effectiveSiteCapacity(
           MiningSiteId.carbonRidge,
-          const [RigTier.t1],
+          const [(tier: RigTier.t1, depositSize: 1)],
           1,
         );
-        expect(tieCapacity, 6210);
+        expect(tieCapacity, 1552.5);
         final tieCell = firstPlayableCell(tieSite);
         final tieBase = MiningSave.initial(nowUtc: start);
         final tieState = tieBase.copyWith(
@@ -950,13 +973,23 @@ void main() {
             state.sites[MiningSiteId.carbonRidge]!.mines[0];
 
         final tieSimulation = MiningSimulation(tieContent);
+        expect(
+          tieSimulation.projectTimeToFull(
+            site: tieSite,
+            progress: tieState.sites[MiningSiteId.carbonRidge]!,
+            technology: tieState.technology,
+            anchorUtc: start,
+          ),
+          const Duration(seconds: 8280),
+          reason: 'weighted projection agrees with the fill/depletion tie',
+        );
         final almost = tieSimulation.accrue(
           tieState,
           start.add(const Duration(seconds: 8279)),
         );
         expect(
           almost.state.sites[MiningSiteId.carbonRidge]!.storedAmount,
-          closeTo(6209.25, 1e-9),
+          closeTo(1552.3125, 1e-9),
         );
         expect(tieMine(almost.state).remainingHp, 10);
         expect(tieMine(almost.state).everExhausted, isFalse);
@@ -966,14 +999,17 @@ void main() {
           tieState,
           start.add(const Duration(seconds: 8280)),
         );
-        expect(both.state.sites[MiningSiteId.carbonRidge]!.storedAmount, 6210);
+        expect(
+          both.state.sites[MiningSiteId.carbonRidge]!.storedAmount,
+          1552.5,
+        );
         expect(tieMine(both.state).remainingHp, 0);
         expect(
           tieMine(both.state).refillAtUtc,
           start.add(const Duration(seconds: 8280, hours: 2)),
         );
         expect(tieMine(both.state).everExhausted, isTrue);
-        expect(both.summary.produced[ResourceType.coal], 6210);
+        expect(both.summary.produced[ResourceType.coal], 1552.5);
         expect(both.summary.fullSites, contains(MiningSiteId.carbonRidge));
         SharedPreferences.setMockInitialValues({});
         final tieRepository = MiningSaveRepository(content: tieContent);
@@ -1003,7 +1039,7 @@ void main() {
         const Duration(seconds: 2),
         content: simultaneousContent,
       );
-      expect(eventSite(dry.state).storedAmount, 2);
+      expect(eventSite(dry.state).storedAmount, 0.5);
       for (final index in [0, 1]) {
         expect(eventMine(dry.state, index).remainingHp, 0);
         expect(
@@ -1019,7 +1055,7 @@ void main() {
         const Duration(hours: 2),
         content: simultaneousContent,
       );
-      expect(eventSite(restored.state).storedAmount, 2);
+      expect(eventSite(restored.state).storedAmount, 0.5);
       for (final index in [0, 1]) {
         expect(eventMine(restored.state, index).remainingHp, isNull);
         expect(eventMine(restored.state, index).refillAtUtc, isNull);
@@ -1035,12 +1071,12 @@ void main() {
     test('subsecond fill snaps cargo and stops post-end production', () async {
       final capacity = _eventContent.effectiveSiteCapacity(
         MiningSiteId.landingBasin,
-        const [RigTier.t1],
+        const [(tier: RigTier.t1, depositSize: 1)],
         0,
       );
       final state = eventState(
         now: start,
-        storedAmount: capacity - 0.25,
+        storedAmount: capacity - 0.0625,
         rigs: [eventRig(3, RigTier.t1)],
       );
 
@@ -1050,12 +1086,12 @@ void main() {
 
       final full = accrueEvent(state, const Duration(milliseconds: 500));
       expect(eventSite(full.state).storedAmount, capacity);
-      expect(full.summary.produced[ResourceType.gold], 0.25);
+      expect(full.summary.produced[ResourceType.gold], 0.0625);
       expect(full.summary.fullSites, contains(MiningSiteId.landingBasin));
 
       final later = accrueEvent(state, const Duration(seconds: 1));
       expect(eventSite(later.state).storedAmount, capacity);
-      expect(later.summary.produced[ResourceType.gold], 0.25);
+      expect(later.summary.produced[ResourceType.gold], 0.0625);
       expect(later.summary.fullSites, contains(MiningSiteId.landingBasin));
       await expectRepositoryRoundTrip(later.state);
     });
@@ -1074,7 +1110,7 @@ void main() {
         toUtc: start.add(const Duration(hours: 2, milliseconds: -1)),
       );
       expect(before.firstFullAtUtc, isNull);
-      expect(before.site.storedAmount, lessThan(3600));
+      expect(before.site.storedAmount, lessThan(900));
 
       final full = kernel.advanceSite(
         site: definition,
@@ -1084,14 +1120,14 @@ void main() {
         toUtc: start.add(const Duration(hours: 24)),
       );
       expect(full.firstFullAtUtc, start.add(const Duration(hours: 2)));
-      expect(full.site.storedAmount, 3600);
-      expect(full.produced, 3600);
+      expect(full.site.storedAmount, 900);
+      expect(full.produced, 900);
     });
 
     test('an initially full site reports full without producing', () async {
       final capacity = _eventContent.effectiveSiteCapacity(
         MiningSiteId.landingBasin,
-        const [RigTier.t1],
+        const [(tier: RigTier.t1, depositSize: 1)],
         0,
       );
       final state = eventState(
@@ -1147,7 +1183,7 @@ void main() {
       expect(eventMine(result.state, 0).remainingHp, 10);
       expect(eventMine(result.state, 0).refillAtUtc, isNull);
       expect(eventMine(result.state, 0).everExhausted, isTrue);
-      expect(eventSite(result.state).storedAmount, 0.5);
+      expect(eventSite(result.state).storedAmount, 0.125);
     });
   });
 
@@ -1167,8 +1203,8 @@ void main() {
         final checkpoints = <MiningSave>[];
         final directHp = <double?>[];
         for (final (elapsed, cargo) in [
-          (const Duration(milliseconds: 250), 1000.1),
-          (const Duration(milliseconds: 450), 1000.0),
+          (const Duration(milliseconds: 250), 250.1),
+          (const Duration(milliseconds: 450), 250.075),
         ]) {
           final initial = eventState(
             now: start.subtract(elapsed),
@@ -1183,7 +1219,7 @@ void main() {
 
           final checkpoint = kernel.accrue(initial, start).state;
           expect(eventMine(checkpoint, 0).remainingHp, x);
-          expect(eventSite(checkpoint).storedAmount, 1000.225);
+          expect(eventSite(checkpoint).storedAmount, 250.13125);
           checkpoints.add(
             await expectRepositoryRoundTrip(checkpoint, content: content),
           );
@@ -1275,11 +1311,11 @@ void main() {
         );
         final capacity = content.effectiveSiteCapacity(
           MiningSiteId.landingBasin,
-          const [RigTier.t1],
+          const [(tier: RigTier.t1, depositSize: 1)],
           0,
         );
         const fillMicros = 15.0;
-        final free = 0.5 * fillMicros / 1000000;
+        final free = 0.125 * fillMicros / 1000000;
         final state = eventState(
           now: start,
           storedAmount: capacity - free,
@@ -1313,13 +1349,13 @@ void main() {
       );
       final capacity = content.effectiveSiteCapacity(
         MiningSiteId.landingBasin,
-        const [RigTier.t1],
+        const [(tier: RigTier.t1, depositSize: 1)],
         0,
       );
       const fillSeconds = 249998.4 / 1000000;
       final state = eventState(
         now: start,
-        storedAmount: capacity - 0.5 * fillSeconds,
+        storedAmount: capacity - 0.125 * fillSeconds,
         rigs: [eventRig(0, RigTier.t1)],
       );
       final oneSecond = start.add(const Duration(seconds: 1));
@@ -1350,13 +1386,13 @@ void main() {
     test('first fill appears only at its microsecond ceiling', () async {
       final capacity = _eventContent.effectiveSiteCapacity(
         MiningSiteId.landingBasin,
-        const [RigTier.t1],
+        const [(tier: RigTier.t1, depositSize: 1)],
         0,
       );
       const fillSeconds = 14.6 / 1000000;
       final state = eventState(
         now: start,
-        storedAmount: capacity - 0.5 * fillSeconds,
+        storedAmount: capacity - 0.125 * fillSeconds,
         rigs: [eventRig(3, RigTier.t1)],
       );
       final definition = _eventContent.site(MiningSiteId.landingBasin);
@@ -1418,11 +1454,11 @@ void main() {
     test(
       'exact persisted work keeps a 10h tie and a 0.5 us event order stable',
       () async {
-        // T2 at Extraction 1 on 594,000 HP and Logistics 3 cargo fill together
-        // at 10 h. A dry T5 only adds capacity.
+        // T2 at Extraction 1 drains 594,000 HP in 10 h; the weighted
+        // Logistics 3 capacity, including the dry T5, fills in the same 10 h.
         SiteProgress landing(List<MiningRigPlacement> rigs) => SiteProgress(
           unlocked: true,
-          commissioned: true,
+          commissioned: false,
           storedAmount: 0,
           rigPlacements: rigs,
           mines: [
@@ -1486,7 +1522,10 @@ void main() {
           ]);
           final capacity = content.effectiveSiteCapacity(
             MiningSiteId.landingBasin,
-            const [RigTier.t2, RigTier.t5],
+            const [
+              (tier: RigTier.t2, depositSize: 1),
+              (tier: RigTier.t5, depositSize: 1),
+            ],
             3,
           );
           final end = start.add(const Duration(hours: 10));
@@ -1587,7 +1626,7 @@ void main() {
     );
 
     test('a fill/depletion tie survives one-second partitions', () async {
-      // 3600 cargo / 0.55 rate and 72,000 HP / 11 drain are the same instant.
+      // 900 cargo / 0.1375 rate and 72,000 HP / 11 drain are the same instant.
       final content = MiningContentRegistry.stellarMining(
         maxMineHp: const {
           MiningSiteId.landingBasin: {0: 72000},
@@ -1600,7 +1639,7 @@ void main() {
       );
       final capacity = content.effectiveSiteCapacity(
         MiningSiteId.landingBasin,
-        const [RigTier.t1],
+        const [(tier: RigTier.t1, depositSize: 1)],
         0,
       );
       final end = start.add(const Duration(seconds: 6546));
@@ -1646,7 +1685,7 @@ void main() {
       );
       final capacity = content.effectiveSiteCapacity(
         MiningSiteId.landingBasin,
-        const [RigTier.t1],
+        const [(tier: RigTier.t1, depositSize: 1)],
         0,
       );
       final refillAt = start.add(const Duration(microseconds: 6));
@@ -1656,7 +1695,7 @@ void main() {
       );
       final state = eventState(
         now: start,
-        storedAmount: 1616,
+        storedAmount: 404,
         rigs: [eventRig(0, RigTier.t1)],
         mines: {
           0: MineProgress(
@@ -1756,7 +1795,7 @@ void main() {
         content,
       ).accrue(state, start.add(const Duration(seconds: 1)));
       final exactCargo = MiningAmount.readRemainder(
-        '1/${BigInt.from(4) * BigInt.from(10).pow(324)}',
+        '1/${BigInt.from(16) * BigInt.from(10).pow(324)}',
       );
       expect(eventSite(direct.state).exactStoredAmount, exactCargo);
       expect(eventSite(direct.state).storedAmount, double.minPositive);
@@ -1790,7 +1829,7 @@ void main() {
       );
       final state = eventState(
         now: start,
-        storedAmount: 3599.999999999,
+        storedAmount: 899.999999999,
         rigs: [eventRig(0, RigTier.t1)],
         mines: const {0: MineProgress(remainingHp: double.minPositive)},
       );
@@ -1800,11 +1839,11 @@ void main() {
         const Duration(seconds: 1),
         content: content,
       );
-      expect(eventSite(direct.state).storedAmount, 3599.999999999);
+      expect(eventSite(direct.state).storedAmount, 899.999999999);
       expect(
         eventSite(direct.state).cargoRemainder,
         MiningAmount.readRemainder(
-          '1/${BigInt.from(4) * BigInt.from(10).pow(324)}',
+          '1/${BigInt.from(16) * BigInt.from(10).pow(324)}',
         ),
       );
       expect(direct.summary.produced[ResourceType.gold], 0);
@@ -1827,7 +1866,7 @@ void main() {
         const Duration(seconds: 1),
         content: content,
       );
-      expect(eventSite(split.state).storedAmount, 3599.999999999);
+      expect(eventSite(split.state).storedAmount, 899.999999999);
       expect(eventMine(split.state, 0), directMine);
       expectCanonicalMines(split.state, content);
       await expectRepositoryRoundTrip(split.state, content: content);
@@ -1845,7 +1884,7 @@ void main() {
           eventState(
             now: start,
             rigs: [eventRig(0, RigTier.t1), eventRig(1, RigTier.t1)],
-            storedAmount: 3599.99999725,
+            storedAmount: 899.9999993125,
             mines: {
               0: MineProgress(
                 remainingHp: 0.00001,
@@ -1868,7 +1907,7 @@ void main() {
           content: content,
         );
         final split = simulation.accrue(prefix, end).state;
-        expect(eventSite(direct).storedAmount, 7200);
+        expect(eventSite(direct).storedAmount, 1800);
         expect(eventMine(direct, 1).remainingHp, 0);
         expect(eventMine(direct, 1).everExhausted, isTrue);
         expect(
@@ -1886,12 +1925,14 @@ void main() {
     test('a 24h refill does not pull a later fill into the horizon', () async {
       // Three dry T5s retain capacity (46,800) while one T1 works an unlimited
       // pocket. The fill is 5 ns after the 24 h refill deadline.
-      final capacity = _eventContent.effectiveSiteCapacity(
-        MiningSiteId.landingBasin,
-        const [RigTier.t1, RigTier.t5, RigTier.t5, RigTier.t5],
-        0,
-      );
-      final free = 0.5 * (86400 + 0.000000005);
+      final capacity = _eventContent
+          .effectiveSiteCapacity(MiningSiteId.landingBasin, const [
+            (tier: RigTier.t1, depositSize: 1),
+            (tier: RigTier.t5, depositSize: 1),
+            (tier: RigTier.t5, depositSize: 1),
+            (tier: RigTier.t5, depositSize: 1),
+          ], 0);
+      final free = 0.125 * (86400 + 0.000000005);
       final state = eventState(
         now: start,
         storedAmount: capacity - free,
@@ -1964,7 +2005,7 @@ void main() {
     test('fill at 1 us does not pull depletion at 1.005 us forward', () async {
       final state = eventState(
         now: start,
-        storedAmount: 3599.9999995,
+        storedAmount: 900 - 0.125 / 1000000,
         rigs: [eventRig(0, RigTier.t1)],
         mines: const {0: MineProgress(remainingHp: 0.00001005)},
       );
@@ -1973,7 +2014,7 @@ void main() {
       final reloaded = await expectRepositoryRoundTrip(split.state);
       final resumed = accrueEvent(reloaded, const Duration(microseconds: 1));
       expect(resumed.state, direct.state);
-      expect(eventSite(direct.state).storedAmount, 3600);
+      expect(eventSite(direct.state).storedAmount, 900);
       expect(eventMine(direct.state, 0).everExhausted, isFalse);
       expect(eventMine(direct.state, 0).remainingHp, closeTo(5e-8, 1e-15));
       await expectRepositoryRoundTrip(direct.state);
@@ -1984,7 +2025,7 @@ void main() {
       () async {
         for (final (staffed, cargo) in [
           (false, 0.0),
-          (true, 3600.0),
+          (true, 900.0),
           (true, 0.0),
         ]) {
           const hp = MineProgress(remainingHp: 9e-10);
@@ -2002,7 +2043,7 @@ void main() {
               mine.refillAtUtc,
               start.add(const Duration(hours: 2, microseconds: 1)),
             );
-            expect(result.summary.totalProduced, closeTo(4.5e-11, 1e-24));
+            expect(result.summary.totalProduced, closeTo(1.125e-11, 1e-24));
           } else {
             expect(mine, hp);
           }
@@ -2017,7 +2058,7 @@ void main() {
         final day = start.add(const Duration(hours: 24));
         final state = eventState(
           now: start,
-          storedAmount: 3599.9999999998,
+          storedAmount: 899.999999999975,
           rigs: [eventRig(0, RigTier.t1)],
           mines: {
             0: MineProgress(
@@ -2033,7 +2074,7 @@ void main() {
           day.add(const Duration(seconds: 1)),
         );
         expect(capped.summary.fullSites, isEmpty);
-        expect(eventSite(capped.state).storedAmount, 3599.9999999998);
+        expect(eventSite(capped.state).storedAmount, 899.999999999975);
         expect(eventMine(capped.state, 0).remainingHp, isNull);
         await expectRepositoryRoundTrip(capped.state);
 
@@ -2047,7 +2088,7 @@ void main() {
           fromUtc: day,
           toUtc: day.add(const Duration(microseconds: 1)),
         );
-        expect(after.site.storedAmount, 3600);
+        expect(after.site.storedAmount, 900);
         expect(after.firstFullAtUtc, day.add(const Duration(microseconds: 1)));
         final full = kernel.accrue(refill, after.firstFullAtUtc!).state;
         expect(eventSite(full), after.site);
@@ -2060,7 +2101,11 @@ void main() {
         now: start,
         logistics: 1,
         rigs: [eventRig(0, RigTier.t2)],
-        storedAmount: 6210,
+        storedAmount: content.effectiveSiteCapacity(
+          MiningSiteId.landingBasin,
+          const [(tier: RigTier.t2, depositSize: 1)],
+          1,
+        ),
       );
       final idle = simulation.accrue(
         state,
@@ -2103,7 +2148,7 @@ void main() {
           }
           expect(
             eventSite(direct).storedAmount,
-            extraction == 2 ? 2531.25 : 900,
+            extraction == 2 ? 632.8125 : 225,
           );
           if (extraction == 0) {
             expect(eventMine(direct, 0).remainingHp, 99982000);
@@ -2138,7 +2183,10 @@ void main() {
       final projectionContent = content ?? _eventContent;
       return projectionContent.effectiveSiteCapacity(
         MiningSiteId.landingBasin,
-        eventSite(state).rigPlacements.map((placement) => placement.tier),
+        miningRigContributions(
+          site: projectionContent.site(MiningSiteId.landingBasin),
+          placements: eventSite(state).rigPlacements,
+        ),
         state.technology.logistics,
       );
     }
@@ -2180,7 +2228,7 @@ void main() {
       final state = eventState(
         now: start,
         rigs: [eventRig(0, RigTier.t1)],
-        storedAmount: 3598,
+        storedAmount: 899.5,
       );
 
       final projected = project(state);
@@ -2190,10 +2238,15 @@ void main() {
     });
 
     test('adds a stored refill deadline to the projected wait', () {
+      final content = MiningContentRegistry.stellarMining(
+        maxMineHp: const {
+          MiningSiteId.landingBasin: {0: 900},
+        },
+      );
       final state = eventState(
         now: start,
         rigs: [eventRig(0, RigTier.t1)],
-        storedAmount: 3599,
+        storedAmount: 899,
         mines: {
           0: MineProgress(
             remainingHp: 0,
@@ -2203,17 +2256,22 @@ void main() {
         },
       );
 
-      final projected = project(state);
+      final projected = project(state, content: content);
 
-      expect(projected, const Duration(hours: 1, seconds: 2));
-      expectProjectedFill(state, projected!);
+      expect(projected, const Duration(hours: 1, seconds: 8));
+      expectProjectedFill(state, projected!, content: content);
     });
 
     test('projects a currently dry site from its next refill', () {
+      final content = MiningContentRegistry.stellarMining(
+        maxMineHp: const {
+          MiningSiteId.landingBasin: {0: 900},
+        },
+      );
       final state = eventState(
         now: start,
         rigs: [eventRig(0, RigTier.t1)],
-        storedAmount: 3599,
+        storedAmount: 899,
         mines: {
           0: MineProgress(
             remainingHp: 0,
@@ -2223,10 +2281,10 @@ void main() {
         },
       );
 
-      final projected = project(state);
+      final projected = project(state, content: content);
 
-      expect(projected, const Duration(minutes: 30, seconds: 2));
-      expectProjectedFill(state, projected!);
+      expect(projected, const Duration(minutes: 30, seconds: 8));
+      expectProjectedFill(state, projected!, content: content);
     });
 
     test('returns null without an actual fill inside the 24h horizon', () {
@@ -2253,7 +2311,7 @@ void main() {
           eventState(
             now: start,
             rigs: [eventRig(3, RigTier.t1)],
-            storedAmount: 3600,
+            storedAmount: 900,
           ),
         ),
         isNull,
@@ -2287,10 +2345,15 @@ void main() {
     });
 
     test('an all-dry staffed site still has a future fill', () {
+      final content = MiningContentRegistry.stellarMining(
+        maxMineHp: const {
+          MiningSiteId.landingBasin: {0: 900, 1: 900},
+        },
+      );
       final state = eventState(
         now: start,
         rigs: [eventRig(0, RigTier.t1), eventRig(1, RigTier.t1)],
-        storedAmount: 7199,
+        storedAmount: 1799,
         mines: {
           0: MineProgress(
             remainingHp: 0,
@@ -2305,10 +2368,10 @@ void main() {
         },
       );
 
-      final projected = project(state);
+      final projected = project(state, content: content);
 
-      expect(projected, const Duration(minutes: 5, seconds: 2));
-      expectProjectedFill(state, projected!);
+      expect(projected, const Duration(minutes: 5, seconds: 8));
+      expectProjectedFill(state, projected!, content: content);
     });
 
     test('stops at the first fill without building a result', () {
@@ -2391,7 +2454,7 @@ void main() {
       final state = eventState(
         now: start,
         rigs: [eventRig(0, RigTier.t1)],
-        storedAmount: 3600,
+        storedAmount: 900,
         mines: {
           0: MineProgress(
             remainingHp: 0,
@@ -2516,7 +2579,7 @@ void main() {
         expect(result.summary.elapsedUsed, const Duration(hours: 24));
         expect(result.summary.wasOfflineCapped, isTrue);
         expect(result.state.lastAccruedAtUtc, now);
-        expect(eventSite(result.state).storedAmount, 60);
+        expect(eventSite(result.state).storedAmount, 15);
         expect(eventMine(result.state, 0).remainingHp, isNull);
         expect(eventMine(result.state, 0).everExhausted, isTrue);
         expect(
@@ -2527,7 +2590,7 @@ void main() {
           result.state.sites[MiningSiteId.frozenBasin]!.mines[0].everExhausted,
           isTrue,
         );
-        expect(result.summary.produced, {ResourceType.gold: 60.0});
+        expect(result.summary.produced, {ResourceType.gold: 15.0});
         expect(
           result.summary.productionByPlanet.containsKey(
             MiningPlanetId.lunarFrontier,
@@ -2584,14 +2647,17 @@ void main() {
           logistics: testCase.logistics,
         );
         final result = simulation.accrue(state, start.add(testCase.elapsed));
+        final contributions = [
+          for (final tier in testCase.tiers) (tier: tier, depositSize: 1),
+        ];
         final rate = content.effectiveSiteRate(
           landing,
-          testCase.tiers,
+          contributions,
           testCase.extraction,
         );
         final capacity = content.effectiveSiteCapacity(
           landing,
-          testCase.tiers,
+          contributions,
           testCase.logistics,
         );
         final expected =
@@ -2641,7 +2707,7 @@ void main() {
       ).state;
       final capacity = _eventContent.effectiveSiteCapacity(
         MiningSiteId.landingBasin,
-        const [RigTier.t1],
+        const [(tier: RigTier.t1, depositSize: 1)],
         0,
       );
       final full = accrueEvent(
@@ -2650,8 +2716,9 @@ void main() {
           storedAmount: capacity - 0.25,
           rigs: [eventRig(3, RigTier.t1)],
         ),
-        const Duration(seconds: 1),
+        const Duration(seconds: 2),
       ).state;
+      expect(eventSite(full).storedAmount, capacity);
 
       for (final state in [micro, dry, refilled, full]) {
         await expectRepositoryRoundTrip(state);
@@ -2715,7 +2782,7 @@ void main() {
       expect(result.site.mines[0].remainingHp, isNull);
       expect(result.site.mines[0].refillAtUtc, isNull);
       expect(result.site.mines[0].everExhausted, isTrue);
-      expect(result.produced, closeTo(5400, 1e-9));
+      expect(result.produced, closeTo(1350, 1e-9));
     });
 
     test('a depletion at the maximum instant has no zero-time loop', () {
@@ -2885,12 +2952,315 @@ void main() {
       );
       expect(forward.summary.wasOfflineCapped, isTrue);
       expect(forward.state.lastAccruedAtUtc, maxUtc);
-      expect(
-        forward.state.sites[MiningSiteId.landingBasin]!.storedAmount,
-        3600,
+      expect(forward.state.sites[MiningSiteId.landingBasin]!.storedAmount, 900);
+      expect(forward.summary.produced[ResourceType.gold], 900);
+      expect(forward.summary.totalProduced, 900);
+    });
+  });
+
+  group('production finite HP and sampled depth', () {
+    final production = MiningContentRegistry.stellarMining();
+    final productionSimulation = MiningSimulation(production);
+    final landing = production.site(MiningSiteId.landingBasin);
+    SiteProgress productionSite(MiningSave state) =>
+        state.sites[MiningSiteId.landingBasin]!;
+    MineProgress productionMine(MiningSave state, int index) =>
+        productionSite(state).mines[index];
+    DateTime instant(Duration elapsed) => start.add(elapsed);
+    const history = MineProgress(everExhausted: true);
+
+    test('a pocket T1 dries after exactly 90 s at Extraction 0', () {
+      final state = eventState(now: start, rigs: [eventRig(0, RigTier.t1)]);
+
+      final almost = productionSimulation.accrue(
+        state,
+        instant(const Duration(seconds: 89)),
       );
-      expect(forward.summary.produced[ResourceType.gold], 3600);
-      expect(forward.summary.totalProduced, 3600);
+      expect(productionSite(almost.state).storedAmount, closeTo(11.125, 1e-9));
+      expect(productionMine(almost.state, 0).remainingHp, 10);
+      expect(productionMine(almost.state, 0).everExhausted, isFalse);
+
+      final dry = productionSimulation.accrue(
+        state,
+        instant(const Duration(seconds: 90)),
+      );
+      expect(productionSite(dry.state).storedAmount, closeTo(11.25, 1e-9));
+      expect(productionMine(dry.state, 0).remainingHp, 0);
+      expect(productionMine(dry.state, 0).everExhausted, isTrue);
+      expect(
+        productionMine(dry.state, 0).refillAtUtc,
+        instant(const Duration(seconds: 90, hours: 2)),
+      );
+
+      final later = productionSimulation.accrue(
+        state,
+        instant(const Duration(seconds: 91)),
+      );
+      expect(productionSite(later.state).storedAmount, closeTo(11.25, 1e-9));
+    });
+
+    test('authored seams and lodes drain x4 and x16 clear times', () {
+      expect(production.maxMineHp(MiningSiteId.landingBasin, 0), 900);
+      expect(production.maxMineHp(MiningSiteId.landingBasin, 4), 3600);
+      expect(production.maxMineHp(MiningSiteId.landingBasin, 7), 14400);
+      expect(production.maxMineHp(MiningSiteId.landingBasin, 9), isNull);
+
+      final seamState = eventState(
+        now: start,
+        rigs: [eventRig(4, RigTier.t1)],
+        mines: {0: history, 1: history},
+      );
+      final seamAlmost = productionSimulation.accrue(
+        seamState,
+        instant(const Duration(seconds: 359)),
+      );
+      expect(
+        productionSite(seamAlmost.state).storedAmount,
+        closeTo(89.75, 1e-9),
+      );
+      expect(productionMine(seamAlmost.state, 4).remainingHp, 10);
+      final seamDry = productionSimulation.accrue(
+        seamState,
+        instant(const Duration(seconds: 360)),
+      );
+      expect(productionSite(seamDry.state).storedAmount, closeTo(90, 1e-9));
+      expect(productionMine(seamDry.state, 4).remainingHp, 0);
+      expect(
+        productionMine(seamDry.state, 4).refillAtUtc,
+        instant(const Duration(seconds: 360, hours: 2)),
+      );
+
+      final lodeState = eventState(
+        now: start,
+        rigs: [eventRig(7, RigTier.t1)],
+        mines: {0: history, 1: history, 4: history, 5: history},
+      );
+      final lodeAlmost = productionSimulation.accrue(
+        lodeState,
+        instant(const Duration(seconds: 1439)),
+      );
+      expect(
+        productionSite(lodeAlmost.state).storedAmount,
+        closeTo(539.625, 1e-9),
+      );
+      expect(productionMine(lodeAlmost.state, 7).remainingHp, 10);
+      final lodeDry = productionSimulation.accrue(
+        lodeState,
+        instant(const Duration(seconds: 1440)),
+      );
+      expect(productionSite(lodeDry.state).storedAmount, closeTo(540, 1e-9));
+      expect(productionMine(lodeDry.state, 7).remainingHp, 0);
+      expect(
+        productionMine(lodeDry.state, 7).refillAtUtc,
+        instant(const Duration(seconds: 1440, hours: 2)),
+      );
+    });
+
+    test('parallel pocket mines stop independently at their own HP', () {
+      final content = MiningContentRegistry.stellarMining(
+        maxMineHp: const {
+          MiningSiteId.landingBasin: {0: 900, 1: 450},
+        },
+      );
+      final kernel = MiningSimulation(content);
+      final state = eventState(
+        now: start,
+        rigs: [eventRig(0, RigTier.t1), eventRig(1, RigTier.t1)],
+      );
+
+      final first = kernel.accrue(state, instant(const Duration(seconds: 45)));
+      expect(productionSite(first.state).storedAmount, closeTo(11.25, 1e-9));
+      expect(productionMine(first.state, 0).remainingHp, 450);
+      expect(productionMine(first.state, 1).remainingHp, 0);
+      expect(productionMine(first.state, 1).everExhausted, isTrue);
+
+      final second = kernel.accrue(state, instant(const Duration(seconds: 90)));
+      expect(productionSite(second.state).storedAmount, closeTo(16.875, 1e-9));
+      expect(productionMine(second.state, 0).remainingHp, 0);
+      expect(productionMine(second.state, 1).remainingHp, 0);
+    });
+
+    test('full storage stops both yield and HP drain', () {
+      final state = eventState(
+        now: start,
+        storedAmount: 899,
+        rigs: [eventRig(0, RigTier.t1)],
+      );
+
+      final full = productionSimulation.accrue(
+        state,
+        instant(const Duration(seconds: 10)),
+      );
+
+      expect(productionSite(full.state).storedAmount, 900);
+      expect(full.summary.produced[ResourceType.gold], 1);
+      expect(productionMine(full.state, 0).remainingHp, 820);
+      expect(productionMine(full.state, 0).everExhausted, isFalse);
+
+      final held = productionSimulation.accrue(
+        state,
+        instant(const Duration(seconds: 100)),
+      );
+      expect(productionSite(held.state).storedAmount, 900);
+      expect(productionMine(held.state, 0).remainingHp, 820);
+    });
+
+    test('a dry pocket refills exactly two hours later and works again', () {
+      final deadline = instant(const Duration(hours: 2));
+      final dryState = eventState(
+        now: start,
+        rigs: [eventRig(0, RigTier.t1)],
+        mines: {
+          0: MineProgress(
+            remainingHp: 0,
+            refillAtUtc: deadline,
+            everExhausted: true,
+          ),
+        },
+      );
+
+      final before = productionSimulation.accrue(
+        dryState,
+        deadline.subtract(const Duration(microseconds: 1)),
+      );
+      expect(productionMine(before.state, 0).remainingHp, 0);
+      expect(productionSite(before.state).storedAmount, 0);
+
+      final at = productionSimulation.accrue(dryState, deadline);
+      expect(productionMine(at.state, 0).remainingHp, isNull);
+      expect(productionMine(at.state, 0).refillAtUtc, isNull);
+      expect(productionMine(at.state, 0).everExhausted, isTrue);
+      expect(productionSite(at.state).storedAmount, 0);
+
+      final working = productionSimulation.accrue(
+        dryState,
+        deadline.add(const Duration(seconds: 1)),
+      );
+      expect(productionMine(working.state, 0).remainingHp, 890);
+      expect(productionSite(working.state).storedAmount, closeTo(0.125, 1e-9));
+    });
+
+    test('mixed-depth production is exact across irregular partitions', () {
+      final state = eventState(
+        now: start,
+        rigs: [
+          eventRig(0, RigTier.t1),
+          eventRig(4, RigTier.t1),
+          eventRig(7, RigTier.t1),
+        ],
+        mines: {0: history, 1: history, 4: history, 5: history},
+      );
+      final end = const Duration(seconds: 600);
+      final direct = productionSimulation.accrue(state, instant(end));
+      final items = productionSite(direct.state);
+
+      expect(items.storedAmount, closeTo(326.25, 1e-9));
+      expect(productionMine(direct.state, 0).remainingHp, 0);
+      expect(productionMine(direct.state, 4).remainingHp, 0);
+      expect(productionMine(direct.state, 7).remainingHp, 8400);
+      expect(productionMine(direct.state, 7).everExhausted, isFalse);
+      expect(direct.summary.produced[ResourceType.gold], closeTo(326.25, 1e-9));
+
+      var split = state;
+      for (final step in const [
+        Duration(seconds: 45),
+        Duration(seconds: 45),
+        Duration(seconds: 10),
+        Duration(seconds: 300),
+        Duration(seconds: 200),
+      ]) {
+        split = productionSimulation
+            .accrue(split, split.lastAccruedAtUtc.add(step))
+            .state;
+      }
+      expect(productionSite(split), items);
+      expect(split.toJson(), direct.state.toJson());
+    });
+
+    test('a fill and depletion land on the same production instant', () {
+      final state = eventState(
+        now: start,
+        storedAmount: 888.75,
+        rigs: [eventRig(0, RigTier.t1)],
+      );
+
+      final both = productionSimulation.accrue(
+        state,
+        instant(const Duration(seconds: 90)),
+      );
+
+      expect(productionSite(both.state).storedAmount, 900);
+      expect(productionMine(both.state, 0).remainingHp, 0);
+      expect(productionMine(both.state, 0).everExhausted, isTrue);
+      expect(
+        productionMine(both.state, 0).refillAtUtc,
+        instant(const Duration(seconds: 90, hours: 2)),
+      );
+      expect(both.summary.fullSites, contains(MiningSiteId.landingBasin));
+      expect(both.summary.produced[ResourceType.gold], closeTo(11.25, 1e-9));
+    });
+
+    test('projection matches the first real fill and never extrapolates', () {
+      final fresh = eventState(now: start, rigs: [eventRig(0, RigTier.t1)]);
+      expect(
+        productionSimulation.projectTimeToFull(
+          site: landing,
+          progress: productionSite(fresh),
+          technology: fresh.technology,
+          anchorUtc: start,
+        ),
+        isNull,
+        reason: 'a pocket dries long before straight-line fill',
+      );
+
+      final nearFull = eventState(
+        now: start,
+        storedAmount: 890,
+        rigs: [eventRig(0, RigTier.t1)],
+      );
+      final projected = productionSimulation.projectTimeToFull(
+        site: landing,
+        progress: productionSite(nearFull),
+        technology: nearFull.technology,
+        anchorUtc: start,
+      );
+      expect(projected, const Duration(seconds: 80));
+      final filled = productionSimulation.accrue(nearFull, instant(projected!));
+      expect(productionSite(filled.state).storedAmount, 900);
+      final justBefore = productionSimulation.accrue(
+        nearFull,
+        instant(projected - const Duration(microseconds: 1)),
+      );
+      expect(productionSite(justBefore.state).storedAmount, lessThan(900));
+
+      final motherlode = eventState(
+        now: start,
+        rigs: [eventRig(9, RigTier.t1)],
+        mines: {
+          0: history,
+          1: history,
+          4: history,
+          5: history,
+          7: history,
+          8: history,
+        },
+        commissioned: true,
+      );
+      expect(
+        productionSimulation.projectTimeToFull(
+          site: landing,
+          progress: productionSite(motherlode),
+          technology: motherlode.technology,
+          anchorUtc: start,
+        ),
+        const Duration(seconds: 7200),
+      );
+      final full = productionSimulation.accrue(
+        motherlode,
+        instant(const Duration(seconds: 7200)),
+      );
+      expect(productionSite(full.state).storedAmount, 3600);
+      expect(productionMine(full.state, 9), const MineProgress());
     });
   });
 }

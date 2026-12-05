@@ -69,6 +69,7 @@ class SiteAdvanceResult {
   const SiteAdvanceResult({
     required this.site,
     required this.produced,
+    required this.capacity,
     this.firstFullAtUtc,
   });
 
@@ -76,6 +77,11 @@ class SiteAdvanceResult {
 
   /// Ore produced inside the window, already clamped to free cargo.
   final double produced;
+
+  /// Weighted storage capacity the kernel used for this advance; zero on the
+  /// no-work early returns. Accrual reuses it instead of resolving adjacency
+  /// again for its full-site summary.
+  final double capacity;
 
   /// The instant cargo first reaches capacity inside the window, or null when
   /// the site starts full or does not fill. An ordinary advance still returns
@@ -138,7 +144,7 @@ class MiningSimulation {
     final from = fromUtc.toUtc();
     final to = toUtc.toUtc();
     if (!to.isAfter(from)) {
-      return SiteAdvanceResult(site: progress, produced: 0);
+      return SiteAdvanceResult(site: progress, produced: 0, capacity: 0);
     }
     final rigs = progress.rigPlacements;
     final hasRefillInWindow = progress.mines.any((mine) {
@@ -146,30 +152,36 @@ class MiningSimulation {
       return deadline != null && !deadline.isAfter(to);
     });
     if (rigs.isEmpty && !hasRefillInWindow) {
-      return SiteAdvanceResult(site: progress, produced: 0);
+      return SiteAdvanceResult(site: progress, produced: 0, capacity: 0);
     }
 
+    final layout = SiteMiningLayout.of(
+      content: content,
+      site: site,
+      progress: progress,
+    );
     final capacity = content.effectiveSiteCapacity(
       site.id,
-      rigs.map((placement) => placement.tier),
+      layout.rigContributions,
       technology.logistics,
     );
     if (progress.storedAmount >= capacity) {
       if (!hasRefillInWindow || projectionOnly) {
-        return SiteAdvanceResult(site: progress, produced: 0);
+        return SiteAdvanceResult(
+          site: progress,
+          produced: 0,
+          capacity: capacity,
+        );
       }
       return SiteAdvanceResult(
         site: progress.copyWith(
           mines: _restoreDueMines(progress.mines, (d) => !d.isAfter(to))!,
         ),
         produced: 0,
+        capacity: capacity,
       );
     }
-    final layout = SiteMiningLayout.of(
-      content: content,
-      site: site,
-      progress: progress,
-    );
+    final planetId = content.planetForSite(site.id);
     final extraction = technology.extraction;
     final maxHp = layout.maxHp;
     final mines = [...progress.mines];
@@ -217,28 +229,31 @@ class MiningSimulation {
       }
       if (cursor == end) break;
       final free = cap - stored;
-      final workingTiers = <RigTier>[];
+      final workingContributions = <MiningRigContribution>[];
       final drains = <int, double>{};
       if (free.isPositive) {
         for (var i = 0; i < rigs.length; i++) {
           final index = rigMineIndex[i];
           if (index < 0 || hp[index]?.isZero == true) continue;
-          final tier = rigs[i].tier;
-          workingTiers.add(tier);
+          workingContributions.add(layout.rigContributions[i]);
           if (hp[index] != null) {
             drains[index] =
                 (drains[index] ?? 0) +
-                content.mineDrainPerSecond(tier, extraction);
+                content.mineDrainPerSecond(planetId, rigs[i].tier, extraction);
           }
         }
       }
-      if (workingTiers.isEmpty) {
+      if (workingContributions.isEmpty) {
         cursor = boundary;
         continue;
       }
       final rate =
           MiningAmount.decimal(
-            content.effectiveSiteRate(site.id, workingTiers, extraction),
+            content.effectiveSiteRate(
+              site.id,
+              workingContributions,
+              extraction,
+            ),
           ) /
           _microsPerSecond;
       final drainRates = {
@@ -263,6 +278,7 @@ class MiningSimulation {
           return SiteAdvanceResult(
             site: progress,
             produced: 0,
+            capacity: capacity,
             firstFullAtUtc: firstFullAtUtc,
           );
         }
@@ -291,11 +307,11 @@ class MiningSimulation {
     }
 
     if (projectionOnly) {
-      return SiteAdvanceResult(site: progress, produced: 0);
+      return SiteAdvanceResult(site: progress, produced: 0, capacity: capacity);
     }
     final cargoChanged = stored != initialStored;
     if (!cargoChanged && dirtyHp.isEmpty) {
-      return SiteAdvanceResult(site: progress, produced: 0);
+      return SiteAdvanceResult(site: progress, produced: 0, capacity: capacity);
     }
     for (final i in dirtyHp) {
       final exact = hp[i]!;
@@ -313,6 +329,7 @@ class MiningSimulation {
     return SiteAdvanceResult(
       site: dirtyHp.isEmpty ? updated : updated.copyWith(mines: mines),
       produced: (stored - initialStored).toDouble(),
+      capacity: capacity,
       firstFullAtUtc: firstFullAtUtc,
     );
   }
@@ -320,9 +337,10 @@ class MiningSimulation {
   /// Earliest wait from [anchorUtc] until [progress] reaches its current
   /// capacity, or null when no fill lands inside the shared 24h offline
   /// horizon. Projects the complete immutable snapshot (exact remainders
-  /// included) through [advanceSite], so depletion, refill and cargo bounds
-  /// match real accrual; nothing is accrued, mutated or persisted. Locked
-  /// sites, no rigs, zero capacity and already-full storage return null.
+  /// included) through [advanceSite], so depletion, refill, cargo bounds and
+  /// the capacity/full early returns all match real accrual; nothing is
+  /// accrued, mutated or persisted. Locked sites and sites without rigs return
+  /// null.
   Duration? projectTimeToFull({
     required MiningSiteDefinition site,
     required SiteProgress progress,
@@ -334,12 +352,6 @@ class MiningSimulation {
       return true;
     }());
     if (!progress.unlocked || progress.rigPlacements.isEmpty) return null;
-    final capacity = content.effectiveSiteCapacity(
-      site.id,
-      progress.rigPlacements.map((placement) => placement.tier),
-      technology.logistics,
-    );
-    if (capacity <= 0 || progress.storedAmount >= capacity) return null;
     final anchor = anchorUtc.toUtc();
     final firstFullAtUtc = advanceSite(
       site: site,
@@ -424,11 +436,7 @@ class MiningSimulation {
                 ifAbsent: () => advance.produced,
               );
         }
-        final capacity = content.effectiveSiteCapacity(
-          definition.id,
-          deployed.map((placement) => placement.tier),
-          state.technology.logistics,
-        );
+        final capacity = advance.capacity;
         if (capacity > 0 && siteProgress.storedAmount >= capacity) {
           full.add(definition.id);
         }

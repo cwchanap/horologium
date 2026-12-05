@@ -41,6 +41,28 @@ void main() {
     }
   });
 
+  test('formats HP and damage in the shared precision mode', () {
+    for (final entry in {
+      0.0: '0',
+      0.01: '<0.1',
+      0.1: '0.1',
+      1.0: '1',
+      1.25: '1.2',
+      999.9: '999.9',
+      999.99: '999.9',
+      1000.0: '1,000',
+      100000.0: '100,000',
+      3600000000.0: '3.60B',
+      57600000000.0: '57.60B',
+    }.entries) {
+      expect(
+        formatMiningUnits(entry.key, hpPrecision: true),
+        entry.value,
+        reason: '${entry.key}',
+      );
+    }
+  });
+
   test('formats waits in whole minutes, rounding up', () {
     for (final entry in {
       Duration.zero: '0m',
@@ -119,10 +141,12 @@ void main() {
     );
   });
 
-  test('every authored mine defaults to unlimited HP', () {
+  test('authors 9 finite deposits and an unlimited Motherlode per site', () {
     final content = MiningContentRegistry.stellarMining();
 
     expect(MiningContentRegistry.minesPerSite, 10);
+    var finite = 0;
+    var unlimited = 0;
     for (final site in content.planets.values.expand(
       (planet) => planet.sites,
     )) {
@@ -131,17 +155,62 @@ void main() {
         hasLength(MiningContentRegistry.minesPerSite),
         reason: site.name,
       );
+      final authoring = content.planet(content.planetForSite(site.id));
       for (var index = 0; index < site.deposits.length; index++) {
+        final band = bandForDeposit(site.deposits[index]);
+        final maxHp = content.maxMineHp(site.id, index);
+        if (band == MiningBand.motherlode) {
+          expect(maxHp, isNull, reason: '${site.name} mine $index');
+          unlimited++;
+          continue;
+        }
         expect(
-          content.maxMineHp(site.id, index),
-          isNull,
-          reason: '${site.name} mine $index',
+          maxHp,
+          authoring.minePocketHp * (1 << (2 * band.index)),
+          reason: '${site.name} mine $index ${band.label}',
         );
+        finite++;
       }
+    }
+    expect(finite, 135);
+    expect(unlimited, 15);
+  });
+
+  test('uses one authored pocket HP and T1 drain per planet', () {
+    final content = MiningContentRegistry.stellarMining();
+    const expected = <MiningPlanetId, (double, double, Duration)>{
+      MiningPlanetId.homeworld: (900, 10, Duration(seconds: 90)),
+      MiningPlanetId.lunarFrontier: (720000, 100, Duration(hours: 2)),
+      // Task 4 measured tuning: Mars pocket 9.0M -> 6.75M for the 6h band.
+      MiningPlanetId.marsFrontier: (
+        6750000,
+        1000,
+        Duration(hours: 1, minutes: 52, seconds: 30),
+      ),
+      MiningPlanetId.ceresFrontier: (144000000, 10000, Duration(hours: 4)),
+      MiningPlanetId.ioFrontier: (3600000000, 100000, Duration(hours: 10)),
+    };
+
+    for (final entry in expected.entries) {
+      final planet = content.planet(entry.key);
+      final (pocketHp, drain, clearTime) = entry.value;
+      expect(planet.minePocketHp, pocketHp, reason: planet.name);
+      expect(planet.t1DamagePerSecond, drain, reason: planet.name);
+      expect(content.mineDrainPerSecond(entry.key, RigTier.t1, 0), drain);
+      expect(
+        pocketHp / content.mineDrainPerSecond(entry.key, RigTier.t1, 0),
+        clearTime.inSeconds,
+        reason: '${planet.name} pocket clears in $clearTime',
+      );
+      final firstSite = planet.sites.first;
+      expect(content.maxMineHp(firstSite.id, 0), pocketHp);
+      expect(content.maxMineHp(firstSite.id, 4), pocketHp * 4);
+      expect(content.maxMineHp(firstSite.id, 7), pocketHp * 16);
+      expect(content.maxMineHp(firstSite.id, 9), isNull);
     }
   });
 
-  test('factory injects finite mine HP without touching the default', () {
+  test('factory replaces the entire HP table when supplied', () {
     final finite = MiningContentRegistry.stellarMining(
       maxMineHp: const {
         MiningSiteId.landingBasin: {0: 120.0},
@@ -156,21 +225,51 @@ void main() {
         MiningSiteId.landingBasin,
         0,
       ),
-      isNull,
+      900,
     );
+
+    final unlimited = MiningContentRegistry.stellarMining(maxMineHp: const {});
+    for (final site in unlimited.planets.values.expand((p) => p.sites)) {
+      for (var index = 0; index < site.deposits.length; index++) {
+        expect(
+          unlimited.maxMineHp(site.id, index),
+          isNull,
+          reason: '${site.name} mine $index',
+        );
+      }
+    }
   });
 
-  test('mine drain scales authored tier and Extraction values', () {
+  test('mine drain scales authored tier and Extraction values per planet', () {
     final content = MiningContentRegistry.stellarMining();
 
     expect(
-      [for (final tier in RigTier.values) content.mineDrainPerSecond(tier, 0)],
+      [
+        for (final tier in RigTier.values)
+          content.mineDrainPerSecond(MiningPlanetId.homeworld, tier, 0),
+      ],
       [10.0, 15.0, 22.5, 32.5, 45.0],
     );
-    expect(content.mineDrainPerSecond(RigTier.t1, 1), 11.0);
-    expect(content.mineDrainPerSecond(RigTier.t3, 1), 24.75);
-    expect(content.mineDrainPerSecond(RigTier.t3, 5), 45.0);
-    expect(content.mineDrainPerSecond(RigTier.t5, 5), 90.0);
+    expect(
+      content.mineDrainPerSecond(MiningPlanetId.homeworld, RigTier.t1, 1),
+      11.0,
+    );
+    expect(
+      content.mineDrainPerSecond(MiningPlanetId.homeworld, RigTier.t3, 1),
+      24.75,
+    );
+    expect(
+      content.mineDrainPerSecond(MiningPlanetId.homeworld, RigTier.t3, 5),
+      45.0,
+    );
+    expect(
+      content.mineDrainPerSecond(MiningPlanetId.homeworld, RigTier.t5, 5),
+      90.0,
+    );
+    expect(
+      content.mineDrainPerSecond(MiningPlanetId.ioFrontier, RigTier.t5, 5),
+      900000.0,
+    );
   });
 
   test('authored mines refill after exactly two hours', () {
@@ -293,7 +392,6 @@ void main() {
         'rate': 0.50,
         'capacity': 3600,
         'sale': 4,
-        'deposits': [0, 0, 1, 2],
       },
       MiningSiteId.carbonRidge: {
         'resource': ResourceType.coal,
@@ -303,7 +401,6 @@ void main() {
         'rate': 0.75,
         'capacity': 5400,
         'sale': 3,
-        'deposits': [0, 1, 2, 3],
       },
       MiningSiteId.graniteCrater: {
         'resource': ResourceType.stone,
@@ -313,7 +410,6 @@ void main() {
         'rate': 0.60,
         'capacity': 4320,
         'sale': 5,
-        'deposits': [0, 1, 2, 3],
       },
       MiningSiteId.frozenBasin: {
         'resource': ResourceType.waterIce,
@@ -323,7 +419,6 @@ void main() {
         'rate': 1.00,
         'capacity': 7200,
         'sale': 6,
-        'deposits': [3, 3, 4, 5],
       },
       MiningSiteId.titaniumHighlands: {
         'resource': ResourceType.titaniumOre,
@@ -333,7 +428,6 @@ void main() {
         'rate': 0.80,
         'capacity': 5760,
         'sale': 12,
-        'deposits': [4, 4, 5, 5],
       },
       MiningSiteId.heliumMare: {
         'resource': ResourceType.helium3,
@@ -343,7 +437,6 @@ void main() {
         'rate': 0.55,
         'capacity': 3960,
         'sale': 30,
-        'deposits': [5, 5, 5, 5],
       },
       MiningSiteId.ochreBasin: {
         'resource': ResourceType.ironOre,
@@ -353,27 +446,24 @@ void main() {
         'rate': 0.75,
         'capacity': 5400,
         'sale': 32,
-        'deposits': [5, 5, 5, 5],
       },
       MiningSiteId.silicaDunes: {
         'resource': ResourceType.silica,
         'requiredSite': MiningSiteId.ochreBasin,
         'surveying': 5,
-        'unlock': 10000000,
+        'unlock': 6000000,
         'rate': 0.55,
         'capacity': 3960,
         'sale': 55,
-        'deposits': [5, 5, 5, 5],
       },
       MiningSiteId.cobaltChasm: {
         'resource': ResourceType.cobaltOre,
         'requiredSite': MiningSiteId.silicaDunes,
         'surveying': 5,
-        'unlock': 25000000,
+        'unlock': 15000000,
         'rate': 0.35,
         'capacity': 2520,
         'sale': 110,
-        'deposits': [5, 5, 5, 5],
       },
       MiningSiteId.nickelShoals: {
         'resource': ResourceType.nickelOre,
@@ -383,7 +473,6 @@ void main() {
         'rate': 0.60,
         'capacity': 4320,
         'sale': 100,
-        'deposits': [5, 5, 5, 5],
       },
       MiningSiteId.platinumRift: {
         'resource': ResourceType.platinum,
@@ -393,7 +482,6 @@ void main() {
         'rate': 0.45,
         'capacity': 3240,
         'sale': 180,
-        'deposits': [5, 5, 5, 5],
       },
       MiningSiteId.iridiumSpire: {
         'resource': ResourceType.iridium,
@@ -403,7 +491,6 @@ void main() {
         'rate': 0.30,
         'capacity': 2160,
         'sale': 350,
-        'deposits': [5, 5, 5, 5],
       },
       MiningSiteId.sulfurFlats: {
         'resource': ResourceType.sulfur,
@@ -413,7 +500,6 @@ void main() {
         'rate': 0.60,
         'capacity': 4320,
         'sale': 300,
-        'deposits': [5, 5, 5, 5],
       },
       MiningSiteId.cinnabarVents: {
         'resource': ResourceType.cinnabar,
@@ -423,7 +509,6 @@ void main() {
         'rate': 0.45,
         'capacity': 3240,
         'sale': 550,
-        'deposits': [5, 5, 5, 5],
       },
       MiningSiteId.osmiumCaldera: {
         'resource': ResourceType.osmium,
@@ -433,7 +518,6 @@ void main() {
         'rate': 0.30,
         'capacity': 2160,
         'sale': 1050,
-        'deposits': [5, 5, 5, 5],
       },
     };
 
@@ -449,12 +533,6 @@ void main() {
       expect(site.baseRatePerSecond, values['rate']);
       expect(site.baseCapacity, values['capacity']);
       expect(site.saleValuePerUnit, values['sale']);
-      expect([
-        for (final band in MiningBand.values)
-          site.deposits
-              .firstWhere((deposit) => bandForDeposit(deposit) == band)
-              .requiredSurveyingLevel,
-      ], values['deposits']);
       expect(site.cavernAsset, startsWith('assets/images/mining/caverns/'));
       expect(site.depositAsset, startsWith('assets/images/mining/nodes/'));
       expect(site.cardAsset, startsWith('assets/images/mining/'));
@@ -513,16 +591,16 @@ void main() {
 
     final mars = content.planet(MiningPlanetId.marsFrontier);
     expect(mars.name, 'Mars Frontier');
-    expect(mars.rigSpawnCost, 4000000);
+    expect(mars.rigSpawnCost, 1000000);
     expect(mars.unlockRequiredMasteryPlanetId, MiningPlanetId.lunarFrontier);
     expect(mars.unlockRequiredSurveyingLevel, 5);
-    expect(mars.unlockCashCost, 16000000);
+    expect(mars.unlockCashCost, 10000000);
     expect(mars.masteryRewardCash, 0);
     expect(mars.planetAsset, 'assets/images/mining/planets/mars_frontier.png');
 
     final ceres = content.planet(MiningPlanetId.ceresFrontier);
     expect(ceres.name, 'Ceres Frontier');
-    expect(ceres.rigSpawnCost, 7500000);
+    expect(ceres.rigSpawnCost, 3000000);
     expect(ceres.unlockRequiredMasteryPlanetId, MiningPlanetId.marsFrontier);
     expect(ceres.unlockRequiredSurveyingLevel, 5);
     expect(ceres.unlockCashCost, 30000000);
@@ -534,7 +612,7 @@ void main() {
 
     final io = content.planet(MiningPlanetId.ioFrontier);
     expect(io.name, 'Io Frontier');
-    expect(io.rigSpawnCost, 22500000);
+    expect(io.rigSpawnCost, 4000000);
     expect(io.unlockRequiredMasteryPlanetId, MiningPlanetId.ceresFrontier);
     expect(io.unlockRequiredSurveyingLevel, 5);
     expect(io.unlockCashCost, 90000000);
@@ -559,6 +637,22 @@ void main() {
         );
       }
     }
+  });
+
+  // Section 5 measured tuning: Io T1 8M -> 4M and Mars pocket HP 9M -> 6.75M
+  // (asserted with the other planet HP values above).
+  test('applies the authored price changes and the measured rig tuning', () {
+    final content = MiningContentRegistry.stellarMining();
+
+    expect(
+      content.planet(MiningPlanetId.marsFrontier).unlockCashCost,
+      10000000,
+    );
+    expect(content.site(MiningSiteId.silicaDunes).unlockCost, 6000000);
+    expect(content.site(MiningSiteId.cobaltChasm).unlockCost, 15000000);
+    expect(content.rigCost(MiningPlanetId.marsFrontier, RigTier.t1), 1000000);
+    expect(content.rigCost(MiningPlanetId.ceresFrontier, RigTier.t1), 3000000);
+    expect(content.rigCost(MiningPlanetId.ioFrontier, RigTier.t1), 4000000);
   });
 
   test('preserves optional Mars site copy and final asset paths', () {
@@ -628,35 +722,106 @@ void main() {
     }
   });
 
-  test('one T1 preserves the current Landing Basin base capacity', () {
+  test('weights each rig by its deposit size and preserves base values', () {
     final content = MiningContentRegistry.stellarMining();
+    const pocket = (tier: RigTier.t1, depositSize: 1);
+    const motherlode = (tier: RigTier.t1, depositSize: 4);
+
+    final landing = content.site(MiningSiteId.landingBasin);
+    expect(landing.baseRatePerSecond, 0.50);
+    expect(landing.baseCapacity, 3600);
+
     expect(
       content.effectiveSiteCapacity(MiningSiteId.landingBasin, const [
-        RigTier.t1,
+        pocket,
+      ], 0),
+      900,
+    );
+    expect(
+      content.effectiveSiteCapacity(MiningSiteId.landingBasin, const [
+        motherlode,
       ], 0),
       3600,
     );
-  });
-
-  test('four rigs contribute storage shares without normalization', () {
-    final content = MiningContentRegistry.stellarMining();
     expect(
       content.effectiveSiteCapacity(MiningSiteId.landingBasin, const [
-        RigTier.t1,
-        RigTier.t1,
-        RigTier.t1,
-        RigTier.t1,
+        motherlode,
+        motherlode,
+        motherlode,
+        motherlode,
       ], 0),
       14400,
     );
     expect(
       content.effectiveSiteCapacity(MiningSiteId.landingBasin, const [
-        RigTier.t5,
-        RigTier.t5,
-        RigTier.t5,
-        RigTier.t5,
+        (tier: RigTier.t5, depositSize: 4),
+        (tier: RigTier.t5, depositSize: 4),
+        (tier: RigTier.t5, depositSize: 4),
+        (tier: RigTier.t5, depositSize: 4),
       ], 5),
       115200,
+    );
+  });
+
+  test('mixed bands and tiers weight rate and capacity individually', () {
+    final content = MiningContentRegistry.stellarMining();
+    const mixed = [
+      (tier: RigTier.t1, depositSize: 1),
+      (tier: RigTier.t2, depositSize: 2),
+      (tier: RigTier.t5, depositSize: 3),
+      (tier: RigTier.t1, depositSize: 4),
+    ];
+
+    expect(
+      content.effectiveSiteRate(MiningSiteId.landingBasin, mixed, 0),
+      2.6875,
+    );
+    expect(
+      content.effectiveSiteRate(MiningSiteId.landingBasin, mixed, 1),
+      2.95625,
+    );
+    expect(
+      content.effectiveSiteCapacity(MiningSiteId.landingBasin, mixed, 0),
+      18000,
+    );
+    expect(
+      content.effectiveSiteCapacity(MiningSiteId.landingBasin, mixed, 2),
+      23400,
+    );
+
+    // Motherlode-only placements match the pre-depth tier-only values.
+    const motherlodeMixed = [
+      (tier: RigTier.t1, depositSize: 4),
+      (tier: RigTier.t2, depositSize: 4),
+      (tier: RigTier.t5, depositSize: 4),
+    ];
+    expect(
+      content.effectiveSiteRate(MiningSiteId.landingBasin, motherlodeMixed, 0),
+      0.5 * (1.0 + 1.5 + 4.5),
+    );
+    expect(
+      content.effectiveSiteCapacity(
+        MiningSiteId.landingBasin,
+        motherlodeMixed,
+        1,
+      ),
+      26910,
+    );
+  });
+
+  test('decimal contributions keep authored decimal values', () {
+    final content = MiningContentRegistry.stellarMining();
+    expect(
+      content.effectiveSiteRate(MiningSiteId.titaniumHighlands, const [
+        (tier: RigTier.t3, depositSize: 1),
+      ], 0),
+      0.45,
+    );
+    expect(
+      content.effectiveSiteRate(MiningSiteId.titaniumHighlands, const [
+        (tier: RigTier.t5, depositSize: 3),
+      ], 2),
+      3.375,
     );
   });
 
@@ -842,12 +1007,8 @@ void main() {
           reason: site.name,
         );
         expect(
-          deposit.requiredSurveyingLevel,
-          site.deposits
-              .firstWhere(
-                (other) => bandForDeposit(other) == bandForDeposit(deposit),
-              )
-              .requiredSurveyingLevel,
+          bandForDeposit(deposit).footprint,
+          deposit.size,
           reason: site.name,
         );
       }
@@ -862,14 +1023,7 @@ void main() {
   test('maps each authored footprint to its one band', () {
     expect([
       for (final size in [1, 2, 3, 4])
-        bandForDeposit(
-          MiningDepositDefinition(
-            x: 0,
-            y: 0,
-            size: size,
-            requiredSurveyingLevel: 0,
-          ),
-        ),
+        bandForDeposit(MiningDepositDefinition(x: 0, y: 0, size: size)),
     ], MiningBand.values);
     expect(MiningBand.pockets.label, 'Pockets');
     expect(MiningBand.seams.label, 'Seams');
@@ -907,17 +1061,11 @@ void main() {
     }
   });
 
-  test('keeps every deposit uniquely placeable and Surveying-gated', () {
+  test('keeps every deposit uniquely placeable in every open band', () {
     final content = MiningContentRegistry.stellarMining();
 
     for (final siteId in MiningSiteId.values) {
       final site = content.site(siteId);
-      final levels = <MiningBand, int>{
-        for (final band in MiningBand.values)
-          band: site.deposits
-              .firstWhere((deposit) => bandForDeposit(deposit) == band)
-              .requiredSurveyingLevel,
-      };
       for (final entry in site.perimeterCellsByDeposit.entries) {
         expect(entry.value, isNotEmpty, reason: '${site.name} ${entry.key}');
         for (final cell in entry.value) {
@@ -929,19 +1077,18 @@ void main() {
         }
       }
 
-      final unlockLevel = levels[MiningBand.pockets]!;
-      final uniqueLegal = <MiningGridCell>{
-        for (final cell in deployableMiningCells(
-          site,
-          surveyingLevel: unlockLevel,
-        ))
-          cell,
-      };
-      expect(
-        uniqueLegal.length,
-        greaterThanOrEqualTo(MiningContentRegistry.maxDeployedRigsPerSite),
-        reason: '${site.name} must fill all four rigs at unlock',
-      );
+      for (final band in MiningBand.values) {
+        final openBands = band.index + 1;
+        final uniqueLegal = <MiningGridCell>{
+          for (final cell in deployableMiningCells(site, openBands: openBands))
+            cell,
+        };
+        expect(
+          uniqueLegal.length,
+          greaterThanOrEqualTo(MiningContentRegistry.maxDeployedRigsPerSite),
+          reason: '${site.name} must fill all four rigs through ${band.label}',
+        );
+      }
     }
   });
 
@@ -973,93 +1120,30 @@ void main() {
     }
   });
 
-  test('the ten late sites open every band at their unlock level', () {
+  test('every authored band exposes unique placement cells', () {
     final content = MiningContentRegistry.stellarMining();
-    final lateSites = [
-      MiningSiteId.heliumMare,
-      MiningSiteId.ochreBasin,
-      MiningSiteId.silicaDunes,
-      MiningSiteId.cobaltChasm,
-      MiningSiteId.nickelShoals,
-      MiningSiteId.platinumRift,
-      MiningSiteId.iridiumSpire,
-      MiningSiteId.sulfurFlats,
-      MiningSiteId.cinnabarVents,
-      MiningSiteId.osmiumCaldera,
-    ];
-    expect(lateSites, hasLength(10));
-    for (final siteId in lateSites) {
-      final site = content.site(siteId);
-      expect(site.requiredSurveyingLevel, 5, reason: site.name);
-      expect(
-        site.deposits.map((deposit) => deposit.requiredSurveyingLevel).toSet(),
-        {5},
-        reason: site.name,
-      );
-      expect(
-        deployableMiningCells(site, surveyingLevel: 5).length,
-        greaterThanOrEqualTo(MiningContentRegistry.maxDeployedRigsPerSite),
-        reason: site.name,
-      );
-    }
-  });
-
-  test('freezes Surveying pacing toward the deployed-rig cap', () {
-    final content = MiningContentRegistry.stellarMining();
-
-    const expectedBySite = <MiningSiteId, List<int>>{
-      MiningSiteId.landingBasin: [4, 4, 4, 4, 4, 4],
-      MiningSiteId.carbonRidge: [4, 4, 4, 4, 4, 4],
-      MiningSiteId.graniteCrater: [4, 4, 4, 4, 4, 4],
-      MiningSiteId.frozenBasin: [0, 0, 0, 4, 4, 4],
-      MiningSiteId.titaniumHighlands: [0, 0, 0, 0, 4, 4],
-      MiningSiteId.heliumMare: [0, 0, 0, 0, 0, 4],
-      MiningSiteId.ochreBasin: [0, 0, 0, 0, 0, 4],
-      MiningSiteId.silicaDunes: [0, 0, 0, 0, 0, 4],
-      MiningSiteId.cobaltChasm: [0, 0, 0, 0, 0, 4],
-      MiningSiteId.nickelShoals: [0, 0, 0, 0, 0, 4],
-      MiningSiteId.platinumRift: [0, 0, 0, 0, 0, 4],
-      MiningSiteId.iridiumSpire: [0, 0, 0, 0, 0, 4],
-      MiningSiteId.sulfurFlats: [0, 0, 0, 0, 0, 4],
-      MiningSiteId.cinnabarVents: [0, 0, 0, 0, 0, 4],
-      MiningSiteId.osmiumCaldera: [0, 0, 0, 0, 0, 4],
-    };
-
-    for (final entry in expectedBySite.entries) {
-      final site = content.site(entry.key);
-      final actual = <int>[];
-      var previous = -1;
-      for (var level = 0; level <= 5; level++) {
-        final surveyedCells = <MiningGridCell>{
-          for (final cellEntry in site.perimeterCellsByDeposit.entries)
-            if (cellEntry.key.requiredSurveyingLevel <= level)
-              ...cellEntry.value,
-        };
-        final reachable = surveyedCells.length.clamp(
-          0,
-          MiningContentRegistry.maxDeployedRigsPerSite,
-        );
-        expect(reachable, greaterThanOrEqualTo(previous), reason: site.name);
-        previous = reachable;
-        actual.add(reachable);
-      }
-      expect(actual, entry.value, reason: site.name);
-    }
 
     for (final siteId in MiningSiteId.values) {
       final site = content.site(siteId);
-      final surveyedAtSiteLevel = site.perimeterCellsByDeposit.entries
-          .where(
-            (cellEntry) =>
-                cellEntry.key.requiredSurveyingLevel <=
-                site.requiredSurveyingLevel,
-          )
-          .toList();
-      expect(
-        surveyedAtSiteLevel.any((cellEntry) => cellEntry.value.length >= 2),
-        isTrue,
-        reason: site.name,
-      );
+      expect(site.requiredSurveyingLevel, inInclusiveRange(0, 5));
+      for (final band in MiningBand.values) {
+        final deposits = site.deposits
+            .where((deposit) => bandForDeposit(deposit) == band)
+            .toList();
+        expect(deposits, isNotEmpty, reason: '${site.name} ${band.label}');
+        for (final deposit in deposits) {
+          expect(
+            site.perimeterCellsByDeposit[deposit],
+            isNotEmpty,
+            reason: '${site.name} ${band.label} ${deposit.x},${deposit.y}',
+          );
+        }
+        expect(
+          deployableMiningCells(site, openBands: band.index + 1).length,
+          greaterThanOrEqualTo(MiningContentRegistry.maxDeployedRigsPerSite),
+          reason: '${site.name} ${band.label}',
+        );
+      }
     }
   });
 }

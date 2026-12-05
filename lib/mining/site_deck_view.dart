@@ -46,6 +46,8 @@ class MiningSiteCardView {
   double get rate => metrics.rate;
   int get dryMineCount => metrics.dryMineCount;
   int get idleRigCount => metrics.idleRigCount;
+  int get openBands => metrics.openBands;
+  Map<MiningBand, int> get exhaustedCounts => metrics.exhaustedCounts;
 
   String get name => definition.name;
   String get cardAsset => definition.cardAsset;
@@ -68,6 +70,8 @@ class SiteMetrics {
     required this.dryMineCount,
     required this.idleRigCount,
     required this.cardState,
+    required this.openBands,
+    required this.exhaustedCounts,
   });
 
   /// Every deployed rig, in placement order.
@@ -84,6 +88,13 @@ class SiteMetrics {
   /// Deployed rigs parked on a dry mine; full storage is not idleness.
   final int idleRigCount;
   final MiningSiteCardState cardState;
+
+  /// Derived sequential depth from the same layout pass: 0 for a locked site,
+  /// then 1-4. Cards never build a second layout for this.
+  final int openBands;
+
+  /// Distinct mines with exhaustion history per band, from the same layout.
+  final Map<MiningBand, int> exhaustedCounts;
 
   bool get hasRigs => deployedRigs.isNotEmpty;
 
@@ -102,33 +113,35 @@ class SiteMetrics {
       site: site,
       progress: progress,
     );
-    final workingRigs = <RigTier>[
+    final workingContributions = <MiningRigContribution>[
       for (var index = 0; index < deployedRigs.length; index++)
         if (layout.rigMineIndex[index] >= 0 &&
             layout.isWorking(layout.rigMineIndex[index]))
-          deployedRigs[index],
+          layout.rigContributions[index],
     ];
     final capacity = hasRigs
         ? content.effectiveSiteCapacity(
             site.id,
-            deployedRigs,
+            layout.rigContributions,
             technology.logistics,
           )
         : 0.0;
-    final rate = workingRigs.isEmpty
+    final rate = workingContributions.isEmpty
         ? 0.0
         : content.effectiveSiteRate(
             site.id,
-            workingRigs,
+            workingContributions,
             technology.extraction,
           );
+    // Staffed sites produce regardless of commissioning; a site only idles
+    // once it is commissioned and every rig is gone.
     final cardState = !progress.unlocked
         ? MiningSiteCardState.locked
-        : !progress.commissioned
-        ? MiningSiteCardState.available
         : hasRigs
         ? MiningSiteCardState.operational
-        : MiningSiteCardState.idle;
+        : progress.commissioned
+        ? MiningSiteCardState.idle
+        : MiningSiteCardState.available;
     return SiteMetrics(
       deployedRigs: deployedRigs,
       capacity: capacity,
@@ -138,12 +151,14 @@ class SiteMetrics {
           .where((index) => index >= 0 && layout.isDry(index))
           .length,
       cardState: cardState,
+      openBands: layout.openBands,
+      exhaustedCounts: layout.exhaustedCounts,
     );
   }
 }
 
 /// Earliest projected storage-full instant across every unlocked planet, or
-/// `null` when no commissioned site is producing toward non-full storage.
+/// `null` when no operational site is producing toward non-full storage.
 /// Pure projection anchored at [MiningSave.lastAccruedAtUtc]: no clock
 /// parameter, no accrual, mutation, or persistence. The shell calls this only
 /// after the queued lifecycle checkpoint completes.

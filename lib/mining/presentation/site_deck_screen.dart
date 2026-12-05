@@ -70,7 +70,9 @@ class SiteDeckScreen extends StatelessWidget {
                     child: MiningHud(
                       planetName: view.planetName,
                       cash: cash,
-                      commissionedSites: view.commissionedCount,
+                      operationalSites: view.sites
+                          .where((card) => card.isOperational)
+                          .length,
                       totalSites: view.siteCount,
                       cargo: view.totalCargo,
                       capacity: view.totalCapacity,
@@ -343,6 +345,7 @@ class _PlanetProgress extends StatelessWidget {
               children: [
                 for (var index = 0; index < view.siteCount; index++) ...[
                   Container(
+                    key: Key('site-deck-pip-$index'),
                     width: 26,
                     height: 3,
                     color: index < view.commissionedCount
@@ -379,19 +382,30 @@ class _PrototypeSiteCard extends StatelessWidget {
         MiningContentRegistry.resourceSilhouettes[card.definition.resource];
     final locked = !card.isUnlocked && !card.canUnlock;
     final warning = _siteCardWarning(card);
+    final textScaler = MediaQuery.textScalerOf(context);
+    final baseStyle = Theme.of(context).textTheme.bodyMedium;
     final warningReserve = warning.isEmpty
         ? 0.0
-        : _siteCardWarningTextHeight(
-                MediaQuery.textScalerOf(context),
-                Theme.of(context).textTheme.bodyMedium,
-              ) +
-              4;
+        : _siteCardWarningTextHeight(textScaler, baseStyle) + 4;
+    // The depth row shares the card's text column; measure against the real
+    // width left after the 14px list gutters, 13px insets and action target.
+    final depthReserve = card.openBands == 0
+        ? 0.0
+        : _siteDepthReserve(
+            textScaler,
+            baseStyle,
+            MediaQuery.sizeOf(context).width -
+                28 -
+                26 -
+                10 -
+                (card.isUnlocked ? 54 : 96),
+          );
     return Semantics(
       container: true,
       label: _siteCardSemantics(card),
       child: Container(
         key: Key('site-card-${card.id.name}'),
-        height: height + warningReserve,
+        height: height + warningReserve + depthReserve,
         clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(18),
@@ -461,6 +475,7 @@ class _PrototypeSiteCard extends StatelessWidget {
                     left: 12,
                     top: 11,
                     child: Container(
+                      key: Key('site-card-${card.id.name}-resource-pill'),
                       padding: const EdgeInsets.fromLTRB(6, 5, 11, 5),
                       decoration: BoxDecoration(
                         color: const Color(0xB8060A10),
@@ -513,7 +528,7 @@ class _PrototypeSiteCard extends StatelessWidget {
                   if (height >= 200 && card.deployedRigs.isNotEmpty)
                     Positioned(
                       left: 22,
-                      bottom: 74 + warningReserve,
+                      bottom: 74 + warningReserve + depthReserve,
                       child: Row(
                         children: [
                           for (final rig in card.deployedRigs) ...[
@@ -564,6 +579,10 @@ class _PrototypeSiteCard extends StatelessWidget {
                                     style: _siteCardWarningStyle,
                                   ),
                                 ),
+                              ],
+                              if (depthReserve > 0) ...[
+                                const SizedBox(height: 4),
+                                _SiteDepth(card: card),
                               ],
                             ],
                           ),
@@ -936,6 +955,159 @@ const TextStyle _siteCardWarningStyle = TextStyle(
   letterSpacing: .4,
 );
 
+/// Depth line: `DEPTH 2/4 · SEAMS · 1/2 EXHAUSTED`, or the open Motherlode's
+/// unlimited form. Derived only from the shared layout's `openBands` and
+/// exhaustion counts, never from commissioning.
+String _siteDepthLabel(MiningSiteCardView card) {
+  final open = card.openBands;
+  if (open == 0) return '';
+  if (open == MiningBand.values.length) return 'DEPTH 4/4 · MOTHERLODE';
+  final band = MiningBand.values[open - 1];
+  final exhausted = card.exhaustedCounts[band]!.clamp(0, 2);
+  return 'DEPTH $open/4 · ${band.label.toUpperCase()} · '
+      '$exhausted/2 EXHAUSTED';
+}
+
+/// Depth copy appended to card semantics so assistive tech hears the same
+/// reached depth as the segments.
+String _siteDepthSemantics(MiningSiteCardView card) {
+  final open = card.openBands;
+  if (open == 0) return '';
+  if (open == MiningBand.values.length) {
+    return ', depth 4 of 4, Motherlode never runs dry';
+  }
+  final band = MiningBand.values[open - 1];
+  final exhausted = card.exhaustedCounts[band]!.clamp(0, 2);
+  return ', depth $open of 4, ${band.label.toLowerCase()}, '
+      '$exhausted of 2 exhausted';
+}
+
+const TextStyle _siteDepthLabelStyle = TextStyle(
+  color: Colors.white70,
+  fontSize: 9,
+  fontWeight: FontWeight.w800,
+  letterSpacing: .5,
+  // A fixed line box keeps the measured reserve identical across the test
+  // font and the production fallback face.
+  height: 1.2,
+  // Orbitron has no middle dot; keep the separator in the body face instead
+  // of a platform fallback.
+  fontFamilyFallback: ['IBM Plex Mono'],
+);
+
+const double _siteDepthLabelGap = 4;
+const double _siteDepthSegmentHeight = 6;
+const double _siteDepthSegmentGap = 4;
+
+/// Measured height of the depth label and its segment row at [textScaler].
+/// [availableWidth] is the card's actual text column, so the reserve follows
+/// the same width the label must fit instead of a fixed guess.
+double _siteDepthReserve(
+  TextScaler textScaler,
+  TextStyle? baseStyle,
+  double availableWidth,
+) {
+  final painter = TextPainter(
+    text: TextSpan(
+      text: 'DEPTH 4/4 · MOTHERLODE',
+      style: (baseStyle ?? const TextStyle()).merge(_siteDepthLabelStyle),
+    ),
+    maxLines: 1,
+    textDirection: TextDirection.ltr,
+    textScaler: textScaler,
+  )..layout(maxWidth: math.max(0, availableWidth));
+  final height = painter.height;
+  painter.dispose();
+  return height + _siteDepthLabelGap + _siteDepthSegmentHeight + 4;
+}
+
+/// One reused depth readout for both Site Deck card variants: the reached
+/// band, the current gate fraction, and a gold last segment for the
+/// Motherlode.
+class _SiteDepth extends StatelessWidget {
+  const _SiteDepth({required this.card});
+
+  final MiningSiteCardView card;
+
+  @override
+  Widget build(BuildContext context) {
+    final open = card.openBands.clamp(0, MiningBand.values.length);
+    if (open == 0) return const SizedBox.shrink();
+    final current = MiningBand.values[open - 1];
+    final exhausted = card.exhaustedCounts[current]!.clamp(0, 2);
+    final fraction = open == MiningBand.values.length ? 1.0 : exhausted / 2;
+    return ExcludeSemantics(
+      child: Column(
+        key: Key('site-card-${card.id.name}-depth'),
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: open == MiningBand.values.length
+                ? Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        _siteDepthLabel(card),
+                        key: Key('site-card-${card.id.name}-depth-label'),
+                        maxLines: 1,
+                        style: _siteDepthLabelStyle,
+                      ),
+                      const SizedBox(width: 3),
+                      Icon(
+                        Icons.all_inclusive,
+                        size: 10,
+                        color: MiningTheme.warning,
+                      ),
+                    ],
+                  )
+                : Text(
+                    _siteDepthLabel(card),
+                    key: Key('site-card-${card.id.name}-depth-label'),
+                    maxLines: 1,
+                    style: _siteDepthLabelStyle,
+                  ),
+          ),
+          const SizedBox(height: _siteDepthLabelGap),
+          Row(
+            children: [
+              for (
+                var index = 0;
+                index < MiningBand.values.length;
+                index++
+              ) ...[
+                if (index > 0) const SizedBox(width: _siteDepthSegmentGap),
+                Expanded(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(3),
+                    child: LinearProgressIndicator(
+                      key: Key(
+                        'site-card-${card.id.name}-depth-segment-$index',
+                      ),
+                      minHeight: _siteDepthSegmentHeight,
+                      value: index < open - 1
+                          ? 1
+                          : index == open - 1
+                          ? fraction
+                          : 0,
+                      color: index == MiningBand.values.length - 1
+                          ? MiningTheme.warning
+                          : MiningTheme.accent,
+                      backgroundColor: Colors.white24,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Measured height of the warning row's text at [textScaler], so portrait
 /// cards reserve exactly the added row instead of a fixed guess.
 double _siteCardWarningTextHeight(TextScaler textScaler, TextStyle? baseStyle) {
@@ -1006,14 +1178,15 @@ String _siteCardLabel(MiningSiteCardView card) => card.isCargoFull
         MiningSiteCardState.operational => 'OPERATIONAL',
       };
 
-/// Card semantics: name and state, the time to full while producing, and the
-/// shared dry/idle warning when one applies.
+/// Card semantics: name and state, the time to full while producing, the
+/// reached depth and the shared dry/idle warning when one applies.
 String _siteCardSemantics(MiningSiteCardView card) {
   final timeToFull = card.timeToFull;
   final warning = _siteCardWarning(card);
   return '${card.name}, ${_siteCardLabel(card)} site'
       '${timeToFull == null ? '' : ', full in ${formatMiningDuration(timeToFull)}'}'
-      '${warning.isEmpty ? '' : ', ${warning.toLowerCase()}'}';
+      '${warning.isEmpty ? '' : ', ${warning.toLowerCase()}'}'
+      '${_siteDepthSemantics(card)}';
 }
 
 /// Sell action for Site Deck chrome. Enabled only by `view.sale.canSell`;
@@ -1129,7 +1302,14 @@ class _SiteCard extends StatelessWidget {
       warningTextScaler,
       warningBaseStyle,
     );
-    final artHeight = artBaseHeight + warningReserve;
+    final depthReserve = card.openBands == 0
+        ? 0.0
+        : _siteDepthReserve(
+            warningTextScaler,
+            warningBaseStyle,
+            MediaQuery.sizeOf(context).width - 46 - 140,
+          );
+    final artHeight = artBaseHeight + warningReserve + depthReserve;
     return Semantics(
       container: true,
       label: _siteCardSemantics(card),
@@ -1183,7 +1363,7 @@ class _SiteCard extends StatelessWidget {
               Positioned(
                 left: 12,
                 right: card.isUnlocked ? 74 : 12,
-                bottom: 58 + warningReserve,
+                bottom: 58 + warningReserve + depthReserve,
                 child: Row(
                   children: [
                     if (silhouette != null)
@@ -1241,7 +1421,7 @@ class _SiteCard extends StatelessWidget {
               if (card.isUnlocked)
                 Positioned(
                   right: 10,
-                  bottom: 54 + warningReserve,
+                  bottom: 54 + warningReserve + depthReserve,
                   child: MiningCargoGauge(
                     key: Key('site-card-${card.id.name}-cargo-gauge'),
                     cargo: card.cargo,
@@ -1283,6 +1463,10 @@ class _SiteCard extends StatelessWidget {
                               fontWeight: FontWeight.w700,
                             ),
                           ),
+                          if (depthReserve > 0) ...[
+                            const SizedBox(height: 4),
+                            _SiteDepth(card: card),
+                          ],
                         ],
                       ),
                     ),

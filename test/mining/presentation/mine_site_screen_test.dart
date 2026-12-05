@@ -2,7 +2,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/rendering.dart'
+    show DiagnosticsDebugCreator, RenderParagraph;
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -25,7 +26,13 @@ import '../../support/test_fonts.dart';
 final _start = DateTime.utc(2026, 8, 26, 12);
 final _content = MiningContentRegistry.stellarMining();
 final _landingDefinition = _content.site(MiningSiteId.landingBasin);
-final _landingRigCells = deployableMiningCells(_landingDefinition);
+
+/// Legal rig cells with pockets and seams open, preserving the authored seam
+/// geometry the screen tests exercise.
+final _landingRigCells = deployableMiningCells(
+  _landingDefinition,
+  openBands: 2,
+);
 
 /// Two Surveying-0 pockets with finite authored HP: the left and right edge
 /// 1x1 deposits that the map must fit HP/countdown chrome inside.
@@ -44,7 +51,10 @@ final _finiteContent = MiningContentRegistry.stellarMining(
 );
 
 MiningGridCell _cellForDeposit(MiningDepositDefinition deposit) =>
-    _landingRigCells.firstWhere(
+    deployableMiningCells(
+      _landingDefinition,
+      openBands: deposit.size,
+    ).firstWhere(
       (cell) =>
           uniqueAdjacentDeposit(
             deposits: _landingDefinition.deposits,
@@ -56,17 +66,28 @@ MiningGridCell _cellForDeposit(MiningDepositDefinition deposit) =>
 List<MineProgress> _mineStates(
   Map<int, double> remainingHp, {
   DateTime? refillAtUtc,
+  Set<int> exhausted = const {},
 }) {
   final mines = [...MineProgress.pristineList];
-  for (final entry in remainingHp.entries) {
-    mines[entry.key] = MineProgress(
-      remainingHp: entry.value,
-      refillAtUtc: entry.value == 0 ? refillAtUtc : null,
-      everExhausted: entry.value == 0,
+  for (var index = 0; index < mines.length; index++) {
+    final remaining = remainingHp[index];
+    final everExhausted = remaining == 0 || exhausted.contains(index);
+    if (remaining == null && !everExhausted) continue;
+    mines[index] = MineProgress(
+      remainingHp: remaining,
+      refillAtUtc: remaining == 0 ? refillAtUtc : null,
+      everExhausted: everExhausted,
     );
   }
   return mines;
 }
+
+/// Refilled history opening every band: the minimum legal state for a
+/// commissioned site.
+final _motherlodeHistory = _mineStates({}, exhausted: {0, 1, 4, 5, 7, 8});
+
+/// Refilled history opening pockets and seams only.
+final _seamsHistory = _mineStates({}, exhausted: {0, 1});
 
 SiteProgress _progress({
   bool unlocked = true,
@@ -79,7 +100,9 @@ SiteProgress _progress({
   commissioned: commissioned,
   storedAmount: storedAmount,
   rigPlacements: rigs,
-  mines: mines,
+  // Commissioning requires an open Motherlode; a fresh uncommissioned site
+  // keeps only pockets open.
+  mines: mines ?? (commissioned ? _motherlodeHistory : null),
 );
 
 MiningSave _stateWith({SiteProgress? landing, int? cash}) {
@@ -103,12 +126,10 @@ MiningSave _stateWithTwoSites({
       ...initial.sites,
       MiningSiteId.landingBasin: _progress(
         unlocked: true,
-        commissioned: true,
         storedAmount: landingCargo,
       ),
       MiningSiteId.carbonRidge: _progress(
         unlocked: true,
-        commissioned: true,
         storedAmount: carbonCargo,
       ),
     },
@@ -173,6 +194,9 @@ Future<void> _pumpMineSite(
   Size size = const Size(360, 640),
   EdgeInsets padding = EdgeInsets.zero,
   bool disableAnimations = false,
+  bool boldText = false,
+  double? letterSpacingOverride,
+  double? wordSpacingOverride,
   int impactSequence = 0,
   ValueChanged<MiningGridCell>? onGridCellTap,
   ValueChanged<DockBayId>? onBayTap,
@@ -204,6 +228,9 @@ Future<void> _pumpMineSite(
         data: MediaQueryData(
           padding: padding,
           disableAnimations: disableAnimations,
+          boldText: boldText,
+          letterSpacingOverride: letterSpacingOverride,
+          wordSpacingOverride: wordSpacingOverride,
           textScaler: TextScaler.linear(textScale),
         ),
         child: MineSiteScreen(
@@ -425,6 +452,13 @@ void _expectSlotLabelsSafe(
         isFalse,
         reason: 'label $suffix $label overlaps HP chrome $hp at $size',
       );
+      for (final disc in discs) {
+        expect(
+          hp.overlaps(disc),
+          isFalse,
+          reason: 'HP $suffix $hp overlaps painted marker $disc at $size',
+        );
+      }
     }
   }
 }
@@ -516,6 +550,51 @@ Future<void> _expectEdgeCellsTappable(
 }
 
 void main() {
+  /// Drains only RenderFlex overflows sourced inside the fixed chrome known
+  /// to overflow at extreme text scale. Map/band-heading failures are outside
+  /// those keyed subtrees, so they are forwarded and still fail the test.
+  void swallowOnlyFixedChromeOverflows() {
+    const chromeKeys = {
+      'mine-site-toolbar',
+      'mine-site-right-rail',
+      'mine-site-back',
+      'mine-site-cargo',
+      'mine-site-sell',
+      'mine-site-idle-hint',
+      'fleet-dock',
+      'fleet-dock-spawn',
+      'mining-cash-chip',
+    };
+    final previous = FlutterError.onError;
+    addTearDown(() => FlutterError.onError = previous);
+    FlutterError.onError = (details) {
+      final exception = details.exception;
+      var chromeOverflow =
+          exception is FlutterError &&
+          exception.message.startsWith('A RenderFlex overflowed by');
+      if (chromeOverflow) {
+        var underChrome = false;
+        for (final node
+            in details.informationCollector?.call() ??
+                const <DiagnosticsNode>[]) {
+          if (node is DiagnosticsDebugCreator && node.value is DebugCreator) {
+            (node.value as DebugCreator).element.visitAncestorElements((
+              ancestor,
+            ) {
+              final key = ancestor.widget.key;
+              if (key is ValueKey<String> && chromeKeys.contains(key.value)) {
+                underChrome = true;
+              }
+              return !underChrome;
+            });
+          }
+        }
+        chromeOverflow = underChrome;
+      }
+      if (!chromeOverflow) previous?.call(details);
+    };
+  }
+
   setUpAll(loadProductionTestFonts);
   tearDownAll(restoreProductionFontsInWebTests);
 
@@ -528,7 +607,7 @@ void main() {
       await warmDepositFrames(tester, MiningDepositFrames.gold);
       final state = _stateWith(
         landing: _progress(
-          commissioned: true,
+          mines: _mineStates({4: 3600}, exhausted: {0, 1}),
           rigs: [
             MiningRigPlacement(tier: RigTier.t1, cell: _landingRigCells.first),
           ],
@@ -558,7 +637,7 @@ void main() {
         view: _siteView(
           _stateWith(
             landing: _progress(
-              commissioned: true,
+              mines: _mineStates({4: 3500}, exhausted: {0, 1}),
               storedAmount: 10,
               rigs: [
                 MiningRigPlacement(
@@ -817,7 +896,7 @@ void main() {
   ) async {
     final state = _stateWith(
       landing: _progress(
-        commissioned: true,
+        mines: _seamsHistory,
         rigs: [
           MiningRigPlacement(tier: RigTier.t1, cell: _landingRigCells.first),
         ],
@@ -1070,7 +1149,7 @@ void main() {
     (tester) async {
       final state = _stateWith(
         landing: _progress(
-          commissioned: true,
+          mines: _seamsHistory,
           storedAmount: 6000,
           rigs: [
             MiningRigPlacement(tier: RigTier.t1, cell: _landingRigCells.first),
@@ -1227,35 +1306,36 @@ void main() {
   testWidgets('locked resources stay legible without repeated lock badges', (
     tester,
   ) async {
-    // At Surveying 0 most of Landing Basin's authored bands are locked. The map
-    // must not repeat a floating badge per locked resource; the dimmed
-    // resources keep their Surveying requirement in semantics instead.
-    final state = _stateWith(landing: _progress(commissioned: true));
+    // A fresh site exposes only pockets: most of Landing Basin's authored
+    // bands are locked. The map must not repeat a floating badge per locked
+    // resource; the dimmed resources keep their band requirement in semantics
+    // instead.
+    final state = _stateWith(landing: _progress());
     await _pumpMineSite(tester, view: _siteView(state), dock: _dockView(state));
 
     expect(find.text('Surveying 1'), findsNothing);
     expect(find.text('Surveying 2'), findsNothing);
+    _scrollPosition(tester).jumpTo(0);
+    await tester.pump();
     // Each locked 3x3 lode keeps its own requirement label; the two lodes are
     // separate semantics nodes rather than one merged map node.
     expect(
       find.bySemanticsLabel(
         RegExp(
-          r'resource \d+x\d+, 0 miners, \d+ of \d+ slots '
-          r'free\. Requires Surveying 1\.',
+          r'resource 3x3, 0 miners, \d+ of \d+ slots free\. '
+          r'Exhaust 2 pockets to dig deeper · 0/2',
         ),
       ),
       findsNWidgets(2),
     );
-    _scrollPosition(tester).jumpTo(0);
-    await tester.pump();
     expect(
       find.bySemanticsLabel(
         RegExp(
-          r'resource \d+x\d+, 0 miners, \d+ of \d+ slots '
-          r'free\. Requires Surveying 2\.',
+          r'resource 4x4, 0 miners, \d+ of \d+ slots free\. '
+          r'Exhaust 2 pockets to dig deeper · 0/2',
         ),
       ),
-      findsWidgets,
+      findsOneWidget,
     );
   });
 
@@ -1669,9 +1749,9 @@ void main() {
   testWidgets('fits frontier spawn costs inside the Spawn hex', (tester) async {
     for (final (planet, site, cost) in const [
       (MiningPlanetId.lunarFrontier, MiningSiteId.frozenBasin, '40,000'),
-      (MiningPlanetId.marsFrontier, MiningSiteId.ochreBasin, '4.00M'),
-      (MiningPlanetId.ceresFrontier, MiningSiteId.nickelShoals, '7.50M'),
-      (MiningPlanetId.ioFrontier, MiningSiteId.sulfurFlats, '22.50M'),
+      (MiningPlanetId.marsFrontier, MiningSiteId.ochreBasin, '1.00M'),
+      (MiningPlanetId.ceresFrontier, MiningSiteId.nickelShoals, '3.00M'),
+      (MiningPlanetId.ioFrontier, MiningSiteId.sulfurFlats, '4.00M'),
     ]) {
       final initial = MiningSave.initial(nowUtc: _start);
       final state = initial.copyWith(
@@ -1846,7 +1926,7 @@ void main() {
       final state = _stateWith(
         cash: 412,
         landing: _progress(
-          commissioned: true,
+          mines: _seamsHistory,
           rigs: const [
             MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(7, 21)),
           ],
@@ -2103,7 +2183,7 @@ void main() {
     (tester) async {
       final state = _stateWith(
         landing: _progress(
-          commissioned: true,
+          mines: _seamsHistory,
           rigs: const [
             MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(7, 21)),
           ],
@@ -2123,10 +2203,14 @@ void main() {
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 600));
         }
-        void checkLabels() {
+        void checkLabels({bool includeBack = true}) {
           final railTargets = [
             for (final band in MiningBand.values)
               tester.getRect(find.byKey(Key('mining-depth-rail-${band.name}'))),
+          ];
+          final markers = [
+            for (final band in MiningBand.values)
+              tester.getRect(find.byKey(Key('mining-depth-disc-${band.name}'))),
           ];
           final back = tester.any(find.byKey(const Key('mine-site-back')))
               ? tester.getRect(find.byKey(const Key('mine-site-back')))
@@ -2149,10 +2233,23 @@ void main() {
               );
             }
             expect(
-              back.isEmpty || !rect.overlaps(back),
+              !includeBack || back.isEmpty || !rect.overlaps(back),
               isTrue,
               reason: 'label $key $rect overlaps Back $back at $size',
             );
+            final hpKey = Key(
+              'mining-deposit-hp-${site.x}-${site.y}-${site.size}',
+            );
+            if (!tester.any(find.byKey(hpKey))) continue;
+            final hp = tester.getRect(find.byKey(hpKey));
+            for (final marker in markers) {
+              expect(
+                hp.overlaps(marker),
+                isFalse,
+                reason:
+                    'HP $hpKey $hp overlaps painted marker $marker at $size',
+              );
+            }
           }
         }
 
@@ -2162,6 +2259,21 @@ void main() {
           position.jumpTo(position.maxScrollExtent);
           await tester.pump();
           checkLabels();
+          if (size == const Size(390, 730)) {
+            // Sweep the whole rail range at the regression size; the marker
+            // discs cross every deposit edge as the map scrolls.
+            final max = position.maxScrollExtent;
+            for (var offset = 0.0; offset <= max; offset += 12) {
+              position.jumpTo(offset);
+              await tester.pump();
+              // The sweep targets the rail/marker finding; Back clearance is
+              // asserted at the sampled positions above.
+              checkLabels(includeBack: false);
+            }
+            position.jumpTo(max);
+            await tester.pump();
+            checkLabels();
+          }
         }
         expect(tester.takeException(), isNull);
       }
@@ -2181,7 +2293,7 @@ void main() {
   ) async {
     final state = _stateWith(
       landing: _progress(
-        commissioned: true,
+        mines: _seamsHistory,
         rigs: const [
           MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(0, 21)),
           MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(2, 19)),
@@ -2220,6 +2332,18 @@ void main() {
     position.jumpTo(position.maxScrollExtent / 2);
     await tester.pump();
     await check();
+    // Sweep the whole rail range: the marker discs move across deposits as the
+    // map scrolls, so three sampled stops cannot prove both readouts stay
+    // clear. 12dp steps catch a marker crossing a 48dp cell edge.
+    final max = position.maxScrollExtent;
+    for (var offset = 0.0; offset <= max; offset += 12) {
+      position.jumpTo(offset);
+      await tester.pump();
+      await check();
+    }
+    position.jumpTo(max);
+    await tester.pump();
+    await check();
     expect(tester.takeException(), isNull);
   });
 
@@ -2229,7 +2353,7 @@ void main() {
     (tester) async {
       final state = _stateWith(
         landing: _progress(
-          commissioned: true,
+          mines: _seamsHistory,
           rigs: const [
             MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(7, 21)),
           ],
@@ -2333,7 +2457,7 @@ void main() {
       final state = _stateWith(
         cash: 412,
         landing: _progress(
-          commissioned: true,
+          mines: _seamsHistory,
           rigs: const [
             MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(7, 21)),
           ],
@@ -2384,7 +2508,7 @@ void main() {
       final state = _stateWith(
         cash: 412,
         landing: _progress(
-          commissioned: true,
+          mines: _seamsHistory,
           rigs: const [
             MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(7, 21)),
           ],
@@ -2422,7 +2546,7 @@ void main() {
     // row shares the upper chrome band, so its first target must not become
     // a Back tap.
     var backed = false;
-    final state = _stateWith(landing: _progress(commissioned: true));
+    final state = _stateWith(landing: _progress());
     await _pumpMineSite(
       tester,
       size: const Size(390, 530),
@@ -2911,7 +3035,7 @@ void main() {
     // 590x390 landscape at Surveying 0: the bottom-placement adjustment is
     // meaningless for the locked Lodes band, but it used to scroll the label
     // row — including the touch player's only Surveying copy — offscreen.
-    final state = _stateWith(landing: _progress(commissioned: true));
+    final state = _stateWith(landing: _progress());
     await _pumpMineSite(
       tester,
       size: const Size(590, 390),
@@ -2941,7 +3065,7 @@ void main() {
     // 390x640 portrait uses the compact horizontal rail at the same top edge
     // as the locked-band label frame. The jump must keep the Surveying copy
     // visible instead of parking its centre under a rail target.
-    final state = _stateWith(landing: _progress(commissioned: true));
+    final state = _stateWith(landing: _progress());
     await _pumpMineSite(
       tester,
       size: const Size(390, 640),
@@ -3536,15 +3660,16 @@ void main() {
     final topPadding = tester
         .getRect(find.byKey(const Key('mine-site-cargo')))
         .bottom;
-    // The preferred Seams label target would thread the right-column
-    // placement centres through the vertical rail. The jump uses the nearest
-    // collision-free gap instead while keeping the band framed.
-    expect(_scrollPosition(tester).pixels, closeTo(602.875, .5));
+    // The fresh pockets label target is clamped to the maximum extent.
+    expect(_scrollPosition(tester).pixels, closeTo(671.5, .5));
 
-    // A fresh entry at Surveying 5 frames the all-open Motherlode instead.
+    // A commissioned site's open Motherlode frames row zero instead.
     await tester.pumpWidget(const SizedBox.shrink());
     final surveyed = state.copyWith(
-      technology: const TechnologyLevels(surveying: 5),
+      sites: {
+        ...state.sites,
+        MiningSiteId.landingBasin: _progress(commissioned: true),
+      },
     );
     await _pumpMineSite(
       tester,
@@ -3790,10 +3915,493 @@ void main() {
     }
   });
 
+  testWidgets(
+    'sweeps the 390x730 rail clear of multi-cell slot and HP readouts',
+    (tester) async {
+      final site = _content.site(MiningSiteId.landingBasin);
+      final lode = site.deposits.firstWhere(
+        (deposit) => deposit.size == 3 && deposit.x == 5,
+      );
+      final lodeIndex = site.deposits.indexOf(lode);
+      final rigCell = deployableMiningCells(site, openBands: 3).firstWhere(
+        (cell) =>
+            cell.y == lode.y + lode.size &&
+            uniqueAdjacentDeposit(deposits: site.deposits, cell: cell) == lode,
+      );
+      final state = _stateWith(
+        landing: _progress(
+          mines: _mineStates(
+            {lodeIndex: 0},
+            exhausted: {0, 1, 4, 5},
+            refillAtUtc: _start.add(const Duration(hours: 1)),
+          ),
+          rigs: [MiningRigPlacement(tier: RigTier.t1, cell: rigCell)],
+        ),
+      );
+      await _pumpMineSite(
+        tester,
+        size: const Size(390, 730),
+        textScale: 1,
+        freshMount: true,
+        view: _siteView(state),
+        dock: _dockView(state),
+      );
+      final position = _scrollPosition(tester);
+      final chipKey = Key('mining-rig-chip-${rigCell.x}-${rigCell.y}');
+      final idleKey = Key('mining-rig-idle-${rigCell.x}-${rigCell.y}');
+      final hpKey = Key('mining-deposit-hp-${lode.x}-${lode.y}-${lode.size}');
+      final viewport = Offset.zero & const Size(390, 730);
+      for (var offset = 0.0; offset <= position.maxScrollExtent; offset += 12) {
+        position.jumpTo(offset);
+        await tester.pump();
+        _expectSlotLabelsSafe(
+          tester,
+          size: const Size(390, 730),
+          content: _content,
+          allowHitOverlap: false,
+        );
+        if (!tester.any(find.byKey(hpKey))) continue;
+        final hp = tester.getRect(find.byKey(hpKey));
+        if (!hp.overlaps(viewport)) continue;
+        final surface = tester.getRect(
+          find.byKey(const Key('mining-grid-surface')),
+        );
+        final cell = surface.width / MiningContentRegistry.mineGridWidth;
+        final footprint = Rect.fromLTWH(
+          surface.left + lode.x * cell,
+          surface.top + lode.y * cell,
+          lode.size * cell,
+          lode.size * cell,
+        );
+        expect(
+          footprint.inflate(.01).contains(hp.topLeft) &&
+              footprint.inflate(.01).contains(hp.bottomRight),
+          isTrue,
+          reason: 'lode HP $hp must stay inside $footprint at $offset',
+        );
+        for (final key in [chipKey, idleKey]) {
+          if (!tester.any(find.byKey(key))) continue;
+          final chrome = tester.getRect(find.byKey(key));
+          expect(
+            hp.overlaps(chrome),
+            isFalse,
+            reason: 'lode HP $hp overlaps $key $chrome at $offset',
+          );
+        }
+      }
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('sweeps the 590x390 compact landscape rail clear of readouts', (
+    tester,
+  ) async {
+    final state = _stateWith(landing: _progress(mines: _seamsHistory));
+    await _pumpMineSite(
+      tester,
+      size: const Size(590, 390),
+      view: _siteView(state),
+      dock: _dockView(state),
+    );
+    final position = _scrollPosition(tester);
+    Future<void> check() async {
+      _expectSlotLabelsSafe(
+        tester,
+        size: const Size(590, 390),
+        content: _content,
+        allowHitOverlap: true,
+      );
+    }
+
+    for (var offset = 0.0; offset <= position.maxScrollExtent; offset += 12) {
+      position.jumpTo(offset);
+      await tester.pump();
+      await check();
+    }
+
+    // Put the left seam's bottom 8dp below the horizontal marker row so its
+    // bottom HP block sits across the discs.
+    position.jumpTo(position.maxScrollExtent / 2);
+    await tester.pump();
+    var surface = tester.getRect(find.byKey(const Key('mining-grid-surface')));
+    final cell = surface.width / MiningContentRegistry.mineGridWidth;
+    final seamBottom = surface.top + (15 + 2) * cell;
+    final discBottom = tester
+        .getRect(find.byKey(const Key('mining-depth-disc-motherlode')))
+        .bottom;
+    position.jumpTo(
+      (position.pixels + seamBottom - (discBottom + 8))
+          .clamp(position.minScrollExtent, position.maxScrollExtent)
+          .toDouble(),
+    );
+    await tester.pump();
+    surface = tester.getRect(find.byKey(const Key('mining-grid-surface')));
+    final raisedBottom = surface.top + (15 + 2) * cell;
+    expect(
+      raisedBottom,
+      closeTo(
+        tester
+                .getRect(find.byKey(const Key('mining-depth-disc-motherlode')))
+                .bottom +
+            8,
+        1,
+      ),
+      reason: 'left seam bottom must sit 8dp below the discs',
+    );
+    final seamHp = find.byKey(const Key('mining-deposit-hp-0-15-2'));
+    expect(seamHp, findsOneWidget);
+    final hp = tester.getRect(seamHp);
+    final seamCell = surface.width / MiningContentRegistry.mineGridWidth;
+    final seamFootprint = Rect.fromLTWH(
+      surface.left,
+      surface.top + 15 * seamCell,
+      2 * seamCell,
+      2 * seamCell,
+    );
+    expect(
+      seamFootprint.inflate(.01).contains(hp.topLeft) &&
+          seamFootprint.inflate(.01).contains(hp.bottomRight),
+      isTrue,
+      reason: 'left seam HP $hp must stay inside $seamFootprint',
+    );
+    for (final band in MiningBand.values) {
+      final disc = tester.getRect(
+        find.byKey(Key('mining-depth-disc-${band.name}')),
+      );
+      expect(
+        hp.overlaps(disc),
+        isFalse,
+        reason: 'left seam HP $hp overlaps $disc at the 8dp offset',
+      );
+    }
+    await check();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'keeps a staffed dry compact pocket clear of the 590x390 marker row',
+    (tester) async {
+      final site = _content.site(MiningSiteId.landingBasin);
+      final pocket = site.deposits.firstWhere(
+        (deposit) => deposit.size == 1 && deposit.x == 2,
+      );
+      final pocketIndex = site.deposits.indexOf(pocket);
+      const rigCell = MiningGridCell(2, 21);
+      final state = _stateWith(
+        landing: _progress(
+          mines: _mineStates(
+            {pocketIndex: 0},
+            refillAtUtc: _start.add(const Duration(hours: 1)),
+            exhausted: {0, 1},
+          ),
+          rigs: const [MiningRigPlacement(tier: RigTier.t1, cell: rigCell)],
+        ),
+      );
+      await _pumpMineSite(
+        tester,
+        size: const Size(590, 390),
+        freshMount: true,
+        view: _siteView(state),
+        dock: _dockView(state),
+      );
+      final position = _scrollPosition(tester);
+      // Scroll until the pocket top sits 2dp below the painted marker tops:
+      // its bottom dry readout then reaches the horizontal disc row, while
+      // the only legal rig occupies the row below the pocket.
+      final surface = tester.getRect(
+        find.byKey(const Key('mining-grid-surface')),
+      );
+      final cell = surface.width / MiningContentRegistry.mineGridWidth;
+      final disc = tester.getRect(
+        find.byKey(const Key('mining-depth-disc-motherlode')),
+      );
+      final pocketTop = surface.top + pocket.y * cell;
+      position.jumpTo(
+        (position.pixels + pocketTop - (disc.top + 2))
+            .clamp(position.minScrollExtent, position.maxScrollExtent)
+            .toDouble(),
+      );
+      await tester.pump();
+      final pocketRect = tester.getRect(
+        find.byKey(Key('mining-deposit-chrome-${pocket.x}-${pocket.y}-1')),
+      );
+      expect(
+        pocketRect.top,
+        closeTo(
+          tester
+                  .getRect(
+                    find.byKey(const Key('mining-depth-disc-motherlode')),
+                  )
+                  .top +
+              2,
+          1,
+        ),
+        reason: 'pocket top must sit 2dp below the painted marker row',
+      );
+      final hpKey = Key('mining-deposit-hp-${pocket.x}-${pocket.y}-1');
+      final hp = tester.getRect(find.byKey(hpKey));
+      expect(
+        find.byKey(Key('mining-deposit-refill-${pocket.x}-${pocket.y}-1')),
+        findsOneWidget,
+      );
+      for (final band in MiningBand.values) {
+        final marker = tester.getRect(
+          find.byKey(Key('mining-depth-disc-${band.name}')),
+        );
+        expect(
+          hp.overlaps(marker),
+          isFalse,
+          reason: 'staffed dry HP $hp overlaps $marker',
+        );
+      }
+      // The dry block slides into the empty row above, bounded by that row,
+      // instead of clipping the discs or landing on the occupied row below.
+      final rowAbove = Rect.fromLTWH(
+        pocketRect.left,
+        pocketRect.top - cell,
+        pocketRect.width,
+        cell,
+      );
+      expect(
+        rowAbove.inflate(.01).contains(hp.topLeft) &&
+            rowAbove.inflate(.01).contains(hp.bottomRight),
+        isTrue,
+        reason: 'staffed dry HP $hp must stay inside $rowAbove',
+      );
+      for (final key in [
+        Key('mining-rig-chip-${rigCell.x}-${rigCell.y}'),
+        Key('mining-rig-idle-${rigCell.x}-${rigCell.y}'),
+      ]) {
+        if (!tester.any(find.byKey(key))) continue;
+        final chrome = tester.getRect(find.byKey(key));
+        expect(
+          hp.overlaps(chrome),
+          isFalse,
+          reason: 'staffed dry HP $hp overlaps $key $chrome',
+        );
+      }
+      _expectSlotLabelsSafe(
+        tester,
+        size: const Size(590, 390),
+        content: _content,
+        allowHitOverlap: true,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('keeps a long band heading clear of the Sell value', (
+    tester,
+  ) async {
+    final state = _stateWith(landing: _progress(mines: _seamsHistory));
+    await _pumpMineSite(
+      tester,
+      size: const Size(874, 402),
+      view: _siteView(state),
+      dock: _dockView(state),
+    );
+    await tester.pump();
+    const heading = 'POCKETS ×1 ore · 1 rig each';
+    final pockets = tester.getRect(find.text(heading));
+    final sell = _sellControlRect(tester);
+    expect(
+      pockets.overlaps(sell),
+      isFalse,
+      reason: 'band heading $pockets must clear Sell $sell',
+    );
+    // The landscape free area right of the Sell is wider than the left strip,
+    // so the heading moves there and keeps its authored size instead of
+    // shrinking into a 90px sliver.
+    expect(
+      pockets.left,
+      greaterThanOrEqualTo(sell.right - .01),
+      reason: 'heading $pockets must sit right of Sell $sell',
+    );
+    final seams = tester.getRect(find.text('SEAMS ×2 ore · 2 rigs each'));
+    expect(
+      pockets.height,
+      closeTo(seams.height, .5),
+      reason:
+          'heading ${pockets.height} must keep the full '
+          '${seams.height} line height',
+    );
+  });
+
+  testWidgets('1920x1080 +0 heading keeps a non-negative Sell inset', (
+    tester,
+  ) async {
+    final state = _stateWith(landing: _progress(mines: _seamsHistory));
+    await _pumpMineSite(
+      tester,
+      size: const Size(1920, 1080),
+      view: _siteView(state),
+      dock: _dockView(state),
+    );
+    expect(tester.takeException(), isNull);
+    final sell = _sellControlRect(tester);
+    final viewport = Offset.zero & const Size(1920, 1080);
+    for (final label in const [
+      'POCKETS ×1 ore · 1 rig each',
+      'SEAMS ×2 ore · 2 rigs each',
+      'LODES ×3 ore · 3 rigs each',
+      'MOTHERLODE ×4 ore · never runs dry',
+    ]) {
+      final finder = find.text(label);
+      if (!tester.any(finder)) continue;
+      final rect = tester.getRect(finder);
+      if (!rect.overlaps(viewport)) continue;
+      expect(
+        rect.overlaps(sell),
+        isFalse,
+        reason: 'wide heading $rect overlaps actual Sell $sell',
+      );
+    }
+  });
+
+  testWidgets('2.5x portrait heading keeps clear of the actual Sell', (
+    tester,
+  ) async {
+    final state = _stateWith(landing: _progress(mines: _seamsHistory));
+    // Fixed-size chrome overflows at 2.5x are covered elsewhere; this test
+    // isolates the band-heading/Sell relation without hiding map failures.
+    swallowOnlyFixedChromeOverflows();
+    await _pumpMineSite(
+      tester,
+      size: const Size(360, 640),
+      textScale: 2.5,
+      view: _siteView(state),
+      dock: _dockView(state),
+    );
+    final viewport = Offset.zero & const Size(360, 640);
+    const labels = [
+      'POCKETS ×1 ore · 1 rig each',
+      'SEAMS ×2 ore · 2 rigs each',
+      'LODES ×3 ore · 3 rigs each',
+      'MOTHERLODE ×4 ore · never runs dry',
+    ];
+    Future<void> check() async {
+      final sell = _sellControlRect(tester);
+      for (final label in labels) {
+        final finder = find.text(label);
+        if (!tester.any(finder)) continue;
+        final rect = tester.getRect(finder);
+        if (!rect.overlaps(viewport)) continue;
+        expect(
+          rect.overlaps(sell),
+          isFalse,
+          reason: '2.5x heading $rect overlaps actual Sell $sell',
+        );
+      }
+    }
+
+    await check();
+    final position = _scrollPosition(tester);
+    for (var offset = 0.0; offset <= position.maxScrollExtent; offset += 24) {
+      position.jumpTo(offset);
+      await tester.pump();
+      await check();
+    }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('bold-text Sell measurement keeps the band heading clear', (
+    tester,
+  ) async {
+    final state = _stateWith(
+      landing: _progress(
+        mines: _seamsHistory,
+      ).copyWith(storedAmount: 249999.75),
+    );
+    await _pumpMineSite(
+      tester,
+      size: const Size(874, 402),
+      boldText: true,
+      view: _siteView(state),
+      dock: _dockView(state),
+    );
+    await tester.pump();
+
+    expect(find.text('+999,999'), findsOneWidget);
+    final sell = _sellControlRect(tester);
+    final heading = tester.getRect(find.text('POCKETS ×1 ore · 1 rig each'));
+    expect(
+      heading.overlaps(sell),
+      isFalse,
+      reason: 'bold-text heading $heading overlaps measured Sell $sell',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('sideways dry readout fallback rejects a rig cell', (
+    tester,
+  ) async {
+    final site = _content.site(MiningSiteId.landingBasin);
+    final pocket = site.deposits.firstWhere(
+      (deposit) => deposit.size == 1 && deposit.x == 5,
+    );
+    final pocketIndex = site.deposits.indexOf(pocket);
+    expect(
+      uniqueAdjacentDeposit(
+        deposits: site.deposits,
+        cell: const MiningGridCell(4, 20),
+      ),
+      pocket,
+      reason: 'the side cell must be a legal unique-adjacent rig site',
+    );
+    const rigCell = MiningGridCell(4, 20);
+    final state = _stateWith(
+      landing: _progress(
+        mines: _mineStates({
+          pocketIndex: 0,
+        }, refillAtUtc: _start.add(const Duration(hours: 1))),
+        rigs: const [MiningRigPlacement(tier: RigTier.t1, cell: rigCell)],
+      ),
+    );
+    await _pumpMineSite(
+      tester,
+      size: const Size(590, 390),
+      freshMount: true,
+      view: _siteView(state),
+      dock: _dockView(state),
+    );
+    final position = _scrollPosition(tester);
+    final surface = tester.getRect(
+      find.byKey(const Key('mining-grid-surface')),
+    );
+    final cell = surface.width / MiningContentRegistry.mineGridWidth;
+    final disc = tester.getRect(
+      find.byKey(const Key('mining-depth-disc-motherlode')),
+    );
+    final pocketTop = surface.top + pocket.y * cell;
+    position.jumpTo(
+      (position.pixels + pocketTop - (disc.top + 2))
+          .clamp(position.minScrollExtent, position.maxScrollExtent)
+          .toDouble(),
+    );
+    await tester.pump();
+
+    final hp = tester.getRect(
+      find.byKey(Key('mining-deposit-hp-${pocket.x}-${pocket.y}-1')),
+    );
+    for (final key in [
+      Key('mining-rig-chip-${rigCell.x}-${rigCell.y}'),
+      Key('mining-rig-idle-${rigCell.x}-${rigCell.y}'),
+    ]) {
+      if (!tester.any(find.byKey(key))) continue;
+      final chrome = tester.getRect(find.byKey(key));
+      expect(
+        hp.overlaps(chrome),
+        isFalse,
+        reason: 'sideways dry HP $hp overlaps $key $chrome',
+      );
+    }
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('band labels and lock chips are non-interactive overlays', (
     tester,
   ) async {
-    final state = _stateWith(landing: _progress(commissioned: true));
+    final state = _stateWith(landing: _progress());
     await _pumpMineSite(tester, view: _siteView(state), dock: _dockView(state));
 
     for (final band in MiningBand.values) {
@@ -4233,7 +4841,6 @@ void main() {
       final rightCell = _cellForDeposit(_rightPocket);
       final state = _stateWith(
         landing: _progress(
-          commissioned: true,
           storedAmount: 10,
           mines: _mineStates({_leftPocketIndex: 30, _rightPocketIndex: 40}),
           rigs: [
@@ -4293,15 +4900,15 @@ void main() {
             .data,
         '1/1',
       );
-      // A surveyed unlimited seam keeps real slots and no HP.
+      // An unlimited open pocket keeps real slots and no HP.
       expect(
         tester
-            .widget<Text>(find.byKey(const Key('mining-deposit-slots-0-15-2')))
+            .widget<Text>(find.byKey(const Key('mining-deposit-slots-2-20-1')))
             .data,
-        'RIGS 0/2',
+        '0/1',
       );
-      expect(find.byKey(const Key('mining-deposit-hp-0-15-2')), findsNothing);
-      expect(find.text('1.0/s'), findsOneWidget);
+      expect(find.byKey(const Key('mining-deposit-hp-2-20-1')), findsNothing);
+      expect(find.text('0.3/s'), findsOneWidget);
       expect(find.byKey(const Key('mine-site-idle-hint')), findsNothing);
     },
   );
@@ -4314,7 +4921,6 @@ void main() {
       final rightCell = _cellForDeposit(_rightPocket);
       final state = _stateWith(
         landing: _progress(
-          commissioned: true,
           storedAmount: 10,
           mines: _mineStates({
             _leftPocketIndex: 0,
@@ -4348,7 +4954,7 @@ void main() {
       expect(find.text('0/40'), findsOneWidget);
       expect(find.text('DRY 1H 05M'), findsOneWidget);
       expect(find.text('40/40'), findsOneWidget);
-      expect(find.text('0.5/s'), findsOneWidget);
+      expect(find.text('0.1/s'), findsOneWidget);
       expect(
         find.bySemanticsLabel(RegExp(r'Idle until the mine refills\.')),
         findsOneWidget,
@@ -4362,7 +4968,6 @@ void main() {
       // Selling cargo does not heal the dry mine.
       final sold = _stateWith(
         landing: _progress(
-          commissioned: true,
           storedAmount: 0,
           mines: _mineStates({
             _leftPocketIndex: 0,
@@ -4392,7 +4997,6 @@ void main() {
     final rightCell = _cellForDeposit(_rightPocket);
     final dry = _stateWith(
       landing: _progress(
-        commissioned: true,
         mines: _mineStates({
           _leftPocketIndex: 0,
           _rightPocketIndex: 40,
@@ -4413,7 +5017,6 @@ void main() {
 
     final refilled = _stateWith(
       landing: _progress(
-        commissioned: true,
         mines: _mineStates({_leftPocketIndex: 40, _rightPocketIndex: 40}),
         rigs: [
           MiningRigPlacement(tier: RigTier.t1, cell: leftCell),

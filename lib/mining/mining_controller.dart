@@ -7,6 +7,7 @@ import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/mining_save_repository.dart';
 import 'package:horologium/mining/mining_simulation.dart';
 import 'package:horologium/mining/mining_state.dart';
+import 'package:horologium/mining/site_mining_layout.dart';
 
 class MiningActionResult {
   const MiningActionResult.success({
@@ -280,6 +281,11 @@ class MiningController {
     if (!progress.unlocked) {
       return const MiningActionResult.failure('Unlock this site first.');
     }
+    final layout = SiteMiningLayout.of(
+      content: content,
+      site: definition,
+      progress: progress,
+    );
     final placement = evaluateMiningPlacement(
       gridWidth: definition.gridWidth,
       gridHeight: definition.gridHeight,
@@ -288,15 +294,20 @@ class MiningController {
         (placement) => placement.cell,
       ),
       candidate: cell,
-      surveyingLevel: candidate.state.technology.surveying,
+      openBands: layout.openBands,
       maxRigCount: MiningContentRegistry.maxDeployedRigsPerSite,
     );
     if (!placement.isAllowed) {
+      final target = placement.target;
       return MiningActionResult.failure(
-        miningPlacementRejectionMessage(placement),
+        placement.rejection == MiningPlacementRejection.bandLocked &&
+                target != null
+            ? layout.bandLockMessage(bandForDeposit(target))
+            : miningPlacementRejectionMessage(placement),
       );
     }
 
+    final placedTarget = placement.target!;
     final docks = <MiningPlanetId, Map<DockBayId, RigTier?>>{
       for (final entry in candidate.state.docks.entries)
         entry.key: <DockBayId, RigTier?>{...entry.value},
@@ -304,7 +315,11 @@ class MiningController {
     docks[planetId]![sourceBay] = null;
     final sites = <MiningSiteId, SiteProgress>{...candidate.state.sites};
     final deployed = progress.copyWith(
-      commissioned: true,
+      // Digging starts production; commissioning is reserved for arriving on
+      // the Motherlode and never reverts on a later recall.
+      commissioned:
+          progress.commissioned ||
+          bandForDeposit(placedTarget) == MiningBand.motherlode,
       rigPlacements: [
         ...progress.rigPlacements,
         MiningRigPlacement(tier: sourceTier, cell: cell),
@@ -374,13 +389,13 @@ class MiningController {
     }
 
     final tier = progress.rigPlacements[placementIndex].tier;
-    final remainingRigs = progress.rigPlacements
-        .where((placement) => placement.cell != cell)
-        .map((placement) => placement.tier)
-        .toList();
     final postRecallCapacity = content.effectiveSiteCapacity(
       siteId,
-      remainingRigs,
+      miningRigContributions(
+        site: content.site(siteId),
+        placements: progress.rigPlacements,
+        excludingCell: cell,
+      ),
       candidate.state.technology.logistics,
     );
     if (progress.cargoExceeds(postRecallCapacity)) {
@@ -479,9 +494,13 @@ class MiningController {
       return const MiningActionResult.failure('Technology is at max level.');
     }
     final gateSite = MiningContentRegistry.technologySiteGates[currentLevel];
-    if (!candidate.state.sites[gateSite]!.commissioned) {
+    if (!candidate.state.sites[gateSite]!.unlocked) {
       return MiningActionResult.failure(
-        'Commission the ${content.site(gateSite).name} site first.',
+        technologyGateUnlockMessage(
+          content,
+          gateSite,
+          candidate.state.unlockedPlanetIds,
+        ),
       );
     }
     final cost = MiningContentRegistry.technologyCosts[currentLevel];
@@ -518,7 +537,10 @@ class MiningController {
           progress.exactStoredAmount,
           content.effectiveSiteCapacity(
             id,
-            progress.rigPlacements.map((placement) => placement.tier),
+            miningRigContributions(
+              site: content.site(id),
+              placements: progress.rigPlacements,
+            ),
             technology.logistics,
           ),
         );

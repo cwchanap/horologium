@@ -7,6 +7,7 @@ import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/mining_save_repository.dart';
 import 'package:horologium/mining/mining_state.dart';
+import 'package:horologium/mining/site_mining_layout.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
@@ -25,20 +26,30 @@ final _landingRigCell = firstPlayableCell(_landingSite);
 final _secondPocketRigCell =
     _landingSite.perimeterCellsByDeposit[_landingSite.deposits[1]]!.first;
 
-/// The Surveying-1 resource, whose perimeter is legal only after research.
-final _surveyLockedDeposit = _landingSite.deposits.firstWhere(
-  (deposit) =>
-      deposit.requiredSurveyingLevel == 1 &&
-      _landingSite.perimeterCellsByDeposit[deposit]!.isNotEmpty,
-);
-final _surveyLockedCell =
-    _landingSite.perimeterCellsByDeposit[_surveyLockedDeposit]!.first;
 final _carbonRidgeRigCell = firstPlayableCell(
   _content.site(MiningSiteId.carbonRidge),
 );
 final _frozenBasinRigCell = firstPlayableCell(
   _content.site(MiningSiteId.frozenBasin),
 );
+
+/// Refilled exhaustion history for the first two authored mines of every band
+/// shallower than [targetFootprint], so a fixture may legally place at that
+/// depth.
+List<MineProgress> minesOpenedThrough(int targetFootprint) {
+  final mines = [...MineProgress.pristineList];
+  for (final band in MiningBand.values) {
+    if (band.footprint >= targetFootprint) break;
+    final indices = [
+      for (var index = 0; index < _landingSite.deposits.length; index++)
+        if (bandForDeposit(_landingSite.deposits[index]) == band) index,
+    ];
+    for (final index in indices.take(2)) {
+      mines[index] = const MineProgress(everExhausted: true);
+    }
+  }
+  return mines;
+}
 
 MiningSave _progressedState(DateTime now) {
   final initial = MiningSave.initial(nowUtc: now);
@@ -59,7 +70,7 @@ MiningSave _progressedState(DateTime now) {
   docks[MiningPlanetId.lunarFrontier]![DockBayId.b2] = RigTier.t2;
 
   sites[MiningSiteId.landingBasin] = sites[MiningSiteId.landingBasin]!.copyWith(
-    commissioned: true,
+    commissioned: false,
     storedAmount: 80,
     rigPlacements: [
       MiningRigPlacement(tier: RigTier.t1, cell: _landingRigCell),
@@ -67,7 +78,7 @@ MiningSave _progressedState(DateTime now) {
   );
   sites[MiningSiteId.carbonRidge] = sites[MiningSiteId.carbonRidge]!.copyWith(
     unlocked: true,
-    commissioned: true,
+    commissioned: false,
     storedAmount: 40,
     rigPlacements: [
       MiningRigPlacement(tier: RigTier.t1, cell: _carbonRidgeRigCell),
@@ -75,7 +86,7 @@ MiningSave _progressedState(DateTime now) {
   );
   sites[MiningSiteId.frozenBasin] = sites[MiningSiteId.frozenBasin]!.copyWith(
     unlocked: true,
-    commissioned: true,
+    commissioned: false,
     storedAmount: 60,
     rigPlacements: [
       MiningRigPlacement(tier: RigTier.t2, cell: _frozenBasinRigCell),
@@ -746,7 +757,8 @@ void main() {
           sites[MiningSiteId.landingBasin.name]! as Map<String, Object?>;
       landing['accrualRemainders'] = {
         'cargo': null,
-        'hp': {'0': huge},
+        // Authored Motherlode mines are the only unlimited ones.
+        'hp': {'9': huge},
       };
       SharedPreferences.setMockInitialValues({
         MiningSaveRepository.saveKey: jsonEncode(raw),
@@ -767,7 +779,7 @@ void main() {
             sites[MiningSiteId.landingBasin.name]! as Map<String, Object?>;
         landing['accrualRemainders'] = {
           'cargo': huge,
-          'hp': {'0': huge},
+          'hp': {'9': huge},
         };
         SharedPreferences.setMockInitialValues({
           MiningSaveRepository.saveKey: jsonEncode(raw),
@@ -843,6 +855,238 @@ void main() {
       expect(result.recoveredFromInvalidSave, isTrue);
       expect(MiningAmount.debugRemainderParseCount, 0);
     });
+  });
+
+  group('depth and commissioning invariants', () {
+    final seamCell =
+        _landingSite.perimeterCellsByDeposit[_landingSite.deposits[4]]!.first;
+    final motherlodeCell =
+        _landingSite.perimeterCellsByDeposit[_landingSite.deposits[9]]!.first;
+
+    MiningSave stateWithLanding(SiteProgress landing) {
+      final initial = MiningSave.initial(nowUtc: now);
+      return initial.copyWith(
+        sites: {...initial.sites, MiningSiteId.landingBasin: landing},
+      );
+    }
+
+    SiteProgress landing({
+      bool unlocked = true,
+      bool commissioned = false,
+      double storedAmount = 0,
+      List<MiningRigPlacement> rigs = const [],
+      List<MineProgress>? mines,
+    }) => SiteProgress(
+      unlocked: unlocked,
+      commissioned: commissioned,
+      storedAmount: storedAmount,
+      rigPlacements: rigs,
+      mines: mines,
+    );
+
+    Future<MiningLoadResult> load(MiningSave state) {
+      SharedPreferences.setMockInitialValues({
+        MiningSaveRepository.saveKey: jsonEncode(state.toJson()),
+      });
+      return MiningSaveRepository().load(nowUtc: now);
+    }
+
+    test('uncommissioned staffed site round-trips unchanged', () async {
+      final expected = stateWithLanding(
+        landing(
+          rigs: [MiningRigPlacement(tier: RigTier.t1, cell: _landingRigCell)],
+        ),
+      );
+
+      final loaded = await load(expected);
+
+      expect(loaded.recoveredFromInvalidSave, isFalse);
+      expect(loaded.state, expected);
+    });
+
+    test(
+      'commissioned empty site with an open Motherlode round-trips',
+      () async {
+        final expected = stateWithLanding(
+          landing(commissioned: true, mines: minesOpenedThrough(4)),
+        );
+
+        final loaded = await load(expected);
+
+        expect(loaded.recoveredFromInvalidSave, isFalse);
+        expect(loaded.state, expected);
+        expect(
+          SiteMiningLayout.of(
+            content: _content,
+            site: _landingSite,
+            progress: loaded.state.sites[MiningSiteId.landingBasin]!,
+          ).openBands,
+          4,
+        );
+      },
+    );
+
+    test('capacity is weighted over the decoded placement targets', () async {
+      final mixed = stateWithLanding(
+        landing(
+          storedAmount: 2000,
+          rigs: [
+            MiningRigPlacement(tier: RigTier.t1, cell: _landingRigCell),
+            MiningRigPlacement(tier: RigTier.t1, cell: seamCell),
+          ],
+          mines: minesOpenedThrough(2),
+        ),
+      );
+      final loaded = await load(mixed);
+      expect(loaded.recoveredFromInvalidSave, isFalse);
+      expect(loaded.state.sites[MiningSiteId.landingBasin]!.storedAmount, 2000);
+
+      final over = await load(
+        stateWithLanding(
+          landing(
+            storedAmount: 3000,
+            rigs: [
+              MiningRigPlacement(tier: RigTier.t1, cell: _landingRigCell),
+              MiningRigPlacement(tier: RigTier.t1, cell: seamCell),
+            ],
+            mines: minesOpenedThrough(2),
+          ),
+        ),
+      );
+      expect(over.recoveredFromInvalidSave, isFalse);
+      expect(over.state.sites[MiningSiteId.landingBasin]!.storedAmount, 2700);
+    });
+
+    test('rejects a placement into a closed depth band', () async {
+      final loaded = await load(
+        stateWithLanding(
+          landing(
+            rigs: [MiningRigPlacement(tier: RigTier.t1, cell: seamCell)],
+          ),
+        ),
+      );
+
+      expect(loaded.recoveredFromInvalidSave, isTrue);
+    });
+
+    test('rejects history or partial HP in a closed band', () async {
+      for (final closedSeam in [
+        const MineProgress(everExhausted: true),
+        const MineProgress(remainingHp: 100),
+        const MineProgress(remainingHp: 3600, everExhausted: true),
+      ]) {
+        final loaded = await load(
+          stateWithLanding(
+            landing(mines: [...MineProgress.pristineList]..[4] = closedSeam),
+          ),
+        );
+
+        expect(loaded.recoveredFromInvalidSave, isTrue, reason: '$closedSeam');
+      }
+    });
+
+    test(
+      'rejects numeric HP in a closed band even at the authored max',
+      () async {
+        for (final closedHp in [3600.0, 7200.0]) {
+          final loaded = await load(
+            stateWithLanding(
+              landing(
+                mines: [...MineProgress.pristineList]
+                  ..[4] = MineProgress(remainingHp: closedHp),
+              ),
+            ),
+          );
+
+          expect(loaded.recoveredFromInvalidSave, isTrue, reason: '$closedHp');
+        }
+      },
+    );
+
+    test('rejects commissioning without an open Motherlode', () async {
+      final loaded = await load(
+        stateWithLanding(
+          landing(
+            commissioned: true,
+            rigs: [MiningRigPlacement(tier: RigTier.t1, cell: _landingRigCell)],
+          ),
+        ),
+      );
+
+      expect(loaded.recoveredFromInvalidSave, isTrue);
+    });
+
+    test('rejects a Motherlode placement without commissioning', () async {
+      final loaded = await load(
+        stateWithLanding(
+          landing(
+            rigs: [MiningRigPlacement(tier: RigTier.t1, cell: motherlodeCell)],
+            mines: minesOpenedThrough(4),
+          ),
+        ),
+      );
+
+      expect(loaded.recoveredFromInvalidSave, isTrue);
+    });
+
+    test('accepts a commissioned Motherlode placement', () async {
+      final expected = stateWithLanding(
+        landing(
+          commissioned: true,
+          rigs: [MiningRigPlacement(tier: RigTier.t1, cell: motherlodeCell)],
+          mines: minesOpenedThrough(4),
+        ),
+      );
+
+      final loaded = await load(expected);
+
+      expect(loaded.recoveredFromInvalidSave, isFalse);
+      expect(loaded.state, expected);
+    });
+
+    test('rejects a closed-band history on a locked site', () async {
+      final pristineRaw = _rawDocument(nowUtc: now);
+      SharedPreferences.setMockInitialValues({
+        MiningSaveRepository.saveKey: jsonEncode(pristineRaw),
+      });
+      final pristine = await MiningSaveRepository().load(nowUtc: now);
+      expect(pristine.recoveredFromInvalidSave, isFalse);
+
+      final raw = _rawDocument(nowUtc: now);
+      final sites = raw['sites']! as Map<String, Object?>;
+      final locked =
+          sites[MiningSiteId.carbonRidge.name]! as Map<String, Object?>;
+      final mines = List<Object?>.from(locked['mines']! as List<Object?>);
+      mines[4] = const <String, Object?>{
+        'remainingHp': null,
+        'refillAtUtc': null,
+        'everExhausted': true,
+      };
+      locked['mines'] = mines;
+
+      SharedPreferences.setMockInitialValues({
+        MiningSaveRepository.saveKey: jsonEncode(raw),
+      });
+      final rejected = await MiningSaveRepository().load(nowUtc: now);
+      expect(rejected.recoveredFromInvalidSave, isTrue);
+    });
+
+    test(
+      'a fresh relaunch save keeps its count and no depth history',
+      () async {
+        final expected = MiningSave.initial(nowUtc: now, relaunchCount: 2);
+
+        final loaded = await load(expected);
+
+        expect(loaded.recoveredFromInvalidSave, isFalse);
+        expect(loaded.state.relaunchCount, 2);
+        expect(loaded.state, expected);
+        expect(
+          loaded.state.sites[MiningSiteId.landingBasin]!.mines,
+          MineProgress.pristineList,
+        );
+      },
+    );
   });
 
   group('hasSave presence', () {
@@ -936,7 +1180,7 @@ void main() {
           MiningSiteId.nickelShoals: initial.sites[MiningSiteId.nickelShoals]!
               .copyWith(
                 unlocked: true,
-                commissioned: true,
+                commissioned: false,
                 storedAmount: 120,
                 rigPlacements: [
                   MiningRigPlacement(
@@ -1061,7 +1305,7 @@ void main() {
   });
 
   group('capacity normalization', () {
-    test('one deployed T1 cargo above 3,600 clamps without recovery', () async {
+    test('one pocket T1 cargo above 900 clamps without recovery', () async {
       final initial = MiningSave.initial(nowUtc: now);
       final state = initial.copyWith(
         technology: const TechnologyLevels(surveying: 3),
@@ -1069,7 +1313,6 @@ void main() {
           ...initial.sites,
           MiningSiteId.landingBasin: initial.sites[MiningSiteId.landingBasin]!
               .copyWith(
-                commissioned: true,
                 storedAmount: 4000,
                 rigPlacements: [
                   MiningRigPlacement(tier: RigTier.t1, cell: _landingRigCell),
@@ -1084,41 +1327,49 @@ void main() {
       final result = await MiningSaveRepository().load(nowUtc: now);
 
       expect(result.recoveredFromInvalidSave, isFalse);
-      expect(result.state.sites[MiningSiteId.landingBasin]!.storedAmount, 3600);
+      expect(result.state.sites[MiningSiteId.landingBasin]!.storedAmount, 900);
     });
 
-    test('four deployed T1 rigs preserve cargo below 14,400', () async {
-      final initial = MiningSave.initial(nowUtc: now);
-      final state = initial.copyWith(
-        technology: const TechnologyLevels(surveying: 3),
-        sites: {
-          ...initial.sites,
-          MiningSiteId.landingBasin: initial.sites[MiningSiteId.landingBasin]!
-              .copyWith(
-                commissioned: true,
-                storedAmount: 14399,
-                rigPlacements: [
-                  for (final cell in deployableMiningCells(
-                    _landingSite,
-                    surveyingLevel: 3,
-                  ).take(4))
-                    MiningRigPlacement(tier: RigTier.t1, cell: cell),
-                ],
-              ),
-        },
-      );
-      SharedPreferences.setMockInitialValues({
-        MiningSaveRepository.saveKey: jsonEncode(state.toJson()),
-      });
+    test(
+      'four deployed T1 pocket rigs preserve 3,599 and clamp above it',
+      () async {
+        for (final (stored, expected) in [
+          (3599.0, 3599.0),
+          (14399.0, 3600.0),
+        ]) {
+          final initial = MiningSave.initial(nowUtc: now);
+          final state = initial.copyWith(
+            technology: const TechnologyLevels(surveying: 3),
+            sites: {
+              ...initial.sites,
+              MiningSiteId.landingBasin: initial
+                  .sites[MiningSiteId.landingBasin]!
+                  .copyWith(
+                    storedAmount: stored,
+                    rigPlacements: [
+                      for (final cell in deployableMiningCells(
+                        _landingSite,
+                      ).take(4))
+                        MiningRigPlacement(tier: RigTier.t1, cell: cell),
+                    ],
+                  ),
+            },
+          );
+          SharedPreferences.setMockInitialValues({
+            MiningSaveRepository.saveKey: jsonEncode(state.toJson()),
+          });
 
-      final result = await MiningSaveRepository().load(nowUtc: now);
+          final result = await MiningSaveRepository().load(nowUtc: now);
 
-      expect(result.recoveredFromInvalidSave, isFalse);
-      expect(
-        result.state.sites[MiningSiteId.landingBasin]!.storedAmount,
-        14399,
-      );
-    });
+          expect(result.recoveredFromInvalidSave, isFalse, reason: '$stored');
+          expect(
+            result.state.sites[MiningSiteId.landingBasin]!.storedAmount,
+            expected,
+            reason: '$stored',
+          );
+        }
+      },
+    );
   });
 
   group('mine progress decoding', () {
@@ -1624,7 +1875,7 @@ void main() {
       ];
       for (final mine in cases) {
         await expectRecovered(
-          _rawWithMine(_rawDocument(nowUtc: now), mine),
+          _rawWithMine(_rawDocument(nowUtc: now), mine, index: 9),
           repository: MiningSaveRepository(),
         );
       }
@@ -1973,22 +2224,6 @@ void main() {
       'unlocked planet first site is locked': _rawDocument(nowUtc: now)
         ..['unlockedPlanetIds'] = ['homeworld', 'lunarFrontier']
         ..['activePlanetId'] = 'lunarFrontier',
-      'deployed rig above Surveying availability': _rawDocument(nowUtc: now)
-        ..['sites'] = {
-          ...(_rawDocument(nowUtc: now)['sites']! as Map<String, Object?>),
-          'landingBasin': {
-            'unlocked': true,
-            'commissioned': true,
-            'storedAmount': 0,
-            'rigPlacements': [
-              {
-                'tier': 't1',
-                'x': _surveyLockedCell.x,
-                'y': _surveyLockedCell.y,
-              },
-            ],
-          },
-        },
       'negative cargo': _rawDocument(nowUtc: now)
         ..['sites'] = {
           ...(_rawDocument(nowUtc: now)['sites']! as Map<String, Object?>),
@@ -2033,7 +2268,7 @@ void main() {
               sites[MiningSiteId.landingBasin.name]! as Map<String, Object?>,
             )
             ..['unlocked'] = true
-            ..['commissioned'] = true
+            ..['commissioned'] = false
             ..['rigPlacements'] = placements;
       sites[MiningSiteId.landingBasin.name] = landing;
       raw['technology'] = technology;
@@ -2053,10 +2288,7 @@ void main() {
     test(
       'invalid rig placements recover through the strict boundary',
       () async {
-        final surveyedCells = deployableMiningCells(
-          _landingSite,
-          surveyingLevel: 2,
-        );
+        final surveyedCells = deployableMiningCells(_landingSite, openBands: 2);
         final invalid = <Map<String, Object?>>[
           rawWithLandingPlacements([
             {'tier': 't1', 'x': _landingRigCell.x, 'y': _landingRigCell.y},
@@ -2065,9 +2297,9 @@ void main() {
           rawWithLandingPlacements([
             {'tier': 't1', 'x': -1, 'y': 0},
           ]),
-          rawWithLandingPlacements([
-            {'tier': 't1', 'x': _surveyLockedCell.x, 'y': _surveyLockedCell.y},
-          ], surveying: 0),
+          // A structurally legal deeper-band placement still decodes here;
+          // the derived-depth/history rejection lives in the next step.
+
           rawWithLandingPlacements([
             for (final cell in surveyedCells.take(5))
               {'tier': 't1', 'x': cell.x, 'y': cell.y},
@@ -2110,12 +2342,12 @@ void main() {
       expect(cells.length, greaterThanOrEqualTo(2));
       final initial = MiningSave.initial(nowUtc: now);
       final state = initial.copyWith(
-        technology: TechnologyLevels(surveying: target.requiredSurveyingLevel),
         sites: {
           ...initial.sites,
           MiningSiteId.landingBasin: initial.sites[MiningSiteId.landingBasin]!
               .copyWith(
-                commissioned: true,
+                commissioned: false,
+                mines: minesOpenedThrough(2),
                 rigPlacements: [
                   MiningRigPlacement(tier: RigTier.t1, cell: cells[0]),
                   MiningRigPlacement(tier: RigTier.t2, cell: cells[1]),
@@ -2130,8 +2362,16 @@ void main() {
 
       expect(loaded.state, state);
       expect(loaded.recoveredFromInvalidSave, isFalse);
-      final placement =
-          loaded.state.sites[MiningSiteId.landingBasin]!.rigPlacements.first;
+      final loadedLanding = loaded.state.sites[MiningSiteId.landingBasin]!;
+      expect(
+        SiteMiningLayout.of(
+          content: _content,
+          site: site,
+          progress: loadedLanding,
+        ).openBands,
+        greaterThanOrEqualTo(2),
+      );
+      final placement = loadedLanding.rigPlacements.first;
       expect(
         uniqueAdjacentDeposit(deposits: site.deposits, cell: placement.cell),
         target,
@@ -2158,48 +2398,49 @@ void main() {
       final raw = rawWithLandingPlacements([
         for (final cell in cells.take(3))
           {'tier': 't1', 'x': cell.x, 'y': cell.y},
-      ], surveying: target.requiredSurveyingLevel);
+      ]);
 
       await expectRecovered(raw);
     });
 
-    test(
-      'Surveying-gated placements round-trip at their required level',
-      () async {
-        final initial = MiningSave.initial(nowUtc: now);
-        for (final level in [1, 2]) {
-          final target = _landingSite.deposits.firstWhere(
-            (deposit) => deposit.requiredSurveyingLevel == level,
-          );
-          final cell = _landingSite.perimeterCellsByDeposit[target]!.first;
-          final state = initial.copyWith(
-            technology: TechnologyLevels(surveying: level),
-            sites: {
-              ...initial.sites,
-              MiningSiteId.landingBasin: initial
-                  .sites[MiningSiteId.landingBasin]!
-                  .copyWith(
-                    commissioned: true,
-                    rigPlacements: [
-                      MiningRigPlacement(tier: RigTier.t1, cell: cell),
-                    ],
-                  ),
-            },
-          );
-          final repository = MiningSaveRepository();
+    test('structurally valid deeper-band placements round-trip', () async {
+      final initial = MiningSave.initial(nowUtc: now);
+      for (final size in [2, 3]) {
+        final target = _landingSite.deposits.firstWhere(
+          (deposit) => deposit.size == size,
+        );
+        final cell = _landingSite.perimeterCellsByDeposit[target]!.first;
+        final state = initial.copyWith(
+          sites: {
+            ...initial.sites,
+            MiningSiteId.landingBasin: initial.sites[MiningSiteId.landingBasin]!
+                .copyWith(
+                  commissioned: false,
+                  mines: minesOpenedThrough(size),
+                  rigPlacements: [
+                    MiningRigPlacement(tier: RigTier.t1, cell: cell),
+                  ],
+                ),
+          },
+        );
+        final repository = MiningSaveRepository();
 
-          await repository.save(state);
-          final loaded = await repository.load(nowUtc: now);
+        await repository.save(state);
+        final loaded = await repository.load(nowUtc: now);
 
-          expect(
-            loaded.recoveredFromInvalidSave,
-            isFalse,
-            reason: 'level $level',
-          );
-          expect(loaded.state, state, reason: 'level $level');
-        }
-      },
-    );
+        expect(loaded.recoveredFromInvalidSave, isFalse, reason: 'size $size');
+        expect(loaded.state, state, reason: 'size $size');
+        expect(
+          SiteMiningLayout.of(
+            content: _content,
+            site: _landingSite,
+            progress: loaded.state.sites[MiningSiteId.landingBasin]!,
+          ).openBands,
+          greaterThanOrEqualTo(size),
+          reason: 'size $size target band must be open',
+        );
+      }
+    });
 
     test('valid placements decode in order into an immutable list', () async {
       final cells = [_landingRigCell, _secondPocketRigCell];

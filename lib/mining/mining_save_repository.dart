@@ -7,6 +7,7 @@ import 'package:horologium/mining/mining_amount.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/mining_state.dart';
+import 'package:horologium/mining/site_mining_layout.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 import 'package:shared_preferences_platform_interface/types.dart';
 
@@ -436,17 +437,15 @@ class MiningSaveRepository {
       if (remaindersRaw != null && (!unlocked || !planetUnlocked)) {
         throw FormatException('locked site ${id.name} cannot have remainders');
       }
-      final rigPlacements = _decodeRigPlacements(
+      final decodedPlacements = _decodeRigPlacements(
         siteRaw['rigPlacements'],
         definition,
-        technology,
       );
-      final deployedRigs = rigPlacements
-          .map((placement) => placement.tier)
-          .toList();
+      final rigPlacements = decodedPlacements.placements;
+      final contributions = decodedPlacements.contributions;
       final capacity = content.effectiveSiteCapacity(
         id,
-        deployedRigs,
+        contributions,
         logistics,
       );
       final remainders = _decodeRemainders(
@@ -454,12 +453,13 @@ class MiningSaveRepository {
         definition,
         cargoAllowed: capacity > 0,
       );
-      final mines = _decodeMines(
+      final decodedMines = _decodeMines(
         siteRaw['mines'],
         definition,
         mustBePristine: !unlocked || !planetUnlocked,
         hpRemainders: remainders?.hp,
       );
+      final mines = decodedMines.mines;
       if (!unlocked &&
           (commissioned ||
               storedAmount != 0 ||
@@ -481,7 +481,7 @@ class MiningSaveRepository {
           );
         }
       }
-      sites[id] = SiteProgress(
+      final progress = SiteProgress(
         unlocked: unlocked,
         commissioned: commissioned,
         storedAmount: normalizedStored,
@@ -489,6 +489,50 @@ class MiningSaveRepository {
         mines: mines,
         cargoRemainder: cargoRemainder,
       );
+      // Depth comes from the decoded exhaustion history. The validated
+      // placement targets are reused for both checks, so no second spatial
+      // evaluation runs here.
+      final openBands = SiteMiningLayout.openBandsOf(
+        site: definition,
+        progress: progress,
+      );
+      for (final contribution in contributions) {
+        if (!isMiningBandOpen(
+          footprint: contribution.depositSize,
+          openBands: openBands,
+        )) {
+          throw FormatException(
+            'site ${id.name} has a placement in a closed depth band',
+          );
+        }
+        if (contribution.depositSize == MiningBand.motherlode.footprint &&
+            !commissioned) {
+          throw FormatException(
+            'site ${id.name} has a Motherlode placement without commissioning',
+          );
+        }
+      }
+      for (var index = 0; index < definition.deposits.length; index++) {
+        if (!isMiningBandOpen(
+              footprint: definition.deposits[index].size,
+              openBands: openBands,
+            ) &&
+            !decodedMines.pristine[index]) {
+          throw FormatException(
+            'site ${id.name} mine $index is closed but not pristine',
+          );
+        }
+      }
+      if (commissioned &&
+          !isMiningBandOpen(
+            footprint: MiningBand.motherlode.footprint,
+            openBands: openBands,
+          )) {
+        throw FormatException(
+          'site ${id.name} cannot be commissioned without an open Motherlode',
+        );
+      }
+      sites[id] = progress;
     }
     return sites;
   }
@@ -552,7 +596,7 @@ class MiningSaveRepository {
     return (cargo: cargo, hp: hp);
   }
 
-  List<MineProgress> _decodeMines(
+  ({List<MineProgress> mines, List<bool> pristine}) _decodeMines(
     Object? raw,
     MiningSiteDefinition definition, {
     required bool mustBePristine,
@@ -569,6 +613,7 @@ class MiningSaveRepository {
     }
 
     final decoded = <MineProgress>[];
+    final pristine = <bool>[];
     for (var index = 0; index < raw.length; index++) {
       final mine = _decodeMine(
         raw[index],
@@ -581,9 +626,15 @@ class MiningSaveRepository {
           'locked',
         );
       }
+      // Captured before normalization: closed bands accept only the canonical
+      // null-HP pristine form, exactly like MineProgress.isPristine.
+      pristine.add(mine.isPristine);
       decoded.add(_normalizeMine(mine, definition, index));
     }
-    return List<MineProgress>.unmodifiable(decoded);
+    return (
+      mines: List<MineProgress>.unmodifiable(decoded),
+      pristine: pristine,
+    );
   }
 
   MineProgress _decodeMine(
@@ -737,11 +788,11 @@ class MiningSaveRepository {
     return mine;
   }
 
-  List<MiningRigPlacement> _decodeRigPlacements(
-    Object? raw,
-    MiningSiteDefinition definition,
-    TechnologyLevels technology,
-  ) {
+  ({
+    List<MiningRigPlacement> placements,
+    List<MiningRigContribution> contributions,
+  })
+  _decodeRigPlacements(Object? raw, MiningSiteDefinition definition) {
     if (raw is! List<Object?>) {
       throw FormatException(
         'site ${definition.id.name} rigPlacements must be a list',
@@ -754,6 +805,7 @@ class MiningSaveRepository {
       );
     }
     final decoded = <MiningRigPlacement>[];
+    final contributions = <MiningRigContribution>[];
     for (final entryRaw in raw) {
       if (entryRaw is! Map<String, Object?>) {
         throw FormatException(
@@ -790,7 +842,9 @@ class MiningSaveRepository {
         deposits: definition.deposits,
         occupiedRigCells: decoded.map((placement) => placement.cell),
         candidate: cell,
-        surveyingLevel: technology.surveying,
+        // Structural validation always sees every band; the depth/history
+        // rules decode the derived openBands next.
+        openBands: MiningBand.values.length,
         maxRigCount: MiningContentRegistry.maxDeployedRigsPerSite,
       );
       if (!result.isAllowed) {
@@ -799,8 +853,10 @@ class MiningSaveRepository {
         );
       }
       decoded.add(MiningRigPlacement(tier: tier, cell: cell));
+      // Reuse the validated target for weighted capacity and the depth check.
+      contributions.add((tier: tier, depositSize: result.target!.size));
     }
-    return decoded;
+    return (placements: decoded, contributions: contributions);
   }
 
   RigTier? _decodeRigTier(Object? raw) {

@@ -2,18 +2,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:horologium/mining/mining_grid.dart';
 
 void main() {
-  const target = MiningDepositDefinition(
-    x: 3,
-    y: 3,
-    size: 1,
-    requiredSurveyingLevel: 0,
-  );
+  const target = MiningDepositDefinition(x: 3, y: 3, size: 1);
   const deposits = [target];
 
   MiningPlacementResult placement(
     MiningGridCell candidate, {
     Iterable<MiningGridCell> occupied = const [],
-    int surveying = 5,
+    int openBands = 4,
     List<MiningDepositDefinition> authored = deposits,
   }) => evaluateMiningPlacement(
     gridWidth: 8,
@@ -21,7 +16,7 @@ void main() {
     deposits: authored,
     occupiedRigCells: occupied,
     candidate: candidate,
-    surveyingLevel: surveying,
+    openBands: openBands,
     maxRigCount: 4,
   );
 
@@ -33,12 +28,7 @@ void main() {
 
   test('deposit capacity is its authored width, not its perimeter length', () {
     for (final size in [1, 2, 3, 4]) {
-      final deposit = MiningDepositDefinition(
-        x: 2,
-        y: 2,
-        size: size,
-        requiredSurveyingLevel: 0,
-      );
+      final deposit = MiningDepositDefinition(x: 2, y: 2, size: size);
       final perimeter = miningPerimeterCells(
         gridWidth: 8,
         gridHeight: 8,
@@ -52,12 +42,7 @@ void main() {
 
   test('a deposit admits at most its width in rigs', () {
     for (final size in [1, 2, 3, 4]) {
-      final deposit = MiningDepositDefinition(
-        x: 2,
-        y: 2,
-        size: size,
-        requiredSurveyingLevel: 0,
-      );
+      final deposit = MiningDepositDefinition(x: 2, y: 2, size: size);
       final cells = miningPerimeterCells(
         gridWidth: 8,
         gridHeight: 8,
@@ -70,7 +55,7 @@ void main() {
         deposits: [deposit],
         occupiedRigCells: cells.take(index),
         candidate: cells[index],
-        surveyingLevel: 0,
+        openBands: size,
         maxRigCount: 10,
       );
 
@@ -91,13 +76,8 @@ void main() {
     }
   });
 
-  test('Surveying rejection precedes the deposit capacity rejection', () {
-    const locked = MiningDepositDefinition(
-      x: 3,
-      y: 3,
-      size: 1,
-      requiredSurveyingLevel: 3,
-    );
+  test('band rejection precedes the deposit capacity rejection', () {
+    const locked = MiningDepositDefinition(x: 3, y: 3, size: 2);
     final cells = miningPerimeterCells(
       gridWidth: 8,
       gridHeight: 8,
@@ -105,32 +85,52 @@ void main() {
       target: locked,
     ).toList();
 
+    // Fill both seam slots first: the band lock must win over mineAtCapacity.
     final result = evaluateMiningPlacement(
       gridWidth: 8,
       gridHeight: 8,
       deposits: const [locked],
-      occupiedRigCells: [cells.first],
-      candidate: cells[1],
-      surveyingLevel: 0,
+      occupiedRigCells: [cells[0], cells[1]],
+      candidate: cells[2],
+      openBands: 1,
       maxRigCount: 10,
     );
 
-    expect(result.rejection, MiningPlacementRejection.surveyingLocked);
+    expect(result.rejection, MiningPlacementRejection.bandLocked);
+    expect(result.target, locked);
+  });
+
+  test('each band opens when its footprint fits the open depth', () {
+    for (final size in [1, 2, 3, 4]) {
+      final deposit = MiningDepositDefinition(x: 3, y: 3, size: size);
+      final cell = miningPerimeterCells(
+        gridWidth: 8,
+        gridHeight: 8,
+        deposits: [deposit],
+        target: deposit,
+      ).first;
+      for (var openBands = 0; openBands <= 4; openBands++) {
+        final result = evaluateMiningPlacement(
+          gridWidth: 8,
+          gridHeight: 8,
+          deposits: [deposit],
+          occupiedRigCells: const [],
+          candidate: cell,
+          openBands: openBands,
+          maxRigCount: 4,
+        );
+        expect(
+          result.rejection,
+          size <= openBands ? isNull : MiningPlacementRejection.bandLocked,
+          reason: 'size $size openBands $openBands',
+        );
+      }
+    }
   });
 
   test('another deposit remains legal after the first caps', () {
-    const first = MiningDepositDefinition(
-      x: 1,
-      y: 1,
-      size: 1,
-      requiredSurveyingLevel: 0,
-    );
-    const second = MiningDepositDefinition(
-      x: 5,
-      y: 1,
-      size: 1,
-      requiredSurveyingLevel: 0,
-    );
+    const first = MiningDepositDefinition(x: 1, y: 1, size: 1);
+    const second = MiningDepositDefinition(x: 5, y: 1, size: 1);
     const firstCell = MiningGridCell(1, 0);
     const secondCell = MiningGridCell(5, 0);
 
@@ -178,7 +178,7 @@ void main() {
       deposits: deposits,
       occupiedRigCells: const [MiningGridCell(3, 2)],
       candidate: const MiningGridCell(2, 3),
-      surveyingLevel: 0,
+      openBands: 1,
       maxRigCount: 4,
     );
     expect(second.isAllowed, isFalse);
@@ -187,7 +187,7 @@ void main() {
   });
 
   test('placement returns the unique target', () {
-    final result = placement(const MiningGridCell(3, 2), surveying: 0);
+    final result = placement(const MiningGridCell(3, 2), openBands: 1);
     expect(result.isAllowed, isTrue);
     expect(result.target, target);
   });
@@ -209,7 +209,7 @@ void main() {
       placement(const MiningGridCell(-1, 0)).rejection,
       MiningPlacementRejection.outsideGrid,
     );
-    final depositCell = placement(const MiningGridCell(3, 3), surveying: 0);
+    final depositCell = placement(const MiningGridCell(3, 3), openBands: 1);
     expect(depositCell.rejection, MiningPlacementRejection.depositCell);
     expect(depositCell.target, target);
     expect(
@@ -224,40 +224,30 @@ void main() {
       MiningPlacementRejection.noAdjacentDeposit,
     );
     const ambiguous = [
-      MiningDepositDefinition(x: 3, y: 3, size: 1, requiredSurveyingLevel: 0),
-      MiningDepositDefinition(x: 3, y: 1, size: 1, requiredSurveyingLevel: 0),
+      MiningDepositDefinition(x: 3, y: 3, size: 1),
+      MiningDepositDefinition(x: 3, y: 1, size: 1),
     ];
     expect(
       placement(const MiningGridCell(3, 2), authored: ambiguous).rejection,
       MiningPlacementRejection.ambiguousAdjacentDeposit,
     );
-    const locked = MiningDepositDefinition(
-      x: 3,
-      y: 3,
-      size: 1,
-      requiredSurveyingLevel: 3,
-    );
+    const deeper = MiningDepositDefinition(x: 3, y: 3, size: 2);
     expect(
       placement(
         const MiningGridCell(3, 2),
-        surveying: 0,
-        authored: [locked],
+        openBands: 1,
+        authored: [deeper],
       ).rejection,
-      MiningPlacementRejection.surveyingLocked,
+      MiningPlacementRejection.bandLocked,
     );
   });
 
   test('placement rejection messages are shared and exhaustive', () {
     const ambiguous = [
-      MiningDepositDefinition(x: 3, y: 3, size: 1, requiredSurveyingLevel: 0),
-      MiningDepositDefinition(x: 3, y: 1, size: 1, requiredSurveyingLevel: 0),
+      MiningDepositDefinition(x: 3, y: 3, size: 1),
+      MiningDepositDefinition(x: 3, y: 1, size: 1),
     ];
-    const locked = MiningDepositDefinition(
-      x: 3,
-      y: 3,
-      size: 1,
-      requiredSurveyingLevel: 3,
-    );
+    const deeper = MiningDepositDefinition(x: 3, y: 3, size: 2);
     final cases = <MiningPlacementResult, String>{
       placement(
         const MiningGridCell(3, 2),
@@ -278,18 +268,11 @@ void main() {
           'Place the rig next to a resource.',
       placement(const MiningGridCell(3, 2), authored: ambiguous):
           'Place the rig next to a single resource.',
-      placement(const MiningGridCell(3, 2), surveying: 0, authored: [locked]):
-          'Requires Surveying 3.',
+      placement(const MiningGridCell(3, 2), openBands: 1, authored: [deeper]):
+          'Exhaust mines in the previous band to dig deeper.',
       placement(
         const MiningGridCell(2, 1),
-        authored: const [
-          MiningDepositDefinition(
-            x: 1,
-            y: 1,
-            size: 1,
-            requiredSurveyingLevel: 0,
-          ),
-        ],
+        authored: const [MiningDepositDefinition(x: 1, y: 1, size: 1)],
         occupied: const [MiningGridCell(1, 0)],
       ): 'This resource already has its maximum rigs.',
     };

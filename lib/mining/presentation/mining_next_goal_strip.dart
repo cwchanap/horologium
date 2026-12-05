@@ -70,6 +70,21 @@ class MiningNextGoalStrip extends StatelessWidget {
               fontWeight: FontWeight.w800,
             ),
           );
+    // Own suffix, outside the ellipsized sentence: the compact row must never
+    // swallow the authored completion reward.
+    final rewardLabel = goal.rewardLabel;
+    final reward = rewardLabel == null
+        ? null
+        : Text(
+            rewardLabel,
+            key: const Key('next-goal-reward'),
+            maxLines: 1,
+            style: const TextStyle(
+              color: MiningTheme.accent,
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+            ),
+          );
 
     // Landscape has the width for one line. Portrait gives the title its own
     // full-width line and shares the detail line with the cash label, so the
@@ -90,6 +105,7 @@ class MiningNextGoalStrip extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
+              if (reward != null) ...[const SizedBox(width: 6), reward],
               if (cash != null) ...[const SizedBox(width: 6), cash],
             ],
           )
@@ -117,7 +133,30 @@ class MiningNextGoalStrip extends StatelessWidget {
                       style: detailStyle,
                     ),
                   ),
-                  if (cash != null) ...[const SizedBox(width: 6), cash],
+                  if (reward != null && cash != null) ...[
+                    const SizedBox(width: 6),
+                    // At narrow widths two independent 150px caps can consume
+                    // the whole detail row. Stacking them costs no extra row:
+                    // the detail already reserves two lines, while their shared
+                    // width is only the wider label.
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        _SuffixCap(child: reward),
+                        _SuffixCap(child: cash),
+                      ],
+                    ),
+                  ] else ...[
+                    if (reward != null) ...[
+                      const SizedBox(width: 6),
+                      _SuffixCap(child: reward),
+                    ],
+                    if (cash != null) ...[
+                      const SizedBox(width: 6),
+                      _SuffixCap(child: cash),
+                    ],
+                  ],
                 ],
               ),
             ],
@@ -176,6 +215,26 @@ class MiningNextGoalStrip extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Caps a portrait suffix label at the width production Orbitron needs today
+/// (cash 139.7, reward 72.4 at 1.3 scale), so an unusually wide glyph or a
+/// longer amount scales down instead of overflowing the shared detail row.
+/// The current content renders at its natural width; only wider text scales.
+class _SuffixCap extends StatelessWidget {
+  const _SuffixCap({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: const BoxConstraints(maxWidth: 150),
+    child: FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerRight,
+      child: child,
+    ),
+  );
 }
 
 /// Static fill with no implicit animation, so reduced motion needs no case.

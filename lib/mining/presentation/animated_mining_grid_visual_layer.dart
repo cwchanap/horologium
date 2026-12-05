@@ -555,12 +555,12 @@ class _AnimatedMiningGridVisualLayerState
             fit: BoxFit.contain,
             gaplessPlayback: true,
             errorBuilder: (context, error, stackTrace) => const SizedBox(),
-            // Mined art stays full; surveyed-but-unmined dims; unsurveyed
-            // dims further so locked resources read differently from
-            // surveyed peers without floating lock badges.
+            // Mined art stays full; open-but-unmined dims; closed bands dim
+            // further so locked resources read differently from open peers
+            // without floating lock badges.
             opacity: deposit.minerCount > 0
                 ? null
-                : AlwaysStoppedAnimation(deposit.isSurveyed ? .62 : .35),
+                : AlwaysStoppedAnimation(deposit.isOpen ? .62 : .35),
           ),
         ),
       );
@@ -599,31 +599,29 @@ class _AnimatedMiningGridVisualLayerState
       child: ExcludeSemantics(
         child: Opacity(
           opacity: (1 - tail).clamp(0.0, 1.0),
-          child: Text(
-            '-${_formatDamage(damage)}',
-            textAlign: TextAlign.center,
-            // Scene-space chrome like the chip it clears: text scale must not
-            // grow the label past the fixed clearance above the chip band.
-            textScaler: TextScaler.noScaling,
-            style: const TextStyle(
-              color: MiningTheme.primaryText,
-              fontSize: 11,
-              fontWeight: FontWeight.w900,
-              shadows: [Shadow(color: Colors.black, blurRadius: 3)],
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.center,
+            child: Text(
+              '-${formatMiningUnits(damage, hpPrecision: true)}',
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              // Scene-space chrome like the chip it clears: text scale must
+              // not grow the label past the fixed clearance above the chip
+              // band. FittedBox keeps a long grouped/compact value inside the
+              // fixed 48px box.
+              textScaler: TextScaler.noScaling,
+              style: const TextStyle(
+                color: MiningTheme.primaryText,
+                fontSize: 11,
+                fontWeight: FontWeight.w900,
+                shadows: [Shadow(color: Colors.black, blurRadius: 3)],
+              ),
             ),
           ),
         ),
       ),
     );
-  }
-
-  String _formatDamage(double damage) {
-    if (damage <= 0) return '0';
-    // A real non-zero loss below one decimal must never render as -0.0.
-    if (damage < .1) return '<0.1';
-    return damage == damage.roundToDouble()
-        ? damage.toStringAsFixed(0)
-        : damage.toStringAsFixed(1);
   }
 
   @override
