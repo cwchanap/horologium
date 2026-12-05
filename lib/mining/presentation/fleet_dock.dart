@@ -429,12 +429,11 @@ class _FleetDockState extends State<FleetDock> {
           claim: claim,
           dataBuilder: (binding) => MiningRigDragData.dock(binding, bayId, rig),
           onClaim: (binding) => _claimBayDrag(bayId, binding),
+          onDragAborted: (_) => _endBayDrag(bayId),
           affinity: _appliedAffinity,
           maxSimultaneousDrags: _canStartDrag ? 1 : 0,
           dragAnchorStrategy: (draggable, context, position) {
-            widget.onDragPointer?.call(
-              _dragPointer.anchor(position, axis: _appliedAffinity),
-            );
+            widget.onDragPointer?.call(_dragPointer.anchor(position));
             return Offset.zero;
           },
           onDragUpdate: (details) =>
