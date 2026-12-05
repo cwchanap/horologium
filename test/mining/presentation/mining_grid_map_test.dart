@@ -299,20 +299,28 @@ class _DragMapHarnessState extends State<_DragMapHarness> {
   MiningRigDragSource? ended;
   MiningGridCell? hovered;
   final dropped = <MiningGridCell>[];
+  late MineSiteView _view;
 
   @override
   void initState() {
     super.initState();
     source = widget.initialSource;
+    _view = widget.view;
   }
 
-  void restoreSource(MiningRigDragSource next) {
-    setState(() => source = next);
+  /// Repaints with a fresh view, mirroring a shell refresh tick without
+  /// replacing the drag wrapper.
+  void refreshView(MineSiteView view) => setState(() => _view = view);
+
+  MiningRigDragSource? _resolve(MiningRigDragClaim claim) {
+    final current = source;
+    return current != null && claim.owns(current.session) ? current : null;
   }
 
   @override
   void didUpdateWidget(covariant _DragMapHarness oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _view = widget.view;
     if (oldWidget.initialSource?.session != widget.initialSource?.session) {
       source = widget.initialSource;
     }
@@ -320,12 +328,13 @@ class _DragMapHarnessState extends State<_DragMapHarness> {
 
   @override
   Widget build(BuildContext context) => MiningGridMap(
-    view: widget.view,
+    view: _view,
     onCellTap: widget.onCellTap ?? (_) {},
     impactSequence: 0,
     reducedMotion: true,
     upperHudHitRect: widget.upperHudHitRect,
     dragSource: source,
+    resolveDragSource: _resolve,
     hoveredCell: widget.hoveredCell ?? hovered,
     onDragStart: (next) {
       setState(() => source = next);
@@ -3015,8 +3024,31 @@ void main() {
       expect(harness.source!.cell, cell);
       expect(harness.source!.tier, RigTier.t1);
       expect(harness.source!.pointer, 55);
-      expect(find.byKey(const Key('mining-rig-drag-ghost')), findsOneWidget);
-      expect(find.byKey(const Key('mining-rig-drag-0-14')), findsOneWidget);
+      final source = harness.source!;
+      final wrapper = tester.element(
+        find.byKey(const Key('mining-rig-drag-0-14')),
+      );
+      final ghost = tester.element(
+        find.byKey(const Key('mining-rig-drag-ghost')),
+      );
+      harness.refreshView(
+        _view(
+          siteId,
+          rigs: const [MiningRigPlacement(tier: RigTier.t1, cell: cell)],
+        ),
+      );
+      await tester.pump();
+      expect(harness.source, same(source), reason: siteId.name);
+      expect(
+        tester.element(find.byKey(const Key('mining-rig-drag-0-14'))),
+        same(wrapper),
+        reason: 'the long-press wrapper keeps its identity across a refresh',
+      );
+      expect(
+        tester.element(find.byKey(const Key('mining-rig-drag-ghost'))),
+        same(ghost),
+        reason: 'an unrelated refresh cannot rebuild the live avatar',
+      );
 
       await gesture.cancel();
       await tester.pump();
@@ -3026,14 +3058,14 @@ void main() {
   });
 
   testWidgets('the grid target maps the scaled, scrolled pointer and rejects '
-      'the rail and clipped points', (tester) async {
+      'the rail', (tester) async {
     const cell = MiningGridCell(0, 14);
+    const targetCell = MiningGridCell(1, 14);
     final view = _view(
       MiningSiteId.landingBasin,
       rigs: const [MiningRigPlacement(tier: RigTier.t1, cell: cell)],
     );
-    final source = _dockSource(view);
-    final harness = await _pumpDragMap(tester, view, initialSource: source);
+    final harness = await _pumpDragMap(tester, view);
     await _revealCell(tester, cell);
     expect(
       _surfaceRect(tester).width / miningGridSceneWidth,
@@ -3045,49 +3077,67 @@ void main() {
     final surface = _surfaceRect(tester);
     final scale = surface.width / miningGridSceneWidth;
     final size = miningGridCellSize * scale;
-    final rect = Rect.fromLTWH(
-      surface.left + cell.x * size,
-      surface.top + cell.y * size,
+    final targetRect = Rect.fromLTWH(
+      surface.left + targetCell.x * size,
+      surface.top + targetCell.y * size,
       size,
       size,
     );
-    final offCentre = rect.topLeft + Offset(size * .25, size * .75);
-    final data = MiningRigDragData.dock(DockBayId.b1, RigTier.t1);
-    expect(
-      _gridTarget(tester).onWillAcceptWithDetails!(
-        DragTargetDetails(data: data, offset: offCentre),
-      ),
-      isTrue,
-    );
-    _gridTarget(tester).onMove!(
-      DragTargetDetails(data: data, offset: offCentre),
-    );
+    final offCentre = targetRect.topLeft + Offset(size * .25, size * .75);
+
+    var gesture = await _liftRig(tester, cell, pointer: 61);
+    expect(harness.source, isNotNull);
+    await gesture.moveTo(offCentre);
     await tester.pump();
-    expect(harness.hovered, cell);
-    await _acceptAt(tester, data, offCentre);
-    expect(harness.dropped, [cell]);
+    expect(harness.hovered, targetCell);
+    await gesture.up();
+    await tester.pump();
+    expect(harness.dropped, [targetCell]);
+    expect(harness.source, isNull);
 
     // The rail's 44dp targets are action chrome even when the pointer falls
     // through to the map target.
-    await _acceptAt(
-      tester,
-      data,
+    harness.ended = null;
+    gesture = await _liftRig(tester, cell, pointer: 62);
+    await gesture.moveTo(
       tester.getCenter(find.byKey(const Key('mining-depth-rail-seams'))),
     );
-    expect(harness.dropped, [cell]);
-    expect(harness.ended, isNotNull);
-
-    // Bounds are checked before integer conversion: a point just outside the
-    // surface must not truncate into an authored edge cell.
-    harness.restoreSource(source);
     await tester.pump();
-    harness.ended = null;
-    await _acceptAt(
-      tester,
-      data,
-      _surfaceRect(tester).bottomRight + const Offset(.5, .5),
+    expect(harness.hovered, isNull);
+    await gesture.up();
+    await tester.pump();
+    expect(harness.dropped, [targetCell]);
+    expect(harness.ended, isNotNull);
+    expect(harness.source, isNull);
+  });
+
+  testWidgets('a real release outside the scaled surface rejects without '
+      'truncating into an edge cell', (tester) async {
+    const cell = MiningGridCell(0, 14);
+    final view = _view(
+      MiningSiteId.landingBasin,
+      rigs: const [MiningRigPlacement(tier: RigTier.t1, cell: cell)],
     );
-    expect(harness.dropped, [cell]);
+    final harness = await _pumpDragMap(
+      tester,
+      view,
+      size: const Size(600, 640),
+    );
+    await _revealCell(tester, cell);
+    final map = _mapRect(tester);
+    expect(
+      _surfaceRect(tester).left,
+      greaterThan(map.left + 8),
+      reason: 'the wide viewport leaves a margin beside the 448dp scene',
+    );
+
+    final gesture = await _liftRig(tester, cell, pointer: 63);
+    await gesture.moveTo(Offset(map.left + 4, map.center.dy));
+    await tester.pump();
+    expect(harness.hovered, isNull);
+    await gesture.up();
+    await tester.pump();
+    expect(harness.dropped, isEmpty);
     expect(harness.ended, isNotNull);
   });
 
@@ -3340,18 +3390,14 @@ Future<_DragMapHarnessState> _pumpDragMap(
   return tester.state<_DragMapHarnessState>(find.byType(_DragMapHarness));
 }
 
-DragTarget<MiningRigDragData> _gridTarget(WidgetTester tester) =>
-    tester.widget<DragTarget<MiningRigDragData>>(
-      find.byKey(const Key('mining-grid-drag-target')),
-    );
-
-Future<void> _acceptAt(
+/// Long-presses the placed rig at [cell] with a real gesture and returns it.
+Future<TestGesture> _liftRig(
   WidgetTester tester,
-  MiningRigDragData data,
-  Offset offset,
-) async {
-  _gridTarget(tester).onAcceptWithDetails!(
-    DragTargetDetails<MiningRigDragData>(data: data, offset: offset),
-  );
-  await tester.pump();
+  MiningGridCell cell, {
+  int pointer = 55,
+}) async {
+  final point = await _revealCell(tester, cell);
+  final gesture = await tester.startGesture(point, pointer: pointer);
+  await tester.pump(const Duration(milliseconds: 600));
+  return gesture;
 }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -150,6 +151,7 @@ class MiningGridMap extends StatefulWidget {
     this.bandLabelClearLeft,
     this.bandLabelClearRight,
     this.dragSource,
+    this.resolveDragSource,
     this.hoveredCell,
     this.onDragStart,
     this.onDragEnd,
@@ -231,6 +233,11 @@ class MiningGridMap extends StatefulWidget {
   /// grid target transports a drop and which highlights are legal.
   final MiningRigDragSource? dragSource;
 
+  /// Resolves a payload against the shell's synchronous owner, so a drop that
+  /// completes before the shell repaints still belongs to its own gesture.
+  final MiningRigDragSource? Function(MiningRigDragClaim claim)?
+  resolveDragSource;
+
   /// Raw hovered cell owned by the screen; painted as the hovered outline.
   final MiningGridCell? hoveredCell;
 
@@ -264,12 +271,12 @@ class _MiningGridMapState extends State<MiningGridMap> {
   /// pointer through the same FittedBox transform as a physical tap.
   final GlobalKey _surfaceHitKey = GlobalKey();
 
-  /// Initiating pointer per occupied cell, recorded on pointer down so a
-  /// same-frame competing start can never reuse another finger's identity.
-  final Map<MiningGridCell, int> _cellPointers = {};
+  /// One claim per placed cell, referenced by its avatar payload.
+  final Map<MiningGridCell, MiningRigDragClaim> _cellClaims = {};
 
-  /// Placed sources this map claimed before the shell's rebuild projects them.
-  final Map<MiningGridCell, MiningRigDragSource> _localSources = {};
+  /// Pointer of the move event being dispatched, so an ordinary drag start
+  /// attributes the gesture to the finger that actually moved.
+  int? _movingPointer;
 
   bool _framed = false;
   bool _initialFrameVisible = false;
@@ -304,41 +311,42 @@ class _MiningGridMapState extends State<MiningGridMap> {
     if (widget.dragSource != null) widget.onDragHover?.call(null);
   }
 
-  /// The matching live source for a drag payload: the shell's current session
-  /// when it matches, or this map's own claim before that rebuild projects it.
-  MiningRigDragSource? _sourceForData(MiningRigDragData data) {
-    final projected = widget.dragSource;
-    if (projected != null) {
-      return data.matches(projected) ? projected : null;
-    }
-    for (final source in _localSources.values) {
-      if (data.matches(source)) return source;
-    }
-    return null;
+  MiningRigDragClaim _claimFor(MiningGridCell cell) =>
+      _cellClaims.putIfAbsent(cell, MiningRigDragClaim.new);
+
+  void _notePointerMove(PointerMoveEvent event) {
+    _movingPointer = event.pointer;
+    scheduleMicrotask(() {
+      if (_movingPointer == event.pointer) _movingPointer = null;
+    });
   }
+
+  MiningRigDragSource? _resolve(MiningRigDragClaim claim) =>
+      widget.resolveDragSource?.call(claim);
 
   void _startCellDrag(MiningGridCell cell) {
     final rig = widget.view.rigAt(cell);
-    final pointer = _cellPointers[cell];
+    final claim = _claimFor(cell);
+    final pointer = claim.nextPointer(moving: _movingPointer);
     if (rig == null || pointer == null) return;
+    final session = Object();
+    if (!claim.begin(pointer, session)) return;
     final source = MiningRigDragSource(
-      session: Object(),
+      session: session,
       pointer: pointer,
       tier: rig.placement.tier,
       siteId: widget.view.siteId,
       planetId: widget.view.planetId,
       cell: cell,
     );
-    if (widget.onDragStart?.call(source) ?? false) {
-      setState(() => _localSources[cell] = source);
-    }
+    widget.onDragStart?.call(source);
   }
 
   void _endCellDrag(MiningGridCell cell) {
-    final local = _localSources.remove(cell);
-    final source = widget.dragSource ?? local;
-    if (source == null || source.cell != cell) return;
-    widget.onDragEnd?.call(source);
+    final claim = _cellClaims[cell];
+    final source = claim == null ? null : _resolve(claim);
+    claim?.end();
+    if (source != null) widget.onDragEnd?.call(source);
   }
 
   /// Resolves a global pointer to the visible grid cell beneath it, or null
@@ -381,8 +389,8 @@ class _MiningGridMapState extends State<MiningGridMap> {
     widget.onDragHover?.call(_resolveGridCell(globalPointer));
   }
 
-  void _acceptGridDrop(MiningRigDragData data, Offset globalPointer) {
-    final source = _sourceForData(data);
+  void _acceptGridDrop(MiningRigDragClaim claim, Offset globalPointer) {
+    final source = _resolve(claim);
     if (source == null) return;
     final cell = _resolveGridCell(globalPointer);
     if (cell == null) {
@@ -1134,7 +1142,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
           // session and a concrete blocked outcome.
           onWillAcceptWithDetails: (_) => true,
           onMove: (details) {
-            if (widget.dragSource == null && _localSources.isEmpty) {
+            if (_resolve(details.data.claim) == null) {
               widget.onDragHover?.call(null);
               return;
             }
@@ -1142,7 +1150,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
           },
           onLeave: (_) => widget.onDragHover?.call(null),
           onAcceptWithDetails: (details) =>
-              _acceptGridDrop(details.data, details.offset),
+              _acceptGridDrop(details.data.claim, details.offset),
           builder: (context, _, _) => Stack(
             key: const Key('mining-grid-map'),
             children: [
@@ -2035,6 +2043,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
   Widget _rigLongPress(MineSiteRigView rig) {
     final cell = rig.placement.cell;
     final tier = rig.placement.tier;
+    final claim = _claimFor(cell);
     return Positioned(
       key: Key('mining-rig-drag-${cell.x}-${cell.y}'),
       left: cell.x * miningGridCellSize,
@@ -2042,10 +2051,8 @@ class _MiningGridMapState extends State<MiningGridMap> {
       width: miningGridCellSize,
       height: miningGridCellSize,
       child: LongPressDraggable<MiningRigDragData>(
-        data: MiningRigDragData.cell(cell, tier),
-        maxSimultaneousDrags: widget.dragSource == null && _localSources.isEmpty
-            ? 1
-            : 0,
+        data: MiningRigDragData.cell(claim, cell, tier),
+        maxSimultaneousDrags: widget.dragSource == null ? 1 : 0,
         dragAnchorStrategy: pointerDragAnchorStrategy,
         feedbackOffset: Offset.zero,
         rootOverlay: true,
@@ -2054,7 +2061,10 @@ class _MiningGridMapState extends State<MiningGridMap> {
         onDragEnd: (_) => _endCellDrag(cell),
         child: Listener(
           behavior: HitTestBehavior.opaque,
-          onPointerDown: (event) => _cellPointers[cell] = event.pointer,
+          onPointerDown: (event) => claim.down(event.pointer),
+          onPointerMove: _notePointerMove,
+          onPointerUp: (event) => claim.up(event.pointer),
+          onPointerCancel: (event) => claim.up(event.pointer),
           child: const SizedBox.expand(),
         ),
       ),

@@ -724,6 +724,13 @@ class _MiningShellState extends State<MiningShell>
     if (drag != null && drag.pointer == event.pointer) _clearRigDrag();
   }
 
+  /// The synchronous owner for a payload's gesture claim: the shell field, not
+  /// the last painted widget props, so a no-pump cross-surface drop dispatches.
+  MiningRigDragSource? _resolveRigDragClaim(MiningRigDragClaim claim) {
+    final drag = _dragSource;
+    return drag != null && claim.owns(drag.session) ? drag : null;
+  }
+
   /// Takes the matching session away from the shell before any shared action
   /// runs, so normal tap guards cannot block it and late callbacks no-op.
   bool _consumeRigDrag(MiningRigDragSource source) {
@@ -1832,6 +1839,7 @@ class _MiningShellState extends State<MiningShell>
           onRigMove: (from, to) => _handleSiteGridCellTap(to, moveFrom: from),
           onBayTap: _handleDockBayTap,
           dragSource: drag,
+          resolveDragSource: _resolveRigDragClaim,
           onDragStart: _beginRigDrag,
           onDragEnd: _endRigDrag,
           onGridDrop: _dispatchRigGridDrop,
