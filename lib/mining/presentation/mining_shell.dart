@@ -982,6 +982,9 @@ class _MiningShellState extends State<MiningShell>
     if (!explicitSource && _dragSource != null) return;
 
     if (moveFrom != null) {
+      // A live drag owns the interaction; a stale semantics node cannot
+      // dispatch a second move underneath it.
+      if (_dragSource != null) return;
       final moveView = MineSiteView.from(
         state: _controller.state,
         content: _content,
@@ -1826,6 +1829,7 @@ class _MiningShellState extends State<MiningShell>
           impactEpoch: impactEpoch,
           onMiningImpact: () => _playMiningImpact(impactEpoch),
           onGridCellTap: _handleSiteGridCellTap,
+          onRigMove: (from, to) => _handleSiteGridCellTap(to, moveFrom: from),
           onBayTap: _handleDockBayTap,
           dragSource: drag,
           onDragStart: _beginRigDrag,

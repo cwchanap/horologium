@@ -12,10 +12,12 @@ import 'package:horologium/mining/mine_site_view.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/mining_state.dart';
+import 'package:horologium/mining/presentation/fleet_dock.dart';
 import 'package:horologium/mining/presentation/mining_grid_map.dart';
 import 'package:horologium/mining/presentation/mining_hex.dart';
 import 'package:horologium/mining/presentation/mining_hud.dart';
 import 'package:horologium/mining/presentation/mining_navigation.dart';
+import 'package:horologium/mining/presentation/mining_theme.dart';
 import 'package:horologium/mining/presentation/mine_site_screen.dart';
 import 'package:horologium/mining/presentation/mining_drag.dart';
 import 'package:horologium/mining/presentation/mining_visuals.dart';
@@ -169,12 +171,14 @@ MineSiteView _siteView(
   bool isBusy = false,
   MiningSiteId siteId = MiningSiteId.landingBasin,
   MiningContentRegistry? content,
+  MiningGridCell? movingFrom,
 }) => MineSiteView.from(
   state: state,
   content: content ?? _content,
   siteId: siteId,
   selectedBayId: selectedBayId,
   isBusy: isBusy,
+  movingFrom: movingFrom,
 );
 
 FleetDockView _dockView(
@@ -210,6 +214,11 @@ Future<void> _pumpMineSite(
   double textScale = 1.3,
   bool freshMount = false,
   MiningRigDragSource? dragSource,
+  bool Function(MiningRigDragSource source)? onDragStart,
+  void Function(MiningRigDragSource source)? onDragEnd,
+  void Function(MiningRigDragSource source, MiningGridCell cell)? onGridDrop,
+  void Function(MiningRigDragSource source, DockBayId bayId)? onBayDrop,
+  void Function(MiningGridCell from, MiningGridCell to)? onRigMove,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
@@ -242,6 +251,11 @@ Future<void> _pumpMineSite(
           reducedMotion: disableAnimations,
           impactSequence: impactSequence,
           dragSource: dragSource,
+          onDragStart: onDragStart,
+          onDragEnd: onDragEnd,
+          onGridDrop: onGridDrop,
+          onBayDrop: onBayDrop,
+          onRigMove: onRigMove,
           onGridCellTap: onGridCellTap ?? (_) {},
           onBayTap: onBayTap ?? (_) {},
           onSpawnRig: onSpawnRig ?? () {},
@@ -4945,7 +4959,7 @@ void main() {
       );
       expect(tester.takeException(), isNull);
 
-      expect(find.text('1 RIG IDLE - RECALL TO REDEPLOY'), findsOneWidget);
+      expect(find.text('1 RIG IDLE - LONG-PRESS TO MOVE'), findsOneWidget);
       expect(
         find.byKey(Key('mining-rig-idle-${leftCell.x}-${leftCell.y}')),
         findsOneWidget,
@@ -4989,7 +5003,7 @@ void main() {
         dock: _dockView(sold),
       );
       expect(find.text('0/40'), findsOneWidget);
-      expect(find.text('1 RIG IDLE - RECALL TO REDEPLOY'), findsOneWidget);
+      expect(find.text('1 RIG IDLE - LONG-PRESS TO MOVE'), findsOneWidget);
     },
   );
 
@@ -5313,4 +5327,170 @@ void main() {
       reason: 'busy matches the release rejection, not the merge reason',
     );
   });
+  testWidgets('drag release copy and legal visuals come from the live view', (
+    tester,
+  ) async {
+    final rigCell = _landingRigCells.first;
+    final state = _stateWith(
+      landing: _progress(
+        commissioned: true,
+        mines: _motherlodeHistory,
+        rigs: [MiningRigPlacement(tier: RigTier.t1, cell: rigCell)],
+      ),
+    );
+    final dockView = _siteView(state, selectedBayId: DockBayId.b1);
+    final source = _screenDockSource(dockView);
+    await _pumpMineSite(
+      tester,
+      view: dockView,
+      dock: _dockView(state, selectedBayId: DockBayId.b1),
+      dragSource: source,
+    );
+    final screen = tester.state<MineSiteScreenState>(
+      find.byType(MineSiteScreen),
+    );
+
+    expect(screen.dragReleaseHint, 'RELEASE TO PLACE, UPGRADE, OR MERGE');
+    expect(
+      tester.widget<Text>(find.byKey(const Key('fleet-dock-hint'))).data,
+      'RELEASE TO PLACE, UPGRADE, OR MERGE',
+      reason: 'the existing hint row carries the steady release copy',
+    );
+
+    final freeCell = dockView.deployableCells.first;
+    screen.hoverGridCell(freeCell);
+    await tester.pump();
+    final resource = MiningContentRegistry
+        .resourceSilhouettes[dockView.definition.resource]!
+        .name
+        .toUpperCase();
+    expect(screen.dragReleaseHint, 'RELEASE TO PLACE · MINES $resource');
+
+    screen.hoverGridCell(rigCell);
+    await tester.pump();
+    expect(screen.dragReleaseHint, 'RELEASE TO UPGRADE · T1 + T1 → T2');
+
+    screen.hoverDockBay(DockBayId.b2);
+    await tester.pump();
+    expect(screen.dragReleaseHint, 'RELEASE TO MERGE · T1 + T1 → T2');
+    final hoveredHex = tester.widget<MiningHex>(
+      find
+          .ancestor(
+            of: find.byKey(const ValueKey<String>('b2')),
+            matching: find.byType(MiningHex),
+          )
+          .first,
+    );
+    expect(hoveredHex.border, MiningTheme.highlight);
+
+    screen.hoverDockBay(DockBayId.b1);
+    expect(screen.dragReleaseHint, 'Choose two different dock bays.');
+
+    // A placed source shows the move copy, the source overlay, and the recall
+    // glow on the bay strip.
+    final placedView = _siteView(state, movingFrom: rigCell);
+    final placedSource = _screenPlacedSource(placedView, rigCell);
+    await _pumpMineSite(
+      tester,
+      view: placedView,
+      dock: _dockView(state),
+      dragSource: placedSource,
+      freshMount: true,
+    );
+    expect(
+      find.byKey(Key('mining-rig-source-${rigCell.x}-${rigCell.y}')),
+      findsOneWidget,
+    );
+    expect(tester.widget<FleetDock>(find.byType(FleetDock)).recallGlow, isTrue);
+    final placedScreen = tester.state<MineSiteScreenState>(
+      find.byType(MineSiteScreen),
+    );
+    expect(placedScreen.dragReleaseHint, 'RELEASE TO MOVE OR RECALL');
+    placedScreen.hoverGridCell(placedView.movableCellsByRig[rigCell]!.first);
+    await tester.pump();
+    expect(placedScreen.dragReleaseHint, 'RELEASE TO MOVE HERE');
+    placedScreen.hoverDockBay(DockBayId.b2);
+    await tester.pump();
+    expect(placedScreen.dragReleaseHint, 'RELEASE TO RECALL');
+
+    // Landscape reuses the existing FLEET label, with no new row.
+    await _pumpMineSite(
+      tester,
+      view: _siteView(state, selectedBayId: DockBayId.b1),
+      dock: _dockView(state, selectedBayId: DockBayId.b1),
+      dragSource: _screenDockSource(dockView),
+      size: const Size(874, 402),
+      freshMount: true,
+    );
+    expect(find.text('DRAG'), findsOneWidget);
+    expect(find.text('FLEET'), findsNothing);
+  });
+
+  testWidgets('a release over HUD, disabled Sell, or the rail is excluded in '
+      'map space', (tester) async {
+    final state = _stateWith(landing: _progress(unlocked: true));
+    final view = _siteView(state);
+    final source = _screenDockSource(view);
+    final dropped = <MiningGridCell>[];
+    final ended = <MiningRigDragSource>[];
+    await _pumpMineSite(
+      tester,
+      view: view,
+      dock: _dockView(state),
+      dragSource: source,
+      onGridDrop: (_, cell) => dropped.add(cell),
+      onDragEnd: ended.add,
+    );
+    final target = tester.widget<DragTarget<MiningRigDragData>>(
+      find.byKey(const Key('mining-grid-drag-target')),
+    );
+    final data = MiningRigDragData.dock(DockBayId.b1, RigTier.t1);
+    for (final finder in [
+      find.byKey(const Key('mining-cash-chip')),
+      find.byKey(const Key('mine-site-sell')),
+      find.byKey(const Key('mining-depth-rail-seams')),
+    ]) {
+      expect(
+        finder,
+        findsOneWidget,
+        reason: '${tester.getCenter(finder)} must be measureable',
+      );
+      target.onAcceptWithDetails!(
+        DragTargetDetails<MiningRigDragData>(
+          data: data,
+          offset: tester.getCenter(finder),
+        ),
+      );
+      await tester.pump();
+    }
+    expect(dropped, isEmpty);
+    expect(ended, hasLength(3));
+  });
 }
+
+MiningRigDragSource _screenDockSource(
+  MineSiteView view, {
+  DockBayId bay = DockBayId.b1,
+  RigTier tier = RigTier.t1,
+  int pointer = 1,
+}) => MiningRigDragSource(
+  session: Object(),
+  pointer: pointer,
+  tier: tier,
+  siteId: view.siteId,
+  planetId: view.planetId,
+  bayId: bay,
+);
+
+MiningRigDragSource _screenPlacedSource(
+  MineSiteView view,
+  MiningGridCell cell, {
+  int pointer = 2,
+}) => MiningRigDragSource(
+  session: Object(),
+  pointer: pointer,
+  tier: view.rigAt(cell)!.placement.tier,
+  siteId: view.siteId,
+  planetId: view.planetId,
+  cell: cell,
+);
