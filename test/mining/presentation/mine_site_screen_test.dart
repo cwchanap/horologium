@@ -5581,6 +5581,10 @@ void main() {
       lessThan(tester.getRect(scrollable).top),
       reason: 'the first bay is scrolled out of the visible target strip',
     );
+    final releasePoint = Offset(clippedBay.center.dx, 1);
+    expect(clippedBay.contains(releasePoint), isTrue);
+    expect(tester.getRect(scrollable).top, greaterThan(releasePoint.dy));
+    expect(tester.getRect(dock).contains(releasePoint), isTrue);
 
     final visible = tester.getCenter(find.byKey(const ValueKey<String>('b2')));
     final gesture = await tester.startGesture(visible, pointer: 111);

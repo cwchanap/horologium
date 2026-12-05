@@ -2095,8 +2095,14 @@ class _MiningGridMapState extends State<MiningGridMap> {
           widget.onDragPointer?.call(_dragPointer.anchor(position));
           return Offset.zero;
         },
-        onDragUpdate: (details) =>
-            widget.onDragPointer?.call(_dragPointer.advance(details)),
+        onDragUpdate: (details) {
+          final session = claim.binding?.session;
+          if (session == null ||
+              !identical(widget.dragSource?.session, session)) {
+            return;
+          }
+          widget.onDragPointer?.call(_dragPointer.advance(details));
+        },
         feedback: MiningRigDragGhost(
           tier: tier,
           hint: widget.dragHintListenable,
