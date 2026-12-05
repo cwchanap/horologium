@@ -17,6 +17,7 @@ import 'package:horologium/mining/mining_simulation.dart';
 import 'package:horologium/mining/mining_state.dart';
 import 'package:horologium/mining/next_goal_view.dart';
 import 'package:horologium/mining/presentation/mining_drag.dart';
+import 'package:horologium/mining/presentation/mining_merge_reward.dart';
 import 'package:horologium/mining/presentation/mining_navigation.dart';
 import 'package:horologium/mining/presentation/mining_sheet_frame.dart';
 import 'package:horologium/mining/presentation/mining_settings_sheet.dart';
@@ -169,6 +170,12 @@ class _MiningShellState extends State<MiningShell>
   String? _message;
   int _messageSequence = 0;
   Timer? _messageTimer;
+
+  /// The one transient merge/upgrade reward, replaced per confirmed save and
+  /// cleared with the surface that showed it. Never persisted.
+  MiningMergeReward? _mergeReward;
+  int _mergeRewardSequence = 0;
+  Timer? _mergeRewardTimer;
   bool _initialized = false;
   bool _initializationFailed = false;
   // Set by the first paused/hidden event and cleared on resume: the only
@@ -831,6 +838,56 @@ class _MiningShellState extends State<MiningShell>
     );
   }
 
+  /// Shows one merge/upgrade reward from post-save committed state. A target
+  /// with no committed rig (stale or rejected action) never mounts one.
+  void _showMergeReward({DockBayId? bayId, MiningGridCell? cell}) {
+    final state = _controller.state;
+    final RigTier? tier;
+    if (bayId != null) {
+      tier = state.docks[state.activePlanetId]?[bayId];
+    } else {
+      tier = _rewardTierAt(cell!);
+    }
+    if (tier == null || !mounted) return;
+    final rewardTier = tier;
+    _mergeRewardTimer?.cancel();
+    setState(() {
+      _mergeReward = MiningMergeReward(
+        sequence: ++_mergeRewardSequence,
+        tier: rewardTier,
+        bayId: bayId,
+        cell: cell,
+      );
+    });
+    _mergeRewardTimer = Timer(MiningMergeRewardOverlay.duration, () {
+      assert(mounted, 'merge reward expiry fired after shell disposal');
+      if (!mounted) return;
+      setState(() => _mergeReward = null);
+    });
+  }
+
+  RigTier? _rewardTierAt(MiningGridCell cell) {
+    final site = _controller.state.sites[_openSiteId];
+    if (site == null) return null;
+    for (final placement in site.rigPlacements) {
+      if (placement.cell == cell) return placement.tier;
+    }
+    return null;
+  }
+
+  /// Cancels the reward and drops it outside a setState when the caller's
+  /// rebuild already covers the clear (surface/planet changes, disposal).
+  void _clearMergeReward({bool notify = true}) {
+    _mergeRewardTimer?.cancel();
+    _mergeRewardTimer = null;
+    if (_mergeReward == null) return;
+    if (notify && mounted) {
+      setState(() => _mergeReward = null);
+    } else {
+      _mergeReward = null;
+    }
+  }
+
   void _handleDockBayTap(DockBayId bayId, {MiningRigDragSource? source}) {
     if (!_initialized) return;
     final dragSource = source;
@@ -874,7 +931,10 @@ class _MiningShellState extends State<MiningShell>
         () => _controller.mergeDockRigs(selectedBayId, bayId),
         successMessage: 'Rigs merged.',
         sound: GameSound.merge,
-        onSuccess: (_) => _selectedBayId = bayId,
+        onSuccess: (_) {
+          _selectedBayId = bayId;
+          _showMergeReward(bayId: bayId);
+        },
       );
       return;
     }
@@ -910,7 +970,10 @@ class _MiningShellState extends State<MiningShell>
       () => _controller.mergeDockRigs(source.bayId!, targetBay),
       successMessage: 'Rigs merged.',
       sound: GameSound.merge,
-      onSuccess: (_) => _selectedBayId = targetBay,
+      onSuccess: (_) {
+        _selectedBayId = targetBay;
+        _showMergeReward(bayId: targetBay);
+      },
     );
   }
 
@@ -946,6 +1009,7 @@ class _MiningShellState extends State<MiningShell>
   void _enterSite(MiningSiteId id) {
     if (!_initialized || _controller.isBusy) return;
     _clearRigDrag();
+    _clearMergeReward(notify: false);
     unawaited(_audioManager.playSound(GameSound.tap));
     unawaited(_audioManager.maybeStartBgm());
     setState(() => _openSiteId = id);
@@ -969,6 +1033,7 @@ class _MiningShellState extends State<MiningShell>
   void _leaveSite() {
     if (!mounted) return;
     unawaited(_audioManager.playSound(GameSound.tap));
+    _clearMergeReward(notify: false);
     setState(() {
       _openSiteId = null;
       _selectedBayId = null;
@@ -1048,6 +1113,7 @@ class _MiningShellState extends State<MiningShell>
           () => _controller.upgradePlacedRig(bay, siteId, cell),
           successMessage: 'Rig upgraded.',
           sound: GameSound.merge,
+          onSuccess: (_) => _showMergeReward(cell: cell),
         );
         break;
       case MineSiteGridTapAction.blocked:
@@ -1122,6 +1188,7 @@ class _MiningShellState extends State<MiningShell>
   void _showPrimarySurface(MiningNavigationDestination destination) {
     if (!_initialized) return;
     unawaited(_audioManager.playSound(GameSound.tap));
+    _clearMergeReward(notify: false);
     setState(() {
       _selectedDestination = destination;
       _openSiteId = null;
@@ -1157,6 +1224,8 @@ class _MiningShellState extends State<MiningShell>
       if (result.isSuccess &&
           _controller.state.activePlanetId != before.activePlanetId) {
         _selectedBayId = null;
+        // A reward belongs to the surface and planet that showed it.
+        _clearMergeReward(notify: false);
       } else {
         _preserveDockSelection();
       }
@@ -1351,6 +1420,8 @@ class _MiningShellState extends State<MiningShell>
   void dispose() {
     _refreshTimer?.cancel();
     _messageTimer?.cancel();
+    _mergeRewardTimer?.cancel();
+    _mergeReward = null;
     _dragSource = null;
     _dragPointerReleased = false;
     _displayNotifier.dispose();
@@ -1840,6 +1911,7 @@ class _MiningShellState extends State<MiningShell>
           onRigMove: (from, to) => _handleSiteGridCellTap(to, moveFrom: from),
           onBayTap: _handleDockBayTap,
           dragSource: drag,
+          mergeReward: _mergeReward,
           resolveDragSource: _resolveRigDragToken,
           onDragStart: _beginRigDrag,
           onDragEnd: _endRigDrag,

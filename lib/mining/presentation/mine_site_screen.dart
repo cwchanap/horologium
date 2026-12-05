@@ -12,6 +12,7 @@ import 'package:horologium/mining/presentation/mining_drag.dart';
 import 'package:horologium/mining/presentation/mining_grid_map.dart';
 import 'package:horologium/mining/presentation/mining_hex.dart';
 import 'package:horologium/mining/presentation/mining_hud.dart';
+import 'package:horologium/mining/presentation/mining_merge_reward.dart';
 import 'package:horologium/mining/presentation/mining_navigation.dart';
 import 'package:horologium/mining/presentation/mining_theme.dart';
 import 'package:horologium/mining/presentation/mining_visuals.dart';
@@ -136,6 +137,7 @@ class MineSiteScreen extends StatefulWidget {
     this.onDestinationSelected,
     this.onRigMove,
     this.dragSource,
+    this.mergeReward,
     this.resolveDragSource,
     this.onDragStart,
     this.onDragEnd,
@@ -165,6 +167,9 @@ class MineSiteScreen extends StatefulWidget {
   /// The shell-owned drag source, read-only here. The screen keeps no second
   /// copy; hover geometry is local to the gesture targets.
   final MiningRigDragSource? dragSource;
+
+  /// The shell's one confirmed merge/upgrade reward, read-only here.
+  final MiningMergeReward? mergeReward;
 
   /// Resolves a payload's per-gesture token against the shell's synchronous
   /// owner, so a drop never depends on the screen having repainted first.
@@ -431,6 +436,7 @@ class MineSiteScreenState extends State<MineSiteScreen> {
     final impactEpoch = widget.impactEpoch;
     final onMiningImpact = widget.onMiningImpact;
     final dragSource = widget.dragSource;
+    final mergeReward = widget.mergeReward;
     final movingCell = dragSource?.cell;
     final recallGlow =
         movingCell != null && (view.rigAt(movingCell)?.canRecall ?? false);
@@ -535,6 +541,7 @@ class MineSiteScreenState extends State<MineSiteScreen> {
                   cargoGaugeHitKey: _cargoGaugeHitKey,
                   sellControlHitKey: _sellControlHitKey,
                   dragSource: dragSource,
+                  mergeReward: mergeReward,
                   hoveredCell: _hoveredCell,
                   onDragStart: widget.onDragStart,
                   onDragEnd: widget.onDragEnd,
@@ -637,6 +644,8 @@ class MineSiteScreenState extends State<MineSiteScreen> {
                         siteId: view.siteId,
                         planetId: view.planetId,
                         dragSource: dragSource,
+                        mergeReward: mergeReward,
+                        reducedMotion: reducedMotion,
                         legalHoveredBayId: legalHoveredBayId,
                         dragHint: dragHint,
                         dragHintListenable: _dragHint,
@@ -680,6 +689,8 @@ class MineSiteScreenState extends State<MineSiteScreen> {
                     siteId: view.siteId,
                     planetId: view.planetId,
                     dragSource: dragSource,
+                    mergeReward: mergeReward,
+                    reducedMotion: reducedMotion,
                     legalHoveredBayId: legalHoveredBayId,
                     dragHint: dragHint,
                     dragHintListenable: _dragHint,
@@ -731,6 +742,7 @@ class _CavernScene extends StatelessWidget {
     required this.cargoGaugeHitKey,
     required this.sellControlHitKey,
     this.dragSource,
+    this.mergeReward,
     this.resolveDragSource,
     this.hoveredCell,
     this.onDragStart,
@@ -758,6 +770,7 @@ class _CavernScene extends StatelessWidget {
   final GlobalKey cargoGaugeHitKey;
   final GlobalKey sellControlHitKey;
   final MiningRigDragSource? dragSource;
+  final MiningMergeReward? mergeReward;
   final MiningRigDragSource? Function(Object session)? resolveDragSource;
   final MiningGridCell? hoveredCell;
   final bool Function(MiningRigDragSource source)? onDragStart;
@@ -800,6 +813,7 @@ class _CavernScene extends StatelessWidget {
                 cargoGaugeHitKey: cargoGaugeHitKey,
                 sellControlHitKey: sellControlHitKey,
                 dragSource: dragSource,
+                mergeReward: mergeReward,
                 hoveredCell: hoveredCell,
                 onDragStart: onDragStart,
                 onDragEnd: onDragEnd,
@@ -888,6 +902,7 @@ class _MineCavern extends StatelessWidget {
     required this.cargoGaugeHitKey,
     required this.sellControlHitKey,
     this.dragSource,
+    this.mergeReward,
     this.resolveDragSource,
     this.hoveredCell,
     this.onDragStart,
@@ -917,6 +932,7 @@ class _MineCavern extends StatelessWidget {
   final GlobalKey cargoGaugeHitKey;
   final GlobalKey sellControlHitKey;
   final MiningRigDragSource? dragSource;
+  final MiningMergeReward? mergeReward;
   final MiningRigDragSource? Function(Object session)? resolveDragSource;
   final MiningGridCell? hoveredCell;
   final bool Function(MiningRigDragSource source)? onDragStart;
@@ -1006,6 +1022,7 @@ class _MineCavern extends StatelessWidget {
             viewportInsets: viewportInsets,
             hudHitKeys: [cashChipHitKey, cargoGaugeHitKey, sellControlHitKey],
             dragSource: dragSource,
+            mergeReward: mergeReward,
             hoveredCell: hoveredCell,
             onDragStart: onDragStart,
             onDragEnd: onDragEnd,

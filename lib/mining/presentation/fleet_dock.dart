@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:horologium/mining/fleet_dock_view.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/presentation/mining_drag.dart';
+import 'package:horologium/mining/presentation/mining_merge_reward.dart';
 import 'package:horologium/mining/presentation/mining_theme.dart';
 import 'package:horologium/mining/presentation/mining_visuals.dart';
 import 'package:horologium/mining/presentation/mining_hex.dart';
@@ -20,6 +21,8 @@ class FleetDock extends StatefulWidget {
     required this.planetId,
     this.axis = FleetDockAxis.horizontal,
     this.dragSource,
+    this.mergeReward,
+    this.reducedMotion = false,
     this.legalHoveredBayId,
     this.dragHint,
     this.dragHintListenable,
@@ -42,6 +45,13 @@ class FleetDock extends StatefulWidget {
 
   /// The shell-owned drag session, read-only here.
   final MiningRigDragSource? dragSource;
+
+  /// The shell's one confirmed merge/upgrade reward; only the target bay
+  /// mounts it.
+  final MiningMergeReward? mergeReward;
+
+  /// MediaQuery.disableAnimations for the reward's static-label mode.
+  final bool reducedMotion;
 
   /// The hovered bay only while it is a legal drop target; blocked targets keep
   /// the raw hover for their copy but no target styling.
@@ -415,6 +425,8 @@ class _FleetDockState extends State<FleetDock> {
       hovered: widget.legalHoveredBayId == bayId,
       dragSource: widget.dragSource?.bayId == bayId,
       recallTarget: widget.recallGlow,
+      reward: widget.mergeReward?.bayId == bayId ? widget.mergeReward : null,
+      reducedMotion: widget.reducedMotion,
     );
     final measured = _bayKeys[bayId]!;
     if (rig == null) {
@@ -593,6 +605,8 @@ class _BayButton extends StatelessWidget {
     this.hovered = false,
     this.dragSource = false,
     this.recallTarget = false,
+    this.reward,
+    this.reducedMotion = false,
   });
 
   final FleetDockBayView view;
@@ -600,6 +614,10 @@ class _BayButton extends StatelessWidget {
   final bool hovered;
   final bool dragSource;
   final bool recallTarget;
+
+  /// This bay's confirmed merge reward, or null.
+  final MiningMergeReward? reward;
+  final bool reducedMotion;
 
   @override
   Widget build(BuildContext context) {
@@ -672,7 +690,23 @@ class _BayButton extends StatelessWidget {
         ),
       ),
     );
-    if (!recallTarget) return hex;
+    final content = reward == null
+        ? hex
+        : Stack(
+            // The burst must escape MiningHex's own hex clipper.
+            clipBehavior: Clip.none,
+            fit: StackFit.expand,
+            children: [
+              hex,
+              Positioned.fill(
+                child: MiningMergeRewardOverlay(
+                  reward: reward!,
+                  reducedMotion: reducedMotion,
+                ),
+              ),
+            ],
+          );
+    if (!recallTarget) return content;
     // A bay-only halo: Spawn, Build and the hint row are never recall targets.
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -685,7 +719,7 @@ class _BayButton extends StatelessWidget {
           ),
         ],
       ),
-      child: hex,
+      child: content,
     );
   }
 }

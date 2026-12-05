@@ -13,6 +13,7 @@ import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/mining_state.dart';
 import 'package:horologium/mining/presentation/mining_drag.dart';
 import 'package:horologium/mining/presentation/mining_grid_map.dart';
+import 'package:horologium/mining/presentation/mining_merge_reward.dart';
 import 'package:horologium/mining/presentation/mining_visuals.dart';
 
 import '../../support/mining_visual_frames.dart';
@@ -187,6 +188,7 @@ Future<void> _pumpMap(
   double? railClearRight,
   double? railBelowClearRight,
   double? railBelowBottom,
+  MiningMergeReward? mergeReward,
   double ancestorScale = 1,
   bool pumpAfterAttach = true,
   GlobalKey? repaintBoundaryKey,
@@ -210,6 +212,7 @@ Future<void> _pumpMap(
     railClearRight: railClearRight,
     railBelowClearRight: railBelowClearRight,
     railBelowBottom: railBelowBottom,
+    mergeReward: mergeReward,
   );
   if (repaintBoundaryKey != null) {
     map = RepaintBoundary(key: repaintBoundaryKey, child: map);
@@ -3342,6 +3345,49 @@ void main() {
       reason: 'a live drag exposes no move actions',
     );
     handle.dispose();
+  });
+
+  testWidgets('mounts a confirmed upgrade reward over its target cell only', (
+    tester,
+  ) async {
+    const cell = MiningGridCell(0, 14);
+    final view = _view(
+      MiningSiteId.landingBasin,
+      rigs: const [MiningRigPlacement(tier: RigTier.t2, cell: cell)],
+    );
+    await _pumpMap(
+      tester,
+      view,
+      (_) {},
+      mergeReward: const MiningMergeReward(
+        sequence: 4,
+        tier: RigTier.t3,
+        cell: cell,
+      ),
+    );
+    final reward = find.byKey(const Key('mining-merge-reward'));
+    expect(reward, findsOneWidget);
+    expect(find.text('T3!'), findsOneWidget);
+    final surface = _surfaceRect(tester);
+    final size = _sceneScale(tester) * miningGridCellSize;
+    expect(
+      tester.getTopLeft(reward).dx,
+      closeTo(surface.left + cell.x * size, 1),
+    );
+    expect(
+      tester.getTopLeft(reward).dy,
+      closeTo(surface.top + cell.y * size, 1),
+    );
+    expect(
+      find.descendant(of: reward, matching: find.byType(Image)),
+      findsNothing,
+      reason: 'this pump runs reduced motion',
+    );
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    await _pumpMap(tester, view, (_) {});
+    expect(reward, findsNothing, reason: 'no idle reward chrome');
   });
 }
 
