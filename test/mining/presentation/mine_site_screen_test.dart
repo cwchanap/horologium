@@ -17,6 +17,7 @@ import 'package:horologium/mining/presentation/mining_hex.dart';
 import 'package:horologium/mining/presentation/mining_hud.dart';
 import 'package:horologium/mining/presentation/mining_navigation.dart';
 import 'package:horologium/mining/presentation/mine_site_screen.dart';
+import 'package:horologium/mining/presentation/mining_drag.dart';
 import 'package:horologium/mining/presentation/mining_visuals.dart';
 
 import '../../support/mining_grid_fixtures.dart';
@@ -208,6 +209,7 @@ Future<void> _pumpMineSite(
   ValueChanged<MiningNavigationDestination>? onDestinationSelected,
   double textScale = 1.3,
   bool freshMount = false,
+  MiningRigDragSource? dragSource,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
@@ -239,6 +241,7 @@ Future<void> _pumpMineSite(
           cash: 100,
           reducedMotion: disableAnimations,
           impactSequence: impactSequence,
+          dragSource: dragSource,
           onGridCellTap: onGridCellTap ?? (_) {},
           onBayTap: onBayTap ?? (_) {},
           onSpawnRig: onSpawnRig ?? () {},
@@ -5265,5 +5268,49 @@ void main() {
     await _pumpMineSite(tester, view: _siteView(state), dock: _dockView(state));
     expect(find.byKey(const Key('mine-site-idle-hint')), findsNothing);
     expect(find.byKey(const Key('mining-rig-idle-0-19')), findsNothing);
+  });
+
+  testWidgets('a busy dock view reports the busy reason over bay legality', (
+    tester,
+  ) async {
+    final state = MiningSave.initial(nowUtc: _start);
+    final source = MiningRigDragSource(
+      session: Object(),
+      pointer: 1,
+      tier: RigTier.t1,
+      siteId: MiningSiteId.landingBasin,
+      planetId: MiningPlanetId.homeworld,
+      bayId: DockBayId.b1,
+    );
+    await _pumpMineSite(
+      tester,
+      view: _siteView(state, selectedBayId: DockBayId.b1),
+      dock: _dockView(state, selectedBayId: DockBayId.b1),
+      dragSource: source,
+    );
+    final hover = tester.state<MineSiteScreenState>(
+      find.byType(MineSiteScreen),
+    );
+    hover.hoverBay(DockBayId.b2);
+    expect(
+      hover.dragHoverHint,
+      isNull,
+      reason: 'a same-tier bay merges while the live dock is idle',
+    );
+
+    // The shell republished the same live view while another mutation saves.
+    await _pumpMineSite(
+      tester,
+      view: _siteView(state, selectedBayId: DockBayId.b1, isBusy: true),
+      dock: _dockView(state, selectedBayId: DockBayId.b1, isBusy: true),
+      dragSource: source,
+    );
+
+    expect(hover.hoveredBayId, DockBayId.b2);
+    expect(
+      hover.dragHoverHint,
+      'Finishing previous action…',
+      reason: 'busy matches the release rejection, not the merge reason',
+    );
   });
 }
