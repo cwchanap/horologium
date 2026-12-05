@@ -347,7 +347,7 @@ class _DragMapHarnessState extends State<_DragMapHarness> {
       if (source?.session == ended.session) setState(() => source = null);
     },
     onGridDrop: (droppedSource, cell) => dropped.add(cell),
-    onDragHover: (cell) => setState(() => hovered = cell),
+    onDragHover: (_, cell) => setState(() => hovered = cell),
     onRigMove: widget.onRigMove,
   );
 }
