@@ -7555,6 +7555,54 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
     });
 
+    testWidgets('a consumed source is silent even while another mutation is '
+        'busy', (tester) async {
+      final repository = DelayedMiningSaveRepository();
+      await repository.save(MiningSave.initial(nowUtc: _start));
+      final effects = FakeBackgroundMusicPlayer();
+      final audio = AudioManager(
+        backgroundMusicPlayer: FakeBackgroundMusicPlayer(),
+        soundEffectPlayer: effects,
+      );
+      addTearDown(audio.dispose);
+      await pumpShell(tester, repository: repository, audioManager: audio);
+      await _enterLanding(tester);
+
+      final source = _dragDockSource(tester);
+      await _dragBegin(tester, source);
+      await shellHandles(
+        tester,
+      ).controller.mergeDockRigs(DockBayId.b1, DockBayId.b2);
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // The merge landed; a later mutation is still saving, so a live source
+      // would reject busy. This one was already consumed out of band.
+      repository.delayNextSave = true;
+      final pendingSpawn = shellHandles(tester).controller.spawnRig();
+      await repository.saveStarted.future;
+      final saves = repository.saveCount;
+
+      await _dragDropCell(tester, source, _freeLandingDeployCell);
+
+      expect(_resultPanel, findsNothing);
+      expect(
+        effects.playedAssets.where((path) => path == 'audio/reject.wav'),
+        isEmpty,
+      );
+      expect(repository.saveCount, saves);
+      expect(
+        shellHandles(
+          tester,
+        ).controller.state.sites[MiningSiteId.landingBasin]!.rigPlacements,
+        isEmpty,
+      );
+      expect(_dragMineSite(tester).dragSource, isNull);
+
+      repository.allowSave.complete();
+      await pendingSpawn;
+      await tester.pump(const Duration(milliseconds: 300));
+    });
+
     testWidgets('a stale source is consumed without mutating', (tester) async {
       final repository = CountingMiningSaveRepository();
       await repository.save(MiningSave.initial(nowUtc: _start));

@@ -211,6 +211,9 @@ class MineSiteScreenState extends State<MineSiteScreen> {
     }
     final bayId = _hoveredBayId;
     if (bayId == null) return null;
+    // The dock view's busy copy wins over any bay-specific reason, matching
+    // the release path's busy rejection for every bay drop.
+    if (widget.fleetDock.isBusy) return 'Finishing previous action…';
     if (source.bayId != null) {
       if (bayId == source.bayId) return 'Choose two different dock bays.';
       final target = widget.fleetDock.bay(bayId);
