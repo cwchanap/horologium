@@ -16,6 +16,7 @@ import 'package:horologium/mining/presentation/fleet_dock.dart';
 import 'package:horologium/mining/presentation/mining_grid_map.dart';
 import 'package:horologium/mining/presentation/mining_hex.dart';
 import 'package:horologium/mining/presentation/mining_hud.dart';
+import 'package:horologium/mining/presentation/mining_merge_reward.dart';
 import 'package:horologium/mining/presentation/mining_navigation.dart';
 import 'package:horologium/mining/presentation/mining_theme.dart';
 import 'package:horologium/mining/presentation/mine_site_screen.dart';
@@ -214,6 +215,7 @@ Future<void> _pumpMineSite(
   double textScale = 1.3,
   bool freshMount = false,
   MiningRigDragSource? dragSource,
+  MiningMergeReward? mergeReward,
   MiningRigDragSource? Function(Object session)? resolveDragSource,
   bool Function(MiningRigDragSource source)? onDragStart,
   void Function(MiningRigDragSource source)? onDragEnd,
@@ -252,6 +254,7 @@ Future<void> _pumpMineSite(
           reducedMotion: disableAnimations,
           impactSequence: impactSequence,
           dragSource: dragSource,
+          mergeReward: mergeReward,
           resolveDragSource: resolveDragSource,
           onDragStart: onDragStart,
           onDragEnd: onDragEnd,
@@ -5645,6 +5648,138 @@ void main() {
     dock.onLeave!(ownerData);
     await tester.pump();
     expect(screen.hoveredBayId, isNull);
+  });
+
+  testWidgets('mounts a bay merge reward outside the hex clip and keeps the '
+      'bay tappable', (tester) async {
+    final state = _stateWith(cash: 100);
+    DockBayId? tapped;
+    await _pumpMineSite(
+      tester,
+      view: _siteView(state),
+      dock: _dockView(state),
+      mergeReward: const MiningMergeReward(
+        sequence: 1,
+        tier: RigTier.t2,
+        bayId: DockBayId.b2,
+      ),
+      onBayTap: (bay) => tapped = bay,
+    );
+
+    final reward = find.byKey(const Key('mining-merge-reward'));
+    expect(reward, findsOneWidget);
+    expect(find.text('T2!'), findsOneWidget);
+    expect(
+      tester.getCenter(reward),
+      offsetMoreOrLessEquals(
+        tester.getCenter(find.byKey(const ValueKey<String>('b2'))),
+      ),
+    );
+    expect(
+      find.ancestor(of: reward, matching: find.byType(MiningHex)),
+      findsNothing,
+      reason: 'the burst sits outside MiningHex\u2019s hex clipper',
+    );
+    expect(tester.widget(reward), isA<IgnorePointer>());
+    expect(
+      find.descendant(of: reward, matching: find.byType(ExcludeSemantics)),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: reward,
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is Image &&
+              widget.image is AssetImage &&
+              (widget.image as AssetImage).assetName ==
+                  MiningVisuals.mergeBurst,
+        ),
+      ),
+      findsOneWidget,
+      reason: 'the reward reuses the shipped merge burst',
+    );
+
+    await tester.tapAt(tester.getCenter(reward));
+    await tester.pump();
+    expect(tapped, DockBayId.b2, reason: 'the reward never swallows a tap');
+  });
+
+  testWidgets('mounts an upgrade reward over its placed cell without '
+      'clipping or blocking the tap', (tester) async {
+    final cell = _landingRigCells.first;
+    final state = _stateWith(
+      cash: 100,
+      landing: _progress(
+        commissioned: true,
+        rigs: [MiningRigPlacement(tier: RigTier.t3, cell: cell)],
+      ),
+    );
+    MiningGridCell? tapped;
+    await _pumpMineSite(
+      tester,
+      view: _siteView(state),
+      dock: _dockView(state),
+      mergeReward: MiningMergeReward(sequence: 2, tier: RigTier.t4, cell: cell),
+      onGridCellTap: (target) => tapped = target,
+    );
+
+    final reward = find.byKey(const Key('mining-merge-reward'));
+    expect(reward, findsOneWidget);
+    expect(find.text('T4!'), findsOneWidget);
+    final surface = tester.getRect(
+      find.byKey(const Key('mining-grid-surface')),
+    );
+    final size = surface.width / miningGridSceneWidth * miningGridCellSize;
+    expect(
+      tester.getTopLeft(reward).dx,
+      closeTo(surface.left + cell.x * size, 1),
+    );
+    expect(
+      tester.getTopLeft(reward).dy,
+      closeTo(surface.top + cell.y * size, 1),
+    );
+    expect(
+      find.ancestor(of: reward, matching: find.byType(MiningHex)),
+      findsNothing,
+    );
+
+    final point = await _scrollToCell(tester, cell);
+    await tester.tapAt(point);
+    await tester.pump();
+    expect(tapped, cell, reason: 'the reward never blocks its cell');
+  });
+
+  testWidgets('reduced motion draws the static tier label without the burst', (
+    tester,
+  ) async {
+    final state = _stateWith(cash: 100);
+    await _pumpMineSite(
+      tester,
+      view: _siteView(state),
+      dock: _dockView(state),
+      disableAnimations: true,
+      mergeReward: const MiningMergeReward(
+        sequence: 3,
+        tier: RigTier.t5,
+        bayId: DockBayId.b2,
+      ),
+    );
+
+    final reward = find.byKey(const Key('mining-merge-reward'));
+    expect(reward, findsOneWidget);
+    expect(find.text('T5!'), findsOneWidget);
+    expect(
+      find.descendant(of: reward, matching: find.byType(Image)),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: reward,
+        matching: find.byType(TweenAnimationBuilder<double>),
+      ),
+      findsNothing,
+    );
   });
 }
 
