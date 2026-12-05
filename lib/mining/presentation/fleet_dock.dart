@@ -690,22 +690,23 @@ class _BayButton extends StatelessWidget {
         ),
       ),
     );
-    final content = reward == null
-        ? hex
-        : Stack(
-            // The burst must escape MiningHex's own hex clipper.
-            clipBehavior: Clip.none,
-            fit: StackFit.expand,
-            children: [
-              hex,
-              Positioned.fill(
-                child: MiningMergeRewardOverlay(
-                  reward: reward!,
-                  reducedMotion: reducedMotion,
-                ),
-              ),
-            ],
-          );
+    // The hex always occupies the same child slot so its InkWell keeps the
+    // gesture that is already down when the reward expires mid-tap.
+    final content = Stack(
+      // The burst must escape MiningHex's own hex clipper.
+      clipBehavior: Clip.none,
+      fit: StackFit.expand,
+      children: [
+        hex,
+        if (reward != null)
+          Positioned.fill(
+            child: MiningMergeRewardOverlay(
+              reward: reward!,
+              reducedMotion: reducedMotion,
+            ),
+          ),
+      ],
+    );
     if (!recallTarget) return content;
     // A bay-only halo: Spawn, Build and the hint row are never recall targets.
     return DecoratedBox(

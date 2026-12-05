@@ -9799,12 +9799,14 @@ void main() {
       expect(_dragMineSite(tester).fleetDock.selectedBayId, DockBayId.b1);
     });
 
-    testWidgets('a late success on another surface creates no reward', (
+    testWidgets('a late success on another surface creates no reward or cue', (
       tester,
     ) async {
       final repository = DelayedMiningSaveRepository();
       await repository.save(MiningSave.initial(nowUtc: _start));
-      await pumpShell(tester, repository: repository);
+      final audio = RecordingAudioManager();
+      addTearDown(audio.dispose);
+      await pumpShell(tester, repository: repository, audioManager: audio);
       await _enterLanding(tester);
       await _selectBay(tester, DockBayId.b1);
 
@@ -9825,6 +9827,11 @@ void main() {
       expect(find.byKey(const Key('site-deck-scroll')), findsOneWidget);
       expect(reward(), findsNothing);
       expect(
+        audio.count(GameSound.merge),
+        0,
+        reason: 'a late merge on a gone surface stays silent',
+      );
+      expect(
         shellHandles(
           tester,
         ).controller.state.sites[MiningSiteId.landingBasin]!.rigPlacements,
@@ -9833,6 +9840,72 @@ void main() {
       // Re-entering cannot replay the consumed reward.
       await _enterLanding(tester);
       expect(reward(), findsNothing);
+    });
+
+    testWidgets('opening Settings clears the live reward', (tester) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(MiningSave.initial(nowUtc: _start));
+      await pumpShell(tester, repository: repository);
+      await _enterLanding(tester);
+
+      await mergeTap(tester, DockBayId.b1, DockBayId.b2);
+      expect(reward(), findsOneWidget);
+
+      shellHandles(tester).openSettings();
+      await tester.pump();
+      expect(find.byKey(const Key('mining-settings-sheet')), findsOneWidget);
+      expect(reward(), findsNothing);
+      expect(_dragMineSite(tester).mergeReward, isNull);
+    });
+
+    testWidgets('opening Technology clears the live reward', (tester) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(MiningSave.initial(nowUtc: _start));
+      await pumpShell(tester, repository: repository);
+      await _enterLanding(tester);
+
+      await mergeTap(tester, DockBayId.b1, DockBayId.b2);
+      expect(reward(), findsOneWidget);
+
+      shellHandles(tester).openTechnology();
+      await tester.pump();
+      expect(find.byKey(const Key('mining-technology-sheet')), findsOneWidget);
+      expect(reward(), findsNothing);
+      expect(_dragMineSite(tester).mergeReward, isNull);
+    });
+
+    testWidgets('a merge resolving under Settings creates no reward or cue', (
+      tester,
+    ) async {
+      final repository = DelayedMiningSaveRepository();
+      await repository.save(MiningSave.initial(nowUtc: _start));
+      final audio = RecordingAudioManager();
+      addTearDown(audio.dispose);
+      await pumpShell(tester, repository: repository, audioManager: audio);
+      await _enterLanding(tester);
+      await _selectBay(tester, DockBayId.b1);
+
+      repository.delayNextSave = true;
+      await tester.tap(find.byKey(const ValueKey<String>('b2')));
+      await repository.saveStarted.future;
+      await tester.pump();
+
+      shellHandles(tester).openSettings();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('mining-settings-sheet')), findsOneWidget);
+
+      repository.allowSave.complete();
+      await tester.binding.idle();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(reward(), findsNothing);
+      expect(_dragMineSite(tester).mergeReward, isNull);
+      expect(audio.count(GameSound.merge), 0);
+      expect(
+        _dragMineSite(tester).fleetDock.selectedBayId,
+        isNull,
+        reason: 'no hidden destination selection behind the sheet',
+      );
     });
 
     testWidgets('reduced motion shows only the static tier label', (
