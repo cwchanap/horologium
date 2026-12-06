@@ -432,8 +432,30 @@ void main() {
         ),
       );
 
-      expect(goal.detail, 'Long-press to move, or use "Move to Motherlode".');
+      expect(goal.detail, 'Long-press a rig and drag it onto the Motherlode.');
       expect(goal.isCashGated, isFalse);
+    });
+
+    test('the visible Motherlode move copy never names the hidden action', () {
+      final goal = _goal(
+        _stateWith(
+          docks: {MiningPlanetId.homeworld: _dock(RigTier.t1)},
+          sites: {
+            MiningSiteId.landingBasin: _progress(
+              unlocked: true,
+              mines: _openMotherlodeHistory(),
+            ).copyWith(rigPlacements: [_rig(4), _rig(5), _rig(7), _rig(8)]),
+          },
+        ),
+      );
+
+      expect(goal.detail, isNot(contains('Move to')));
+      expect(goal.detail, isNot(contains('use "')));
+      expect(goal.accessibleAction, 'Move to Motherlode');
+      expect(
+        goal.semanticsLabel,
+        contains('Or use the "Move to Motherlode" action on a rig.'),
+      );
     });
 
     test('a direct Motherlode move fits cargo that blocks the recall', () {
@@ -455,7 +477,7 @@ void main() {
 
       // The move raises capacity from 3,600 to 6,300, so the recall's cargo
       // block never applies to the direct move.
-      expect(goal.detail, 'Long-press to move, or use "Move to Motherlode".');
+      expect(goal.detail, 'Long-press a rig and drag it onto the Motherlode.');
       expect(goal.isCashGated, isFalse);
     });
 
@@ -630,14 +652,15 @@ void main() {
       );
 
       expect(goal.title, 'Reach the Osmium Caldera Motherlode');
-      expect(goal.detail, 'Long-press to move, or use "Move to Motherlode".');
+      expect(goal.detail, 'Long-press a rig and drag it onto the Motherlode.');
       expect(goal.isCashGated, isFalse);
       expect(goal.rewardCash, 90_000_000);
       expect(goal.rewardLabel, '+90.00M');
       expect(
         goal.semanticsLabel,
         'Next goal: Reach the Osmium Caldera Motherlode. '
-        'Long-press to move, or use "Move to Motherlode". '
+        'Long-press a rig and drag it onto the Motherlode. '
+        'Or use the "Move to Motherlode" action on a rig. '
         'Mastery pays 90.00M cash.',
       );
       expect(
@@ -854,6 +877,34 @@ void main() {
       final goal = _goal(_homeworldMastered(cash: 200_000, surveying: 3));
 
       expect(goal.detail, 'Ready on the Stellar Map.');
+    });
+
+    test('a cash pair straddling a million reads in one compact family', () {
+      // Cash 150,000 against the 200,000 Lunar unlock stays grouped; against
+      // a 30,000,000 Ceres cost the same cash must not sit beside `30.00M`
+      // as a bare `150,000`.
+      final below = _goal(_homeworldMastered(cash: 150_000, surveying: 3));
+      expect(below.cashLabel, '150,000 / 200,000');
+
+      final straddling = _goal(
+        _stateWith(
+          cash: 150_000,
+          technology: const TechnologyLevels(surveying: 5),
+          unlockedPlanetIds: {
+            MiningPlanetId.homeworld,
+            MiningPlanetId.lunarFrontier,
+            MiningPlanetId.marsFrontier,
+          },
+          activePlanetId: MiningPlanetId.marsFrontier,
+          sites: {
+            ..._commissionedSites(_homeworldSites),
+            ..._commissionedSites(_lunarSites),
+            ..._commissionedSites(_marsSites),
+          },
+        ),
+      );
+      expect(straddling.cashLabel, '150.00K / 30.00M');
+      expect(straddling.semanticsLabel, contains('150.00K of 30.00M cash.'));
     });
 
     test('an inactive frontier asks the player to return to it', () {
