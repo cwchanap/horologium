@@ -67,6 +67,7 @@ class MiningNextGoalView {
     this.cashCost,
     this.sellWouldAfford = false,
     this.rewardCash,
+    this.accessibleAction,
   });
 
   final MiningGoalKind kind;
@@ -87,6 +88,10 @@ class MiningNextGoalView {
   /// cannot truncate it away.
   final int? rewardCash;
 
+  /// A screen-reader-only custom action that also reaches this goal. Only
+  /// [semanticsLabel] names it; the visible [detail] never does.
+  final String? accessibleAction;
+
   String? get rewardLabel =>
       rewardCash == null ? null : '+${formatMiningCash(rewardCash!)}';
 
@@ -104,19 +109,25 @@ class MiningNextGoalView {
   String? get cashLabel {
     final cost = cashCost;
     if (cost == null) return null;
-    return '${formatMiningCash(cash)} / ${formatMiningCash(cost)}';
+    final pair = formatMiningCashPair(cash, cost);
+    return '${pair.first} / ${pair.second}';
   }
 
   String get semanticsLabel {
     final cost = cashCost;
-    final cashPart = cost == null
+    final pair = cost == null ? null : formatMiningCashPair(cash, cost);
+    final cashPart = pair == null
         ? ''
-        : ' ${formatMiningCash(cash)} of ${formatMiningCash(cost)} cash.';
+        : ' ${pair.first} of ${pair.second} cash.';
     final reward = rewardCash;
     final rewardPart = reward == null
         ? ''
         : ' Mastery pays ${formatMiningCash(reward)} cash.';
-    return 'Next goal: $title. $detail$cashPart$rewardPart';
+    final action = accessibleAction;
+    final actionPart = action == null
+        ? ''
+        : ' Or use the "$action" action on a rig.';
+    return 'Next goal: $title. $detail$actionPart$cashPart$rewardPart';
   }
 
   /// [sellableValue] is the floored sale value across all unlocked planets
@@ -272,11 +283,13 @@ class _GoalLadder {
         return _plain(
           kind: MiningGoalKind.commissionSite,
           title: title,
-          detail: _directMoveDetail(
-            'the Motherlode',
-            directMove,
-            actionLabel: 'Move to Motherlode',
-          ),
+          detail: directMove == _DirectMoveState.cargoOnly
+              ? 'Sell cargo, then long-press a rig and drag it onto the '
+                    'Motherlode.'
+              : 'Long-press a rig and drag it onto the Motherlode.',
+          // Only screen readers have the custom move action; sighted copy
+          // never names it.
+          accessibleAction: 'Move to Motherlode',
           target: target,
           rewardCash: rewardCash,
         );
@@ -469,21 +482,10 @@ class _GoalLadder {
     return cargoOnly ? _DirectMoveState.cargoOnly : _DirectMoveState.none;
   }
 
-  String _directMoveDetail(
-    String destination,
-    _DirectMoveState move, {
-    String? actionLabel,
-  }) {
-    if (actionLabel != null) {
-      if (move == _DirectMoveState.cargoOnly) {
-        return 'Sell cargo, then long-press to move or use "$actionLabel".';
-      }
-      return 'Long-press to move, or use "$actionLabel".';
-    }
-    return move == _DirectMoveState.cargoOnly
-        ? 'Sell cargo, then long-press to move onto $destination.'
-        : 'Long-press to move onto $destination.';
-  }
+  String _directMoveDetail(String destination, _DirectMoveState move) =>
+      move == _DirectMoveState.cargoOnly
+      ? 'Sell cargo, then long-press to move onto $destination.'
+      : 'Long-press to move onto $destination.';
 
   bool _isStorageFull(
     MiningSiteDefinition site,
@@ -825,6 +827,7 @@ class _GoalLadder {
     required String detail,
     required MiningGoalTarget target,
     int? rewardCash,
+    String? accessibleAction,
   }) => MiningNextGoalView(
     kind: kind,
     title: title,
@@ -832,5 +835,6 @@ class _GoalLadder {
     target: target,
     cash: state.cash,
     rewardCash: rewardCash,
+    accessibleAction: accessibleAction,
   );
 }

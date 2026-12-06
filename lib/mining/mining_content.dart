@@ -132,6 +132,20 @@ String formatMiningCash(int amount) {
   return _groupThousands(amount);
 }
 
+/// Formats a cash pair, such as progress against a cost, in one number
+/// family. Below a million on both sides it is [formatMiningCash]; once either
+/// side reaches a million, whole thousands read `200.00K` too, so the pair
+/// never mixes `30.00M` with `200,000`.
+({String first, String second}) formatMiningCashPair(int first, int second) {
+  if (first < 1000000 && second < 1000000) {
+    return (first: formatMiningCash(first), second: formatMiningCash(second));
+  }
+  String format(int amount) => amount >= 1000 && amount < 1000000
+      ? _compactAmount(amount, 1000, 'K')
+      : formatMiningCash(amount);
+  return (first: format(first), second: format(second));
+}
+
 /// Formats a sale [multiplier] with up to two decimals, trimming trailing
 /// zeros (`×1.5`, `×1.75`, `×2`), so a tuned two-decimal multiplier never
 /// rounds to `×1.8`.
