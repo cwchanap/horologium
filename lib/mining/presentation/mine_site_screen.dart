@@ -66,6 +66,9 @@ const double _mapSellGap = 4;
 /// the bottom map row stays reachable below the rail at maximum scroll.
 const double _portraitRailSellGap = 12;
 
+/// Gap between the depth rail and the cavern's right edge (plus safe area).
+const double _mineRailRight = 8;
+
 /// Copy of the compact idle strip. A long press is the direct move gesture,
 /// so old recall-only guidance stays out of the strip.
 String mineSiteIdleHintLabel(int idleRigCount) =>
@@ -95,15 +98,24 @@ double mineSiteIdleHintHeight(TextScaler textScaler, [TextStyle? baseStyle]) {
   return height + _idleHintPadding.vertical;
 }
 
-/// Extra top-chrome height consumed by the idle strip. Zero on the shipped
-/// unlimited build, so its cash/cargo/header positions never move.
+/// Extra height the portrait top chrome moves down for the idle strip: only
+/// the part of the strip (plus its gap) that actually reaches the baseline
+/// cargo gauge. Zero at normal text sizes and on the shipped unlimited build,
+/// so the cash/cargo/Back/rail positions only move when the strip would
+/// otherwise cover them.
 double mineSiteIdleHintShift({
   required int idleRigCount,
   required TextScaler textScaler,
   TextStyle? baseStyle,
 }) => idleRigCount == 0
     ? 0
-    : mineSiteIdleHintHeight(textScaler, baseStyle) + _idleHintGap;
+    : math.max(
+        0,
+        _idleHintTop +
+            mineSiteIdleHintHeight(textScaler, baseStyle) +
+            _idleHintGap -
+            _portraitCargoTop,
+      );
 
 /// Extra height landscape chrome actually moves for the idle strip. The
 /// strip usually ends above the baseline chrome, so reserving its whole height
@@ -877,7 +889,9 @@ class _CavernScene extends StatelessWidget {
                 railBottom: landscape
                     ? constraints.maxHeight - padding.bottom
                     : sellTop! - _portraitRailSellGap,
-                railRight: landscape ? 8 : padding.right + 8,
+                railRight: landscape
+                    ? _mineRailRight
+                    : padding.right + _mineRailRight,
                 railBelowBottom: landscape
                     ? constraints.maxHeight -
                           padding.bottom -
@@ -1103,75 +1117,77 @@ class _MineCavern extends StatelessWidget {
             railBelowBottom: railBelowBottom,
             bandLabelClearLeft: actualSellLeft,
             bandLabelClearRight: actualSellRight,
+            scrim: landscape ? _landscapeScrim : _portraitScrim,
           ),
-          if (!landscape) ...[
-            const Positioned(
-              left: 0,
-              right: 0,
-              top: 0,
-              height: 180,
-              child: IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: [
-                        Color.fromRGBO(6, 10, 16, .85),
-                        Color.fromRGBO(6, 10, 16, .3),
-                        Color.fromRGBO(6, 10, 16, 0),
-                      ],
-                      stops: [0, .66, 1],
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            const Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              height: 290,
-              child: IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: [
-                        Color.fromRGBO(6, 10, 16, .95),
-                        Color.fromRGBO(6, 10, 16, .62),
-                        Color.fromRGBO(6, 10, 16, 0),
-                      ],
-                      stops: [0, .48, 1],
-                      begin: Alignment.bottomCenter,
-                      end: Alignment.topCenter,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ] else
-            const IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [
-                      Color.fromRGBO(6, 10, 16, .9),
-                      Color.fromRGBO(6, 10, 16, .28),
-                      Color.fromRGBO(6, 10, 16, .32),
-                      Color.fromRGBO(6, 10, 16, .92),
-                    ],
-                    stops: [0, .24, .62, 1],
-                    begin: Alignment.centerLeft,
-                    end: Alignment.centerRight,
-                  ),
-                ),
-              ),
-            ),
         ],
       ),
     );
   }
 }
+
+/// Edge shading over the cavern. The map paints it under the depth rail so the
+/// jump buttons keep the same full-strength look in both orientations.
+const Widget _portraitScrim = Stack(
+  fit: StackFit.expand,
+  children: [
+    Positioned(
+      left: 0,
+      right: 0,
+      top: 0,
+      height: 180,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: [
+              Color.fromRGBO(6, 10, 16, .85),
+              Color.fromRGBO(6, 10, 16, .3),
+              Color.fromRGBO(6, 10, 16, 0),
+            ],
+            stops: [0, .66, 1],
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+          ),
+        ),
+      ),
+    ),
+    Positioned(
+      left: 0,
+      right: 0,
+      bottom: 0,
+      height: 290,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: [
+              Color.fromRGBO(6, 10, 16, .95),
+              Color.fromRGBO(6, 10, 16, .62),
+              Color.fromRGBO(6, 10, 16, 0),
+            ],
+            stops: [0, .48, 1],
+            begin: Alignment.bottomCenter,
+            end: Alignment.topCenter,
+          ),
+        ),
+      ),
+    ),
+  ],
+);
+
+const Widget _landscapeScrim = DecoratedBox(
+  decoration: BoxDecoration(
+    gradient: LinearGradient(
+      colors: [
+        Color.fromRGBO(6, 10, 16, .9),
+        Color.fromRGBO(6, 10, 16, .28),
+        Color.fromRGBO(6, 10, 16, .32),
+        Color.fromRGBO(6, 10, 16, .92),
+      ],
+      stops: [0, .24, .62, 1],
+      begin: Alignment.centerLeft,
+      end: Alignment.centerRight,
+    ),
+  ),
+);
 
 class _SellControl extends StatelessWidget {
   const _SellControl({
@@ -1425,6 +1441,21 @@ double portraitMineBackBottom(double topInset, [double idleShift = 0]) =>
 /// Shared with MiningShell so a raised stepped panel stays below it.
 const double landscapeMineCargoBottom =
     _landscapeCargoTop + _landscapeCargoSize;
+
+/// Bottom edge of the landscape map's first band heading row at scroll zero:
+/// the row under the cargo gauge, at the scene scale of a [cavernWidth]-wide
+/// cavern. Shared with MiningShell so a result panel starts below it.
+double landscapeMineHeaderBottom(double cavernWidth, [double idleShift = 0]) =>
+    landscapeMineCargoBottom +
+    idleShift +
+    miningGridCellSize * math.min(1.0, cavernWidth / miningGridSceneWidth);
+
+/// Left edge of the depth-rail column in a [cavernWidth]-wide cavern whose
+/// right safe-area inset is [rightInset] (zero where the cavern already stops
+/// before it, as in landscape). Shared with MiningShell so a result panel stays
+/// left of the jump buttons.
+double mineSiteDepthRailLeft(double cavernWidth, double rightInset) =>
+    cavernWidth - rightInset - _mineRailRight - miningDepthRailWidth;
 
 /// Bottom edge of the landscape cash chip, which pins to the safe-area left.
 /// Shared with MiningShell so a result panel anchored left of the Sell stays

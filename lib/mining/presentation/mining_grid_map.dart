@@ -37,8 +37,16 @@ const double _rigChipLabelMaxWidth = miningGridCellSize - 7;
 /// small gap.
 const double miningRigChipClearance = miningRigChipHeight + 2;
 
-/// Minimum actionable depth-rail target.
+/// Preferred depth-rail target size, and its width at every size.
 const double _depthRailTargetSize = 44;
+
+/// Width of the depth-rail column, shared with the shell so its result panel
+/// stays left of the jump buttons.
+const double miningDepthRailWidth = _depthRailTargetSize;
+
+/// Shortest a vertical-column target may get before the rail gives up the
+/// column: it keeps the 30dp marker and a thumb-sized hit region.
+const double _depthRailMinTargetHeight = 36;
 const double _depthRailMarkerSize = 30;
 
 /// Dry static deposits are desaturated and dimmed rather than showing fake HP;
@@ -164,6 +172,7 @@ class MiningGridMap extends StatefulWidget {
     this.dragHintListenable,
     this.onRigMove,
     this.findIdleRig,
+    this.scrim,
   });
 
   final MineSiteView view;
@@ -285,6 +294,11 @@ class MiningGridMap extends StatefulWidget {
   /// Each notification scrolls to the next idle rig, cycling in scene reading
   /// order. The screen's idle strip raises it; the map owns where it lands.
   final Listenable? findIdleRig;
+
+  /// Non-interactive shading the screen paints over the scene and under the
+  /// depth rail, so edge gradients darken the cavern without dimming the jump
+  /// buttons they sit beside.
+  final Widget? scrim;
 
   @override
   State<MiningGridMap> createState() => _MiningGridMapState();
@@ -887,9 +901,40 @@ class _MiningGridMapState extends State<MiningGridMap> {
     }
   }
 
+  /// Shade over each locked band's rows below its heading, so closed depth
+  /// reads as unavailable while the heading keeps its unlock rule legible.
+  Iterable<Widget> _lockedBandDim() sync* {
+    for (final band in MiningBand.values) {
+      if (_isBandOpen(band)) continue;
+      final top = (band.labelRow + 1) * miningGridCellSize;
+      yield Positioned(
+        key: Key('mining-band-dim-${band.name}'),
+        left: 0,
+        top: top,
+        width: miningGridSceneWidth,
+        height: _bandBottom(band) - top,
+        child: const IgnorePointer(
+          child: ColoredBox(color: Color.fromRGBO(6, 10, 16, .5)),
+        ),
+      );
+    }
+  }
+
+  /// Scene y where [band]'s rows end: the next heading down the scene, or the
+  /// grid bottom.
+  double _bandBottom(MiningBand band) {
+    final next = _depthRailBands.indexOf(band) + 1;
+    return next < _depthRailBands.length
+        ? _depthRailBands[next].labelRow * miningGridCellSize
+        : miningGridSceneHeight;
+  }
+
   /// Non-interactive band label and locked-band depth chip on the empty
   /// gutter rows 0/7/13/18.
-  Iterable<Widget> _bandLabels(double viewportHeight) sync* {
+  Iterable<Widget> _bandLabels(
+    double viewportHeight,
+    _RailGeometry rail,
+  ) sync* {
     for (final band in MiningBand.values) {
       final open = _isBandOpen(band);
       yield Positioned(
@@ -918,7 +963,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
                   // only the Sell's span and use the wider free area beside
                   // it, so a longer yield/cap label stays full size.
                   builder: (context, child) => Padding(
-                    padding: _bandLabelInsets(band, viewportHeight),
+                    padding: _bandLabelInsets(band, viewportHeight, rail),
                     child: child,
                   ),
                   child: FittedBox(
@@ -970,7 +1015,32 @@ class _MiningGridMapState extends State<MiningGridMap> {
   /// keeps its full dark background; only its text content moves into the
   /// wider free span beside the actual Sell column, so the heading stays full
   /// size instead of shrinking into the narrow left strip.
-  EdgeInsets _bandLabelInsets(MiningBand band, double viewportHeight) {
+  EdgeInsets _bandLabelInsets(
+    MiningBand band,
+    double viewportHeight,
+    _RailGeometry rail,
+  ) {
+    final base = _sellClearInsets(band, viewportHeight);
+    // A heading row beside the right-edge jump column keeps its text left of
+    // it. Only the column does this: the compact row fallback is not a
+    // right-edge strip.
+    if (rail.width > miningDepthRailWidth || !_scrollController.hasClients) {
+      return base;
+    }
+    final scale = _sceneScale;
+    final rowTop =
+        widget.viewportInsets.top -
+        _scrollController.position.pixels +
+        band.labelRow * miningGridCellSize * scale;
+    final rowBottom = rowTop + miningGridCellSize * scale;
+    if (rowBottom <= rail.top || rowTop >= rail.top + rail.height) return base;
+    final sceneRight = _sceneLeft + miningGridSceneWidth * scale;
+    final reserve = (sceneRight - rail.left) / scale + 4;
+    if (reserve <= base.right) return base;
+    return EdgeInsets.only(left: base.left, right: reserve);
+  }
+
+  EdgeInsets _sellClearInsets(MiningBand band, double viewportHeight) {
     final sellLeft = widget.bandLabelClearLeft;
     final sellRight = widget.bandLabelClearRight;
     if (sellLeft == null ||
@@ -1030,18 +1100,28 @@ class _MiningGridMapState extends State<MiningGridMap> {
         ? math.max(cellSize, bottom - (sceneBottom - cellSize / 2))
         : 0.0;
     final targetHeight = math.max(0.0, height - bottomRowReserve);
-    final vertical = targetHeight >= 176;
+    // One column on the right edge whenever four targets fit above the
+    // reserved bottom row: full 44dp targets with spreading gaps when roomy,
+    // shrinking toward the 36dp floor on a short portrait screen. Only below
+    // that floor does the compact row fallback below take over.
+    final vertical = targetHeight >= 4 * _depthRailMinTargetHeight;
+    final targetExtent = vertical
+        ? (targetHeight / 4).clamp(
+            _depthRailMinTargetHeight,
+            _depthRailTargetSize,
+          )
+        : _depthRailTargetSize;
     final clearRight =
         widget.railClearRight ?? viewportWidth - widget.railRight;
     final rowSpace = math.max(0.0, clearRight - widget.viewportInsets.left);
     final gap = vertical
-        ? ((targetHeight - 176) / 3).clamp(0.0, 16.0)
+        ? ((targetHeight - 4 * _depthRailTargetSize) / 3).clamp(0.0, 16.0)
         : ((rowSpace - 4 * _depthRailTargetSize) / 3).clamp(0.0, 8.0);
     final railWidth = vertical
         ? _depthRailTargetSize
         : 4 * _depthRailTargetSize + 3 * gap;
     final railHeight = vertical
-        ? math.min(targetHeight, 176 + gap * 3)
+        ? 4 * targetExtent + 3 * gap
         : _depthRailTargetSize;
     final stripClearRight =
         widget.railBelowClearRight ??
@@ -1086,9 +1166,9 @@ class _MiningGridMapState extends State<MiningGridMap> {
             )
           : Rect.fromLTWH(
               left,
-              railTop + index * (_depthRailTargetSize + spacing),
+              railTop + index * (targetExtent + spacing),
               _depthRailTargetSize,
-              _depthRailTargetSize,
+              targetExtent,
             );
       targets.add((
         band: band,
@@ -1122,14 +1202,14 @@ class _MiningGridMapState extends State<MiningGridMap> {
             Positioned(
               left: target.rect.left - geometry.left,
               top: target.rect.top - geometry.top,
-              child: _depthRailButton(target.band),
+              child: _depthRailButton(target.band, target.rect.height),
             ),
         ],
       ),
     );
   }
 
-  Widget _depthRailButton(MiningBand band) {
+  Widget _depthRailButton(MiningBand band, double height) {
     final open = _isBandOpen(band);
     final label = open
         ? 'Jump to ${band.label} band'
@@ -1145,7 +1225,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
       child: SizedBox(
         key: _railHitKeys[band],
         width: _depthRailTargetSize,
-        height: _depthRailTargetSize,
+        height: height,
         // One focus stop per band: the IconButton owns traversal, the built-in
         // focus highlight, and Enter/Space activation.
         child: IconButton(
@@ -1356,7 +1436,11 @@ class _MiningGridMapState extends State<MiningGridMap> {
                                           child: _objectLayer(),
                                         ),
                                       ),
-                                      ..._bandLabels(constraints.maxHeight),
+                                      ..._lockedBandDim(),
+                                      ..._bandLabels(
+                                        constraints.maxHeight,
+                                        railGeometry,
+                                      ),
                                       Positioned.fill(
                                         child: IgnorePointer(
                                           child: CustomPaint(
@@ -1470,6 +1554,8 @@ class _MiningGridMapState extends State<MiningGridMap> {
                   ),
                 ),
               ),
+              if (widget.scrim case final scrim?)
+                Positioned.fill(child: IgnorePointer(child: scrim)),
               _depthRail(railGeometry),
             ],
           ),

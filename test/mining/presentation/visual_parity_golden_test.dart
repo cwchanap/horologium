@@ -347,7 +347,9 @@ void _expectReadoutsClearOfFixedChrome(WidgetTester tester, Size size) {
         reason: 'readout $readoutKey $rect overlaps painted marker $marker',
       );
     }
-    if (readoutKey.startsWith('mining-deposit-slots-')) {
+    // A 360dp-wide column covers the right-edge pocket's whole footprint, so
+    // there only the painted marker (checked above) must stay clear.
+    if (readoutKey.startsWith('mining-deposit-slots-') && size.width > 360) {
       for (final target in railHits) {
         expect(
           rect.overlaps(target),
