@@ -4,6 +4,7 @@ import 'package:horologium/mining/mine_site_view.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/mining_state.dart';
+import 'package:horologium/mining/site_mining_layout.dart';
 
 import '../support/mining_grid_fixtures.dart';
 
@@ -1056,6 +1057,69 @@ void main() {
         'Travel to this planet first.',
       );
       expect(inactive.movableCellsByRig, isEmpty);
+    });
+
+    test('computes per-rig move targets lazily and memos cargo per target '
+        'deposit', () {
+      final rigs = [
+        MiningRigPlacement(tier: RigTier.t1, cell: _landingRigCell),
+      ];
+      final fullProgress = progress(
+        storedAmount: 450,
+        rigs: rigs,
+        mines: [
+          for (var i = 0; i < 10; i++)
+            i < 2
+                ? const MineProgress(everExhausted: true)
+                : const MineProgress(),
+        ],
+      );
+      final view = viewFor(stateWith(landing: fullProgress));
+      // Per-rig helpers return the same sets/maps as the full maps without
+      // forcing eager computation for other rigs.
+      expect(view.movableCellsFor(_landingRigCell), isNotEmpty);
+      expect(
+        view.firstMoveCellsFor(_landingRigCell),
+        equals(view.firstMoveCellByDeposit[_landingRigCell]),
+      );
+
+      // Same-deposit destination shares one cargo memo entry in evaluateRigMove.
+      final site = content.site(MiningSiteId.landingBasin);
+      final pocket = site.deposits.first;
+      final pocketCells = site.perimeterCellsByDeposit[pocket]!.toList();
+      final lodeCell = site.perimeterCellsByDeposit[site.deposits[7]]!.first;
+      final cargoMemo = <MiningDepositDefinition, bool>{};
+      final blockedState = stateWith(
+        landing: progress(
+          storedAmount: 1350,
+          rigs: [MiningRigPlacement(tier: RigTier.t1, cell: lodeCell)],
+          mines: [
+            for (var i = 0; i < 10; i++)
+              const MineProgress(everExhausted: true),
+          ],
+        ),
+      );
+      final firstEval = evaluateRigMove(
+        content: content,
+        site: site,
+        progress: blockedState.sites[MiningSiteId.landingBasin]!,
+        technology: blockedState.technology,
+        from: lodeCell,
+        to: pocketCells.first,
+        cargoBlockedByTarget: cargoMemo,
+      );
+      expect(firstEval.cargoBlocked, isTrue);
+      expect(cargoMemo[pocket], isTrue);
+      final secondEval = evaluateRigMove(
+        content: content,
+        site: site,
+        progress: blockedState.sites[MiningSiteId.landingBasin]!,
+        technology: blockedState.technology,
+        from: lodeCell,
+        to: pocketCells.last,
+        cargoBlockedByTarget: cargoMemo,
+      );
+      expect(secondEval.cargoBlocked, isTrue);
     });
   });
 }

@@ -77,6 +77,11 @@ class MiningRigDragBinding {
 class MiningRigDragClaim {
   MiningRigDragBinding? _binding;
 
+  /// The live avatar position of this claim's gesture. It belongs to the claim,
+  /// not the hosting widget, so a cancelled drag whose finger is still down can
+  /// never move the accumulated position of a newer gesture.
+  final MiningRigDragPointer avatar = MiningRigDragPointer();
+
   MiningRigDragBinding? get binding => _binding;
 
   MiningRigDragBinding? bind(int pointer) {
@@ -105,21 +110,33 @@ class MiningRigDragData {
   final RigTier tier;
 }
 
-/// Live release copy and the pointer it describes for the ghost label.
-@immutable
-class MiningRigDragHint {
-  const MiningRigDragHint({
-    required this.label,
-    required this.pointer,
-    this.overBay = false,
-  });
+/// The ghost's live handle on the release copy and pointer. The pointer is
+/// the only value stored here: the label and bay flag are derived from the
+/// owner's live views each time the ghost rebuilds, so no release copy is ever
+/// kept as a second source of truth. [refresh] rebuilds the ghost after the
+/// derivation inputs change.
+class MiningRigDragHint extends ChangeNotifier {
+  MiningRigDragHint({required this.labelOf, required this.overBayOf});
 
-  final String? label;
-  final Offset pointer;
+  /// The current release copy, derived on demand; null shows no label.
+  final String? Function() labelOf;
 
   /// Whether the pointer is over a dock bay, whose hint row carries the copy
   /// above the bay row. The portrait ghost lifts its art clear of that row.
-  final bool overBay;
+  final bool Function() overBayOf;
+
+  Offset _pointer = Offset.zero;
+
+  Offset get pointer => _pointer;
+
+  set pointer(Offset value) {
+    if (value == _pointer) return;
+    _pointer = value;
+    notifyListeners();
+  }
+
+  /// The derived copy may have changed; rebuild the listening ghost.
+  void refresh() => notifyListeners();
 }
 
 /// The drag avatar's real global position. Flutter's first update after
@@ -416,7 +433,7 @@ class MiningRigDragGhost extends StatelessWidget {
 
   /// Live release copy and pointer. Landscape draws the full label beside the
   /// art; the portrait dock keeps that copy in its own hint row.
-  final ValueListenable<MiningRigDragHint?>? hint;
+  final MiningRigDragHint? hint;
 
   /// Whether [hint] draws its label beside the art. The portrait dock lifts
   /// the art clear of its hint row instead.
@@ -436,7 +453,8 @@ class MiningRigDragGhost extends StatelessWidget {
     if (visibleSession == null || claim == null) return _build();
     return ValueListenableBuilder<Object?>(
       valueListenable: visibleSession,
-      builder: (context, session, _) => claim.binding?.session == session
+      builder: (context, session, _) =>
+          session != null && claim.binding?.session == session
           ? _build()
           : const SizedBox.shrink(),
     );
@@ -445,15 +463,13 @@ class MiningRigDragGhost extends StatelessWidget {
   Widget _build() {
     final hint = this.hint;
     if (hint == null) return _ghost(verticalTranslation: -1.1);
-    return ValueListenableBuilder<MiningRigDragHint?>(
-      valueListenable: hint,
-      builder: (context, value, _) => _ghost(
+    return ListenableBuilder(
+      listenable: hint,
+      builder: (context, _) => _ghost(
         // The dock hint row sits directly above the bay row in portrait, so a
         // bay hover lifts the art clear of the release copy instead of
         // covering its tail. Landscape keeps the art beside its own label.
-        verticalTranslation: !showHintLabel && (value?.overBay ?? false)
-            ? -2.5
-            : -1.1,
+        verticalTranslation: !showHintLabel && hint.overBayOf() ? -2.5 : -1.1,
       ),
     );
   }
@@ -508,53 +524,52 @@ class MiningRigDragGhost extends StatelessWidget {
 class _GhostHintLabel extends StatelessWidget {
   const _GhostHintLabel({required this.hint});
 
-  final ValueListenable<MiningRigDragHint?> hint;
+  final MiningRigDragHint hint;
 
   @override
-  Widget build(BuildContext context) =>
-      ValueListenableBuilder<MiningRigDragHint?>(
-        valueListenable: hint,
-        builder: (context, value, _) {
-          final label = value?.label;
-          if (label == null) return const SizedBox.shrink();
-          final pointer = value!.pointer;
-          final viewport = MediaQuery.sizeOf(context);
-          final width = math.min(168.0, viewport.width - 16);
-          final left = (pointer.dx - width / 2).clamp(
-            8.0,
-            math.max(8.0, viewport.width - width - 8),
-          );
-          // Above the ghost unless the pointer is too close to the top.
-          final top = (pointer.dy >= 128 ? pointer.dy - 120 : pointer.dy + 24)
-              .clamp(8.0, math.max(8.0, viewport.height - 48));
-          return Positioned(
-            left: left - pointer.dx,
-            top: top - pointer.dy,
-            width: width,
-            child: ExcludeSemantics(
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                decoration: BoxDecoration(
-                  color: const Color(0xE6060A10),
-                  borderRadius: BorderRadius.circular(6),
-                  border: Border.all(
-                    color: MiningTheme.accent.withValues(alpha: .6),
-                  ),
-                ),
-                child: Text(
-                  label,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 9,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: .3,
-                    height: 1.2,
-                  ),
-                ),
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: hint,
+    builder: (context, _) {
+      final label = hint.labelOf();
+      if (label == null) return const SizedBox.shrink();
+      final pointer = hint.pointer;
+      final viewport = MediaQuery.sizeOf(context);
+      final width = math.min(168.0, viewport.width - 16);
+      final left = (pointer.dx - width / 2).clamp(
+        8.0,
+        math.max(8.0, viewport.width - width - 8),
+      );
+      // Above the ghost unless the pointer is too close to the top.
+      final top = (pointer.dy >= 128 ? pointer.dy - 120 : pointer.dy + 24)
+          .clamp(8.0, math.max(8.0, viewport.height - 48));
+      return Positioned(
+        left: left - pointer.dx,
+        top: top - pointer.dy,
+        width: width,
+        child: ExcludeSemantics(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+            decoration: BoxDecoration(
+              color: const Color(0xE6060A10),
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(
+                color: MiningTheme.accent.withValues(alpha: .6),
               ),
             ),
-          );
-        },
+            child: Text(
+              label,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 9,
+                fontWeight: FontWeight.w800,
+                letterSpacing: .3,
+                height: 1.2,
+              ),
+            ),
+          ),
+        ),
       );
+    },
+  );
 }
