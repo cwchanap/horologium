@@ -10,6 +10,10 @@ import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/presentation/mining_theme.dart';
 import 'package:horologium/mining/presentation/mining_visuals.dart';
 
+/// Neutral copy for a dock rig released on an empty dock bay. The release
+/// cancels quietly (no reject cue); the same copy hints while hovering.
+const emptyBayDropHint = 'Drop it on a cell or a matching rig.';
+
 /// One in-flight mining rig drag, owned by MiningShell beside its tap
 /// selection. A dock source carries the bay that stays committed until the
 /// drop; a placed source carries the cell. Capture [tier] at start so a late
@@ -111,19 +115,15 @@ class MiningRigDragData {
 }
 
 /// The ghost's live handle on the release copy and pointer. The pointer is
-/// the only value stored here: the label and bay flag are derived from the
-/// owner's live views each time the ghost rebuilds, so no release copy is ever
-/// kept as a second source of truth. [refresh] rebuilds the ghost after the
-/// derivation inputs change.
+/// the only value stored here: the label is derived from the owner's live
+/// views each time the ghost rebuilds, so no release copy is ever kept as a
+/// second source of truth. [refresh] rebuilds the ghost after the derivation
+/// inputs change.
 class MiningRigDragHint extends ChangeNotifier {
-  MiningRigDragHint({required this.labelOf, required this.overBayOf});
+  MiningRigDragHint({required this.labelOf});
 
   /// The current release copy, derived on demand; null shows no label.
   final String? Function() labelOf;
-
-  /// Whether the pointer is over a dock bay, whose hint row carries the copy
-  /// above the bay row. The portrait ghost lifts its art clear of that row.
-  final bool Function() overBayOf;
 
   Offset _pointer = Offset.zero;
 
@@ -435,8 +435,7 @@ class MiningRigDragGhost extends StatelessWidget {
   /// art; the portrait dock keeps that copy in its own hint row.
   final MiningRigDragHint? hint;
 
-  /// Whether [hint] draws its label beside the art. The portrait dock lifts
-  /// the art clear of its hint row instead.
+  /// Whether [hint] draws its label beside the art.
   final bool showHintLabel;
 
   /// The source claim whose session must match [visibleSession].
@@ -450,38 +449,28 @@ class MiningRigDragGhost extends StatelessWidget {
   Widget build(BuildContext context) {
     final visibleSession = this.visibleSession;
     final claim = this.claim;
-    if (visibleSession == null || claim == null) return _build();
+    if (visibleSession == null || claim == null) return _ghost();
     return ValueListenableBuilder<Object?>(
       valueListenable: visibleSession,
       builder: (context, session, _) =>
           session != null && claim.binding?.session == session
-          ? _build()
+          ? _ghost()
           : const SizedBox.shrink(),
     );
   }
 
-  Widget _build() {
-    final hint = this.hint;
-    if (hint == null) return _ghost(verticalTranslation: -1.1);
-    return ListenableBuilder(
-      listenable: hint,
-      builder: (context, _) => _ghost(
-        // The dock hint row sits directly above the bay row in portrait, so a
-        // bay hover lifts the art clear of the release copy instead of
-        // covering its tail. Landscape keeps the art beside its own label.
-        verticalTranslation: !showHintLabel && hint.overBayOf() ? -2.5 : -1.1,
-      ),
-    );
-  }
+  /// The art always sits this far above the pointer, so it keeps one offset
+  /// from the finger over the dock, the map, and the gap between them.
+  static const _artLift = -1.1;
 
-  Widget _ghost({required double verticalTranslation}) => SizedBox(
+  Widget _ghost() => SizedBox(
     key: const Key('mining-rig-drag-ghost'),
     width: 64,
     child: Stack(
       clipBehavior: Clip.none,
       children: [
         FractionalTranslation(
-          translation: Offset(-.5, verticalTranslation),
+          translation: const Offset(-.5, _artLift),
           child: IgnorePointer(
             child: ExcludeSemantics(
               child: Column(

@@ -1001,10 +1001,14 @@ class _MiningShellState extends State<MiningShell>
     final target = view.bay(targetBay);
     if (!target.canMergeWithSelection) {
       final targetRig = target.rig;
+      if (targetRig == null) {
+        // Reordering bays is not a move: cancel with a neutral hint, no reject
+        // cue and no controller call.
+        _showResult(emptyBayDropHint);
+        return;
+      }
       _rejectRigDrop(
-        targetRig == null
-            ? 'Target dock bay is empty.'
-            : rigMergeFailure(source.tier, targetRig) ?? 'Rigs cannot merge.',
+        rigMergeFailure(source.tier, targetRig) ?? 'Rigs cannot merge.',
       );
       return;
     }

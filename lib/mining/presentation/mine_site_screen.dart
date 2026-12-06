@@ -218,7 +218,6 @@ class MineSiteScreenState extends State<MineSiteScreen> {
   /// drag source is stored here.
   late final MiningRigDragHint _dragHint = MiningRigDragHint(
     labelOf: () => widget.dragSource == null ? null : dragReleaseHint,
-    overBayOf: () => _hoveredBayId != null,
   );
 
   MiningGridCell? _hoveredCell;
@@ -262,7 +261,7 @@ class MineSiteScreenState extends State<MineSiteScreen> {
       if (target.canMergeWithSelection) return null;
       final targetRig = target.rig;
       return targetRig == null
-          ? 'Target dock bay is empty.'
+          ? emptyBayDropHint
           : rigMergeFailure(source.tier, targetRig) ?? 'Rigs cannot merge.';
     }
     final rig = widget.view.rigAt(source.cell!);
