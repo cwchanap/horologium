@@ -385,6 +385,69 @@ Future<Offset> _scrollToCell(WidgetTester tester, MiningGridCell cell) async {
   );
 }
 
+/// Landing Basin with its pockets and seams dry and the lodes open, one T1 rig
+/// on each pocket and seam: every rig is idle, spread over several rows.
+MiningSave _idleSeamsState() {
+  final dry = [
+    for (final deposit in _landingDefinition.deposits)
+      if (deposit.size <= 2) deposit,
+  ];
+  return _stateWith(
+    landing: _progress(
+      storedAmount: 10,
+      mines: _mineStates({
+        for (final deposit in dry)
+          _landingDefinition.deposits.indexOf(deposit): 0,
+      }, refillAtUtc: _start.add(const Duration(hours: 2))),
+      rigs: [
+        for (final deposit in dry)
+          MiningRigPlacement(tier: RigTier.t1, cell: _cellForDeposit(deposit)),
+      ],
+    ),
+  );
+}
+
+/// Idle rig cells in the reading order the strip cycles through.
+List<MiningGridCell> _idleCellsInOrder(MineSiteView view) => [
+  for (final rig in view.rigs)
+    if (rig.isIdle) rig.placement.cell,
+]..sort((a, b) => a.y != b.y ? a.y.compareTo(b.y) : a.x.compareTo(b.x));
+
+Rect _cellRectOnScreen(WidgetTester tester, MiningGridCell cell) {
+  final center = _cellPoint(tester, cell);
+  final surface = tester.getRect(find.byKey(const Key('mining-grid-surface')));
+  final size = miningGridCellSize * surface.width / miningGridSceneWidth;
+  return Rect.fromCenter(center: center, width: size, height: size);
+}
+
+/// Whether [cell] is fully visible and clear of every chrome control, the
+/// depth rail, and the Sell column, so it can be long-pressed.
+void _expectCellClearOfChrome(
+  WidgetTester tester,
+  MiningGridCell cell, {
+  required String reason,
+}) {
+  final rect = _cellRectOnScreen(tester, cell);
+  final map = tester.getRect(find.byKey(const Key('mining-grid-map')));
+  expect(
+    map.inflate(.01).contains(rect.topLeft) &&
+        map.inflate(.01).contains(rect.bottomRight),
+    isTrue,
+    reason: '$reason $cell $rect leaves the map $map',
+  );
+  for (final chrome in [
+    ..._hudRects(tester),
+    _sellControlRect(tester),
+    tester.getRect(find.byKey(const Key('mining-depth-rail'))),
+  ]) {
+    expect(
+      rect.overlaps(chrome),
+      isFalse,
+      reason: '$reason $cell $rect overlaps $chrome',
+    );
+  }
+}
+
 /// Chrome rects that must never cover a reachable grid cell or its rig/HP
 /// overlays; keys absent in the current orientation are skipped.
 List<Rect> _hudRects(WidgetTester tester) => [
@@ -5179,6 +5242,193 @@ void main() {
       },
     );
   }
+
+  group('find idle rigs', () {
+    for (final size in const [Size(360, 640), Size(390, 844), Size(874, 402)]) {
+      final label = '${size.width.toInt()}x${size.height.toInt()}';
+
+      testWidgets('opens on the first idle rig above the bottom controls at '
+          '$label', (tester) async {
+        final state = _idleSeamsState();
+        final view = _siteView(state);
+        final idle = _idleCellsInOrder(view);
+        expect(idle.length, greaterThan(2));
+        await _pumpMineSite(
+          tester,
+          size: size,
+          view: view,
+          dock: _dockView(state),
+        );
+
+        expect(find.text(mineSiteIdleHintLabel(idle.length)), findsOneWidget);
+        _expectCellClearOfChrome(tester, idle.first, reason: 'first idle rig');
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('the idle strip scrolls to each idle rig in turn at $label', (
+        tester,
+      ) async {
+        final state = _idleSeamsState();
+        final view = _siteView(state);
+        final idle = _idleCellsInOrder(view);
+        await _pumpMineSite(
+          tester,
+          size: size,
+          view: view,
+          dock: _dockView(state),
+        );
+        _expectCellClearOfChrome(tester, idle.first, reason: 'on open');
+
+        // Each tap frames the next idle rig and wraps after the last.
+        for (var tap = 1; tap <= idle.length + 1; tap++) {
+          await tester.tap(find.byKey(const Key('mine-site-idle-hint')));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 400));
+          _expectCellClearOfChrome(
+            tester,
+            idle[tap % idle.length],
+            reason: 'tap $tap',
+          );
+        }
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('the idle strip is a labelled button that finds rigs', (
+      tester,
+    ) async {
+      final state = _idleSeamsState();
+      final view = _siteView(state);
+      final idle = _idleCellsInOrder(view);
+      final handle = tester.ensureSemantics();
+      await _pumpMineSite(tester, view: view, dock: _dockView(state));
+
+      final strip = find.bySemanticsLabel(
+        mineSiteIdleHintSemantics(idle.length),
+      );
+      expect(strip, findsOneWidget);
+      final node = tester.getSemantics(strip);
+      expect(node.flagsCollection.isButton, isTrue);
+      expect(node.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+      final before = _scrollPosition(tester).pixels;
+      tester.semantics.tap(
+        find.semantics.byLabel(mineSiteIdleHintSemantics(idle.length)),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(_scrollPosition(tester).pixels, isNot(closeTo(before, .5)));
+      handle.dispose();
+    });
+
+    testWidgets('reduced motion jumps to the next idle rig', (tester) async {
+      final state = _idleSeamsState();
+      final view = _siteView(state);
+      final idle = _idleCellsInOrder(view);
+      await _pumpMineSite(
+        tester,
+        view: view,
+        dock: _dockView(state),
+        disableAnimations: true,
+      );
+      await tester.tap(find.byKey(const Key('mine-site-idle-hint')));
+      await tester.pump();
+      _expectCellClearOfChrome(tester, idle[1], reason: 'no animation');
+    });
+
+    testWidgets('a refresh tick neither moves the map nor the strip target', (
+      tester,
+    ) async {
+      final state = _idleSeamsState();
+      final view = _siteView(state);
+      await _pumpMineSite(tester, view: view, dock: _dockView(state));
+      final scroll = _scrollPosition(tester);
+      scroll.jumpTo(scroll.minScrollExtent);
+      await tester.pump();
+
+      // The shell rebuilds the screen with a fresh view every second; the
+      // one-shot framing must not run again and drag the map back.
+      for (var tick = 0; tick < 3; tick++) {
+        await _pumpMineSite(
+          tester,
+          view: _siteView(state),
+          dock: _dockView(state),
+        );
+        await tester.pump(const Duration(seconds: 1));
+      }
+      expect(_scrollPosition(tester).pixels, scroll.minScrollExtent);
+    });
+
+    testWidgets('a site without idle rigs still opens at its newest band', (
+      tester,
+    ) async {
+      final state = _stateWith(
+        landing: _progress(
+          mines: _seamsHistory,
+          rigs: [
+            MiningRigPlacement(
+              tier: RigTier.t1,
+              cell: _cellForDeposit(_leftPocket),
+            ),
+          ],
+        ),
+      );
+      await _pumpMineSite(
+        tester,
+        view: _siteView(state),
+        dock: _dockView(state),
+      );
+
+      expect(find.byKey(const Key('mine-site-idle-hint')), findsNothing);
+      // Pockets and seams are open, so the seams band frames at its header.
+      final map = tester.getRect(find.byKey(const Key('mining-grid-map')));
+      final label = tester.getRect(
+        find.byKey(const Key('mining-band-label-seams')),
+      );
+      expect(label.top, lessThan(map.center.dy));
+    });
+
+    for (final size in const [Size(360, 640), Size(390, 844), Size(874, 402)]) {
+      testWidgets('long-presses a bottom-row rig scrolled clear of the '
+          'controls at ${size.width.toInt()}x${size.height.toInt()}', (
+        tester,
+      ) async {
+        const bottomCell = MiningGridCell(
+          7,
+          MiningContentRegistry.mineGridHeight - 1,
+        );
+        final state = _stateWith(
+          landing: _progress(
+            mines: _seamsHistory,
+            rigs: [MiningRigPlacement(tier: RigTier.t1, cell: bottomCell)],
+          ),
+        );
+        final lifted = <MiningRigDragSource>[];
+        await _pumpMineSite(
+          tester,
+          size: size,
+          view: _siteView(state),
+          dock: _dockView(state),
+          onDragStart: (source) {
+            lifted.add(source);
+            return true;
+          },
+        );
+
+        final scroll = _scrollPosition(tester);
+        scroll.jumpTo(scroll.maxScrollExtent);
+        await tester.pump();
+        _expectCellClearOfChrome(tester, bottomCell, reason: 'max scroll');
+
+        final gesture = await tester.startGesture(
+          _cellPoint(tester, bottomCell),
+        );
+        await tester.pump(const Duration(milliseconds: 600));
+        expect(lifted.map((source) => source.cell), [bottomCell]);
+        await gesture.up();
+        await tester.pump();
+      });
+    }
+  });
 
   testWidgets('moves the placement Back clearance with the idle hint shift', (
     tester,

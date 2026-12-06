@@ -8713,8 +8713,8 @@ void main() {
       );
     });
 
-    testWidgets('a portrait bay hover lifts the ghost clear of the full '
-        'merge hint', (tester) async {
+    testWidgets('a portrait bay hover carries the full merge hint above the '
+        'art, which covers the dock hint row', (tester) async {
       final repository = CountingMiningSaveRepository();
       await repository.save(MiningSave.initial(nowUtc: _start));
       await pumpShell(
@@ -8724,6 +8724,7 @@ void main() {
       );
       await _enterLanding(tester);
 
+      final target = await _revealGridCell(tester, _freeLandingDeployCell);
       final gesture = await tester.startGesture(
         tester.getCenter(find.byKey(const ValueKey<String>('b1'))),
         pointer: 161,
@@ -8731,22 +8732,31 @@ void main() {
       await tester.pump();
       await gesture.moveBy(const Offset(0, -24));
       await tester.pump();
+
+      final ghost = find.byKey(const Key('mining-rig-drag-ghost'));
+      final art = find.descendant(of: ghost, matching: find.byType(Image));
+      final copy = find.text('RELEASE TO MERGE · T1 + T1 → T2');
+      final ghostCopy = find.descendant(of: ghost, matching: copy);
+
+      // Over the map the dock's own hint row carries the copy alone.
+      await gesture.moveTo(target);
+      await tester.pump();
+      expect(ghostCopy, findsNothing);
+
+      // Over a bay the art sits on the dock's hint row, so the ghost carries
+      // the copy above the art and the →T2 tail stays readable.
       await gesture.moveTo(
         tester.getCenter(find.byKey(const ValueKey<String>('b2'))),
       );
       await tester.pump();
-
-      final hint = find.byKey(const Key('fleet-dock-hint'));
-      expect(tester.widget<Text>(hint).data, 'RELEASE TO MERGE · T1 + T1 → T2');
-      final art = find.descendant(
-        of: find.byKey(const Key('mining-rig-drag-ghost')),
-        matching: find.byType(Image),
-      );
-      expect(art, findsOneWidget);
       expect(
-        tester.getRect(art).bottom,
-        lessThanOrEqualTo(tester.getRect(hint).top),
-        reason: 'the lifted art leaves the →T2 hint tail readable',
+        tester.widget<Text>(find.byKey(const Key('fleet-dock-hint'))).data,
+        'RELEASE TO MERGE · T1 + T1 → T2',
+      );
+      expect(ghostCopy, findsOneWidget);
+      expect(
+        tester.getRect(ghostCopy).bottom,
+        lessThanOrEqualTo(tester.getRect(art).top),
       );
 
       await gesture.cancel();
@@ -10198,7 +10208,7 @@ void main() {
       hover.hoverBay(DockBayId.b1);
       expect(hover.dragHoverHint, 'Choose two different dock bays.');
       hover.hoverBay(DockBayId.b3);
-      expect(hover.dragHoverHint, 'Target dock bay is empty.');
+      expect(hover.dragHoverHint, emptyBayDropHint);
       hover.hoverBay(DockBayId.b2);
       expect(
         hover.dragHoverHint,

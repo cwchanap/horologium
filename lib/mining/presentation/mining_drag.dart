@@ -115,15 +115,19 @@ class MiningRigDragData {
 }
 
 /// The ghost's live handle on the release copy and pointer. The pointer is
-/// the only value stored here: the label is derived from the owner's live
-/// views each time the ghost rebuilds, so no release copy is ever kept as a
-/// second source of truth. [refresh] rebuilds the ghost after the derivation
-/// inputs change.
+/// the only value stored here: the label and bay flag are derived from the
+/// owner's live views each time the ghost rebuilds, so no release copy is ever
+/// kept as a second source of truth. [refresh] rebuilds the ghost after the
+/// derivation inputs change.
 class MiningRigDragHint extends ChangeNotifier {
-  MiningRigDragHint({required this.labelOf});
+  MiningRigDragHint({required this.labelOf, required this.overBayOf});
 
   /// The current release copy, derived on demand; null shows no label.
   final String? Function() labelOf;
+
+  /// Whether the pointer is over a dock bay. The art sits over the dock's own
+  /// hint row there, so the portrait ghost carries the copy above the art.
+  final bool Function() overBayOf;
 
   Offset _pointer = Offset.zero;
 
@@ -435,7 +439,9 @@ class MiningRigDragGhost extends StatelessWidget {
   /// art; the portrait dock keeps that copy in its own hint row.
   final MiningRigDragHint? hint;
 
-  /// Whether [hint] draws its label beside the art.
+  /// Whether [hint] always draws its label beside the art. Without it the
+  /// label only shows while the pointer is over a dock bay, whose hint row
+  /// the art would otherwise cover.
   final bool showHintLabel;
 
   /// The source claim whose session must match [visibleSession].
@@ -501,7 +507,7 @@ class MiningRigDragGhost extends StatelessWidget {
             ),
           ),
         ),
-        if (showHintLabel && hint != null) _GhostHintLabel(hint: hint!),
+        if (hint != null) _GhostHintLabel(hint: hint!, always: showHintLabel),
       ],
     ),
   );
@@ -511,16 +517,21 @@ class MiningRigDragGhost extends StatelessWidget {
 /// pointer, so the label is clamped into the viewport from the live pointer
 /// instead of extending off-screen at an edge.
 class _GhostHintLabel extends StatelessWidget {
-  const _GhostHintLabel({required this.hint});
+  const _GhostHintLabel({required this.hint, required this.always});
 
   final MiningRigDragHint hint;
+
+  /// Shows the label anywhere; otherwise only over a dock bay.
+  final bool always;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: hint,
     builder: (context, _) {
       final label = hint.labelOf();
-      if (label == null) return const SizedBox.shrink();
+      if (label == null || !(always || hint.overBayOf())) {
+        return const SizedBox.shrink();
+      }
       final pointer = hint.pointer;
       final viewport = MediaQuery.sizeOf(context);
       final width = math.min(168.0, viewport.width - 16);

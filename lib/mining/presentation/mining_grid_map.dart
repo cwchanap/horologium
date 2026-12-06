@@ -163,6 +163,7 @@ class MiningGridMap extends StatefulWidget {
     this.onDragHover,
     this.dragHintListenable,
     this.onRigMove,
+    this.findIdleRig,
   });
 
   final MineSiteView view;
@@ -281,6 +282,10 @@ class MiningGridMap extends StatefulWidget {
   /// A legal direct move chosen from the per-rig semantics actions.
   final void Function(MiningGridCell from, MiningGridCell to)? onRigMove;
 
+  /// Each notification scrolls to the next idle rig, cycling in scene reading
+  /// order. The screen's idle strip raises it; the map owns where it lands.
+  final Listenable? findIdleRig;
+
   @override
   State<MiningGridMap> createState() => _MiningGridMapState();
 }
@@ -306,6 +311,9 @@ class _MiningGridMapState extends State<MiningGridMap> {
   MiningBand? _railJumpBand;
   int _railJumpSeq = 0;
   _JumpInputs? _jumpInputs;
+
+  /// The idle rig the map last framed, so each find continues from there.
+  MiningGridCell? _lastIdleFocus;
   final Map<MiningBand, FocusNode> _railFocusNodes = {
     for (final band in MiningBand.values) band: FocusNode(),
   };
@@ -314,11 +322,16 @@ class _MiningGridMapState extends State<MiningGridMap> {
   void initState() {
     super.initState();
     _scrollController.addListener(_handleDragScroll);
+    widget.findIdleRig?.addListener(_focusNextIdleRig);
   }
 
   @override
   void didUpdateWidget(covariant MiningGridMap oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.findIdleRig != widget.findIdleRig) {
+      oldWidget.findIdleRig?.removeListener(_focusNextIdleRig);
+      widget.findIdleRig?.addListener(_focusNextIdleRig);
+    }
     // A rig that vanished mid-drag unmounts its Draggable, which then never
     // reports the drag's end: release its claim here so a rig placed on that
     // cell later can still be dragged.
@@ -331,6 +344,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
 
   @override
   void dispose() {
+    widget.findIdleRig?.removeListener(_focusNextIdleRig);
     _scrollController.removeListener(_handleDragScroll);
     _scrollController.dispose();
     for (final node in _railFocusNodes.values) {
@@ -684,15 +698,104 @@ class _MiningGridMapState extends State<MiningGridMap> {
     });
   }
 
-  /// Frames the highest open band once, after the scroll view has laid out.
-  /// Depth-band progress and one-second refreshes rebuild the view behind the
-  /// same key and never move the scroll position.
+  /// Idle rig cells in scene reading order (top to bottom, then left to
+  /// right): the order the idle strip cycles through.
+  List<MiningGridCell> _idleCells() => [
+    for (final rig in widget.view.rigs)
+      if (rig.isIdle) rig.placement.cell,
+  ]..sort((a, b) => a.y != b.y ? a.y.compareTo(b.y) : a.x.compareTo(b.x));
+
+  /// Frames the next idle rig after the one framed last, wrapping around.
+  void _focusNextIdleRig() {
+    final idle = _idleCells();
+    if (idle.isEmpty || !_scrollController.hasClients) return;
+    final last = _lastIdleFocus;
+    final next = last == null
+        ? idle.first
+        : idle.firstWhere(
+            (cell) => cell.y > last.y || (cell.y == last.y && cell.x > last.x),
+            orElse: () => idle.first,
+          );
+    _scrollToCell(next, animate: true);
+  }
+
+  /// Scrolls so [cell] sits fully inside the band between the top HUD and the
+  /// bottom chrome (the dock, Sell, and Build clearance in the bottom inset),
+  /// centred where possible and never under a measured HUD, Sell or depth-rail
+  /// control. The rail owns the right edge, so a right-column cell lands in
+  /// the strip reserved below it. Presentation only: nothing is persisted.
+  void _scrollToCell(MiningGridCell cell, {required bool animate}) {
+    _lastIdleFocus = cell;
+    final position = _scrollController.position;
+    final maxTarget = math.max(0.0, position.maxScrollExtent);
+    final cellSize = miningGridCellSize * _sceneScale;
+    final insets = widget.viewportInsets;
+    final clearBottom = position.viewportDimension - insets.bottom;
+    // The cell's top in viewport space at scroll 0.
+    final cellTop = insets.top + cell.y * cellSize;
+    final centered = cellTop + cellSize / 2 - (insets.top + clearBottom) / 2;
+    final lowest = math.max(0.0, cellTop + cellSize - clearBottom);
+    final highest = math.min(maxTarget, cellTop - insets.top);
+    final left = _sceneLeft + cell.x * cellSize;
+    final mapBox = context.findRenderObject();
+    final hitRects = [
+      if (widget.upperHudHitRect != null) widget.upperHudHitRect!,
+      if (mapBox is RenderBox && mapBox.hasSize) ...[
+        ..._measuredHitRects(widget.hudHitKeys, mapBox),
+        ..._measuredHitRects(widget.dropBlockerHitKeys, mapBox),
+        ..._measuredHitRects(_railHitKeys.values, mapBox),
+      ],
+    ];
+    // Scroll values that would park the cell under a control.
+    final blocked = <({double start, double end})>[
+      for (final rect in hitRects)
+        if (left < rect.right && left + cellSize > rect.left)
+          (start: cellTop - rect.bottom, end: cellTop + cellSize - rect.top),
+    ];
+    bool allowed(double value) =>
+        value >= lowest &&
+        value <= highest &&
+        blocked.every((range) => value <= range.start || value >= range.end);
+    final candidates = <double>{
+      centered,
+      lowest,
+      highest,
+      for (final range in blocked) ...[range.start, range.end],
+    }.map((value) => value.clamp(0.0, maxTarget).toDouble()).where(allowed);
+    final target = candidates.isEmpty
+        ? centered.clamp(0.0, maxTarget).toDouble()
+        : candidates.reduce(
+            (best, value) => (value - centered).abs() < (best - centered).abs()
+                ? value
+                : best,
+          );
+    if (animate && !widget.reducedMotion) {
+      _scrollController.animateTo(
+        target,
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.easeOutCubic,
+      );
+    } else {
+      _scrollController.jumpTo(target);
+    }
+  }
+
+  /// Frames the site once, after the scroll view has laid out: the first idle
+  /// rig when any rig idles, so it never hides under the bottom controls, and
+  /// the highest open band otherwise. Depth-band progress and one-second
+  /// refreshes rebuild the view behind the same key and never move the scroll
+  /// position.
   void _scheduleInitialFrame() {
     if (_framed) return;
     _framed = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scrollController.hasClients) return;
-      _scrollToBand(_highestOpenBand(), animate: false);
+      final idle = _idleCells();
+      if (idle.isEmpty) {
+        _scrollToBand(_highestOpenBand(), animate: false);
+      } else {
+        _scrollToCell(idle.first, animate: false);
+      }
       if (!_initialFrameVisible) {
         setState(() => _initialFrameVisible = true);
       }

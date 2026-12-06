@@ -57,7 +57,9 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
   controller call. A dock rig released on an empty dock bay is not invalid: it
   cancels quietly with the neutral `emptyBayDropHint` message, no reject cue
   and no controller call. The drag avatar keeps one offset from the pointer
-  over the dock and the map. A vertical fleet dock uses unrestricted drag when its
+  over the dock and the map; over a bay a dock rig's ghost carries the release
+  copy above the art, because the art covers the dock's own hint row. A
+  vertical fleet dock uses unrestricted drag when its
   content fits and horizontal affinity only when it actually overflows, so a
   straight vertical bay merge works when it fits and a vertical swipe scrolls
   when it overflows.
@@ -80,9 +82,13 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
 - Mine Site renders real HP/slot/countdown chrome only for open finite
   deposits; unlimited deposits expose true slot fractions but never HP or
   damage. Dry deposits keep rubble art with a bounded DRY countdown and IDLE
-  rig badges, and the shell shows a noninteractive
-  `RIG(S) IDLE - LONG-PRESS TO MOVE` hint strip with the count and
-  pluralization. Site Deck cards add a compact dry/idle warning, and an
+  rig badges, and the shell shows a `RIG(S) IDLE - LONG-PRESS TO MOVE` strip
+  with the count and pluralization. The strip is a button: each tap scrolls the
+  map to the next idle rig in scene reading order (cycling), and a site with
+  idle rigs opens framed on the first one, clear of the dock, Sell and Build
+  controls, instead of its newest band (`MiningGridMap.findIdleRig`;
+  presentation only, framed once so refreshes and user scrolling are left
+  alone). Site Deck cards add a compact dry/idle warning, and an
   all-dry staffed card stays operational. All of that is presentation state,
   never persisted.
 - Each planet authors pocket HP and baseline T1 HP drain per second in the
