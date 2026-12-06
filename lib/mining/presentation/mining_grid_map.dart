@@ -140,6 +140,7 @@ class MiningGridMap extends StatefulWidget {
     this.viewportInsets = EdgeInsets.zero,
     this.upperHudHitRect,
     this.hudHitKeys = const [],
+    this.dropBlockerHitKeys = const [],
     this.railTop = 0,
     this.railBottom = double.infinity,
     this.placementSafeY,
@@ -189,6 +190,10 @@ class MiningGridMap extends StatefulWidget {
   /// [viewportInsets.top]: deep scrolls can move placement centres underneath
   /// them even when the preferred frame starts below the top chrome.
   final List<GlobalKey> hudHitKeys;
+
+  /// Controls that only block a drag release, such as Sell. They never move a
+  /// depth-rail jump: [hudHitKeys] alone describes where jumps may land.
+  final List<GlobalKey> dropBlockerHitKeys;
 
   /// Vertical span and right inset of the depth rail in the map's local
   /// coordinates, supplied by the screen so the rail stays between the cargo
@@ -271,7 +276,7 @@ class MiningGridMap extends StatefulWidget {
   onDragHover;
 
   /// Live release copy for the landscape ghost label.
-  final ValueListenable<MiningRigDragHint?>? dragHintListenable;
+  final MiningRigDragHint? dragHintListenable;
 
   /// A legal direct move chosen from the per-rig semantics actions.
   final void Function(MiningGridCell from, MiningGridCell to)? onRigMove;
@@ -294,10 +299,6 @@ class _MiningGridMapState extends State<MiningGridMap> {
   /// mints the per-gesture binding from the recognizer's actual pointer.
   final Map<MiningGridCell, MiningRigDragClaim> _cellClaims = {};
 
-  /// The live avatar origin, tracked from deltas (the first update reports the
-  /// down point).
-  final MiningRigDragPointer _dragPointer = MiningRigDragPointer();
-
   bool _framed = false;
   bool _initialFrameVisible = false;
   double _sceneScale = 1;
@@ -313,6 +314,19 @@ class _MiningGridMapState extends State<MiningGridMap> {
   void initState() {
     super.initState();
     _scrollController.addListener(_handleDragScroll);
+  }
+
+  @override
+  void didUpdateWidget(covariant MiningGridMap oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // A rig that vanished mid-drag unmounts its Draggable, which then never
+    // reports the drag's end: release its claim here so a rig placed on that
+    // cell later can still be dragged.
+    for (final entry in _cellClaims.entries) {
+      if (entry.value.binding != null && widget.view.rigAt(entry.key) == null) {
+        entry.value.end();
+      }
+    }
   }
 
   @override
@@ -379,6 +393,9 @@ class _MiningGridMapState extends State<MiningGridMap> {
     if (!(Offset.zero & mapBox.size).contains(mapPoint)) return null;
     if (widget.upperHudHitRect?.contains(mapPoint) ?? false) return null;
     for (final rect in _measuredHitRects(widget.hudHitKeys, mapBox)) {
+      if (rect.contains(mapPoint)) return null;
+    }
+    for (final rect in _measuredHitRects(widget.dropBlockerHitKeys, mapBox)) {
       if (rect.contains(mapPoint)) return null;
     }
     for (final rect in _measuredHitRects(_railHitKeys.values, mapBox)) {
@@ -1081,7 +1098,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
     final movingFrom = view.movingFrom;
     final movingCells = movingFrom == null
         ? const <MiningGridCell>{}
-        : view.movableCellsByRig[movingFrom] ?? const <MiningGridCell>{};
+        : view.movableCellsFor(movingFrom);
     final hovered = widget.hoveredCell;
     // Only a legal destination shows the hovered outline.
     final legalHovered =
@@ -1472,8 +1489,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
     bool canAddMoves,
   ) {
     final moves = canAddMoves
-        ? widget.view.firstMoveCellByDeposit[rig.placement.cell] ??
-              const <MiningDepositDefinition, MiningGridCell>{}
+        ? widget.view.firstMoveCellsFor(rig.placement.cell)
         : const <MiningDepositDefinition, MiningGridCell>{};
     final selectedRig = widget.view.selectedRig;
     return Positioned(
@@ -2092,16 +2108,22 @@ class _MiningGridMapState extends State<MiningGridMap> {
         onDragAborted: (_) => _endCellDrag(cell),
         maxSimultaneousDrags: widget.dragSource == null ? 1 : 0,
         dragAnchorStrategy: (draggable, context, position) {
-          widget.onDragPointer?.call(_dragPointer.anchor(position));
+          widget.onDragPointer?.call(claim.avatar.anchor(position));
           return Offset.zero;
         },
         onDragUpdate: (details) {
           final session = claim.binding?.session;
-          if (session == null ||
-              !identical(widget.dragSource?.session, session)) {
-            return;
-          }
-          widget.onDragPointer?.call(_dragPointer.advance(details));
+          if (session == null) return;
+          // Every delta advances this gesture's own position, including the
+          // updates delivered before the owner repaint; only the shell's owner
+          // may publish it to the label.
+          final position = claim.avatar.advance(details);
+          final resolve = widget.resolveDragSource;
+          final owned = resolve != null
+              ? resolve(session) != null
+              : widget.dragSource == null ||
+                    identical(widget.dragSource?.session, session);
+          if (owned) widget.onDragPointer?.call(position);
         },
         feedback: MiningRigDragGhost(
           tier: tier,

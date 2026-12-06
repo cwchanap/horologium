@@ -5467,6 +5467,121 @@ void main() {
     );
     expect(find.text('DRAG'), findsOneWidget);
     expect(find.text('FLEET'), findsNothing);
+
+    // Blocked hover in landscape shows short BLOCKED in the 56dp rail instead
+    // of shrinking the full sentence.
+    final landscapeScreen = tester.state<MineSiteScreenState>(
+      find.byType(MineSiteScreen),
+    );
+    landscapeScreen.hoverDockBay(DockBayId.b3);
+    await tester.pump();
+    expect(find.text('BLOCKED'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('fleet-dock')),
+        matching: find.text('Target dock bay is empty.'),
+      ),
+      findsNothing,
+    );
+  });
+
+  testWidgets('a dock bay whose rig disappears mid-drag releases its claim '
+      'and active drag count', (tester) async {
+    final emptyDockState = MiningSave.initial(nowUtc: _start).copyWith(
+      docks: {
+        for (final planet in MiningPlanetId.values)
+          planet: {for (final bay in DockBayId.values) bay: null},
+      },
+    );
+    final oneRigState = MiningSave.initial(nowUtc: _start).copyWith(
+      docks: {
+        for (final planet in MiningPlanetId.values)
+          planet: {
+            for (final bay in DockBayId.values)
+              bay: bay == DockBayId.b1 ? RigTier.t1 : null,
+          },
+      },
+    );
+    MiningRigDragSource? owner;
+    await _pumpMineSite(
+      tester,
+      view: _siteView(oneRigState),
+      dock: _dockView(oneRigState),
+      size: const Size(874, 402),
+      resolveDragSource: (session) =>
+          identical(owner?.session, session) ? owner : null,
+      onDragStart: (source) {
+        owner = source;
+        return true;
+      },
+    );
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byKey(const ValueKey<String>('b1'))),
+      pointer: 201,
+    );
+    await tester.pump();
+    await gesture.moveBy(const Offset(-40, 0));
+    await tester.pump();
+    expect(owner, isNotNull);
+
+    // Rig disappears mid-drag (unmounting its Draggable) before pointer up.
+    owner = null;
+    await _pumpMineSite(
+      tester,
+      view: _siteView(emptyDockState),
+      dock: _dockView(emptyDockState),
+      size: const Size(874, 402),
+      resolveDragSource: (session) =>
+          identical(owner?.session, session) ? owner : null,
+      onDragStart: (source) {
+        owner = source;
+        return true;
+      },
+    );
+    await gesture.up();
+    await tester.pump();
+
+    // A rig returned to b1 must be draggable again.
+    await _pumpMineSite(
+      tester,
+      view: _siteView(oneRigState),
+      dock: _dockView(oneRigState),
+      size: const Size(874, 402),
+      resolveDragSource: (session) =>
+          identical(owner?.session, session) ? owner : null,
+      onDragStart: (source) {
+        owner = source;
+        return true;
+      },
+    );
+    final retry = await tester.startGesture(
+      tester.getCenter(find.byKey(const ValueKey<String>('b1'))),
+      pointer: 202,
+    );
+    await tester.pump();
+    await retry.moveBy(const Offset(-40, 0));
+    await tester.pump();
+    expect(owner, isNotNull);
+    expect(owner!.pointer, 202);
+    expect(owner!.bayId, DockBayId.b1);
+    await retry.cancel();
+    await tester.pump();
+  });
+
+  testWidgets('Sell is a drop blocker only, not in hudHitKeys for rail jumps', (
+    tester,
+  ) async {
+    final state = _stateWith(landing: _progress(unlocked: true));
+    await _pumpMineSite(
+      tester,
+      view: _siteView(state),
+      dock: _dockView(state),
+      size: const Size(568, 320),
+    );
+    final map = tester.widget<MiningGridMap>(find.byType(MiningGridMap));
+    expect(map.hudHitKeys, hasLength(2));
+    expect(map.dropBlockerHitKeys, hasLength(1));
   });
 
   testWidgets('dock-drag merge targets are gold over the hover teal; '

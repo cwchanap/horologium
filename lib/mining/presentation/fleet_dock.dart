@@ -63,7 +63,7 @@ class FleetDock extends StatefulWidget {
 
   /// Live release copy for the landscape ghost label, which the 56dp FLEET
   /// rail has no room to show at a readable size.
-  final ValueListenable<MiningRigDragHint?>? dragHintListenable;
+  final MiningRigDragHint? dragHintListenable;
 
   /// A placed rig can recall, so the bay strip glows as a legal target.
   final bool recallGlow;
@@ -115,12 +115,12 @@ class _FleetDockState extends State<FleetDock> {
   /// The affinity the mounted recognizer was created with. It only changes
   /// once no drag is live: replacing a Draggable mid-drag loses its onDragEnd.
   Axis? _appliedAffinity;
-  int _activeDrags = 0;
-  bool _overflowCheckScheduled = false;
 
-  /// The live avatar origin, tracked from deltas (the first update reports the
-  /// down point).
-  final MiningRigDragPointer _dragPointer = MiningRigDragPointer();
+  /// Bays with a live avatar. A bay leaves this set when its drag ends, or
+  /// when its rig vanishes mid-drag (the unmounted Draggable then never
+  /// reports the end).
+  final Set<DockBayId> _activeBayDrags = {};
+  bool _overflowCheckScheduled = false;
 
   ScrollController get _verticalScrollController =>
       _scrollController ??= ScrollController()..addListener(_handleScroll);
@@ -139,10 +139,27 @@ class _FleetDockState extends State<FleetDock> {
     if (widget.axis == FleetDockAxis.vertical && _scrollController == null) {
       _verticalScrollController;
     }
+    if (oldWidget.axis != widget.axis) {
+      for (final claim in _bayClaims.values) {
+        claim.end();
+      }
+      _activeBayDrags.clear();
+    }
     if (widget.axis != FleetDockAxis.vertical && _verticalOverflow) {
       _verticalOverflow = false;
       _appliedAffinity = null;
     }
+    // A source rig that disappeared mid-drag unmounted its Draggable, so the
+    // claim and the active count would never be released. Free them here so
+    // the bay can be dragged again and the recognizer swap is not blocked.
+    var released = false;
+    for (final id in DockBayId.values) {
+      if (widget.view.bay(id).rig == null) {
+        _bayClaims[id]!.end();
+        if (_activeBayDrags.remove(id)) released = true;
+      }
+    }
+    if (released) _applyAffinityChange();
   }
 
   @override
@@ -189,7 +206,7 @@ class _FleetDockState extends State<FleetDock> {
   /// Moves the mounted recognizer to the measured affinity, but never during a
   /// drag: a replaced Draggable loses the onDragEnd that finalizes the session.
   void _applyAffinityChange() {
-    if (_activeDrags == 0) _appliedAffinity = _affinity;
+    if (_activeBayDrags.isEmpty) _appliedAffinity = _affinity;
   }
 
   /// Claims the shell session before the avatar exists, so a losing source in
@@ -209,8 +226,8 @@ class _FleetDockState extends State<FleetDock> {
     return widget.onDragStart?.call(source) ?? true;
   }
 
-  void _startBayDrag() {
-    _activeDrags++;
+  void _startBayDrag(DockBayId id) {
+    _activeBayDrags.add(id);
   }
 
   void _endBayDrag(DockBayId id) {
@@ -220,8 +237,8 @@ class _FleetDockState extends State<FleetDock> {
         ? null
         : widget.resolveDragSource?.call(binding.session);
     claim.end();
-    if (_activeDrags > 0) _activeDrags--;
-    if (mounted && _activeDrags == 0 && _appliedAffinity != _affinity) {
+    _activeBayDrags.remove(id);
+    if (mounted && _activeBayDrags.isEmpty && _appliedAffinity != _affinity) {
       // The drag that blocked the recognizer swap is over; recreate it now.
       setState(_applyAffinityChange);
     }
@@ -381,12 +398,13 @@ class _FleetDockState extends State<FleetDock> {
   ];
 
   /// The 56dp FLEET row keeps the target's action legible instead of scaling
-  /// the full release sentence down to a few pixels.
+  /// the full release sentence down to a few pixels. A blocked target's full
+  /// sentence stays in the ghost label; the rail only says it is blocked.
   String get _landscapeHint {
     final hint = widget.dragHint;
     if (hint == null) return 'FLEET';
     const prefix = 'RELEASE TO ';
-    if (!hint.startsWith(prefix)) return hint;
+    if (!hint.startsWith(prefix)) return 'BLOCKED';
     final rest = hint.substring(prefix.length);
     if (rest == 'PLACE, UPGRADE, OR MERGE' || rest == 'MOVE OR RECALL') {
       return 'DRAG';
@@ -453,11 +471,23 @@ class _FleetDockState extends State<FleetDock> {
           affinity: _appliedAffinity,
           maxSimultaneousDrags: _canStartDrag ? 1 : 0,
           dragAnchorStrategy: (draggable, context, position) {
-            widget.onDragPointer?.call(_dragPointer.anchor(position));
+            widget.onDragPointer?.call(claim.avatar.anchor(position));
             return Offset.zero;
           },
-          onDragUpdate: (details) =>
-              widget.onDragPointer?.call(_dragPointer.advance(details)),
+          onDragUpdate: (details) {
+            final session = claim.binding?.session;
+            if (session == null) return;
+            // Every delta advances this gesture's own position; only the
+            // shell's current owner may publish it, so an old cancelled drag
+            // cannot drag the label of the live one.
+            final position = claim.avatar.advance(details);
+            final resolve = widget.resolveDragSource;
+            final owned = resolve != null
+                ? resolve(session) != null
+                : widget.dragSource == null ||
+                      identical(widget.dragSource?.session, session);
+            if (owned) widget.onDragPointer?.call(position);
+          },
           feedback: MiningRigDragGhost(
             tier: rig,
             hint: widget.dragHintListenable,
@@ -465,7 +495,7 @@ class _FleetDockState extends State<FleetDock> {
             claim: claim,
             visibleSession: widget.visibleDragSession,
           ),
-          onDragStarted: _startBayDrag,
+          onDragStarted: () => _startBayDrag(bayId),
           onDragEnd: (_) => _endBayDrag(bayId),
           childWhenDragging: Opacity(opacity: .35, child: bay),
           child: bay,
