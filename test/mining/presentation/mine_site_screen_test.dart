@@ -5407,7 +5407,7 @@ void main() {
     );
     screen.hoverDockBay(DockBayId.b3);
     await tester.pump();
-    expect(screen.dragReleaseHint, 'Target dock bay is empty.');
+    expect(screen.dragReleaseHint, emptyBayDropHint);
     expect(bayHex(DockBayId.b3).border, isNot(MiningTheme.highlight));
 
     // A placed source shows the move copy, the source overlay, and the recall
@@ -5473,13 +5473,26 @@ void main() {
     final landscapeScreen = tester.state<MineSiteScreenState>(
       find.byType(MineSiteScreen),
     );
-    landscapeScreen.hoverDockBay(DockBayId.b3);
+    landscapeScreen.hoverDockBay(DockBayId.b1);
     await tester.pump();
     expect(find.text('BLOCKED'), findsOneWidget);
     expect(
       find.descendant(
         of: find.byKey(const Key('fleet-dock')),
-        matching: find.text('Target dock bay is empty.'),
+        matching: find.text('Choose two different dock bays.'),
+      ),
+      findsNothing,
+    );
+
+    // An empty bay is neutral guidance, not a blocked target.
+    landscapeScreen.hoverDockBay(DockBayId.b3);
+    await tester.pump();
+    expect(find.text('BLOCKED'), findsNothing);
+    expect(find.text('DRAG'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('fleet-dock')),
+        matching: find.text(emptyBayDropHint),
       ),
       findsNothing,
     );

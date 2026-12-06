@@ -7336,6 +7336,100 @@ void main() {
       expect(find.text('Rig deployed.'), findsOneWidget);
     });
 
+    testWidgets('a dock drag keeps one avatar offset over the dock and the '
+        'map', (tester) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(MiningSave.initial(nowUtc: _start));
+      await pumpShell(tester, repository: repository);
+      await _enterLanding(tester);
+
+      final target = await _revealGridCell(tester, _freeLandingDeployCell);
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.byKey(const ValueKey<String>('b1'))),
+        pointer: 95,
+      );
+      await tester.pump();
+      await gesture.moveBy(const Offset(-8, -40));
+      await tester.pump();
+
+      Offset avatarOffsetFrom(Offset pointer) {
+        final art = find.descendant(
+          of: find.byKey(const Key('mining-rig-drag-ghost')),
+          matching: find.byType(Image),
+        );
+        return tester.getCenter(art) - pointer;
+      }
+
+      // Over the dock's own empty bay, then over the map.
+      final overDock = tester.getCenter(
+        find.byKey(const ValueKey<String>('b3')),
+      );
+      await gesture.moveTo(overDock);
+      await tester.pump();
+      expect(_dragScreenState(tester).hoveredBayId, DockBayId.b3);
+      final dockOffset = avatarOffsetFrom(overDock);
+
+      await gesture.moveTo(target);
+      await tester.pump();
+      expect(_dragScreenState(tester).hoveredBayId, isNull);
+      final mapOffset = avatarOffsetFrom(target);
+
+      expect(
+        dockOffset.dy,
+        lessThan(0),
+        reason: 'the art sits above the finger',
+      );
+      expect(dockOffset.dx, closeTo(mapOffset.dx, .01));
+      expect(dockOffset.dy, closeTo(mapOffset.dy, .01));
+      await gesture.up();
+      await tester.pump(const Duration(milliseconds: 300));
+    });
+
+    testWidgets('a 0.5 s hold lifts a placed rig across a refresh tick', (
+      tester,
+    ) async {
+      final clock = TestClock(_start);
+      final repository = CountingMiningSaveRepository();
+      await repository.save(deployedLandingState(_start, cargo: 10));
+      await pumpShell(tester, repository: repository, clock: clock);
+      await _enterLanding(tester);
+      await _revealGridCell(tester, landingRigCell);
+
+      DateTime accruedAt() =>
+          shellHandles(tester).controller.state.lastAccruedAtUtc;
+
+      // Land just after a one-second tick, so the next one is ~1 s away.
+      clock.now = clock.now.add(const Duration(seconds: 2));
+      final landed = accruedAt();
+      while (accruedAt() == landed) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      await tester.pump(const Duration(milliseconds: 500));
+
+      // The press lands ~0.5 s into the second, so the tick falls inside the
+      // 500 ms hold. Hold with no movement for 0.55 s in total.
+      clock.now = clock.now.add(const Duration(seconds: 1));
+      final beforeHold = accruedAt();
+      final gesture = await tester.startGesture(
+        _gridCellPoint(tester, landingRigCell),
+        pointer: 94,
+      );
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(
+        accruedAt(),
+        isNot(beforeHold),
+        reason: 'the one-second refresh must land during the hold',
+      );
+      expect(_dragMineSite(tester).dragSource, isNotNull);
+      expect(_dragMineSite(tester).view.movingFrom, landingRigCell);
+      expect(find.byKey(const Key('mining-rig-drag-ghost')), findsOneWidget);
+      await gesture.up();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(_dragMineSite(tester).dragSource, isNull);
+    });
+
     testWidgets('a plain swipe on an occupied cell scrolls; a long press '
         'lifts and moves the rig once', (tester) async {
       final repository = CountingMiningSaveRepository();
@@ -9272,12 +9366,6 @@ void main() {
       await _dragDropCell(tester, wrongTier, landingRigCell);
       expect(find.text('Rigs must be the same tier.'), findsOneWidget);
 
-      // Empty destination bay: never a selection toggle.
-      final emptyTarget = _dragDockSource(tester);
-      await _dragBegin(tester, emptyTarget);
-      await _dragDropBay(tester, emptyTarget, DockBayId.b3);
-      expect(find.text('Target dock bay is empty.'), findsOneWidget);
-
       // Same-cell move and a locked-band destination.
       final sameCell = _dragPlacedSource(tester, landingRigCell);
       await _dragBegin(tester, sameCell);
@@ -9305,13 +9393,50 @@ void main() {
       expect(_dragMineSite(tester).dragSource, isNull);
       expect(
         effects.playedAssets.where((path) => path == 'audio/reject.wav'),
-        hasLength(4),
+        hasLength(3),
       );
       expect(_dragMineSite(tester).mergeReward, isNull);
       expect(
         effects.playedAssets.where((path) => path == 'audio/merge.wav'),
         isEmpty,
       );
+    });
+
+    testWidgets('a dock rig released on an empty bay cancels quietly', (
+      tester,
+    ) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(MiningSave.initial(nowUtc: _start));
+      final effects = FakeBackgroundMusicPlayer();
+      final audio = AudioManager(
+        backgroundMusicPlayer: FakeBackgroundMusicPlayer(),
+        soundEffectPlayer: effects,
+      );
+      addTearDown(audio.dispose);
+      await pumpShell(tester, repository: repository, audioManager: audio);
+      await _enterLanding(tester);
+      await shellHandles(tester).controller.spawnRig();
+      await tester.pump();
+      final saves = repository.saveCount;
+      final docks = shellHandles(tester).controller.state.docks;
+      final rejects = effects.playedAssets
+          .where((path) => path == 'audio/reject.wav')
+          .length;
+
+      final source = _dragDockSource(tester);
+      await _dragBegin(tester, source);
+      await _dragDropBay(tester, source, DockBayId.b4);
+
+      // A neutral hint, no error-style rejection, and no controller call.
+      expect(find.text(emptyBayDropHint), findsWidgets);
+      expect(find.text('Target dock bay is empty.'), findsNothing);
+      expect(
+        effects.playedAssets.where((path) => path == 'audio/reject.wav'),
+        hasLength(rejects),
+      );
+      expect(repository.saveCount, saves);
+      expect(shellHandles(tester).controller.state.docks, docks);
+      expect(_dragMineSite(tester).dragSource, isNull);
     });
 
     testWidgets('a busy drop rejects before the shared action runner', (
@@ -10866,6 +10991,9 @@ MiningSave _dragCargoState(MiningGridCell rigCell) {
 
 MineSiteScreen _dragMineSite(WidgetTester tester) =>
     tester.widget<MineSiteScreen>(find.byType(MineSiteScreen));
+
+MineSiteScreenState _dragScreenState(WidgetTester tester) =>
+    tester.state<MineSiteScreenState>(find.byType(MineSiteScreen));
 
 MiningRigDragSource _dragDockSource(
   WidgetTester tester, {
