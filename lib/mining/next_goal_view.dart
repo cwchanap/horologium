@@ -475,10 +475,10 @@ class _GoalLadder {
     String? actionLabel,
   }) {
     if (actionLabel != null) {
-      final instruction = move == _DirectMoveState.cargoOnly
-          ? 'Sell cargo: long-press'
-          : 'Long-press to move';
-      return '$instruction, or use "$actionLabel".';
+      if (move == _DirectMoveState.cargoOnly) {
+        return 'Sell cargo, then long-press to move or use "$actionLabel".';
+      }
+      return 'Long-press to move, or use "$actionLabel".';
     }
     return move == _DirectMoveState.cargoOnly
         ? 'Sell cargo, then long-press to move onto $destination.'

@@ -459,6 +459,30 @@ void main() {
       expect(goal.isCashGated, isFalse);
     });
 
+    test('a cargo-blocked direct Motherlode move says to sell first', () {
+      final goal = _goal(
+        _stateWith(
+          docks: {MiningPlanetId.homeworld: _dock(RigTier.t1)},
+          sites: {
+            MiningSiteId.landingBasin:
+                _progress(
+                  unlocked: true,
+                  mines: _openMotherlodeHistory(),
+                ).copyWith(
+                  storedAmount: 7000,
+                  rigPlacements: [_rig(0), _rig(1), _rig(2), _rig(3)],
+                ),
+          },
+        ),
+      );
+
+      expect(
+        goal.detail,
+        'Sell cargo, then long-press to move or use "Move to Motherlode".',
+      );
+      expect(goal.isCashGated, isFalse);
+    });
+
     test('one exhausted seam names an unexhausted seam in the deploy goal', () {
       final state = _stateWith(
         docks: {MiningPlanetId.homeworld: _dock(RigTier.t1)},

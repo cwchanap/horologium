@@ -302,8 +302,10 @@ class MineSiteView {
       case null:
         return MineSiteMoveOutcome.move(evaluation.target!);
       case RigMoveRejection.noSource:
-        return MineSiteMoveOutcome.blocked(
-          from == to ? 'Choose a different grid cell.' : 'Grid cell is empty.',
+        return const MineSiteMoveOutcome.blocked('Grid cell is empty.');
+      case RigMoveRejection.sameCell:
+        return const MineSiteMoveOutcome.blocked(
+          'Choose a different grid cell.',
         );
       case RigMoveRejection.placement:
         return MineSiteMoveOutcome.blocked(
