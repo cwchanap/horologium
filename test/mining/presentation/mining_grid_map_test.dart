@@ -2108,8 +2108,8 @@ void main() {
     expect(position.pixels, closeTo(position.maxScrollExtent, .5));
   });
 
-  testWidgets('keeps a vertical rail with reduced gaps above 176dp plus the '
-      'reserved bottom row', (tester) async {
+  testWidgets('keeps a vertical rail, shrinking toward 36dp targets, above '
+      'the reserved bottom row', (tester) async {
     Future<List<Rect>> pumpRail(double top, double bottom) async {
       await _pumpMap(
         tester,
@@ -2146,10 +2146,20 @@ void main() {
       ),
     );
 
-    // 200dp fits four vertical targets but not the reserved bottom row: the
-    // rail falls back to the high horizontal row instead of covering the
-    // bottom-right cell's scrollable strip.
+    // 200dp of rail room no longer needs the full 44dp pitch: the column
+    // shrinks its targets toward the 36dp floor instead of becoming a row.
     buttons = await pumpRail(100, 300);
+    expect(buttons.map((rect) => rect.left).toSet(), hasLength(1));
+    for (var i = 0; i < buttons.length; i++) {
+      expect(buttons[i].height, inInclusiveRange(36 - .01, 44));
+      if (i > 0) expect(buttons[i].top, closeTo(buttons[i - 1].bottom, .01));
+    }
+    expect(buttons.first.top, 100);
+    expect(buttons.last.bottom, lessThanOrEqualTo(300 - 48.75 + .01));
+
+    // 180dp leaves 131dp above the bottom-row reserve, under four 36dp
+    // targets: only then does the rail fall back to the high horizontal row.
+    buttons = await pumpRail(100, 280);
     expect(buttons.map((rect) => rect.top).toSet(), hasLength(1));
     expect(buttons.map((rect) => rect.left).toSet(), hasLength(4));
     for (final button in buttons) {
@@ -2181,87 +2191,88 @@ void main() {
     expect(rail.top, closeTo(800, .5));
   });
 
-  testWidgets('uses one high horizontal row of 44dp targets below 176dp', (
-    tester,
-  ) async {
-    await _pumpMap(
-      tester,
-      _view(MiningSiteId.landingBasin),
-      (_) {},
-      size: const Size(390, 844),
-      railTop: 134,
-      railBottom: 289,
-    );
-    final rail = tester.getRect(find.byKey(const Key('mining-depth-rail')));
-    final buttons = [
-      for (final band in _depthOrder())
-        tester.getRect(find.byKey(Key('mining-depth-rail-${band.name}'))),
-    ];
+  testWidgets(
+    'uses one high horizontal row when four 36dp targets cannot fit',
+    (tester) async {
+      await _pumpMap(
+        tester,
+        _view(MiningSiteId.landingBasin),
+        (_) {},
+        size: const Size(390, 844),
+        railTop: 134,
+        railBottom: 289,
+      );
+      final rail = tester.getRect(find.byKey(const Key('mining-depth-rail')));
+      final buttons = [
+        for (final band in _depthOrder())
+          tester.getRect(find.byKey(Key('mining-depth-rail-${band.name}'))),
+      ];
 
-    // 155dp measured band: four independent 44dp targets sit high in one
-    // row, leaving the band below clear for map interaction.
-    expect(rail.top, 134);
-    expect(rail.height, 44);
-    expect(rail.width, 200);
-    expect(rail.right, lessThanOrEqualTo(390 - 8 + .01));
-    expect(buttons.map((rect) => rect.top).toSet(), hasLength(1));
-    expect(buttons.map((rect) => rect.left).toSet(), hasLength(4));
-    // The horizontal row reads left-to-right in the same map-depth order.
-    for (var i = 1; i < buttons.length; i++) {
-      expect(buttons[i].left, greaterThan(buttons[i - 1].right));
-    }
-    for (var i = 0; i < buttons.length; i++) {
-      expect(buttons[i].width, greaterThanOrEqualTo(44 - .01));
-      expect(buttons[i].height, greaterThanOrEqualTo(44 - .01));
-      expect(buttons[i].bottom, lessThanOrEqualTo(rail.bottom + .01));
-      for (var j = i + 1; j < buttons.length; j++) {
-        expect(
-          buttons[i].overlaps(buttons[j]),
-          isFalse,
-          reason: 'horizontal targets $i and $j overlap',
-        );
+      // 155dp measured band: four independent 44dp targets sit high in one
+      // row, leaving the band below clear for map interaction.
+      expect(rail.top, 134);
+      expect(rail.height, 44);
+      expect(rail.width, 200);
+      expect(rail.right, lessThanOrEqualTo(390 - 8 + .01));
+      expect(buttons.map((rect) => rect.top).toSet(), hasLength(1));
+      expect(buttons.map((rect) => rect.left).toSet(), hasLength(4));
+      // The horizontal row reads left-to-right in the same map-depth order.
+      for (var i = 1; i < buttons.length; i++) {
+        expect(buttons[i].left, greaterThan(buttons[i - 1].right));
       }
-    }
+      for (var i = 0; i < buttons.length; i++) {
+        expect(buttons[i].width, greaterThanOrEqualTo(44 - .01));
+        expect(buttons[i].height, greaterThanOrEqualTo(44 - .01));
+        expect(buttons[i].bottom, lessThanOrEqualTo(rail.bottom + .01));
+        for (var j = i + 1; j < buttons.length; j++) {
+          expect(
+            buttons[i].overlaps(buttons[j]),
+            isFalse,
+            reason: 'horizontal targets $i and $j overlap',
+          );
+        }
+      }
 
-    // The measured 360x640 worst case has only 108dp: the 44dp row still
-    // leaves 64dp of clear band below it for the bottom-right cell.
-    await _pumpMap(
-      tester,
-      _view(MiningSiteId.landingBasin),
-      (_) {},
-      size: const Size(390, 844),
-      railTop: 181,
-      railBottom: 289,
-    );
-    final worstRail = tester.getRect(
-      find.byKey(const Key('mining-depth-rail')),
-    );
-    expect(worstRail.top, 181);
-    expect(worstRail.height, 44);
-    expect(worstRail.bottom, lessThanOrEqualTo(289 - 44));
+      // The measured 360x640 worst case has only 108dp: the 44dp row still
+      // leaves 64dp of clear band below it for the bottom-right cell.
+      await _pumpMap(
+        tester,
+        _view(MiningSiteId.landingBasin),
+        (_) {},
+        size: const Size(390, 844),
+        railTop: 181,
+        railBottom: 289,
+      );
+      final worstRail = tester.getRect(
+        find.byKey(const Key('mining-depth-rail')),
+      );
+      expect(worstRail.top, 181);
+      expect(worstRail.height, 44);
+      expect(worstRail.bottom, lessThanOrEqualTo(289 - 44));
 
-    // The horizontal arrangement keeps the same semantic and keyboard path.
-    final handle = tester.ensureSemantics();
-    expect(
-      find.bySemanticsLabel(
-        'Jump to Lodes band. Exhaust 2 pockets to dig deeper · 0/2',
-      ),
-      findsOneWidget,
-    );
-    expect(
-      find.bySemanticsLabel(
-        'Jump to Motherlode band. Exhaust 2 pockets to dig deeper · 0/2',
-      ),
-      findsOneWidget,
-    );
-    // The target widgets are the same shared focusable button used by the
-    // dedicated keyboard test; the horizontal layout only changes position.
-    expect(
-      find.byKey(const Key('mining-depth-rail-button-motherlode')),
-      findsOneWidget,
-    );
-    handle.dispose();
-  });
+      // The horizontal arrangement keeps the same semantic and keyboard path.
+      final handle = tester.ensureSemantics();
+      expect(
+        find.bySemanticsLabel(
+          'Jump to Lodes band. Exhaust 2 pockets to dig deeper · 0/2',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.bySemanticsLabel(
+          'Jump to Motherlode band. Exhaust 2 pockets to dig deeper · 0/2',
+        ),
+        findsOneWidget,
+      );
+      // The target widgets are the same shared focusable button used by the
+      // dedicated keyboard test; the horizontal layout only changes position.
+      expect(
+        find.byKey(const Key('mining-depth-rail-button-motherlode')),
+        findsOneWidget,
+      );
+      handle.dispose();
+    },
+  );
 
   testWidgets(
     'rail markers identify every band in map-depth order and navigate',

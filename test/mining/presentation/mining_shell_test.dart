@@ -2382,18 +2382,16 @@ void main() {
       await showRejectionFeedback(tester);
       expect(_resultPanel, findsOneWidget);
 
-      // Linear Mockup 1: the message visually overlaps Back, so pass-through
-      // is proven by tapping inside the panel/Back intersection itself.
-      final panel = tester.getRect(_resultPanel);
-      final back = tester.getRect(find.byKey(const Key('mine-site-back')));
-      expect(
-        panel.overlaps(back),
-        isTrue,
-        reason:
-            'result panel $panel must visually overlap '
-            'mine-site-back $back for this pass-through test',
+      // The message starts below Back instead of covering it, and stays
+      // pass-through like every other result panel.
+      expectPanelClearOf(tester, find.byKey(const Key('mine-site-back')));
+      final ignorePointer = tester.widget<IgnorePointer>(
+        find
+            .ancestor(of: _resultPanel, matching: find.byType(IgnorePointer))
+            .first,
       );
-      await tester.tapAt(panel.intersect(back).center);
+      expect(ignorePointer.ignoring, isTrue);
+      await tester.tap(find.byKey(const Key('mine-site-back')));
       await tester.pump();
 
       expect(find.byKey(const Key('site-deck-scroll')), findsOneWidget);
@@ -2622,6 +2620,57 @@ void main() {
         ]) {
           if (!tester.any(find.byKey(Key(key)))) continue;
           expectPanelClearOf(tester, find.byKey(Key(key)));
+        }
+      });
+    }
+
+    for (final size in const [Size(360, 640), Size(390, 844), Size(874, 402)]) {
+      testWidgets('feedback keeps Back and the top band heading visible at '
+          '${size.width.toInt()}x${size.height.toInt()}', (tester) async {
+        final repository = CountingMiningSaveRepository();
+        await repository.save(MiningSave.initial(nowUtc: _start));
+        await pumpShell(
+          tester,
+          repository: repository,
+          viewport: size,
+          useViewSafeArea: true,
+        );
+        await showRejectionFeedback(tester);
+        expect(_resultPanel, findsOneWidget);
+
+        // Both the opening framing and a map scrolled to its first heading.
+        for (final toTop in const [false, true]) {
+          if (toTop) {
+            final scroll = tester.state<ScrollableState>(
+              find.descendant(
+                of: find.byKey(const Key('mining-grid-scroll')),
+                matching: find.byType(Scrollable),
+              ),
+            );
+            scroll.position.jumpTo(0);
+            await tester.pump();
+          }
+          final panel = tester.getRect(_resultPanel);
+          for (final band in MiningBand.values) {
+            final label = find.byKey(Key('mining-band-label-${band.name}'));
+            if (tester.getRect(label).overlaps(Offset.zero & size)) {
+              expectPanelClearOf(tester, label);
+            }
+          }
+          if (size.height > size.width) {
+            expectPanelClearOf(tester, find.byKey(const Key('mine-site-back')));
+          }
+          expectPanelClearOf(
+            tester,
+            find.byKey(const Key('mining-depth-rail')),
+          );
+          // Still under the HUD, as HPA-1086 placed it.
+          expect(
+            panel.top,
+            greaterThanOrEqualTo(
+              tester.getRect(find.byKey(const Key('mine-site-cargo'))).bottom,
+            ),
+          );
         }
       });
     }

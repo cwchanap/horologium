@@ -542,9 +542,8 @@ void main() {
     }
   });
 
-  testWidgets('short notice keeps the centered landscape geometry at 640x360', (
-    tester,
-  ) async {
+  testWidgets('short notice starts below the first band heading, right of Sell '
+      'at 640x360', (tester) async {
     final repository = CountingMiningSaveRepository();
     final base = MiningSave.initial(nowUtc: miningShellTestStart);
     final deployCell = deployableMiningCells(
@@ -583,12 +582,13 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
 
     expect(find.textContaining('Sold'), findsOneWidget);
-    // Safe-area top +144, centered in the 44px-inset safe area left of the
-    // dock rail. The rail's 16px gap shrinks the centered panel to 416px:
-    // left = 44+16 + (416-416)/2 = 60.
+    // Mine Site starts the panel below the first band heading row (cargo
+    // bottom 126 + 56 + 8 = 190). Sell's top is only 198 at this height, so
+    // the panel steps into the free region right of the Sell column.
     final panel = tester.getRect(find.byKey(const Key('mining-result-panel')));
-    expect(panel.top, closeTo(144, .5));
-    expect(panel.left, closeTo(60, .5));
+    final sell = tester.getRect(find.byKey(const Key('mine-site-sell')));
+    expect(panel.top, closeTo(190, .5));
+    expect(panel.left, greaterThanOrEqualTo(sell.right + 12 - .5));
     expectPanelClearOf(tester, find.byKey(const Key('mine-site-sell')));
   });
 

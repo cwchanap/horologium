@@ -1585,6 +1585,9 @@ class _MiningShellState extends State<MiningShell>
   /// the dock — is used whenever it shows more of the message. Every
   /// placement is height-bounded to its free run; a message that still
   /// cannot fit ends with an ellipsis instead of silently clipping.
+  /// On Mine Site the panel starts below the first map row instead: under
+  /// Back in portrait, under the first band heading in landscape, and left
+  /// of the depth-rail column in both.
   /// IgnorePointer keeps every tap flowing to the control beneath; the panel
   /// appears with no transition, so reduced motion needs no extra handling.
   Widget _buildResultPanel(MediaQueryData media) {
@@ -1594,12 +1597,34 @@ class _MiningShellState extends State<MiningShell>
     // which the Sell label inherits; measure against that same style.
     final ambientTextStyle = Theme.of(context).textTheme.bodyMedium!;
     final idleShift = _mineSiteIdleShift(media);
+    final cavernWidth = media.size.width - pad.right - landscapeRightRailWidth;
     var usableLeft = pad.left + 16;
     var usableRight = media.size.width - pad.right - 16;
+    // Mine Site's depth rail is a right-edge column: keep the panel left of it.
+    if (_openSiteId != null) {
+      usableRight = math.min(
+        usableRight,
+        mineSiteDepthRailLeft(
+              portrait ? media.size.width : cavernWidth,
+              portrait ? pad.right : 0,
+            ) -
+            8,
+      );
+    }
     var stepRightOfSell = false;
-    final cavernWidth = media.size.width - pad.right - landscapeRightRailWidth;
+    final baseTop = pad.top + (portrait ? 160.0 : 144.0) + idleShift;
+    // Mine Site's top row is the map's first band heading, with Back beside it
+    // in portrait: the panel starts below that row instead of covering it.
+    final panelTop = _openSiteId == null
+        ? baseTop
+        : math.max(
+            baseTop,
+            (portrait
+                    ? portraitMineBackBottom(pad.top, idleShift)
+                    : landscapeMineHeaderBottom(cavernWidth, idleShift)) +
+                8,
+          );
     if (!portrait && _openSiteId != null) {
-      usableRight = math.min(usableRight, cavernWidth - 16);
       // A multiline message must never reach the landscape Sell. If the
       // panel wrapped at the centered width would touch its top edge, anchor
       // in the free region right of the Sell (still left of the rail).
@@ -1608,9 +1633,7 @@ class _MiningShellState extends State<MiningShell>
         math.max(0.0, usableRight - usableLeft),
       );
       final panelBottom =
-          pad.top +
-          144.0 +
-          idleShift +
+          panelTop +
           MiningShell.measureMessageHeight(
             _message!,
             panelWidth: centeredWidth,
@@ -1637,7 +1660,7 @@ class _MiningShellState extends State<MiningShell>
     var left =
         usableLeft +
         (stepRightOfSell ? 0.0 : (usableRight - usableLeft - panelWidth) / 2);
-    var top = pad.top + (portrait ? 160.0 : 144.0) + idleShift;
+    var top = panelTop;
     var maxPanelHeight = double.infinity;
     if (stepRightOfSell) {
       // The stepped strip's only top chrome is the cargo gauge pinned to the
