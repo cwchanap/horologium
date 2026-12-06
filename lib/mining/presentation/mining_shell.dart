@@ -749,13 +749,19 @@ class _MiningShellState extends State<MiningShell>
     _dragPointerReleased = true;
     // A source unmounted across the orientation breakpoint never delivers its
     // Draggable completion, so nothing consumes the session. Drop targets and
-    // onDragEnd run later in this same pointer dispatch; clear what remains
-    // after them, silently, instead of stranding every site action.
+    // onDragEnd run later in this same pointer dispatch; settle what remains
+    // after them instead of stranding every site action.
+    // The pointer genuinely lifted outside every target, so it rejects once
+    // like any other outside release; a source that is no longer live (or a
+    // route that has been popped) still ends silently through the finalizer.
     scheduleMicrotask(() {
       final current = _dragSource;
       if (!mounted || current == null || !_dragPointerReleased) return;
       if (current.pointer != event.pointer) return;
-      _cancelRigDrag();
+      _finalizeRigDrag(
+        current,
+        () => _rejectRigDrop('Drop on a highlighted target.'),
+      );
     });
   }
 
@@ -812,6 +818,9 @@ class _MiningShellState extends State<MiningShell>
   /// also play the unrelated busy rejection.
   void _finalizeRigDrag(MiningRigDragSource source, VoidCallback action) {
     if (!_consumeRigDrag(source) || !_initialized) return;
+    // A popped shell stays mounted through its exit animation; a drop that
+    // lands in that window must not mutate or save behind the menu.
+    if (ModalRoute.of(context)?.isActive == false) return;
     if (!_rigDragSourceIsLive(source)) return;
     if (_controller.isBusy) {
       _rejectRigDrop('Finishing previous action…');
@@ -966,10 +975,8 @@ class _MiningShellState extends State<MiningShell>
         () => _controller.mergeDockRigs(selectedBayId, bayId),
         successMessage: 'Rigs merged.',
         sound: GameSound.merge,
-        onSuccess: (_) {
-          _selectedBayId = bayId;
-          _showMergeReward(bayId: bayId);
-        },
+        onSuccess: (_) => _selectedBayId = bayId,
+        onReward: () => _showMergeReward(bayId: bayId),
       );
       return;
     }
@@ -1005,10 +1012,8 @@ class _MiningShellState extends State<MiningShell>
       () => _controller.mergeDockRigs(source.bayId!, targetBay),
       successMessage: 'Rigs merged.',
       sound: GameSound.merge,
-      onSuccess: (_) {
-        _selectedBayId = targetBay;
-        _showMergeReward(bayId: targetBay);
-      },
+      onSuccess: (_) => _selectedBayId = targetBay,
+      onReward: () => _showMergeReward(bayId: targetBay),
     );
   }
 
@@ -1149,7 +1154,7 @@ class _MiningShellState extends State<MiningShell>
           () => _controller.upgradePlacedRig(bay, siteId, cell),
           successMessage: 'Rig upgraded.',
           sound: GameSound.merge,
-          onSuccess: (_) => _showMergeReward(cell: cell),
+          onReward: () => _showMergeReward(cell: cell),
         );
         break;
       case MineSiteGridTapAction.blocked:
@@ -1239,6 +1244,7 @@ class _MiningShellState extends State<MiningShell>
     String? successMessage,
     required GameSound sound,
     void Function(MiningActionResult result)? onSuccess,
+    VoidCallback? onReward,
     ModalRoute<dynamic>? initiatingRoute,
   }) async {
     if (!_initialized || _controller.isBusy) return;
@@ -1254,18 +1260,20 @@ class _MiningShellState extends State<MiningShell>
     try {
       final result = await pendingOperation;
       if (!mounted) return;
-      final siteCurrent = actionSiteId != null && _openSiteId == actionSiteId;
       // A popped shell stays mounted through its exit animation, so route
       // liveness is the only evidence the menu has replaced it; a covering
       // sheet keeps the route active and the surface epoch owns that case.
       final shellCurrent = ModalRoute.of(context)?.isActive ?? true;
+      final siteCurrent =
+          actionSiteId != null && _openSiteId == actionSiteId && shellCurrent;
       // A merge cue and its reward belong to the surface that started them;
       // Settings/Technology cover that surface without changing _openSiteId.
-      final surfaceCurrent =
-          siteCurrent && actionSurfaceEpoch == _surfaceEpoch && shellCurrent;
-      if (result.isSuccess && (mergeAction ? surfaceCurrent : siteCurrent)) {
-        onSuccess?.call(result);
-      }
+      final surfaceCurrent = siteCurrent && actionSurfaceEpoch == _surfaceEpoch;
+      // Selection follows the site the action started on, so a covering
+      // Settings/Technology sheet cannot strand the merged bay unselected. The
+      // reward and cue belong to the exact surface that started the action.
+      if (result.isSuccess && siteCurrent) onSuccess?.call(result);
+      if (result.isSuccess && surfaceCurrent) onReward?.call();
       if (result.isSuccess &&
           _controller.state.activePlanetId != before.activePlanetId) {
         _selectedBayId = null;
@@ -1474,7 +1482,9 @@ class _MiningShellState extends State<MiningShell>
     _mergeReward = null;
     _dragSource = null;
     _dragPointerReleased = false;
-    _visibleDragSession.value = null;
+    // The ghost lives in the root overlay and outlives this shell, so notifying
+    // it while the tree is locked would call its setState mid-unmount. The
+    // pop-time cancel already hid it; only the notifier is released here.
     _visibleDragSession.dispose();
     _displayNotifier.dispose();
     WidgetsBinding.instance.removeObserver(this);
@@ -1982,23 +1992,31 @@ class _MiningShellState extends State<MiningShell>
         );
       }
     }
-    return Scaffold(
-      backgroundColor: const Color(0xFF07111E),
-      body: Stack(
-        children: [
-          Positioned.fill(
-            child: Listener(
-              behavior: HitTestBehavior.opaque,
-              onPointerDown: (_) {
-                if (_initialized) unawaited(_audioManager.maybeStartBgm());
-              },
-              onPointerUp: _handleShellPointerUp,
-              onPointerCancel: _handleShellPointerCancel,
-              child: surface,
+    return PopScope(
+      // Leaving the mining route ends any live drag: its ghost draws in the
+      // root overlay, and a quick release must not reach the grid target
+      // while the menu is already showing.
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) _cancelRigDrag();
+      },
+      child: Scaffold(
+        backgroundColor: const Color(0xFF07111E),
+        body: Stack(
+          children: [
+            Positioned.fill(
+              child: Listener(
+                behavior: HitTestBehavior.opaque,
+                onPointerDown: (_) {
+                  if (_initialized) unawaited(_audioManager.maybeStartBgm());
+                },
+                onPointerUp: _handleShellPointerUp,
+                onPointerCancel: _handleShellPointerCancel,
+                child: surface,
+              ),
             ),
-          ),
-          if (_message != null) _buildResultPanel(media),
-        ],
+            if (_message != null) _buildResultPanel(media),
+          ],
+        ),
       ),
     );
   }

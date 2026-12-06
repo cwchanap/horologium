@@ -67,6 +67,12 @@ class RigMoveEvaluation {
 /// The one atomic same-site move rule. The source rig leaves the occupied set
 /// so a full site or capped mine can relocate its own rig, then it replaces
 /// itself at its original list index for the weighted post-move capacity.
+///
+/// The cargo verdict depends only on the source rig and the destination's
+/// unique target deposit (each placement is weighted by its adjacent deposit),
+/// never on the exact destination cell. A caller probing many cells for one
+/// source over unchanged progress may pass one [cargoBlockedByTarget] memo for
+/// that source so the exact cargo comparison runs once per target deposit.
 RigMoveEvaluation evaluateRigMove({
   required MiningContentRegistry content,
   required MiningSiteDefinition site,
@@ -74,6 +80,7 @@ RigMoveEvaluation evaluateRigMove({
   required TechnologyLevels technology,
   required MiningGridCell from,
   required MiningGridCell to,
+  Map<MiningDepositDefinition, bool>? cargoBlockedByTarget,
 }) {
   final sourceIndex = progress.rigPlacements.indexWhere(
     (placement) => placement.cell == from,
@@ -110,12 +117,20 @@ RigMoveEvaluation evaluateRigMove({
       else
         progress.rigPlacements[index],
   ];
-  final capacity = content.effectiveSiteCapacity(
-    site.id,
-    miningRigContributions(site: site, placements: placements),
-    technology.logistics,
-  );
-  if (progress.cargoExceeds(capacity)) {
+  final cached = target == null ? null : cargoBlockedByTarget?[target];
+  final cargoBlocked =
+      cached ??
+      progress.cargoExceeds(
+        content.effectiveSiteCapacity(
+          site.id,
+          miningRigContributions(site: site, placements: placements),
+          technology.logistics,
+        ),
+      );
+  if (cached == null && target != null) {
+    cargoBlockedByTarget?[target] = cargoBlocked;
+  }
+  if (cargoBlocked) {
     return RigMoveEvaluation.rejected(RigMoveRejection.cargo, target: target);
   }
   return RigMoveEvaluation.allowed(target, placements);

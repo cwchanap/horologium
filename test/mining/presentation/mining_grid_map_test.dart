@@ -3116,6 +3116,60 @@ void main() {
     await tester.pump();
   });
 
+  testWidgets('a placed rig that vanishes mid-drag releases its cell claim', (
+    tester,
+  ) async {
+    const cell = MiningGridCell(0, 14);
+    final view = _view(
+      MiningSiteId.landingBasin,
+      rigs: const [MiningRigPlacement(tier: RigTier.t1, cell: cell)],
+    );
+    final harness = await _pumpDragMap(tester, view);
+
+    final gesture = await _liftRig(tester, cell, pointer: 81);
+    expect(harness.source, isNotNull);
+
+    // Rig disappears mid-drag (unmounting its Draggable) and shell cancels drag.
+    harness.cancelDrag();
+    harness.refreshView(_view(MiningSiteId.landingBasin, rigs: const []));
+    await tester.pump();
+    await gesture.up();
+    await tester.pump();
+
+    // Placing a rig back on the same cell must be draggable again.
+    harness.refreshView(view);
+    await tester.pump();
+    final retry = await _liftRig(tester, cell, pointer: 82);
+    expect(harness.source, isNotNull);
+    expect(harness.source!.cell, cell);
+    expect(harness.source!.pointer, 82);
+    await retry.cancel();
+    await tester.pump();
+  });
+
+  testWidgets('first long-press move updates before repaint advance the '
+      'drag pointer', (tester) async {
+    const cell = MiningGridCell(0, 14);
+    final positions = <Offset>[];
+    final view = _view(
+      MiningSiteId.landingBasin,
+      rigs: const [MiningRigPlacement(tier: RigTier.t1, cell: cell)],
+    );
+    await _pumpDragMap(tester, view, onDragPointer: positions.add);
+
+    final point = await _revealCell(tester, cell);
+    final gesture = await tester.startGesture(point, pointer: 83);
+    // Fire the long-press timer without pumping a rebuild, then move before
+    // widget.dragSource catches up.
+    await tester.binding.delayed(const Duration(milliseconds: 600));
+    await gesture.moveBy(const Offset(48, -24));
+    expect(positions.last.dx, closeTo(point.dx + 48, 0.5));
+    expect(positions.last.dy, closeTo(point.dy - 24, 0.5));
+
+    await gesture.cancel();
+    await tester.pump();
+  });
+
   testWidgets('the grid target maps the scaled, scrolled pointer and rejects '
       'the rail', (tester) async {
     const cell = MiningGridCell(0, 14);
