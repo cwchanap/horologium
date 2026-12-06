@@ -3,10 +3,13 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:horologium/mining/mine_site_view.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/presentation/animated_mining_grid_visual_layer.dart';
+import 'package:horologium/mining/presentation/mining_drag.dart';
+import 'package:horologium/mining/presentation/mining_merge_reward.dart';
 import 'package:horologium/mining/presentation/mining_theme.dart';
 import 'package:horologium/mining/presentation/mining_visuals.dart';
 
@@ -137,6 +140,7 @@ class MiningGridMap extends StatefulWidget {
     this.viewportInsets = EdgeInsets.zero,
     this.upperHudHitRect,
     this.hudHitKeys = const [],
+    this.dropBlockerHitKeys = const [],
     this.railTop = 0,
     this.railBottom = double.infinity,
     this.placementSafeY,
@@ -147,6 +151,18 @@ class MiningGridMap extends StatefulWidget {
     this.railBelowBottom,
     this.bandLabelClearLeft,
     this.bandLabelClearRight,
+    this.dragSource,
+    this.mergeReward,
+    this.resolveDragSource,
+    this.visibleDragSession,
+    this.hoveredCell,
+    this.onDragStart,
+    this.onDragEnd,
+    this.onDragPointer,
+    this.onGridDrop,
+    this.onDragHover,
+    this.dragHintListenable,
+    this.onRigMove,
   });
 
   final MineSiteView view;
@@ -174,6 +190,10 @@ class MiningGridMap extends StatefulWidget {
   /// [viewportInsets.top]: deep scrolls can move placement centres underneath
   /// them even when the preferred frame starts below the top chrome.
   final List<GlobalKey> hudHitKeys;
+
+  /// Controls that only block a drag release, such as Sell. They never move a
+  /// depth-rail jump: [hudHitKeys] alone describes where jumps may land.
+  final List<GlobalKey> dropBlockerHitKeys;
 
   /// Vertical span and right inset of the depth rail in the map's local
   /// coordinates, supplied by the screen so the rail stays between the cargo
@@ -218,6 +238,49 @@ class MiningGridMap extends StatefulWidget {
   /// beside the Sell instead of shrinking into the narrow left strip.
   final double? bandLabelClearRight;
 
+  /// The shell-owned drag session, read-only here. It decides whether the
+  /// grid target transports a drop and which highlights are legal.
+  final MiningRigDragSource? dragSource;
+
+  /// The shell's one confirmed upgrade reward, mounted over its target cell.
+  final MiningMergeReward? mergeReward;
+
+  /// Resolves a payload's per-gesture token against the shell's synchronous
+  /// owner, so a drop that completes before the shell repaints still belongs
+  /// to its own gesture.
+  final MiningRigDragSource? Function(Object session)? resolveDragSource;
+
+  /// The shell's visible drag session: a forced cancellation hides the
+  /// matching root-overlay ghost before its source pointer lifts.
+  final ValueListenable<Object?>? visibleDragSession;
+
+  /// Raw hovered cell owned by the screen; painted as the hovered outline.
+  final MiningGridCell? hoveredCell;
+
+  /// Claims a placed-rig long-press synchronously; false when busy/owned.
+  final bool Function(MiningRigDragSource source)? onDragStart;
+
+  /// Completion outside every target, for the shell's one dispatcher.
+  final void Function(MiningRigDragSource source)? onDragEnd;
+
+  /// Raw pointer of the live drag, for the clamped ghost label.
+  final ValueChanged<Offset>? onDragPointer;
+
+  /// A grid-target release, forwarded to the shell's explicit-source action.
+  final void Function(MiningRigDragSource source, MiningGridCell cell)?
+  onGridDrop;
+
+  /// Raw hovered cell of the owner's drag, with the shell-resolved source so
+  /// the screen keeps a pre-repaint hover; null clears it.
+  final void Function(MiningRigDragSource? source, MiningGridCell? cell)?
+  onDragHover;
+
+  /// Live release copy for the landscape ghost label.
+  final MiningRigDragHint? dragHintListenable;
+
+  /// A legal direct move chosen from the per-rig semantics actions.
+  final void Function(MiningGridCell from, MiningGridCell to)? onRigMove;
+
   @override
   State<MiningGridMap> createState() => _MiningGridMapState();
 }
@@ -227,6 +290,15 @@ class _MiningGridMapState extends State<MiningGridMap> {
   final Map<MiningBand, GlobalKey> _railHitKeys = {
     for (final band in _depthRailBands) band: GlobalKey(),
   };
+
+  /// Scene-local hit box of the scaled grid surface, used to map a drag
+  /// pointer through the same FittedBox transform as a physical tap.
+  final GlobalKey _surfaceHitKey = GlobalKey();
+
+  /// One claim per placed cell, referenced by its avatar payload. The claim
+  /// mints the per-gesture binding from the recognizer's actual pointer.
+  final Map<MiningGridCell, MiningRigDragClaim> _cellClaims = {};
+
   bool _framed = false;
   bool _initialFrameVisible = false;
   double _sceneScale = 1;
@@ -239,12 +311,126 @@ class _MiningGridMapState extends State<MiningGridMap> {
   };
 
   @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(_handleDragScroll);
+  }
+
+  @override
+  void didUpdateWidget(covariant MiningGridMap oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // A rig that vanished mid-drag unmounts its Draggable, which then never
+    // reports the drag's end: release its claim here so a rig placed on that
+    // cell later can still be dragged.
+    for (final entry in _cellClaims.entries) {
+      if (entry.value.binding != null && widget.view.rigAt(entry.key) == null) {
+        entry.value.end();
+      }
+    }
+  }
+
+  @override
   void dispose() {
+    _scrollController.removeListener(_handleDragScroll);
     _scrollController.dispose();
     for (final node in _railFocusNodes.values) {
       node.dispose();
     }
     super.dispose();
+  }
+
+  /// A moving grid invalidates the raw hover: the cell under the pointer is no
+  /// longer the target the release hint described. This must not consult the
+  /// painted source: a hover resolved synchronously before the owner repaint
+  /// still belongs to a live drag.
+  void _handleDragScroll() => widget.onDragHover?.call(null, null);
+
+  MiningRigDragClaim _claimFor(MiningGridCell cell) =>
+      _cellClaims.putIfAbsent(cell, MiningRigDragClaim.new);
+
+  MiningRigDragSource? _resolve(Object session) =>
+      widget.resolveDragSource?.call(session);
+
+  /// Claims the shell session before the avatar exists, so a losing source in
+  /// a same-frame race never builds a ghost or feeds the pointer notifier. The
+  /// tier is read from the live view: the recognizer outlives builds.
+  bool _claimCellDrag(MiningGridCell cell, MiningRigDragBinding binding) {
+    final tier = widget.view.rigAt(cell)?.placement.tier;
+    if (tier == null) return false;
+    final source = MiningRigDragSource(
+      session: binding.session,
+      pointer: binding.pointer,
+      tier: tier,
+      siteId: widget.view.siteId,
+      planetId: widget.view.planetId,
+      cell: cell,
+    );
+    return widget.onDragStart?.call(source) ?? true;
+  }
+
+  void _endCellDrag(MiningGridCell cell) {
+    final claim = _cellClaims[cell];
+    if (claim == null) return;
+    final binding = claim.binding;
+    final source = binding == null ? null : _resolve(binding.session);
+    claim.end();
+    if (source != null) widget.onDragEnd?.call(source);
+  }
+
+  /// Resolves a global pointer to the visible grid cell beneath it, or null
+  /// when it is clipped out, in the blank scene margin, or under measured
+  /// HUD/rail chrome whose hit area may let the pointer fall through.
+  MiningGridCell? _resolveGridCell(Offset globalPointer) {
+    final surface = _surfaceHitKey.currentContext?.findRenderObject();
+    final mapBox = context.findRenderObject();
+    if (surface is! RenderBox ||
+        !surface.hasSize ||
+        mapBox is! RenderBox ||
+        !mapBox.hasSize) {
+      return null;
+    }
+    final mapPoint = mapBox.globalToLocal(globalPointer);
+    if (!(Offset.zero & mapBox.size).contains(mapPoint)) return null;
+    if (widget.upperHudHitRect?.contains(mapPoint) ?? false) return null;
+    for (final rect in _measuredHitRects(widget.hudHitKeys, mapBox)) {
+      if (rect.contains(mapPoint)) return null;
+    }
+    for (final rect in _measuredHitRects(widget.dropBlockerHitKeys, mapBox)) {
+      if (rect.contains(mapPoint)) return null;
+    }
+    for (final rect in _measuredHitRects(_railHitKeys.values, mapBox)) {
+      if (rect.contains(mapPoint)) return null;
+    }
+    final local = surface.globalToLocal(globalPointer);
+    // Bounds before integer conversion so a point just outside the scene
+    // cannot truncate into an authored edge cell.
+    if (local.dx < 0 ||
+        local.dy < 0 ||
+        local.dx >= miningGridSceneWidth ||
+        local.dy >= miningGridSceneHeight) {
+      return null;
+    }
+    return MiningGridCell(
+      local.dx ~/ miningGridCellSize,
+      local.dy ~/ miningGridCellSize,
+    );
+  }
+
+  void _updateGridHover(Offset globalPointer, MiningRigDragSource source) {
+    widget.onDragHover?.call(source, _resolveGridCell(globalPointer));
+  }
+
+  void _acceptGridDrop(MiningRigDragBinding binding, Offset globalPointer) {
+    final source = _resolve(binding.session);
+    if (source == null) return;
+    final cell = _resolveGridCell(globalPointer);
+    if (cell == null) {
+      // Chrome/clipping is an outside release: the shell's one finalizer
+      // rejects once, and the draggable's own completion stays silent.
+      widget.onDragEnd?.call(source);
+      return;
+    }
+    widget.onGridDrop?.call(source, cell);
   }
 
   MiningBand _bandOf(MineSiteDepositView deposit) =>
@@ -909,6 +1095,20 @@ class _MiningGridMapState extends State<MiningGridMap> {
   Widget build(BuildContext context) {
     final view = widget.view;
     final insets = widget.viewportInsets;
+    final movingFrom = view.movingFrom;
+    final movingCells = movingFrom == null
+        ? const <MiningGridCell>{}
+        : view.movableCellsFor(movingFrom);
+    final hovered = widget.hoveredCell;
+    // Only a legal destination shows the hovered outline.
+    final legalHovered =
+        hovered != null &&
+            (movingFrom != null
+                ? movingCells.contains(hovered)
+                : view.deployableCells.contains(hovered) ||
+                      view.upgradeableCells.contains(hovered))
+        ? hovered
+        : null;
     return LayoutBuilder(
       builder: (context, constraints) {
         final scrollBehavior = ScrollConfiguration.of(context);
@@ -954,142 +1154,201 @@ class _MiningGridMapState extends State<MiningGridMap> {
           }
           _jumpInputs = jumpInputs;
           _retargetPendingJump();
+          if (widget.dragSource != null) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted && widget.dragSource != null) {
+                widget.onDragHover?.call(null, null);
+              }
+            });
+          }
         }
         final railGeometry = _railGeometry(
           constraints.maxHeight,
           constraints.maxWidth,
         );
-        return Stack(
-          key: const Key('mining-grid-map'),
-          children: [
-            Positioned.fill(child: _background()),
-            Positioned.fill(
-              child: Opacity(
-                key: const Key('mining-grid-initial-frame-opacity'),
-                opacity: _initialFrameVisible ? 1 : 0,
-                child: IgnorePointer(
-                  ignoring: !_initialFrameVisible,
-                  child: ScrollConfiguration(
-                    // No glow/stretch: the scene is the map itself, and a
-                    // transient overscroll scale would distort cell hit mapping.
-                    behavior: scrollBehavior.copyWith(
-                      overscroll: false,
-                      dragDevices: {
-                        ...scrollBehavior.dragDevices,
-                        PointerDeviceKind.mouse,
-                      },
-                    ),
-                    child: SingleChildScrollView(
-                      key: const Key('mining-grid-scroll'),
-                      controller: _scrollController,
-                      // This is a precise tap surface: a bounce would paint cells
-                      // past the extent while the screen-space action rects stay
-                      // clamped, so the visible cell and the hitbox would diverge.
-                      physics: const ClampingScrollPhysics(
-                        parent: RangeMaintainingScrollPhysics(),
+        return DragTarget<MiningRigDragData>(
+          key: const Key('mining-grid-drag-target'),
+          // Transport accepts every rig drag even when no source is projected
+          // yet or the destination is illegal; the drop gates on the matching
+          // session and a concrete blocked outcome.
+          onWillAcceptWithDetails: (_) => true,
+          onMove: (details) {
+            // A non-owner's move must neither set nor clear the owner's hover.
+            final source = _resolve(details.data.binding.session);
+            if (source == null) return;
+            _updateGridHover(details.offset, source);
+          },
+          onLeave: (data) {
+            // A non-owner leaving must not erase the owner's hover.
+            final session = data?.binding.session;
+            if (session == null) return;
+            final source = _resolve(session);
+            if (source != null) widget.onDragHover?.call(source, null);
+          },
+          onAcceptWithDetails: (details) =>
+              _acceptGridDrop(details.data.binding, details.offset),
+          builder: (context, _, _) => Stack(
+            key: const Key('mining-grid-map'),
+            children: [
+              Positioned.fill(child: _background()),
+              Positioned.fill(
+                child: Opacity(
+                  key: const Key('mining-grid-initial-frame-opacity'),
+                  opacity: _initialFrameVisible ? 1 : 0,
+                  child: IgnorePointer(
+                    ignoring: !_initialFrameVisible,
+                    child: ScrollConfiguration(
+                      // No glow/stretch: the scene is the map itself, and a
+                      // transient overscroll scale would distort cell hit mapping.
+                      behavior: scrollBehavior.copyWith(
+                        overscroll: false,
+                        dragDevices: {
+                          ...scrollBehavior.dragDevices,
+                          PointerDeviceKind.mouse,
+                        },
                       ),
-                      child: Padding(
-                        padding: EdgeInsets.only(
-                          top: insets.top,
-                          bottom: insets.bottom,
+                      child: SingleChildScrollView(
+                        key: const Key('mining-grid-scroll'),
+                        controller: _scrollController,
+                        // This is a precise tap surface: a bounce would paint cells
+                        // past the extent while the screen-space action rects stay
+                        // clamped, so the visible cell and the hitbox would diverge.
+                        physics: const ClampingScrollPhysics(
+                          parent: RangeMaintainingScrollPhysics(),
                         ),
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: SizedBox(
-                            key: const Key('mining-grid-surface'),
-                            width: miningGridSceneWidth,
-                            height: miningGridSceneHeight,
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              // A gesture semantics tap is synthesized at this
-                              // surface's centre, so it can never carry the tapped
-                              // cell. Keep physical taps here and expose the exact
-                              // per-cell actions below instead.
-                              excludeFromSemantics: true,
-                              onTapUp: (details) => widget.onCellTap(
-                                MiningGridCell(
-                                  details.localPosition.dx ~/
-                                      miningGridCellSize,
-                                  details.localPosition.dy ~/
-                                      miningGridCellSize,
-                                ),
-                              ),
-                              child: Stack(
-                                clipBehavior: Clip.none,
-                                children: [
-                                  ..._motherlodeHalo(),
-                                  Positioned.fill(
-                                    child: IgnorePointer(child: _objectLayer()),
+                        child: Padding(
+                          padding: EdgeInsets.only(
+                            top: insets.top,
+                            bottom: insets.bottom,
+                          ),
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: SizedBox(
+                              key: const Key('mining-grid-surface'),
+                              width: miningGridSceneWidth,
+                              height: miningGridSceneHeight,
+                              child: KeyedSubtree(
+                                key: _surfaceHitKey,
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  // A gesture semantics tap is synthesized at this
+                                  // surface's centre, so it can never carry the tapped
+                                  // cell. Keep physical taps here and expose the exact
+                                  // per-cell actions below instead.
+                                  excludeFromSemantics: true,
+                                  onTapUp: (details) => widget.onCellTap(
+                                    MiningGridCell(
+                                      details.localPosition.dx ~/
+                                          miningGridCellSize,
+                                      details.localPosition.dy ~/
+                                          miningGridCellSize,
+                                    ),
                                   ),
-                                  ..._bandLabels(constraints.maxHeight),
-                                  Positioned.fill(
-                                    child: IgnorePointer(
-                                      child: CustomPaint(
-                                        painter: MiningGridPainter(
-                                          width: view.definition.gridWidth,
-                                          height: view.definition.gridHeight,
-                                          deployableCells: view.deployableCells,
-                                          upgradeableCells:
-                                              view.upgradeableCells,
+                                  child: Stack(
+                                    clipBehavior: Clip.none,
+                                    children: [
+                                      ..._motherlodeHalo(),
+                                      Positioned.fill(
+                                        child: IgnorePointer(
+                                          child: _objectLayer(),
                                         ),
                                       ),
-                                    ),
-                                  ),
-                                  // Shared deposit chrome lives above both
-                                  // object layers and below the rig chips, so
-                                  // static and animated sites read the same
-                                  // real HP, slots and refill countdown. The
-                                  // corner choice follows the scroll offset, so
-                                  // this layer rebuilds while the map moves.
-                                  Positioned.fill(
-                                    child: AnimatedBuilder(
-                                      animation: _scrollController,
-                                      builder: (context, _) => Stack(
-                                        clipBehavior: Clip.none,
-                                        children: [
-                                          for (final deposit in view.deposits)
-                                            if (deposit.isOpen)
-                                              _depositChrome(
-                                                deposit,
-                                                railGeometry,
-                                                constraints.maxHeight,
-                                              ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                  // Only visuals live inside the scaled scroll
-                                  // content. Actionable semantics overlays are
-                                  // positioned in screen space outside the
-                                  // FittedBox, because Flutter web can report
-                                  // scaled scrolled semantics hit areas away from
-                                  // their visible cells.
-                                  for (final rig in view.rigs)
-                                    Positioned(
-                                      key: Key(
-                                        'mining-rig-chip-'
-                                        '${rig.placement.cell.x}-'
-                                        '${rig.placement.cell.y}',
-                                      ),
-                                      left:
-                                          rig.placement.cell.x *
-                                          miningGridCellSize,
-                                      top:
-                                          rig.placement.cell.y *
-                                          miningGridCellSize,
-                                      width: miningGridCellSize,
-                                      child: IgnorePointer(
-                                        child: ExcludeSemantics(
-                                          child: FittedBox(
-                                            fit: BoxFit.scaleDown,
-                                            child: _rigChip(rig),
+                                      ..._bandLabels(constraints.maxHeight),
+                                      Positioned.fill(
+                                        child: IgnorePointer(
+                                          child: CustomPaint(
+                                            painter: MiningGridPainter(
+                                              width: view.definition.gridWidth,
+                                              height:
+                                                  view.definition.gridHeight,
+                                              deployableCells:
+                                                  view.deployableCells,
+                                              upgradeableCells:
+                                                  view.upgradeableCells,
+                                              moveCells: movingCells,
+                                              hoveredCell: legalHovered,
+                                            ),
                                           ),
                                         ),
                                       ),
-                                    ),
-                                  for (final rig in view.rigs)
-                                    if (rig.isIdle) _rigIdleChip(rig),
-                                ],
+                                      // Shared deposit chrome lives above both
+                                      // object layers and below the rig chips, so
+                                      // static and animated sites read the same
+                                      // real HP, slots and refill countdown. The
+                                      // corner choice follows the scroll offset, so
+                                      // this layer rebuilds while the map moves.
+                                      Positioned.fill(
+                                        child: AnimatedBuilder(
+                                          animation: _scrollController,
+                                          builder: (context, _) => Stack(
+                                            clipBehavior: Clip.none,
+                                            children: [
+                                              for (final deposit
+                                                  in view.deposits)
+                                                if (deposit.isOpen)
+                                                  _depositChrome(
+                                                    deposit,
+                                                    railGeometry,
+                                                    constraints.maxHeight,
+                                                  ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                      // Only visuals live inside the scaled scroll
+                                      // content. Actionable semantics overlays are
+                                      // positioned in screen space outside the
+                                      // FittedBox, because Flutter web can report
+                                      // scaled scrolled semantics hit areas away from
+                                      // their visible cells.
+                                      for (final rig in view.rigs)
+                                        Positioned(
+                                          key: Key(
+                                            'mining-rig-chip-'
+                                            '${rig.placement.cell.x}-'
+                                            '${rig.placement.cell.y}',
+                                          ),
+                                          left:
+                                              rig.placement.cell.x *
+                                              miningGridCellSize,
+                                          top:
+                                              rig.placement.cell.y *
+                                              miningGridCellSize,
+                                          width: miningGridCellSize,
+                                          child: IgnorePointer(
+                                            child: ExcludeSemantics(
+                                              child: FittedBox(
+                                                fit: BoxFit.scaleDown,
+                                                child: _rigChip(rig),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      for (final rig in view.rigs)
+                                        if (rig.isIdle) _rigIdleChip(rig),
+                                      if (movingFrom != null)
+                                        _rigSourceOverlay(movingFrom),
+                                      if (widget.mergeReward case final reward?
+                                          when reward.cell != null)
+                                        Positioned(
+                                          left:
+                                              reward.cell!.x *
+                                              miningGridCellSize,
+                                          top:
+                                              reward.cell!.y *
+                                              miningGridCellSize,
+                                          width: miningGridCellSize,
+                                          height: miningGridCellSize,
+                                          child: MiningMergeRewardOverlay(
+                                            reward: reward,
+                                            reducedMotion: widget.reducedMotion,
+                                          ),
+                                        ),
+                                      for (final rig in view.rigs)
+                                        _rigLongPress(rig),
+                                    ],
+                                  ),
+                                ),
                               ),
                             ),
                           ),
@@ -1099,18 +1358,18 @@ class _MiningGridMapState extends State<MiningGridMap> {
                   ),
                 ),
               ),
-            ),
-            Positioned.fill(
-              child: Opacity(
-                opacity: _initialFrameVisible ? 1 : 0,
-                child: _screenSpaceSemantics(
-                  constraints.maxWidth,
-                  constraints.maxHeight,
+              Positioned.fill(
+                child: Opacity(
+                  opacity: _initialFrameVisible ? 1 : 0,
+                  child: _screenSpaceSemantics(
+                    constraints.maxWidth,
+                    constraints.maxHeight,
+                  ),
                 ),
               ),
-            ),
-            _depthRail(railGeometry),
-          ],
+              _depthRail(railGeometry),
+            ],
+          ),
         );
       },
     );
@@ -1161,6 +1420,11 @@ class _MiningGridMapState extends State<MiningGridMap> {
         deposit.definition.size * cellSize,
         deposit.definition.size * cellSize,
       ).overlaps(viewport);
+      final canAddMoves =
+          selectedRig == null &&
+          !view.isBusy &&
+          widget.dragSource == null &&
+          widget.onRigMove != null;
       return Stack(
         clipBehavior: Clip.none,
         children: [
@@ -1208,30 +1472,52 @@ class _MiningGridMapState extends State<MiningGridMap> {
           for (final rig in view.rigs.where(
             (rig) => onscreen(rig.placement.cell),
           ))
-            Positioned(
-              key: Key(
-                'mining-rig-action-'
-                '${rig.placement.cell.x}-'
-                '${rig.placement.cell.y}',
-              ),
-              left: x(rig.placement.cell.x),
-              top: y(rig.placement.cell.y),
-              width: cellSize,
-              height: cellSize,
-              child: Semantics(
-                button: true,
-                enabled: selectedRig != null
-                    ? rig.canUpgradeWithSelection
-                    : rig.canRecall,
-                label: _rigLabel(rig),
-                onTap: () => widget.onCellTap(rig.placement.cell),
-                child: IgnorePointer(child: const SizedBox.expand()),
-              ),
-            ),
+            _rigActionNode(rig, x, y, cellSize, canAddMoves),
         ],
       );
     },
   );
+
+  /// One placed-rig semantics node. Direct-move actions appear only when no
+  /// dock rig is selected, no mutation or drag is live, and a different
+  /// deposit has a legal destination; the tap action always stays attached.
+  Widget _rigActionNode(
+    MineSiteRigView rig,
+    double Function(int) x,
+    double Function(int) y,
+    double cellSize,
+    bool canAddMoves,
+  ) {
+    final moves = canAddMoves
+        ? widget.view.firstMoveCellsFor(rig.placement.cell)
+        : const <MiningDepositDefinition, MiningGridCell>{};
+    final selectedRig = widget.view.selectedRig;
+    return Positioned(
+      key: Key(
+        'mining-rig-action-'
+        '${rig.placement.cell.x}-'
+        '${rig.placement.cell.y}',
+      ),
+      left: x(rig.placement.cell.x),
+      top: y(rig.placement.cell.y),
+      width: cellSize,
+      height: cellSize,
+      child: Semantics(
+        button: true,
+        enabled: selectedRig != null
+            ? rig.canUpgradeWithSelection
+            : rig.canRecall || moves.isNotEmpty,
+        label: _rigLabel(rig),
+        onTap: () => widget.onCellTap(rig.placement.cell),
+        customSemanticsActions: {
+          for (final entry in moves.entries)
+            CustomSemanticsAction(label: _moveActionLabel(entry.key)): () =>
+                widget.onRigMove?.call(rig.placement.cell, entry.value),
+        },
+        child: IgnorePointer(child: const SizedBox.expand()),
+      ),
+    );
+  }
 
   String _depositLabel(MineSiteDepositView deposit) {
     final definition = deposit.definition;
@@ -1803,6 +2089,81 @@ class _MiningGridMapState extends State<MiningGridMap> {
     );
   }
 
+  /// The long-press source for one placed rig. Only the real occupied cell is
+  /// a hit region, so plain swipes and taps keep flowing to the map surface.
+  Widget _rigLongPress(MineSiteRigView rig) {
+    final cell = rig.placement.cell;
+    final tier = rig.placement.tier;
+    final claim = _claimFor(cell);
+    return Positioned(
+      key: Key('mining-rig-drag-${cell.x}-${cell.y}'),
+      left: cell.x * miningGridCellSize,
+      top: cell.y * miningGridCellSize,
+      width: miningGridCellSize,
+      height: miningGridCellSize,
+      child: MiningRigLongPressDraggable(
+        claim: claim,
+        dataBuilder: (binding) => MiningRigDragData.cell(binding, cell, tier),
+        onClaim: (binding) => _claimCellDrag(cell, binding),
+        onDragAborted: (_) => _endCellDrag(cell),
+        maxSimultaneousDrags: widget.dragSource == null ? 1 : 0,
+        dragAnchorStrategy: (draggable, context, position) {
+          widget.onDragPointer?.call(claim.avatar.anchor(position));
+          return Offset.zero;
+        },
+        onDragUpdate: (details) {
+          final session = claim.binding?.session;
+          if (session == null) return;
+          // Every delta advances this gesture's own position, including the
+          // updates delivered before the owner repaint; only the shell's owner
+          // may publish it to the label.
+          final position = claim.avatar.advance(details);
+          final resolve = widget.resolveDragSource;
+          final owned = resolve != null
+              ? resolve(session) != null
+              : widget.dragSource == null ||
+                    identical(widget.dragSource?.session, session);
+          if (owned) widget.onDragPointer?.call(position);
+        },
+        feedback: MiningRigDragGhost(
+          tier: tier,
+          hint: widget.dragHintListenable,
+          claim: claim,
+          visibleSession: widget.visibleDragSession,
+        ),
+        onDragEnd: (_) => _endCellDrag(cell),
+        child: Listener(
+          behavior: HitTestBehavior.opaque,
+          child: const SizedBox.expand(),
+        ),
+      ),
+    );
+  }
+
+  /// Pointer-transparent dashed/dim marker over a placed drag's source cell,
+  /// beside the untouched rig art and chips.
+  Widget _rigSourceOverlay(MiningGridCell cell) => Positioned(
+    key: Key('mining-rig-source-${cell.x}-${cell.y}'),
+    left: cell.x * miningGridCellSize,
+    top: cell.y * miningGridCellSize,
+    width: miningGridCellSize,
+    height: miningGridCellSize,
+    child: IgnorePointer(
+      child: ExcludeSemantics(
+        child: CustomPaint(painter: _RigSourceOverlayPainter()),
+      ),
+    ),
+  );
+
+  String _moveActionLabel(MiningDepositDefinition deposit) {
+    final band = bandForDeposit(deposit);
+    final siblings = widget.view.definition.deposits
+        .where((other) => other.size == deposit.size)
+        .toList(growable: false);
+    if (siblings.length == 1) return 'Move to ${band.label}';
+    return 'Move to ${band.label} ${siblings.indexOf(deposit) + 1}';
+  }
+
   String _refillCountdown(Duration? refillsIn) {
     if (refillsIn == null) return 'SOON';
     if (refillsIn <= Duration.zero) return '<1M';
@@ -1936,6 +2297,8 @@ class MiningGridPainter extends CustomPainter {
     required this.height,
     required this.deployableCells,
     required this.upgradeableCells,
+    this.moveCells = const <MiningGridCell>{},
+    this.hoveredCell,
   });
 
   final int width;
@@ -1943,11 +2306,17 @@ class MiningGridPainter extends CustomPainter {
   final Set<MiningGridCell> deployableCells;
   final Set<MiningGridCell> upgradeableCells;
 
+  /// Legal direct-move destinations for a placed drag, filled like deployables.
+  final Set<MiningGridCell> moveCells;
+
+  /// Legal hovered destination, outlined on top of the fill/rings.
+  final MiningGridCell? hoveredCell;
+
   @override
   void paint(Canvas canvas, Size size) {
     final cell = miningGridCellSize;
     final highlight = Paint()..color = const Color.fromRGBO(83, 212, 232, .16);
-    for (final cellPos in deployableCells) {
+    for (final cellPos in {...deployableCells, ...moveCells}) {
       canvas.drawRect(
         Rect.fromLTWH(cellPos.x * cell, cellPos.y * cell, cell, cell),
         highlight,
@@ -1966,6 +2335,19 @@ class MiningGridPainter extends CustomPainter {
           cell,
         ).deflate(1),
         upgradeRing,
+      );
+    }
+    final hover = hoveredCell;
+    if (hover != null) {
+      final hoverRing = Paint()
+        ..color = upgradeableCells.contains(hover)
+            ? _upgradeGold
+            : const Color(0xFF53D4E8)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3;
+      canvas.drawRect(
+        Rect.fromLTWH(hover.x * cell, hover.y * cell, cell, cell).deflate(2),
+        hoverRing,
       );
     }
     final line = Paint()
@@ -1991,6 +2373,35 @@ class MiningGridPainter extends CustomPainter {
   bool shouldRepaint(MiningGridPainter oldDelegate) =>
       oldDelegate.width != width ||
       oldDelegate.height != height ||
+      oldDelegate.hoveredCell != hoveredCell ||
       !setEquals(oldDelegate.deployableCells, deployableCells) ||
-      !setEquals(oldDelegate.upgradeableCells, upgradeableCells);
+      !setEquals(oldDelegate.upgradeableCells, upgradeableCells) ||
+      !setEquals(oldDelegate.moveCells, moveCells);
+}
+
+/// Dashed/dim marker over a placed drag's source cell.
+class _RigSourceOverlayPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    canvas.drawRect(rect, Paint()..color = Colors.black.withValues(alpha: .28));
+    final dash = Paint()
+      ..color = const Color(0xFF53D4E8).withValues(alpha: .85)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5;
+    final path = Path()..addRect(rect.deflate(1.5));
+    const dashLength = 5.0;
+    const gap = 3.5;
+    for (final metric in path.computeMetrics()) {
+      var distance = 0.0;
+      while (distance < metric.length) {
+        final end = math.min(distance + dashLength, metric.length);
+        canvas.drawPath(metric.extractPath(distance, end), dash);
+        distance = end + gap;
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_RigSourceOverlayPainter oldDelegate) => false;
 }

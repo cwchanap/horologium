@@ -1,14 +1,18 @@
+import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:horologium/mining/fleet_dock_view.dart';
 import 'package:horologium/mining/mine_site_view.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/presentation/fleet_dock.dart';
+import 'package:horologium/mining/presentation/mining_drag.dart';
 import 'package:horologium/mining/presentation/mining_grid_map.dart';
 import 'package:horologium/mining/presentation/mining_hex.dart';
 import 'package:horologium/mining/presentation/mining_hud.dart';
+import 'package:horologium/mining/presentation/mining_merge_reward.dart';
 import 'package:horologium/mining/presentation/mining_navigation.dart';
 import 'package:horologium/mining/presentation/mining_theme.dart';
 import 'package:horologium/mining/presentation/mining_visuals.dart';
@@ -62,11 +66,11 @@ const double _mapSellGap = 4;
 /// the bottom map row stays reachable below the rail at maximum scroll.
 const double _portraitRailSellGap = 12;
 
-/// Copy of the compact, noninteractive idle strip. The row reads recall and
-/// redeploy because drag-and-drop does not exist yet.
+/// Copy of the compact, noninteractive idle strip. A long press is the direct
+/// move gesture, so old recall-only guidance stays out of the strip.
 String mineSiteIdleHintLabel(int idleRigCount) =>
     '$idleRigCount RIG${idleRigCount == 1 ? '' : 'S'} IDLE - '
-    'RECALL TO REDEPLOY';
+    'LONG-PRESS TO MOVE';
 
 /// Worst-case rendered height of the idle hint strip at [textScaler]. The
 /// strip is measured, not fixed, so large text reserves its real row instead
@@ -131,6 +135,15 @@ class MineSiteScreen extends StatefulWidget {
     required this.onBack,
     required this.onSettings,
     this.onDestinationSelected,
+    this.onRigMove,
+    this.dragSource,
+    this.mergeReward,
+    this.resolveDragSource,
+    this.visibleDragSession,
+    this.onDragStart,
+    this.onDragEnd,
+    this.onGridDrop,
+    this.onBayDrop,
     this.cash = 0,
     this.reducedMotion = false,
     this.impactSequence = 0,
@@ -148,6 +161,38 @@ class MineSiteScreen extends StatefulWidget {
   final VoidCallback onBack;
   final VoidCallback onSettings;
   final ValueChanged<MiningNavigationDestination>? onDestinationSelected;
+
+  /// A legal direct move dispatched from a placed rig's semantics action.
+  final void Function(MiningGridCell from, MiningGridCell to)? onRigMove;
+
+  /// The shell-owned drag source, read-only here. The screen keeps no second
+  /// copy; hover geometry is local to the gesture targets.
+  final MiningRigDragSource? dragSource;
+
+  /// The shell's one confirmed merge/upgrade reward, read-only here.
+  final MiningMergeReward? mergeReward;
+
+  /// Resolves a payload's per-gesture token against the shell's synchronous
+  /// owner, so a drop never depends on the screen having repainted first.
+  final MiningRigDragSource? Function(Object session)? resolveDragSource;
+
+  /// The shell's visible drag session: a forced cancellation hides the
+  /// matching root-overlay ghost before its source pointer lifts.
+  final ValueListenable<Object?>? visibleDragSession;
+
+  /// Claims the drag synchronously; false when busy or another session owns it.
+  final bool Function(MiningRigDragSource source)? onDragStart;
+
+  /// Completion outside both drop targets, for the shell's one dispatcher.
+  final void Function(MiningRigDragSource source)? onDragEnd;
+
+  /// A grid-target release, forwarded to the shell's explicit-source action.
+  final void Function(MiningRigDragSource source, MiningGridCell cell)?
+  onGridDrop;
+
+  /// A bay-strip release, forwarded to the shell's explicit-source action.
+  final void Function(MiningRigDragSource source, DockBayId bayId)? onBayDrop;
+
   final int cash;
   final bool reducedMotion;
   final int impactSequence;
@@ -158,12 +203,216 @@ class MineSiteScreen extends StatefulWidget {
   final VoidCallback? onMiningImpact;
 
   @override
-  State<MineSiteScreen> createState() => _MineSiteScreenState();
+  State<MineSiteScreen> createState() => MineSiteScreenState();
 }
 
-class _MineSiteScreenState extends State<MineSiteScreen> {
+/// Owns only the raw hover geometry of the live drag; legality and copy stay
+/// derived from the current views, so a refresh never needs a second rule set.
+class MineSiteScreenState extends State<MineSiteScreen> {
   final GlobalKey _cashChipHitKey = GlobalKey();
   final GlobalKey _cargoGaugeHitKey = GlobalKey();
+  final GlobalKey _sellControlHitKey = GlobalKey();
+
+  /// Live pointer handle for the landscape ghost label, which bypasses the
+  /// widget tree and rebuilds from this notifier instead; no release copy or
+  /// drag source is stored here.
+  late final MiningRigDragHint _dragHint = MiningRigDragHint(
+    labelOf: () => widget.dragSource == null ? null : dragReleaseHint,
+    overBayOf: () => _hoveredBayId != null,
+  );
+
+  MiningGridCell? _hoveredCell;
+  DockBayId? _hoveredBayId;
+
+  /// Raw hover geometry, or null when no target is hovered.
+  MiningGridCell? get hoveredCell => _hoveredCell;
+  DockBayId? get hoveredBayId => _hoveredBayId;
+
+  /// The live source behind the hint copy: resolved synchronously from the
+  /// shell's current session when supplied, or the painted prop otherwise.
+  MiningRigDragSource? get _activeDragSource {
+    final visibleSession = widget.visibleDragSession;
+    final resolve = widget.resolveDragSource;
+    if (visibleSession != null && resolve != null) {
+      final session = visibleSession.value;
+      return session == null ? null : resolve(session);
+    }
+    return widget.dragSource;
+  }
+
+  /// The blocked copy for the hovered raw target, derived from the current
+  /// live view and the source's captured tier. Null while the drop is legal.
+  String? get dragHoverHint {
+    final source = _activeDragSource;
+    if (source == null) return null;
+    final cell = _hoveredCell;
+    if (cell != null) {
+      return source.cell == null
+          ? widget.view.gridTapOutcome(cell).message
+          : widget.view.moveOutcome(source.cell!, cell).message;
+    }
+    final bayId = _hoveredBayId;
+    if (bayId == null) return null;
+    // The dock view's busy copy wins over any bay-specific reason, matching
+    // the release path's busy rejection for every bay drop.
+    if (widget.fleetDock.isBusy) return 'Finishing previous action…';
+    if (source.bayId != null) {
+      if (bayId == source.bayId) return 'Choose two different dock bays.';
+      final target = widget.fleetDock.bay(bayId);
+      if (target.canMergeWithSelection) return null;
+      final targetRig = target.rig;
+      return targetRig == null
+          ? 'Target dock bay is empty.'
+          : rigMergeFailure(source.tier, targetRig) ?? 'Rigs cannot merge.';
+    }
+    final rig = widget.view.rigAt(source.cell!);
+    if (rig == null) return 'Grid cell is empty.';
+    return rig.canRecall
+        ? null
+        : rig.disabledReason ?? 'Finishing previous action…';
+  }
+
+  /// Hover never commits and never outlives its session.
+  void hoverCell(MiningGridCell cell) {
+    final owner = _activeDragSource;
+    if (owner == null || _hoveredCell == cell) return;
+    // A placed rig's own cell is never a drop target; lifting on it keeps the
+    // steady release copy instead of a blocked hover.
+    if (owner.cell == cell) {
+      clearDragHover();
+      return;
+    }
+    setState(() {
+      _hoveredCell = cell;
+      _hoveredBayId = null;
+    });
+    _syncDragHint();
+  }
+
+  void hoverBay(DockBayId bayId) {
+    final owner = _activeDragSource;
+    if (owner == null || _hoveredBayId == bayId) return;
+    setState(() {
+      _hoveredCell = null;
+      _hoveredBayId = bayId;
+    });
+    _syncDragHint();
+  }
+
+  /// The dock target reports the raw bay under the pointer, or null when the
+  /// pointer is over Spawn/Build/gaps/empty dock space.
+  void hoverDockBay(DockBayId? bayId) {
+    if (bayId != null) {
+      hoverBay(bayId);
+      return;
+    }
+    // A dock-side clear invalidates only the bay channel: a live grid hover
+    // is a different target, so a dock scroll before the owner repaint must
+    // not erase its outline or copy.
+    if (_hoveredBayId == null) return;
+    setState(() {
+      _hoveredBayId = null;
+    });
+    _syncDragHint();
+  }
+
+  void hoverGridCell(MiningGridCell? cell) {
+    if (cell != null) {
+      hoverCell(cell);
+      return;
+    }
+    // A grid-side clear invalidates only the grid cell: a live dock bay hover
+    // is a different target, so a grid scroll before the owner repaint must
+    // not erase its highlight or hint.
+    if (_hoveredCell == null) return;
+    setState(() {
+      _hoveredCell = null;
+    });
+    _syncDragHint();
+  }
+
+  /// The release copy for the current raw hover, derived from the same
+  /// outcomes the dispatch revalidates. Null while no drag is live.
+  String? get dragReleaseHint {
+    final source = _activeDragSource;
+    if (source == null) return null;
+    final blocked = dragHoverHint;
+    if (blocked != null) return blocked;
+    final tier = source.tier.name.toUpperCase();
+    final cell = _hoveredCell;
+    if (cell != null) {
+      if (source.cell != null) return 'RELEASE TO MOVE HERE';
+      if (widget.view.upgradeableCells.contains(cell)) {
+        final next = RigTier.values[source.tier.index + 1].name.toUpperCase();
+        return 'RELEASE TO UPGRADE · $tier + $tier → $next';
+      }
+      final resource = MiningContentRegistry
+          .resourceSilhouettes[widget.view.definition.resource]!
+          .name
+          .toUpperCase();
+      return 'RELEASE TO PLACE · MINES $resource';
+    }
+    if (_hoveredBayId != null) {
+      if (source.cell != null) return 'RELEASE TO RECALL';
+      final next = RigTier.values[source.tier.index + 1].name.toUpperCase();
+      return 'RELEASE TO MERGE · $tier + $tier → $next';
+    }
+    return source.cell != null
+        ? 'RELEASE TO MOVE OR RECALL'
+        : 'RELEASE TO PLACE, UPGRADE, OR MERGE';
+  }
+
+  /// Clears the raw geometry on target exit, scroll, or layout changes.
+  void clearDragHover() {
+    if (_hoveredCell == null && _hoveredBayId == null) return;
+    setState(() {
+      _hoveredCell = null;
+      _hoveredBayId = null;
+    });
+    _syncDragHint();
+  }
+
+  void _syncDragHint() {
+    // A pre-repaint hover has no projected dock selection yet; refresh once the
+    // owner repaint supplies the live view instead of a stale target reason.
+    if (widget.dragSource == null) return;
+    _dragHint.refresh();
+  }
+
+  /// Keeps the ghost label clamped to the viewport as the pointer moves.
+  void _updateDragPointer(Offset pointer) {
+    _dragHint.pointer = pointer;
+  }
+
+  @override
+  void dispose() {
+    _dragHint.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(covariant MineSiteScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final previous = oldWidget.dragSource;
+    final current = widget.dragSource;
+    final live = _activeDragSource;
+    // Keep a pre-repaint hover whose synchronous shell session is still live;
+    // drop it only when no drag is active or the session changed.
+    if (live == null ||
+        (current != null &&
+            previous != null &&
+            !previous.sameSession(current)) ||
+        (current != null && !current.sameSession(live))) {
+      _hoveredCell = null;
+      _hoveredBayId = null;
+    }
+    // Legality is derived from the live views, so a refresh tick updates the
+    // landscape ghost copy without a second rules table. Deferred: notifying
+    // the overlay now would mark it dirty during this build.
+    scheduleMicrotask(() {
+      if (mounted) _dragHint.refresh();
+    });
+  }
 
   void _navigate(MiningNavigationDestination destination) {
     if (destination == MiningNavigationDestination.settings) {
@@ -190,6 +439,15 @@ class _MineSiteScreenState extends State<MineSiteScreen> {
     final impactSequence = widget.impactSequence;
     final impactEpoch = widget.impactEpoch;
     final onMiningImpact = widget.onMiningImpact;
+    final dragSource = widget.dragSource;
+    final mergeReward = widget.mergeReward;
+    final movingCell = dragSource?.cell;
+    final recallGlow =
+        movingCell != null && (view.rigAt(movingCell)?.canRecall ?? false);
+    final dragHint = dragReleaseHint;
+    // Blocked targets keep their raw hover for the copy but never light up as
+    // if the drop were legal.
+    final legalHoveredBayId = dragHoverHint == null ? _hoveredBayId : null;
     final pad = MediaQuery.paddingOf(context);
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -285,6 +543,19 @@ class _MineSiteScreenState extends State<MineSiteScreen> {
                   landscapeCargoTop: landscapeCargoTop,
                   cashChipHitKey: _cashChipHitKey,
                   cargoGaugeHitKey: _cargoGaugeHitKey,
+                  sellControlHitKey: _sellControlHitKey,
+                  dragSource: dragSource,
+                  mergeReward: mergeReward,
+                  hoveredCell: _hoveredCell,
+                  onDragStart: widget.onDragStart,
+                  onDragEnd: widget.onDragEnd,
+                  onGridDrop: widget.onGridDrop,
+                  onDragHover: (_, cell) => hoverGridCell(cell),
+                  onDragPointer: _updateDragPointer,
+                  dragHintListenable: _dragHint,
+                  onRigMove: widget.onRigMove,
+                  resolveDragSource: widget.resolveDragSource,
+                  visibleDragSession: widget.visibleDragSession,
                 ),
               ),
               if (idleRigCount > 0)
@@ -375,9 +646,25 @@ class _MineSiteScreenState extends State<MineSiteScreen> {
                       child: FleetDock(
                         view: fleetDock,
                         axis: FleetDockAxis.vertical,
+                        siteId: view.siteId,
+                        planetId: view.planetId,
+                        dragSource: dragSource,
+                        mergeReward: mergeReward,
+                        reducedMotion: reducedMotion,
+                        legalHoveredBayId: legalHoveredBayId,
+                        dragHint: dragHint,
+                        dragHintListenable: _dragHint,
+                        recallGlow: recallGlow,
+                        onDragStart: widget.onDragStart,
+                        onDragEnd: widget.onDragEnd,
+                        onDragPointer: _updateDragPointer,
+                        onHoverBay: (_, bay) => hoverDockBay(bay),
+                        onBayDrop: widget.onBayDrop,
                         onBayTap: onBayTap,
                         onSpawnRig: onSpawnRig,
                         onBuildRig: onBuildRig,
+                        resolveDragSource: widget.resolveDragSource,
+                        visibleDragSession: widget.visibleDragSession,
                       ),
                     ),
                   ),
@@ -405,9 +692,25 @@ class _MineSiteScreenState extends State<MineSiteScreen> {
                   child: FleetDock(
                     view: fleetDock,
                     axis: FleetDockAxis.horizontal,
+                    siteId: view.siteId,
+                    planetId: view.planetId,
+                    dragSource: dragSource,
+                    mergeReward: mergeReward,
+                    reducedMotion: reducedMotion,
+                    legalHoveredBayId: legalHoveredBayId,
+                    dragHint: dragHint,
+                    dragHintListenable: _dragHint,
+                    recallGlow: recallGlow,
+                    onDragStart: widget.onDragStart,
+                    onDragEnd: widget.onDragEnd,
+                    onDragPointer: _updateDragPointer,
+                    onHoverBay: (_, bay) => hoverDockBay(bay),
+                    onBayDrop: widget.onBayDrop,
                     onBayTap: onBayTap,
                     onSpawnRig: onSpawnRig,
                     onBuildRig: onBuildRig,
+                    resolveDragSource: widget.resolveDragSource,
+                    visibleDragSession: widget.visibleDragSession,
                   ),
                 ),
                 Positioned(
@@ -444,6 +747,19 @@ class _CavernScene extends StatelessWidget {
     this.landscapeCargoTop = _landscapeCargoTop,
     required this.cashChipHitKey,
     required this.cargoGaugeHitKey,
+    required this.sellControlHitKey,
+    this.dragSource,
+    this.mergeReward,
+    this.resolveDragSource,
+    this.visibleDragSession,
+    this.hoveredCell,
+    this.onDragStart,
+    this.onDragEnd,
+    this.onGridDrop,
+    this.onDragHover,
+    this.onDragPointer,
+    this.dragHintListenable,
+    this.onRigMove,
   });
 
   final MineSiteView view;
@@ -460,6 +776,21 @@ class _CavernScene extends StatelessWidget {
   final double landscapeCargoTop;
   final GlobalKey cashChipHitKey;
   final GlobalKey cargoGaugeHitKey;
+  final GlobalKey sellControlHitKey;
+  final MiningRigDragSource? dragSource;
+  final MiningMergeReward? mergeReward;
+  final MiningRigDragSource? Function(Object session)? resolveDragSource;
+  final ValueListenable<Object?>? visibleDragSession;
+  final MiningGridCell? hoveredCell;
+  final bool Function(MiningRigDragSource source)? onDragStart;
+  final void Function(MiningRigDragSource source)? onDragEnd;
+  final void Function(MiningRigDragSource source, MiningGridCell cell)?
+  onGridDrop;
+  final void Function(MiningRigDragSource? source, MiningGridCell? cell)?
+  onDragHover;
+  final ValueChanged<Offset>? onDragPointer;
+  final MiningRigDragHint? dragHintListenable;
+  final void Function(MiningGridCell from, MiningGridCell to)? onRigMove;
 
   @override
   Widget build(BuildContext context) {
@@ -489,6 +820,19 @@ class _CavernScene extends StatelessWidget {
                 topChromeShift: topChromeShift,
                 cashChipHitKey: cashChipHitKey,
                 cargoGaugeHitKey: cargoGaugeHitKey,
+                sellControlHitKey: sellControlHitKey,
+                dragSource: dragSource,
+                mergeReward: mergeReward,
+                hoveredCell: hoveredCell,
+                onDragStart: onDragStart,
+                onDragEnd: onDragEnd,
+                onGridDrop: onGridDrop,
+                onDragHover: onDragHover,
+                onDragPointer: onDragPointer,
+                dragHintListenable: dragHintListenable,
+                onRigMove: onRigMove,
+                resolveDragSource: resolveDragSource,
+                visibleDragSession: visibleDragSession,
                 cavernWidth: constraints.maxWidth,
                 railTop: landscape
                     ? math.max(
@@ -540,6 +884,7 @@ class _CavernScene extends StatelessWidget {
                         _portraitDockHeight +
                         _portraitSellDockGap,
               child: _SellControl(
+                key: sellControlHitKey,
                 view: view,
                 compact: landscape,
                 onSellCargo: onSellCargo,
@@ -565,6 +910,19 @@ class _MineCavern extends StatelessWidget {
     this.topChromeShift = 0,
     required this.cashChipHitKey,
     required this.cargoGaugeHitKey,
+    required this.sellControlHitKey,
+    this.dragSource,
+    this.mergeReward,
+    this.resolveDragSource,
+    this.visibleDragSession,
+    this.hoveredCell,
+    this.onDragStart,
+    this.onDragEnd,
+    this.onGridDrop,
+    this.onDragHover,
+    this.onDragPointer,
+    this.dragHintListenable,
+    this.onRigMove,
     this.cavernWidth = 0,
     this.railTop = 0,
     this.railBottom = double.infinity,
@@ -583,6 +941,21 @@ class _MineCavern extends StatelessWidget {
   final double topChromeShift;
   final GlobalKey cashChipHitKey;
   final GlobalKey cargoGaugeHitKey;
+  final GlobalKey sellControlHitKey;
+  final MiningRigDragSource? dragSource;
+  final MiningMergeReward? mergeReward;
+  final MiningRigDragSource? Function(Object session)? resolveDragSource;
+  final ValueListenable<Object?>? visibleDragSession;
+  final MiningGridCell? hoveredCell;
+  final bool Function(MiningRigDragSource source)? onDragStart;
+  final void Function(MiningRigDragSource source)? onDragEnd;
+  final void Function(MiningRigDragSource source, MiningGridCell cell)?
+  onGridDrop;
+  final void Function(MiningRigDragSource? source, MiningGridCell? cell)?
+  onDragHover;
+  final ValueChanged<Offset>? onDragPointer;
+  final MiningRigDragHint? dragHintListenable;
+  final void Function(MiningGridCell from, MiningGridCell to)? onRigMove;
   final double cavernWidth;
   final double railTop;
   final double railBottom;
@@ -660,6 +1033,20 @@ class _MineCavern extends StatelessWidget {
             reducedMotion: reducedMotion,
             viewportInsets: viewportInsets,
             hudHitKeys: [cashChipHitKey, cargoGaugeHitKey],
+            // Sell blocks a drop but must not shift where a band jump lands.
+            dropBlockerHitKeys: [sellControlHitKey],
+            dragSource: dragSource,
+            mergeReward: mergeReward,
+            hoveredCell: hoveredCell,
+            onDragStart: onDragStart,
+            onDragEnd: onDragEnd,
+            onGridDrop: onGridDrop,
+            onDragHover: onDragHover,
+            onDragPointer: onDragPointer,
+            dragHintListenable: landscape ? dragHintListenable : null,
+            onRigMove: onRigMove,
+            resolveDragSource: resolveDragSource,
+            visibleDragSession: visibleDragSession,
             upperHudHitRect: landscape
                 ? null
                 : Rect.fromLTWH(
@@ -754,6 +1141,7 @@ class _MineCavern extends StatelessWidget {
 
 class _SellControl extends StatelessWidget {
   const _SellControl({
+    super.key,
     required this.view,
     required this.compact,
     required this.onSellCargo,

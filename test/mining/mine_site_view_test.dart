@@ -4,6 +4,7 @@ import 'package:horologium/mining/mine_site_view.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/mining_state.dart';
+import 'package:horologium/mining/site_mining_layout.dart';
 
 import '../support/mining_grid_fixtures.dart';
 
@@ -103,12 +104,14 @@ void main() {
     DockBayId? selectedBayId,
     bool isBusy = false,
     MiningContentRegistry? registry,
+    MiningGridCell? movingFrom,
   }) => MineSiteView.from(
     state: state,
     content: registry ?? content,
     siteId: siteId,
     selectedBayId: selectedBayId,
     isBusy: isBusy,
+    movingFrom: movingFrom,
   );
 
   test('projects grid deployable cells and blocked tap outcomes', () {
@@ -171,6 +174,29 @@ void main() {
     expect(
       view.gridTapOutcome(_landingRigCell).message,
       'Select a rig from the dock.',
+    );
+  });
+
+  test('a placed drag exposes its moving source without dock projections', () {
+    final view = viewFor(
+      stateWith(
+        landing: progress(
+          rigs: [MiningRigPlacement(tier: RigTier.t1, cell: _landingRigCell)],
+        ),
+      ),
+      movingFrom: _landingRigCell,
+    );
+
+    expect(view.movingFrom, _landingRigCell);
+    expect(view.selectedBayId, isNull);
+    expect(view.selectedRig, isNull);
+    expect(view.deployableCells, isEmpty);
+    expect(view.upgradeableCells, isEmpty);
+    expect(view.canSell, isFalse);
+    // The source's own same-cell drop is still an ordinary blocked move.
+    expect(
+      view.moveOutcome(_landingRigCell, _landingRigCell).message,
+      'Choose a different grid cell.',
     );
   });
 
@@ -837,5 +863,263 @@ void main() {
       view.gridTapOutcome(_landingRigCell).action,
       MineSiteGridTapAction.recall,
     );
+  });
+
+  group('rig move projection', () {
+    final seam = _landingSite.deposits[4];
+    final otherSeam = _landingSite.deposits[5];
+    final seamCells = _landingSite.perimeterCellsByDeposit[seam]!.toList();
+    final otherSeamCells = _landingSite.perimeterCellsByDeposit[otherSeam]!
+        .toList();
+    final pocketCells = _landingSite
+        .perimeterCellsByDeposit[_landingSite.deposits.first]!
+        .toList();
+    final seamOpenMines = [
+      for (var index = 0; index < MiningContentRegistry.minesPerSite; index++)
+        MineProgress(everExhausted: index < 2),
+    ];
+
+    test('projects legal, capped and dry destinations from the evaluator', () {
+      final rigs = [
+        MiningRigPlacement(tier: RigTier.t1, cell: seamCells[0]),
+        MiningRigPlacement(tier: RigTier.t1, cell: seamCells[1]),
+        MiningRigPlacement(tier: RigTier.t1, cell: otherSeamCells[0]),
+        MiningRigPlacement(tier: RigTier.t1, cell: otherSeamCells[1]),
+      ];
+      final view = viewFor(
+        stateWith(
+          landing: progress(rigs: rigs, mines: seamOpenMines),
+        ),
+      );
+
+      expect(view.openBands, 2);
+      // Full site and a mine already at its authored cap still allow its own
+      // rig to move, because only the source leaves the occupancy check.
+      final move = view.moveOutcome(seamCells[0], seamCells[2]);
+      expect(move.isLegal, isTrue);
+      expect(move.target, seam);
+      expect(
+        view.moveOutcome(seamCells[0], otherSeamCells[1]).message,
+        'Grid cell is already occupied.',
+      );
+      expect(
+        view.moveOutcome(seamCells[0], otherSeamCells[2]).message,
+        'This resource already has its maximum rigs.',
+      );
+      expect(
+        view.moveOutcome(seamCells[0], const MiningGridCell(8, 0)).message,
+        'Choose a valid grid cell.',
+      );
+      expect(
+        view.moveOutcome(seamCells[0], seamCells[0]).message,
+        'Choose a different grid cell.',
+      );
+      expect(
+        view.moveOutcome(pocketCells.last, seamCells[0]).message,
+        'Grid cell is empty.',
+      );
+      expect(
+        view
+            .moveOutcome(
+              seamCells[0],
+              _landingSite
+                  .perimeterCellsByDeposit[_landingSite.deposits.last]!
+                  .first,
+            )
+            .message,
+        'Exhaust 2 seams to dig deeper · 0/2',
+      );
+    });
+
+    test('a dry destination stays legal and legal-only cells project', () {
+      final mines = [
+        for (var index = 0; index < MiningContentRegistry.minesPerSite; index++)
+          index == 4
+              ? MineProgress(
+                  remainingHp: 0,
+                  refillAtUtc: DateTime.utc(2026, 8, 26, 1),
+                  everExhausted: true,
+                )
+              : MineProgress(everExhausted: index < 2),
+      ];
+      final view = viewFor(
+        stateWith(
+          landing: progress(
+            rigs: [
+              MiningRigPlacement(tier: RigTier.t1, cell: pocketCells.first),
+            ],
+            mines: mines,
+          ),
+        ),
+      );
+
+      // Seam 4 is dry but remains a legal, idle move target.
+      expect(view.moveOutcome(pocketCells.first, seamCells[0]).isLegal, isTrue);
+      final destinations = view.movableCellsByRig[pocketCells.first]!;
+      expect(destinations, contains(seamCells[0]));
+      expect(
+        destinations,
+        everyElement(
+          predicate<MiningGridCell>(
+            (cell) => view.moveOutcome(pocketCells.first, cell).isLegal,
+          ),
+        ),
+      );
+      expect(
+        destinations.contains(
+          _landingSite
+              .perimeterCellsByDeposit[_landingSite.deposits.last]!
+              .first,
+        ),
+        isFalse,
+        reason: 'locked Motherlode cells never highlight',
+      );
+
+      final firstByDeposit = view.firstMoveCellByDeposit[pocketCells.first]!;
+      expect(firstByDeposit.keys, isNot(contains(_landingSite.deposits[0])));
+      expect(firstByDeposit.keys, contains(seam));
+      for (final cell in firstByDeposit.values) {
+        expect(view.moveOutcome(pocketCells.first, cell).isLegal, isTrue);
+        expect(destinations, contains(cell));
+      }
+    });
+
+    test('cargo shrink blocks only the cargo-only move', () {
+      final lode = _landingSite.deposits[7];
+      final lodeCell = _landingSite.perimeterCellsByDeposit[lode]!.first;
+      final rigs = [MiningRigPlacement(tier: RigTier.t1, cell: lodeCell)];
+      final openMines = [
+        for (var index = 0; index < MiningContentRegistry.minesPerSite; index++)
+          MineProgress(everExhausted: const {0, 1, 4, 5, 7, 8}.contains(index)),
+      ];
+      final blocked = viewFor(
+        stateWith(
+          landing: progress(storedAmount: 2000, rigs: rigs, mines: openMines),
+        ),
+      );
+
+      expect(
+        blocked.moveOutcome(lodeCell, seamCells.first).message,
+        'Sell cargo before moving this rig.',
+      );
+      expect(
+        blocked.moveOutcome(lodeCell, otherSeamCells.first).isLegal,
+        isFalse,
+      );
+      expect(
+        blocked.movableCellsByRig[lodeCell],
+        isNot(contains(seamCells.first)),
+      );
+
+      final sold = viewFor(
+        stateWith(
+          landing: progress(storedAmount: 0, rigs: rigs, mines: openMines),
+        ),
+      );
+      expect(sold.moveOutcome(lodeCell, seamCells.first).isLegal, isTrue);
+      expect(sold.movableCellsByRig[lodeCell], contains(seamCells.first));
+    });
+
+    test('busy, locked and inactive guards block every move', () {
+      final rigs = [
+        MiningRigPlacement(tier: RigTier.t1, cell: _landingRigCell),
+      ];
+      final busy = viewFor(
+        stateWith(landing: progress(rigs: rigs)),
+        isBusy: true,
+      );
+      expect(
+        busy.moveOutcome(_landingRigCell, _landingClearCell).message,
+        'Finishing previous action…',
+      );
+      expect(busy.movableCellsByRig, isEmpty);
+
+      final locked = viewFor(
+        stateWith(landing: progress(unlocked: false, rigs: rigs)),
+      );
+      expect(
+        locked.moveOutcome(_landingRigCell, _landingClearCell).message,
+        'Unlock this site first.',
+      );
+
+      final inactive = viewFor(
+        stateWith(frozen: progress(unlocked: true, rigs: rigs)).copyWith(
+          unlockedPlanetIds: {
+            MiningPlanetId.homeworld,
+            MiningPlanetId.lunarFrontier,
+          },
+        ),
+        siteId: MiningSiteId.frozenBasin,
+      );
+      expect(inactive.isActivePlanet, isFalse);
+      expect(
+        inactive.moveOutcome(_frozenRigCell, _landingClearCell).message,
+        'Travel to this planet first.',
+      );
+      expect(inactive.movableCellsByRig, isEmpty);
+    });
+
+    test('computes per-rig move targets lazily and memos cargo per target '
+        'deposit', () {
+      final rigs = [
+        MiningRigPlacement(tier: RigTier.t1, cell: _landingRigCell),
+      ];
+      final fullProgress = progress(
+        storedAmount: 450,
+        rigs: rigs,
+        mines: [
+          for (var i = 0; i < 10; i++)
+            i < 2
+                ? const MineProgress(everExhausted: true)
+                : const MineProgress(),
+        ],
+      );
+      final view = viewFor(stateWith(landing: fullProgress));
+      // Per-rig helpers return the same sets/maps as the full maps without
+      // forcing eager computation for other rigs.
+      expect(view.movableCellsFor(_landingRigCell), isNotEmpty);
+      expect(
+        view.firstMoveCellsFor(_landingRigCell),
+        equals(view.firstMoveCellByDeposit[_landingRigCell]),
+      );
+
+      // Same-deposit destination shares one cargo memo entry in evaluateRigMove.
+      final site = content.site(MiningSiteId.landingBasin);
+      final pocket = site.deposits.first;
+      final pocketCells = site.perimeterCellsByDeposit[pocket]!.toList();
+      final lodeCell = site.perimeterCellsByDeposit[site.deposits[7]]!.first;
+      final cargoMemo = <MiningDepositDefinition, bool>{};
+      final blockedState = stateWith(
+        landing: progress(
+          storedAmount: 1350,
+          rigs: [MiningRigPlacement(tier: RigTier.t1, cell: lodeCell)],
+          mines: [
+            for (var i = 0; i < 10; i++)
+              const MineProgress(everExhausted: true),
+          ],
+        ),
+      );
+      final firstEval = evaluateRigMove(
+        content: content,
+        site: site,
+        progress: blockedState.sites[MiningSiteId.landingBasin]!,
+        technology: blockedState.technology,
+        from: lodeCell,
+        to: pocketCells.first,
+        cargoBlockedByTarget: cargoMemo,
+      );
+      expect(firstEval.cargoBlocked, isTrue);
+      expect(cargoMemo[pocket], isTrue);
+      final secondEval = evaluateRigMove(
+        content: content,
+        site: site,
+        progress: blockedState.sites[MiningSiteId.landingBasin]!,
+        technology: blockedState.technology,
+        from: lodeCell,
+        to: pocketCells.last,
+        cargoBlockedByTarget: cargoMemo,
+      );
+      expect(secondEval.cargoBlocked, isTrue);
+    });
   });
 }

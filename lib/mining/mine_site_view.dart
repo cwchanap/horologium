@@ -94,6 +94,35 @@ class MineSiteGridTapOutcome {
   final String? message;
 }
 
+enum MineSiteMoveAction { move, blocked }
+
+class MineSiteMoveOutcome {
+  const MineSiteMoveOutcome.move(this.target)
+    : action = MineSiteMoveAction.move,
+      message = null;
+  const MineSiteMoveOutcome.blocked(this.message)
+    : action = MineSiteMoveAction.blocked,
+      target = null;
+
+  final MineSiteMoveAction action;
+  final MiningDepositDefinition? target;
+  final String? message;
+
+  bool get isLegal => action == MineSiteMoveAction.move;
+}
+
+/// The legal same-site destinations of one placed rig, from the shared exact
+/// evaluator.
+typedef RigMoveTargets = ({
+  Set<MiningGridCell> legal,
+  Map<MiningDepositDefinition, MiningGridCell> firstByDeposit,
+});
+
+const RigMoveTargets _noMoveTargets = (
+  legal: <MiningGridCell>{},
+  firstByDeposit: <MiningDepositDefinition, MiningGridCell>{},
+);
+
 class MineSiteView {
   MineSiteView({
     required this.siteId,
@@ -115,10 +144,19 @@ class MineSiteView {
     required this.selectedBayId,
     required this.selectedRig,
     required this.isBusy,
+    this.movingFrom,
     required Set<MiningGridCell> deployableCells,
     required Set<MiningGridCell> upgradeableCells,
+    required bool movesAvailable,
+    required RigMoveTargets Function(MiningGridCell rigCell, {bool firstOnly})
+    moveTargets,
+    required RigMoveEvaluation Function(MiningGridCell from, MiningGridCell to)
+    evaluateMove,
   }) : deployableCells = Set.unmodifiable(deployableCells),
-       upgradeableCells = Set.unmodifiable(upgradeableCells);
+       upgradeableCells = Set.unmodifiable(upgradeableCells),
+       _movesAvailable = movesAvailable,
+       _moveTargets = moveTargets,
+       _evaluateMove = evaluateMove;
 
   final MiningSiteId siteId;
   final MiningPlanetId planetId;
@@ -129,6 +167,66 @@ class MineSiteView {
   final List<MineSiteRigView> rigs;
   final Set<MiningGridCell> deployableCells;
   final Set<MiningGridCell> upgradeableCells;
+
+  /// Legal move destinations per placed rig cell from the shared exact
+  /// evaluator; empty while busy, locked, or off the active planet. Built on
+  /// first use: prefer [movableCellsFor] when only one rig matters.
+  late final Map<MiningGridCell, Set<MiningGridCell>> movableCellsByRig =
+      Map.unmodifiable({
+        if (_movesAvailable)
+          for (final rig in rigs)
+            rig.placement.cell: movableCellsFor(rig.placement.cell),
+      });
+
+  /// First legal destination cell per other deposit, per placed rig, in
+  /// authored deposit order. Same-deposit relocation stays legal by physical
+  /// drag but is not a gameplay-value destination. Built on first use: prefer
+  /// [firstMoveCellsFor] when only one rig matters.
+  late final Map<MiningGridCell, Map<MiningDepositDefinition, MiningGridCell>>
+  firstMoveCellByDeposit = Map.unmodifiable({
+    if (_movesAvailable)
+      for (final rig in rigs)
+        rig.placement.cell: firstMoveCellsFor(rig.placement.cell),
+  });
+
+  final bool _movesAvailable;
+  final RigMoveTargets Function(MiningGridCell rigCell, {bool firstOnly})
+  _moveTargets;
+  final Map<MiningGridCell, RigMoveTargets> _moveTargetCache = {};
+  final Map<MiningGridCell, Map<MiningDepositDefinition, MiningGridCell>>
+  _firstMoveCache = {};
+
+  /// One rig's full move destinations, computed at most once per view and only
+  /// when a drag highlight asks.
+  RigMoveTargets _moveTargetsFor(MiningGridCell rigCell) {
+    if (!_movesAvailable || rigAt(rigCell) == null) return _noMoveTargets;
+    return _moveTargetCache.putIfAbsent(
+      rigCell,
+      () => _moveTargets(rigCell, firstOnly: false),
+    );
+  }
+
+  /// Legal destinations of the rig at [rigCell].
+  Set<MiningGridCell> movableCellsFor(MiningGridCell rigCell) =>
+      _moveTargetsFor(rigCell).legal;
+
+  /// First legal destination per other deposit of the rig at [rigCell],
+  /// skipping same-deposit moves and stopping on each deposit's first legal
+  /// cell when full targets are not already cached.
+  Map<MiningDepositDefinition, MiningGridCell> firstMoveCellsFor(
+    MiningGridCell rigCell,
+  ) {
+    if (!_movesAvailable || rigAt(rigCell) == null) {
+      return const <MiningDepositDefinition, MiningGridCell>{};
+    }
+    final cachedFull = _moveTargetCache[rigCell];
+    if (cachedFull != null) return cachedFull.firstByDeposit;
+    return _firstMoveCache.putIfAbsent(
+      rigCell,
+      () => _moveTargets(rigCell, firstOnly: true).firstByDeposit,
+    );
+  }
+
   final List<RigTier> deployedRigs;
   final double rate;
   final double capacity;
@@ -144,6 +242,13 @@ class MineSiteView {
   final DockBayId? selectedBayId;
   final RigTier? selectedRig;
   final bool isBusy;
+
+  /// The placed rig cell currently being dragged, or null. Presentation-only:
+  /// it marks/dims the source without changing tap or move legality.
+  final MiningGridCell? movingFrom;
+
+  final RigMoveEvaluation Function(MiningGridCell from, MiningGridCell to)
+  _evaluateMove;
 
   String get name => definition.name;
 
@@ -171,6 +276,45 @@ class MineSiteView {
         openBands: openBands,
         maxRigCount: MiningContentRegistry.maxDeployedRigsPerSite,
       );
+
+  String _placementMessage(MiningPlacementResult placement) {
+    final target = placement.target;
+    return placement.rejection == MiningPlacementRejection.bandLocked &&
+            target != null
+        ? bandLockMessage(bandForDeposit(target))
+        : miningPlacementRejectionMessage(placement);
+  }
+
+  /// Exact same-site move legality, delegated to the one shared evaluator over
+  /// the saved progress and Logistics; never derived from display cargo.
+  MineSiteMoveOutcome moveOutcome(MiningGridCell from, MiningGridCell to) {
+    if (isBusy) {
+      return const MineSiteMoveOutcome.blocked('Finishing previous action…');
+    }
+    if (!isUnlocked) {
+      return const MineSiteMoveOutcome.blocked('Unlock this site first.');
+    }
+    if (!isActivePlanet) {
+      return const MineSiteMoveOutcome.blocked('Travel to this planet first.');
+    }
+    final evaluation = _evaluateMove(from, to);
+    switch (evaluation.rejection) {
+      case null:
+        return MineSiteMoveOutcome.move(evaluation.target!);
+      case RigMoveRejection.noSource:
+        return MineSiteMoveOutcome.blocked(
+          from == to ? 'Choose a different grid cell.' : 'Grid cell is empty.',
+        );
+      case RigMoveRejection.placement:
+        return MineSiteMoveOutcome.blocked(
+          _placementMessage(evaluation.placement!),
+        );
+      case RigMoveRejection.cargo:
+        return const MineSiteMoveOutcome.blocked(
+          'Sell cargo before moving this rig.',
+        );
+    }
+  }
 
   MineSiteGridTapOutcome gridTapOutcome(MiningGridCell cell) {
     if (isBusy) {
@@ -221,13 +365,7 @@ class MineSiteView {
     final placement = placementAt(cell);
     if (placement.isAllowed) return const MineSiteGridTapOutcome.deploy();
 
-    final target = placement.target;
-    return MineSiteGridTapOutcome.blocked(
-      placement.rejection == MiningPlacementRejection.bandLocked &&
-              target != null
-          ? bandLockMessage(bandForDeposit(target))
-          : miningPlacementRejectionMessage(placement),
-    );
+    return MineSiteGridTapOutcome.blocked(_placementMessage(placement));
   }
 
   /// True while the shell is not busy and cargo remains on any unlocked
@@ -240,6 +378,7 @@ class MineSiteView {
     required MiningSiteId siteId,
     required DockBayId? selectedBayId,
     required bool isBusy,
+    MiningGridCell? movingFrom,
   }) {
     final definition = content.site(siteId);
     final planetId = content.planetForSite(siteId);
@@ -400,6 +539,65 @@ class MineSiteView {
         if (rig.canUpgradeWithSelection) rig.placement.cell,
     };
 
+    RigMoveEvaluation evaluateMove(MiningGridCell from, MiningGridCell to) =>
+        evaluateRigMove(
+          content: content,
+          site: definition,
+          progress: progress,
+          technology: state.technology,
+          from: from,
+          to: to,
+        );
+
+    // Built per rig on first request (a drag highlight or a move action), not
+    // on every rebuild. The exact cargo verdict depends only on the rig and the
+    // destination deposit, so it is compared once per pair, not per cell.
+    final cargoBlockedByRigAndTarget =
+        <MiningGridCell, Map<MiningDepositDefinition, bool>>{};
+    RigMoveTargets moveTargets(
+      MiningGridCell rigCell, {
+      bool firstOnly = false,
+    }) {
+      final source = targetByRigCell[rigCell];
+      final cargoBlockedByTarget = cargoBlockedByRigAndTarget.putIfAbsent(
+        rigCell,
+        () => <MiningDepositDefinition, bool>{},
+      );
+      final legal = <MiningGridCell>{};
+      final firstByDeposit = <MiningDepositDefinition, MiningGridCell>{};
+      for (final deposit in definition.deposits) {
+        if (!isMiningBandOpen(
+          footprint: deposit.size,
+          openBands: layout.openBands,
+        )) {
+          continue;
+        }
+        if (firstOnly && deposit == source) continue;
+        for (final candidate in definition.perimeterCellsByDeposit[deposit]!) {
+          final evaluation = evaluateRigMove(
+            content: content,
+            site: definition,
+            progress: progress,
+            technology: state.technology,
+            from: rigCell,
+            to: candidate,
+            cargoBlockedByTarget: cargoBlockedByTarget,
+          );
+          if (evaluation.cargoBlocked) break;
+          if (!evaluation.isAllowed) continue;
+          legal.add(candidate);
+          if (deposit != source) {
+            firstByDeposit.putIfAbsent(deposit, () => candidate);
+            if (firstOnly) break;
+          }
+        }
+      }
+      return (
+        legal: Set.unmodifiable(legal),
+        firstByDeposit: Map.unmodifiable(firstByDeposit),
+      );
+    }
+
     return MineSiteView(
       siteId: siteId,
       planetId: planetId,
@@ -410,6 +608,9 @@ class MineSiteView {
       rigs: rigViews,
       deployableCells: deployableCells,
       upgradeableCells: upgradeableCells,
+      movesAvailable: !isBusy && progress.unlocked && active,
+      moveTargets: moveTargets,
+      evaluateMove: evaluateMove,
       deployedRigs: List<RigTier>.unmodifiable(metrics.deployedRigs),
       rate: metrics.rate,
       capacity: metrics.capacity,
@@ -434,6 +635,7 @@ class MineSiteView {
       selectedBayId: selectedBayId,
       selectedRig: selectedRig,
       isBusy: isBusy,
+      movingFrom: movingFrom,
     );
   }
 }

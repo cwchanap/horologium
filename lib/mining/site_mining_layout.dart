@@ -24,6 +24,118 @@ List<MiningRigContribution> miningRigContributions({
       ),
 ];
 
+/// Why [evaluateRigMove] rejected a same-site move.
+enum RigMoveRejection {
+  /// The source cell holds no rig, or source and destination are the same.
+  noSource,
+
+  /// The shared grid placement predicate blocked the destination.
+  placement,
+
+  /// Geometry allows the move, but exact stored cargo exceeds the smaller
+  /// post-move capacity.
+  cargo,
+}
+
+/// One shared same-site move legality result: measured by the controller,
+/// move highlights, semantics actions and next-goal guidance.
+class RigMoveEvaluation {
+  const RigMoveEvaluation.allowed(this.target, this.placements)
+    : rejection = null,
+      placement = null;
+  const RigMoveEvaluation.rejected(
+    this.rejection, {
+    this.target,
+    this.placement,
+  }) : placements = null;
+
+  final MiningDepositDefinition? target;
+
+  /// The replacement placement list on [RigMoveEvaluation.allowed], with the
+  /// source rig replaced at its original list index.
+  final List<MiningRigPlacement>? placements;
+
+  /// The shared grid predicate result when [RigMoveRejection.placement] blocked
+  /// the destination.
+  final MiningPlacementResult? placement;
+  final RigMoveRejection? rejection;
+
+  bool get isAllowed => rejection == null;
+  bool get cargoBlocked => rejection == RigMoveRejection.cargo;
+}
+
+/// The one atomic same-site move rule. The source rig leaves the occupied set
+/// so a full site or capped mine can relocate its own rig, then it replaces
+/// itself at its original list index for the weighted post-move capacity.
+///
+/// The cargo verdict depends only on the source rig and the destination's
+/// unique target deposit (each placement is weighted by its adjacent deposit),
+/// never on the exact destination cell. A caller probing many cells for one
+/// source over unchanged progress may pass one [cargoBlockedByTarget] memo for
+/// that source so the exact cargo comparison runs once per target deposit.
+RigMoveEvaluation evaluateRigMove({
+  required MiningContentRegistry content,
+  required MiningSiteDefinition site,
+  required SiteProgress progress,
+  required TechnologyLevels technology,
+  required MiningGridCell from,
+  required MiningGridCell to,
+  Map<MiningDepositDefinition, bool>? cargoBlockedByTarget,
+}) {
+  final sourceIndex = progress.rigPlacements.indexWhere(
+    (placement) => placement.cell == from,
+  );
+  if (sourceIndex < 0 || from == to) {
+    return const RigMoveEvaluation.rejected(RigMoveRejection.noSource);
+  }
+
+  final placement = evaluateMiningPlacement(
+    gridWidth: site.gridWidth,
+    gridHeight: site.gridHeight,
+    deposits: site.deposits,
+    occupiedRigCells: [
+      for (var index = 0; index < progress.rigPlacements.length; index++)
+        if (index != sourceIndex) progress.rigPlacements[index].cell,
+    ],
+    candidate: to,
+    openBands: SiteMiningLayout.openBandsOf(site: site, progress: progress),
+    maxRigCount: MiningContentRegistry.maxDeployedRigsPerSite,
+  );
+  final target = placement.target;
+  if (!placement.isAllowed) {
+    return RigMoveEvaluation.rejected(
+      RigMoveRejection.placement,
+      target: target,
+      placement: placement,
+    );
+  }
+
+  final placements = [
+    for (var index = 0; index < progress.rigPlacements.length; index++)
+      if (index == sourceIndex)
+        MiningRigPlacement(tier: progress.rigPlacements[index].tier, cell: to)
+      else
+        progress.rigPlacements[index],
+  ];
+  final cached = target == null ? null : cargoBlockedByTarget?[target];
+  final cargoBlocked =
+      cached ??
+      progress.cargoExceeds(
+        content.effectiveSiteCapacity(
+          site.id,
+          miningRigContributions(site: site, placements: placements),
+          technology.logistics,
+        ),
+      );
+  if (cached == null && target != null) {
+    cargoBlockedByTarget?[target] = cargoBlocked;
+  }
+  if (cargoBlocked) {
+    return RigMoveEvaluation.rejected(RigMoveRejection.cargo, target: target);
+  }
+  return RigMoveEvaluation.allowed(target, placements);
+}
+
 /// One instantaneous grouping of a site's rigs onto its authored deposits and
 /// the mine HP each one sees. Shared by display metrics and the accrual kernel
 /// so a dry mine idles in exactly one place.

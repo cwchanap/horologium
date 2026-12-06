@@ -17,7 +17,8 @@ class MiningNextGoalStrip extends StatelessWidget {
   /// Null leaves the strip informational: no chevron, button role, or tap.
   final ValueChanged<MiningGoalTarget>? onSelected;
 
-  /// Single-line 48 px variant for the landscape Site Deck.
+  /// Compact 48 px variant for the landscape Site Deck: title row and one
+  /// guidance line, scaled down only when both cannot fit at the text cap.
   final bool compact;
 
   /// The strip is fixed-height chrome: its text grows up to the largest scale
@@ -86,28 +87,54 @@ class MiningNextGoalStrip extends StatelessWidget {
             ),
           );
 
-    // Landscape has the width for one line. Portrait gives the title its own
-    // full-width line and shares the detail line with the cash label, so the
-    // goal's name is never squeezed out by its cost.
+    // Landscape keeps the title on its own line and gives the guidance the
+    // full width below it; one shared line always elided the instruction.
+    // The scale-down keeps both lines inside the fixed 48 px slot at 1.3x.
     final body = compact
-        ? Row(
-            children: [
-              Expanded(
-                child: Text.rich(
-                  TextSpan(
-                    children: [
-                      const TextSpan(text: 'NEXT GOAL  ', style: _labelStyle),
-                      TextSpan(text: goal.title, style: _titleStyle),
-                      TextSpan(text: '  ·  ${goal.detail}', style: detailStyle),
-                    ],
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+        ? LayoutBuilder(
+            builder: (context, constraints) => FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: SizedBox(
+                width: constraints.maxWidth,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text.rich(
+                            TextSpan(
+                              children: [
+                                const TextSpan(
+                                  text: 'NEXT GOAL  ',
+                                  style: _labelStyle,
+                                ),
+                                TextSpan(text: goal.title, style: _titleStyle),
+                              ],
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        if (reward != null) ...[
+                          const SizedBox(width: 6),
+                          reward,
+                        ],
+                        if (cash != null) ...[const SizedBox(width: 6), cash],
+                      ],
+                    ),
+                    Text(
+                      goal.detail,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: detailStyle,
+                    ),
+                  ],
                 ),
               ),
-              if (reward != null) ...[const SizedBox(width: 6), reward],
-              if (cash != null) ...[const SizedBox(width: 6), cash],
-            ],
+            ),
           )
         : Column(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -175,7 +202,12 @@ class MiningNextGoalStrip extends StatelessWidget {
           borderRadius: BorderRadius.circular(8),
           child: Container(
             height: compact ? 48 : 76,
-            padding: EdgeInsets.fromLTRB(10, 4, navigable ? 4 : 10, 4),
+            padding: EdgeInsets.fromLTRB(
+              10,
+              compact ? 2 : 4,
+              navigable ? 4 : 10,
+              compact ? 2 : 4,
+            ),
             decoration: BoxDecoration(
               color: MiningTheme.panel,
               borderRadius: BorderRadius.circular(8),

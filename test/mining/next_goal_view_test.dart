@@ -190,7 +190,7 @@ void main() {
       );
     });
 
-    test('a rig below the prerequisite band is told to move', () {
+    test('a rig below the prerequisite band is told to long-press move', () {
       final goal = _goal(
         _stateWith(
           docks: {MiningPlanetId.homeworld: _dock()},
@@ -206,8 +206,8 @@ void main() {
       expect(goal.title, 'Reach the Landing Basin Motherlode');
       expect(
         goal.detail,
-        'Exhaust 2 more seams: wait until its mine is dry, sell cargo, '
-        'then recall a rig to an unexhausted seam before refill.',
+        'Exhaust 2 more seams: long-press to move onto an '
+        'unexhausted seam.',
       );
       expect(goal.isCashGated, isFalse);
     });
@@ -241,7 +241,7 @@ void main() {
       expect(goal.isCashGated, isFalse);
     });
 
-    test('a full site with a docked rig recalls before it can deploy', () {
+    test('a full site with a docked rig moves before it can deploy', () {
       final goal = _goal(
         _stateWith(
           docks: {MiningPlanetId.homeworld: _dock(RigTier.t1)},
@@ -256,8 +256,8 @@ void main() {
 
       expect(
         goal.detail,
-        'Exhaust 2 more seams: recall a rig and deploy it on an unexhausted '
-        'seam.',
+        'Exhaust 2 more seams: long-press to move onto an '
+        'unexhausted seam.',
       );
       expect(goal.isCashGated, isFalse);
     });
@@ -300,34 +300,30 @@ void main() {
       expect(goal.isCashGated, isFalse);
     });
 
-    test(
-      'a lone live rig needs its mine dry before a sale frees the recall',
-      () {
-        final goal = _goal(
-          _stateWith(
-            docks: {MiningPlanetId.homeworld: _dock()},
-            sites: {
-              MiningSiteId.landingBasin: _progress(
-                unlocked: true,
-                mines: _exhausted({0, 1}),
-              ).copyWith(storedAmount: 0, rigPlacements: [_rig(0)]),
-            },
-          ),
-        );
+    test('a lone live rig prefers a direct move over a dry wait', () {
+      final goal = _goal(
+        _stateWith(
+          docks: {MiningPlanetId.homeworld: _dock()},
+          sites: {
+            MiningSiteId.landingBasin: _progress(
+              unlocked: true,
+              mines: _exhausted({0, 1}),
+            ).copyWith(storedAmount: 0, rigPlacements: [_rig(0)]),
+          },
+        ),
+      );
 
-        // Recalling the only rig leaves zero capacity, and its live pocket
-        // produces again before the recall is processed. The wait comes
-        // first because it keeps producing cargo while the mine drains.
-        expect(
-          goal.detail,
-          'Exhaust 2 more seams: wait until its mine is dry, sell cargo, '
-          'then recall a rig to an unexhausted seam before refill.',
-        );
-        expect(goal.isCashGated, isFalse);
-      },
-    );
+      // Recall needs the lone rig's mine to run dry, but the rig can long-press
+      // move onto a better deposit immediately.
+      expect(
+        goal.detail,
+        'Exhaust 2 more seams: long-press to move onto an '
+        'unexhausted seam.',
+      );
+      expect(goal.isCashGated, isFalse);
+    });
 
-    test('a full lone live rig sells before waiting for dry', () {
+    test('a full lone live rig moves instead of selling before dry', () {
       final goal = _goal(
         _stateWith(
           docks: {MiningPlanetId.homeworld: _dock()},
@@ -340,18 +336,17 @@ void main() {
         ),
       );
 
-      // One pocket T1 holds exactly 900. Full storage stops HP drain, so the
-      // first sale has to happen before the dry wait can advance.
+      // The seam move raises weighted capacity above the full pocket, so it
+      // is legal even while storage is full.
       expect(
         goal.detail,
-        'Exhaust 2 more seams: sell cargo first, keep storage below full '
-        'until its mine is dry, then sell again and recall a rig to an '
-        'unexhausted seam before refill.',
+        'Exhaust 2 more seams: long-press to move onto an '
+        'unexhausted seam.',
       );
       expect(goal.isCashGated, isFalse);
     });
 
-    test('a lone dry rig still sells then recalls', () {
+    test('a lone dry rig moves directly instead of selling then recalling', () {
       final mines = _exhausted({1});
       mines[0] = MineProgress(
         remainingHp: 0,
@@ -370,12 +365,11 @@ void main() {
         ),
       );
 
-      // A dry lone rig produces nothing after the sale, so the recall is
-      // available on the next tick.
+      // A dry rig still long-press moves; dry destinations stay legal.
       expect(
         goal.detail,
-        'Exhaust 2 more seams: sell cargo, then recall a rig to an '
-        'unexhausted seam before its mine refills.',
+        'Exhaust 2 more seams: long-press to move onto an '
+        'unexhausted seam.',
       );
       expect(goal.isCashGated, isFalse);
     });
@@ -425,7 +419,7 @@ void main() {
       expect(goal.isCashGated, isFalse);
     });
 
-    test('a full open Motherlode site recalls rather than deploying', () {
+    test('a full open Motherlode site moves a rig onto it', () {
       final goal = _goal(
         _stateWith(
           docks: {MiningPlanetId.homeworld: _dock(RigTier.t1)},
@@ -438,11 +432,11 @@ void main() {
         ),
       );
 
-      expect(goal.detail, 'Recall a rig and deploy it on the Motherlode.');
+      expect(goal.detail, 'Long-press to move, or use "Move to Motherlode".');
       expect(goal.isCashGated, isFalse);
     });
 
-    test('exact cargo blocks the Motherlode recall until it is sold', () {
+    test('a direct Motherlode move fits cargo that blocks the recall', () {
       final goal = _goal(
         _stateWith(
           docks: {MiningPlanetId.homeworld: _dock(RigTier.t1)},
@@ -459,8 +453,9 @@ void main() {
         ),
       );
 
-      // Three pocket rigs keep 2,700 weighted capacity; 3,000 must sell.
-      expect(goal.detail, 'Sell cargo, then recall a rig to the Motherlode.');
+      // The move raises capacity from 3,600 to 6,300, so the recall's cargo
+      // block never applies to the direct move.
+      expect(goal.detail, 'Long-press to move, or use "Move to Motherlode".');
       expect(goal.isCashGated, isFalse);
     });
 
@@ -490,10 +485,9 @@ void main() {
       expect(goal.isCashGated, isFalse);
     });
 
-    test('an impossible full dock states the blocked condition', () {
+    test('a full dock still allows a direct move on the goal site', () {
       // Every site is full and all four dock rigs are T5: no merge, upgrade
-      // or deploy can free a bay. The goal must state that block rather than
-      // demand an impossible shuffle.
+      // or deploy can free a bay, but the goal site's own rigs can move.
       final landingCells = [
         for (var index = 0; index < 4; index++) _mineCell(index),
       ];
@@ -526,7 +520,8 @@ void main() {
 
       expect(
         goal.detail,
-        'Exhaust 2 more seams: dock is full; recall needs a free bay.',
+        'Exhaust 2 more seams: long-press to move onto an '
+        'unexhausted seam.',
       );
       expect(goal.detail, isNot(contains('Free a dock bay')));
       expect(goal.isCashGated, isFalse);
@@ -572,6 +567,11 @@ void main() {
         'Exhaust 2 more pockets: wait until its mine is dry, sell cargo, '
         'then recall a rig from another site to an unexhausted pocket '
         'before refill.',
+      );
+      expect(
+        goal.detail,
+        isNot(contains('Long-press')),
+        reason: 'no placed rig can make a direct move from this site',
       );
       expect(goal.isCashGated, isFalse);
     });
@@ -630,19 +630,15 @@ void main() {
       );
 
       expect(goal.title, 'Reach the Osmium Caldera Motherlode');
-      expect(
-        goal.detail,
-        'Wait until its mine is dry, sell cargo, then recall a rig to the '
-        'Motherlode before refill.',
-      );
+      expect(goal.detail, 'Long-press to move, or use "Move to Motherlode".');
       expect(goal.isCashGated, isFalse);
       expect(goal.rewardCash, 90_000_000);
       expect(goal.rewardLabel, '+90.00M');
       expect(
         goal.semanticsLabel,
         'Next goal: Reach the Osmium Caldera Motherlode. '
-        'Wait until its mine is dry, sell cargo, then recall a rig to the '
-        'Motherlode before refill. Mastery pays 90.00M cash.',
+        'Long-press to move, or use "Move to Motherlode". '
+        'Mastery pays 90.00M cash.',
       );
       expect(
         goal.target,

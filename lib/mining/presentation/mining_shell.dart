@@ -16,6 +16,8 @@ import 'package:horologium/mining/mining_save_repository.dart';
 import 'package:horologium/mining/mining_simulation.dart';
 import 'package:horologium/mining/mining_state.dart';
 import 'package:horologium/mining/next_goal_view.dart';
+import 'package:horologium/mining/presentation/mining_drag.dart';
+import 'package:horologium/mining/presentation/mining_merge_reward.dart';
 import 'package:horologium/mining/presentation/mining_navigation.dart';
 import 'package:horologium/mining/presentation/mining_sheet_frame.dart';
 import 'package:horologium/mining/presentation/mining_settings_sheet.dart';
@@ -168,6 +170,16 @@ class _MiningShellState extends State<MiningShell>
   String? _message;
   int _messageSequence = 0;
   Timer? _messageTimer;
+
+  /// The one transient merge/upgrade reward, replaced per confirmed save and
+  /// cleared with the surface that showed it. Never persisted.
+  MiningMergeReward? _mergeReward;
+  int _mergeRewardSequence = 0;
+  Timer? _mergeRewardTimer;
+
+  /// Bumped whenever the visible surface changes. A merge/upgrade resolving
+  /// after its initiating surface is gone must stay silent and reward-free.
+  int _surfaceEpoch = 0;
   bool _initialized = false;
   bool _initializationFailed = false;
   // Set by the first paused/hidden event and cleared on resume: the only
@@ -177,6 +189,23 @@ class _MiningShellState extends State<MiningShell>
   bool _reducedMotion = false;
   bool _recoverySnackBarScheduled = false;
   DockBayId? _selectedBayId;
+
+  /// The single transient drag session, beside the tap selection it projects
+  /// over. Null whenever no drag is committed.
+  MiningRigDragSource? _dragSource;
+
+  /// Set by the shell Listener when the owning pointer goes up, so an
+  /// outside-target completion can reject once without trusting framework
+  /// acceptance alone. A cancel clears the source instead.
+  bool _dragPointerReleased = false;
+
+  /// The session whose root-overlay ghost may draw. A forced cancellation
+  /// clears this before the source pointer lifts, so navigation never leaves
+  /// a ghost over the next surface.
+  final ValueNotifier<Object?> _visibleDragSession = ValueNotifier<Object?>(
+    null,
+  );
+
   MiningSiteId? _openSiteId;
   int _miningImpactSequence = 0;
 
@@ -342,6 +371,12 @@ class _MiningShellState extends State<MiningShell>
     if (!_initialized) return;
     if (announceCargo) _announceFullCargo(_displayState);
     _displayState = _controller.state;
+    // The published save is the drag's source of truth: when the bay, tier, or
+    // placement it captured is gone, the session can never dispatch again.
+    final drag = _dragSource;
+    if (drag != null && !_rigDragSourceIsLive(drag)) {
+      _cancelRigDrag(notify: false);
+    }
     _displayNotifier.refresh(_controller.state);
     _reducedMotion =
         MediaQuery.maybeOf(context)?.disableAnimations ?? _reducedMotion;
@@ -378,6 +413,7 @@ class _MiningShellState extends State<MiningShell>
   }
 
   Future<void> _showModalSheet(Widget child) async {
+    _cancelRigDrag();
     final route = ModalRoute.of(context);
     // A popped shell can stay mounted through its exit animation. It must not
     // push a sheet over the menu that already replaced it; a covering sheet
@@ -402,6 +438,7 @@ class _MiningShellState extends State<MiningShell>
   /// it reaches the dismissible barrier. The card itself centers roomy portrait
   /// content above a HUD-safe floor and bottom-anchors compact layouts.
   Future<void> _showMasteryCardBuilder(WidgetBuilder builder) async {
+    _cancelRigDrag();
     await showGeneralDialog<void>(
       context: context,
       barrierDismissible: true,
@@ -489,6 +526,11 @@ class _MiningShellState extends State<MiningShell>
   @override
   void openSettings() {
     if (!_initialized) return;
+    _cancelRigDrag();
+    // The sheet covers the site without changing _openSiteId, so it is its
+    // own surface change for any in-flight merge reward.
+    _surfaceEpoch++;
+    _clearMergeReward();
     unawaited(_audioManager.playSound(GameSound.tap));
     unawaited(_audioManager.maybeStartBgm());
     final settingsSheet = MiningSettingsSheet(
@@ -506,6 +548,10 @@ class _MiningShellState extends State<MiningShell>
   @override
   void openTechnology({TechnologyTrack? initialTrack}) {
     if (!_initialized) return;
+    _cancelRigDrag();
+    // See openSettings: the covering sheet invalidates an in-flight reward.
+    _surfaceEpoch++;
+    _clearMergeReward();
     unawaited(_audioManager.playSound(GameSound.tap));
     unawaited(_audioManager.maybeStartBgm());
     unawaited(
@@ -600,6 +646,7 @@ class _MiningShellState extends State<MiningShell>
 
   void _openRelaunchSheet() {
     if (!_initialized) return;
+    _cancelRigDrag();
     unawaited(_audioManager.playSound(GameSound.tap));
     unawaited(
       _showModalSheet(
@@ -642,7 +689,191 @@ class _MiningShellState extends State<MiningShell>
 
   void _spawnRig() => _spawnRigTier(RigTier.t1);
 
+  /// Claims the one drag session synchronously. A competing or stale source
+  /// gets false and can neither clear nor dispatch for the current owner.
+  bool _beginRigDrag(MiningRigDragSource source) {
+    if (!_initialized || _controller.isBusy || _dragSource != null) {
+      return false;
+    }
+    final state = _controller.state;
+    if (source.siteId != _openSiteId ||
+        source.planetId != state.activePlanetId) {
+      return false;
+    }
+    if (source.isDockSource) {
+      final dock = state.docks[source.planetId];
+      if (dock == null || dock[source.bayId] != source.tier) return false;
+    } else {
+      final site = state.sites[source.siteId];
+      if (site == null ||
+          !site.rigPlacements.any(
+            (placement) =>
+                placement.cell == source.cell && placement.tier == source.tier,
+          )) {
+        return false;
+      }
+    }
+    _visibleDragSession.value = source.session;
+    setState(() {
+      _dragSource = source;
+      _dragPointerReleased = false;
+    });
+    return true;
+  }
+
+  /// Drops the session without feedback: release/cleanup paths only.
+  void _clearRigDrag({bool notify = true}) {
+    if (_dragSource == null && !_dragPointerReleased) return;
+    if (notify && mounted) {
+      setState(() {
+        _dragSource = null;
+        _dragPointerReleased = false;
+      });
+    } else {
+      _dragSource = null;
+      _dragPointerReleased = false;
+    }
+  }
+
+  /// Forced cancellation, distinct from a drop's [_consumeRigDrag]: the owner
+  /// goes away and the matching root-overlay avatar is hidden here, so a
+  /// surface change cannot leave it until the original pointer lifts.
+  void _cancelRigDrag({bool notify = true}) {
+    _visibleDragSession.value = null;
+    _clearRigDrag(notify: notify);
+  }
+
+  void _handleShellPointerUp(PointerUpEvent event) {
+    final drag = _dragSource;
+    if (drag == null || drag.pointer != event.pointer) return;
+    _dragPointerReleased = true;
+    // A source unmounted across the orientation breakpoint never delivers its
+    // Draggable completion, so nothing consumes the session. Drop targets and
+    // onDragEnd run later in this same pointer dispatch; settle what remains
+    // after them instead of stranding every site action.
+    // The pointer genuinely lifted outside every target, so it rejects once
+    // like any other outside release; a source that is no longer live (or a
+    // route that has been popped) still ends silently through the finalizer.
+    scheduleMicrotask(() {
+      final current = _dragSource;
+      if (!mounted || current == null || !_dragPointerReleased) return;
+      if (current.pointer != event.pointer) return;
+      _finalizeRigDrag(
+        current,
+        () => _rejectRigDrop('Drop on a highlighted target.'),
+      );
+    });
+  }
+
+  /// A system cancel of the owning pointer is silent. An unrelated finger's
+  /// cancel must not clear or reject the current session.
+  void _handleShellPointerCancel(PointerCancelEvent event) {
+    final drag = _dragSource;
+    if (drag != null && drag.pointer == event.pointer) _cancelRigDrag();
+  }
+
+  /// The synchronous owner for a payload's per-gesture token: the shell field,
+  /// not the last painted widget props, so a no-pump cross-surface drop
+  /// dispatches.
+  MiningRigDragSource? _resolveRigDragToken(Object session) {
+    final drag = _dragSource;
+    return drag != null && identical(drag.session, session) ? drag : null;
+  }
+
+  /// Takes the matching session away from the shell before any shared action
+  /// runs, so normal tap guards cannot block it and late callbacks no-op.
+  bool _consumeRigDrag(MiningRigDragSource source) {
+    final drag = _dragSource;
+    if (drag == null || !drag.sameSession(source)) return false;
+    _clearRigDrag();
+    return true;
+  }
+
+  /// Rechecks the captured source against freshly accrued state at release.
+  bool _rigDragSourceIsLive(MiningRigDragSource source) {
+    final state = _controller.state;
+    if (source.siteId != _openSiteId ||
+        source.planetId != state.activePlanetId) {
+      return false;
+    }
+    if (source.isDockSource) {
+      return state.docks[source.planetId]?[source.bayId] == source.tier;
+    }
+    final site = state.sites[source.siteId];
+    return site != null &&
+        site.rigPlacements.any(
+          (placement) =>
+              placement.cell == source.cell && placement.tier == source.tier,
+        );
+  }
+
+  void _rejectRigDrop(String message) {
+    unawaited(_audioManager.playSound(GameSound.reject));
+    _showResult(message);
+  }
+
+  /// The one completion path for every drag. The matching session is consumed
+  /// first. A source the latest save no longer matches is dropped silently
+  /// before the busy check, so an out-of-band mutation that consumed it cannot
+  /// also play the unrelated busy rejection.
+  void _finalizeRigDrag(MiningRigDragSource source, VoidCallback action) {
+    if (!_consumeRigDrag(source) || !_initialized) return;
+    // A popped shell stays mounted through its exit animation; a drop that
+    // lands in that window must not mutate or save behind the menu.
+    if (ModalRoute.of(context)?.isActive == false) return;
+    if (!_rigDragSourceIsLive(source)) return;
+    if (_controller.isBusy) {
+      _rejectRigDrop('Finishing previous action…');
+      return;
+    }
+    action();
+  }
+
+  void _dispatchRigGridDrop(MiningRigDragSource source, MiningGridCell cell) {
+    _finalizeRigDrag(
+      source,
+      () => _handleSiteGridCellTap(
+        cell,
+        sourceBay: source.bayId,
+        moveFrom: source.cell,
+      ),
+    );
+  }
+
+  void _dispatchRigBayDrop(MiningRigDragSource source, DockBayId bayId) {
+    _finalizeRigDrag(source, () => _handleDockBayTap(bayId, source: source));
+  }
+
+  /// Outside both drop targets. Only a matching live session's genuine
+  /// pointer-up rejects; a system cancel or stale completion stays silent.
+  void _endRigDrag(MiningRigDragSource source) {
+    final drag = _dragSource;
+    if (drag == null || !drag.sameSession(source)) return;
+    if (_dragPointerReleased) {
+      _finalizeRigDrag(
+        source,
+        () => _rejectRigDrop('Drop on a highlighted target.'),
+      );
+      return;
+    }
+    // The framework completion and the shell Listener share one pointer
+    // event; let that dispatch finish before deciding cancellation.
+    scheduleMicrotask(() {
+      final current = _dragSource;
+      if (!mounted || current == null || !current.sameSession(source)) return;
+      if (_dragPointerReleased) {
+        _finalizeRigDrag(
+          source,
+          () => _rejectRigDrop('Drop on a highlighted target.'),
+        );
+      } else {
+        _clearRigDrag();
+      }
+    });
+  }
+
   void _spawnRigTier(RigTier tier) {
+    if (_dragSource != null) return;
     _runSheetAction(
       () => _controller.spawnRig(tier: tier),
       successMessage: '${tier.name.toUpperCase()} rig spawned.',
@@ -651,8 +882,71 @@ class _MiningShellState extends State<MiningShell>
     );
   }
 
-  void _handleDockBayTap(DockBayId bayId) {
-    if (!_initialized || _controller.isBusy) return;
+  /// Shows one merge/upgrade reward from post-save committed state. A target
+  /// with no committed rig (stale or rejected action) never mounts one.
+  void _showMergeReward({DockBayId? bayId, MiningGridCell? cell}) {
+    final state = _controller.state;
+    final RigTier? tier;
+    if (bayId != null) {
+      tier = state.docks[state.activePlanetId]?[bayId];
+    } else {
+      tier = _rewardTierAt(cell!);
+    }
+    if (tier == null || !mounted) return;
+    final rewardTier = tier;
+    _mergeRewardTimer?.cancel();
+    setState(() {
+      _mergeReward = MiningMergeReward(
+        sequence: ++_mergeRewardSequence,
+        tier: rewardTier,
+        bayId: bayId,
+        cell: cell,
+      );
+    });
+    _mergeRewardTimer = Timer(MiningMergeRewardOverlay.duration, () {
+      assert(mounted, 'merge reward expiry fired after shell disposal');
+      if (!mounted) return;
+      setState(() => _mergeReward = null);
+    });
+  }
+
+  RigTier? _rewardTierAt(MiningGridCell cell) {
+    final site = _controller.state.sites[_openSiteId];
+    if (site == null) return null;
+    for (final placement in site.rigPlacements) {
+      if (placement.cell == cell) return placement.tier;
+    }
+    return null;
+  }
+
+  /// Cancels the reward and drops it outside a setState when the caller's
+  /// rebuild already covers the clear (surface/planet changes, disposal).
+  void _clearMergeReward({bool notify = true}) {
+    _mergeRewardTimer?.cancel();
+    _mergeRewardTimer = null;
+    if (_mergeReward == null) return;
+    if (notify && mounted) {
+      setState(() => _mergeReward = null);
+    } else {
+      _mergeReward = null;
+    }
+  }
+
+  void _handleDockBayTap(DockBayId bayId, {MiningRigDragSource? source}) {
+    if (!_initialized) return;
+    final dragSource = source;
+    if (dragSource == null) {
+      // Ordinary taps cannot mutate or toggle selection during a drag.
+      if (_dragSource != null) return;
+      if (_controller.isBusy) return;
+    } else {
+      if (dragSource.isDockSource) {
+        _mergeDockDrag(dragSource, bayId);
+        return;
+      }
+      _recallDrag(dragSource);
+      return;
+    }
     final dockView = FleetDockView.from(
       state: _controller.state,
       content: _content,
@@ -682,6 +976,7 @@ class _MiningShellState extends State<MiningShell>
         successMessage: 'Rigs merged.',
         sound: GameSound.merge,
         onSuccess: (_) => _selectedBayId = bayId,
+        onReward: () => _showMergeReward(bayId: bayId),
       );
       return;
     }
@@ -690,8 +985,72 @@ class _MiningShellState extends State<MiningShell>
     unawaited(_audioManager.playSound(GameSound.tap));
   }
 
+  /// Dock-to-dock is merge-or-reject from the explicit source bay. It never
+  /// falls back to the tap handler's selection toggle.
+  void _mergeDockDrag(MiningRigDragSource source, DockBayId targetBay) {
+    if (source.bayId == targetBay) {
+      _rejectRigDrop('Choose two different dock bays.');
+      return;
+    }
+    final view = FleetDockView.from(
+      state: _controller.state,
+      content: _content,
+      selectedBayId: source.bayId,
+      isBusy: _controller.isBusy,
+    );
+    final target = view.bay(targetBay);
+    if (!target.canMergeWithSelection) {
+      final targetRig = target.rig;
+      _rejectRigDrop(
+        targetRig == null
+            ? 'Target dock bay is empty.'
+            : rigMergeFailure(source.tier, targetRig) ?? 'Rigs cannot merge.',
+      );
+      return;
+    }
+    _runSheetAction(
+      () => _controller.mergeDockRigs(source.bayId!, targetBay),
+      successMessage: 'Rigs merged.',
+      sound: GameSound.merge,
+      onSuccess: (_) => _selectedBayId = targetBay,
+      onReward: () => _showMergeReward(bayId: targetBay),
+    );
+  }
+
+  /// A placed rig dropped on the bay strip recalls to the first empty bay,
+  /// exactly as the existing recall action; the strip is not a bay selector.
+  void _recallDrag(MiningRigDragSource source) {
+    final siteId = _openSiteId;
+    if (siteId == null) return;
+    final view = MineSiteView.from(
+      state: _controller.state,
+      content: _content,
+      siteId: siteId,
+      selectedBayId: null,
+      isBusy: _controller.isBusy,
+      movingFrom: source.cell,
+    );
+    final rig = view.rigAt(source.cell!);
+    if (rig == null) {
+      _rejectRigDrop('Grid cell is empty.');
+      return;
+    }
+    if (!rig.canRecall) {
+      _rejectRigDrop(rig.disabledReason ?? 'Finishing previous action…');
+      return;
+    }
+    _runSheetAction(
+      () => _controller.recallRig(siteId, source.cell!),
+      successMessage: 'Rig recalled.',
+      sound: GameSound.rig,
+    );
+  }
+
   void _enterSite(MiningSiteId id) {
     if (!_initialized || _controller.isBusy) return;
+    _cancelRigDrag();
+    _clearMergeReward(notify: false);
+    _surfaceEpoch++;
     unawaited(_audioManager.playSound(GameSound.tap));
     unawaited(_audioManager.maybeStartBgm());
     setState(() => _openSiteId = id);
@@ -715,28 +1074,67 @@ class _MiningShellState extends State<MiningShell>
   void _leaveSite() {
     if (!mounted) return;
     unawaited(_audioManager.playSound(GameSound.tap));
+    _clearMergeReward(notify: false);
+    _surfaceEpoch++;
+    _cancelRigDrag(notify: false);
     setState(() {
       _openSiteId = null;
       _selectedBayId = null;
     });
   }
 
-  void _handleSiteGridCellTap(MiningGridCell cell) {
+  void _handleSiteGridCellTap(
+    MiningGridCell cell, {
+    DockBayId? sourceBay,
+    MiningGridCell? moveFrom,
+  }) {
     final siteId = _openSiteId;
     if (!_initialized || siteId == null) return;
+    final explicitSource = sourceBay != null || moveFrom != null;
+    // Ordinary taps cannot mutate or select during a drag; the drop
+    // dispatcher consumes the session before re-entering this handler.
+    if (!explicitSource && _dragSource != null) return;
+
+    if (moveFrom != null) {
+      // A live drag owns the interaction; a stale semantics node cannot
+      // dispatch a second move underneath it.
+      if (_dragSource != null) return;
+      final moveView = MineSiteView.from(
+        state: _controller.state,
+        content: _content,
+        siteId: siteId,
+        selectedBayId: null,
+        isBusy: _controller.isBusy,
+        movingFrom: moveFrom,
+      );
+      final outcome = moveView.moveOutcome(moveFrom, cell);
+      switch (outcome.action) {
+        case MineSiteMoveAction.move:
+          _runSheetAction(
+            () => _controller.moveRig(siteId, moveFrom, cell),
+            successMessage: 'Rig moved.',
+            sound: GameSound.rig,
+          );
+          break;
+        case MineSiteMoveAction.blocked:
+          _rejectRigDrop(outcome.message!);
+          break;
+      }
+      return;
+    }
 
     final view = MineSiteView.from(
       state: _controller.state,
       content: _content,
       siteId: siteId,
-      selectedBayId: _selectedBayId,
+      selectedBayId: sourceBay ?? _selectedBayId,
       isBusy: _controller.isBusy,
     );
     final outcome = view.gridTapOutcome(cell);
 
     switch (outcome.action) {
       case MineSiteGridTapAction.deploy:
-        final bay = _selectedBayId!;
+        final bay = sourceBay ?? _selectedBayId!;
         _runSheetAction(
           () => _controller.deployRig(bay, siteId, cell),
           successMessage: 'Rig deployed.',
@@ -751,22 +1149,23 @@ class _MiningShellState extends State<MiningShell>
         );
         break;
       case MineSiteGridTapAction.upgrade:
-        final bay = _selectedBayId!;
+        final bay = sourceBay ?? _selectedBayId!;
         _runSheetAction(
           () => _controller.upgradePlacedRig(bay, siteId, cell),
           successMessage: 'Rig upgraded.',
           sound: GameSound.merge,
+          onReward: () => _showMergeReward(cell: cell),
         );
         break;
       case MineSiteGridTapAction.blocked:
-        unawaited(_audioManager.playSound(GameSound.reject));
-        _showResult(outcome.message!);
+        _rejectRigDrop(outcome.message!);
         break;
     }
   }
 
   void _sellCargo() {
     if (!_initialized) return;
+    if (_dragSource != null) return;
     if (_controller.isBusy) {
       unawaited(_audioManager.playSound(GameSound.reject));
       _showResult('Finishing previous action…');
@@ -830,6 +1229,9 @@ class _MiningShellState extends State<MiningShell>
   void _showPrimarySurface(MiningNavigationDestination destination) {
     if (!_initialized) return;
     unawaited(_audioManager.playSound(GameSound.tap));
+    _clearMergeReward(notify: false);
+    _surfaceEpoch++;
+    _cancelRigDrag(notify: false);
     setState(() {
       _selectedDestination = destination;
       _openSiteId = null;
@@ -842,27 +1244,41 @@ class _MiningShellState extends State<MiningShell>
     String? successMessage,
     required GameSound sound,
     void Function(MiningActionResult result)? onSuccess,
+    VoidCallback? onReward,
     ModalRoute<dynamic>? initiatingRoute,
   }) async {
     if (!_initialized || _controller.isBusy) return;
     final before = _controller.state;
-    // Selection callbacks are Mine-Site-local: if the surface changed while
-    // persistence was in flight, a late success must not recreate a hidden
-    // selection that could deploy in another site.
+    // Selection and reward callbacks are Mine-Site-local: if the surface
+    // changed while persistence was in flight, a late success must not
+    // recreate a hidden selection or reward that could deploy in another site.
     final actionSiteId = _openSiteId;
+    final actionSurfaceEpoch = _surfaceEpoch;
+    final mergeAction = sound == GameSound.merge;
     final pendingOperation = operation();
     _refreshPresentation();
     try {
       final result = await pendingOperation;
       if (!mounted) return;
-      if (result.isSuccess &&
-          actionSiteId != null &&
-          _openSiteId == actionSiteId) {
-        onSuccess?.call(result);
-      }
+      // A popped shell stays mounted through its exit animation, so route
+      // liveness is the only evidence the menu has replaced it; a covering
+      // sheet keeps the route active and the surface epoch owns that case.
+      final shellCurrent = ModalRoute.of(context)?.isActive ?? true;
+      final siteCurrent =
+          actionSiteId != null && _openSiteId == actionSiteId && shellCurrent;
+      // A merge cue and its reward belong to the surface that started them;
+      // Settings/Technology cover that surface without changing _openSiteId.
+      final surfaceCurrent = siteCurrent && actionSurfaceEpoch == _surfaceEpoch;
+      // Selection follows the site the action started on, so a covering
+      // Settings/Technology sheet cannot strand the merged bay unselected. The
+      // reward and cue belong to the exact surface that started the action.
+      if (result.isSuccess && siteCurrent) onSuccess?.call(result);
+      if (result.isSuccess && surfaceCurrent) onReward?.call();
       if (result.isSuccess &&
           _controller.state.activePlanetId != before.activePlanetId) {
         _selectedBayId = null;
+        // A reward belongs to the surface and planet that showed it.
+        _clearMergeReward(notify: false);
       } else {
         _preserveDockSelection();
       }
@@ -886,9 +1302,14 @@ class _MiningShellState extends State<MiningShell>
               entry.value.commissioned &&
               !before.sites[entry.key]!.commissioned,
         );
-        unawaited(
-          _audioManager.playSound(commissioned ? GameSound.milestone : sound),
-        );
+        // A late merge on a surface that is gone stays silent; milestone
+        // precedence and every other action's cue are unchanged.
+        final cue = commissioned
+            ? GameSound.milestone
+            : mergeAction && !surfaceCurrent
+            ? null
+            : sound;
+        if (cue != null) unawaited(_audioManager.playSound(cue));
         final masteredPlanetId = result.masteredPlanetId;
         if (masteredPlanetId != null) {
           unawaited(_showPlanetMastered(masteredPlanetId));
@@ -1023,6 +1444,9 @@ class _MiningShellState extends State<MiningShell>
         // schedules.
         if (_initialized && !_backgrounded) {
           _backgrounded = true;
+          // Any drag belongs to the foreground surface; backgrounding clears
+          // it silently before a late completion can dispatch.
+          _cancelRigDrag(notify: false);
           // Any live or deferred strike belongs to the foreground; invalidate
           // it before a possible resume/rehide race can leave tickers running.
           _impactEpoch++;
@@ -1054,6 +1478,14 @@ class _MiningShellState extends State<MiningShell>
   void dispose() {
     _refreshTimer?.cancel();
     _messageTimer?.cancel();
+    _mergeRewardTimer?.cancel();
+    _mergeReward = null;
+    _dragSource = null;
+    _dragPointerReleased = false;
+    // The ghost lives in the root overlay and outlives this shell, so notifying
+    // it while the tree is locked would call its setState mid-unmount. The
+    // pop-time cancel already hid it; only the notifier is released here.
+    _visibleDragSession.dispose();
     _displayNotifier.dispose();
     WidgetsBinding.instance.removeObserver(this);
     if (_initialized) {
@@ -1509,18 +1941,25 @@ class _MiningShellState extends State<MiningShell>
           onGoalSelected: _openGoal,
         );
       } else {
+        final drag = _dragSource;
+        // A dock source projects its own bay over the tap selection; a placed
+        // source projects no bay at all so deploy/upgrade/merge never light up.
+        final projectedBayId = drag == null
+            ? _selectedBayId
+            : drag.projectedBayId;
         final fleetDock = FleetDockView.from(
           state: _displayState,
           content: _content,
-          selectedBayId: _selectedBayId,
+          selectedBayId: projectedBayId,
           isBusy: _controller.isBusy,
         );
         final mineSite = MineSiteView.from(
           state: _displayState,
           content: _content,
           siteId: siteId,
-          selectedBayId: _selectedBayId,
+          selectedBayId: projectedBayId,
           isBusy: _controller.isBusy,
+          movingFrom: drag?.cell,
         );
         surface = MineSiteScreen(
           view: mineSite,
@@ -1531,7 +1970,19 @@ class _MiningShellState extends State<MiningShell>
           impactEpoch: impactEpoch,
           onMiningImpact: () => _playMiningImpact(impactEpoch),
           onGridCellTap: _handleSiteGridCellTap,
+          onRigMove: (from, to) {
+            if (_selectedBayId != null) return;
+            _handleSiteGridCellTap(to, moveFrom: from);
+          },
           onBayTap: _handleDockBayTap,
+          dragSource: drag,
+          mergeReward: _mergeReward,
+          resolveDragSource: _resolveRigDragToken,
+          visibleDragSession: _visibleDragSession,
+          onDragStart: _beginRigDrag,
+          onDragEnd: _endRigDrag,
+          onGridDrop: _dispatchRigGridDrop,
+          onBayDrop: _dispatchRigBayDrop,
           onSpawnRig: _spawnRig,
           onBuildRig: _spawnRigTier,
           onSellCargo: _sellCargo,
@@ -1541,21 +1992,31 @@ class _MiningShellState extends State<MiningShell>
         );
       }
     }
-    return Scaffold(
-      backgroundColor: const Color(0xFF07111E),
-      body: Stack(
-        children: [
-          Positioned.fill(
-            child: Listener(
-              behavior: HitTestBehavior.opaque,
-              onPointerDown: (_) {
-                if (_initialized) unawaited(_audioManager.maybeStartBgm());
-              },
-              child: surface,
+    return PopScope(
+      // Leaving the mining route ends any live drag: its ghost draws in the
+      // root overlay, and a quick release must not reach the grid target
+      // while the menu is already showing.
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) _cancelRigDrag();
+      },
+      child: Scaffold(
+        backgroundColor: const Color(0xFF07111E),
+        body: Stack(
+          children: [
+            Positioned.fill(
+              child: Listener(
+                behavior: HitTestBehavior.opaque,
+                onPointerDown: (_) {
+                  if (_initialized) unawaited(_audioManager.maybeStartBgm());
+                },
+                onPointerUp: _handleShellPointerUp,
+                onPointerCancel: _handleShellPointerCancel,
+                child: surface,
+              ),
             ),
-          ),
-          if (_message != null) _buildResultPanel(media),
-        ],
+            if (_message != null) _buildResultPanel(media),
+          ],
+        ),
       ),
     );
   }

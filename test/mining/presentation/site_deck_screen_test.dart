@@ -1960,17 +1960,37 @@ void main() {
       expect(selected, hasLength(1));
     });
 
+    testWidgets('landscape shows the full direct-move guidance', (
+      tester,
+    ) async {
+      final state = _ioRewardState();
+      final goal = _goalFor(state);
+      await _pumpDeck(
+        tester,
+        view: _deckView(state),
+        nextGoal: goal,
+        onGoalSelected: (_) {},
+        size: const Size(874, 402),
+        textScale: 1.3,
+      );
+      expect(tester.takeException(), isNull);
+
+      final detail = find.text(goal.detail);
+      expect(detail, findsOneWidget);
+      expect(
+        tester.renderObject<RenderParagraph>(detail).didExceedMaxLines,
+        isFalse,
+        reason: 'the compact strip must show the direct-move guidance',
+      );
+    });
+
     testWidgets(
       'narrow landscape reserves the Io reward beside the goal tap target',
       (tester) async {
         final selected = <MiningGoalTarget>[];
         final state = _ioRewardState();
         final goal = _goalFor(state);
-        expect(
-          goal.detail,
-          'Wait until its mine is dry, sell cargo, then recall a rig to the '
-          'Motherlode before refill.',
-        );
+        expect(goal.detail, 'Long-press to move, or use "Move to Motherlode".');
         expect(goal.rewardLabel, '+90.00M');
 
         await _pumpDeck(
