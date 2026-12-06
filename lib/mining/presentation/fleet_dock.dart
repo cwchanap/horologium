@@ -403,6 +403,8 @@ class _FleetDockState extends State<FleetDock> {
   String get _landscapeHint {
     final hint = widget.dragHint;
     if (hint == null) return 'FLEET';
+    // The empty-bay copy is neutral guidance, not a blocked target.
+    if (hint == emptyBayDropHint) return 'DRAG';
     const prefix = 'RELEASE TO ';
     if (!hint.startsWith(prefix)) return 'BLOCKED';
     final rest = hint.substring(prefix.length);

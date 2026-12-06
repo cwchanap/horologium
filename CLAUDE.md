@@ -54,7 +54,10 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
   the matching session and calls the same validated action handlers
   (deploy/merge/upgrade/move/recall); an invalid release restores committed
   state and the pre-drag tap selection, plays the reject cue once and makes no
-  controller call. A vertical fleet dock uses unrestricted drag when its
+  controller call. A dock rig released on an empty dock bay is not invalid: it
+  cancels quietly with the neutral `emptyBayDropHint` message, no reject cue
+  and no controller call. The drag avatar keeps one offset from the pointer
+  over the dock and the map. A vertical fleet dock uses unrestricted drag when its
   content fits and horizontal affinity only when it actually overflows, so a
   straight vertical bay merge works when it fits and a vertical swipe scrolls
   when it overflows.
