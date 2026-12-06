@@ -432,10 +432,7 @@ void main() {
         ),
       );
 
-      expect(
-        goal.detail,
-        'Long-press to move onto the Motherlode, or use the "Move to Motherlode" action.',
-      );
+      expect(goal.detail, 'Long-press to move, or use "Move to Motherlode".');
       expect(goal.isCashGated, isFalse);
     });
 
@@ -458,10 +455,7 @@ void main() {
 
       // The move raises capacity from 3,600 to 6,300, so the recall's cargo
       // block never applies to the direct move.
-      expect(
-        goal.detail,
-        'Long-press to move onto the Motherlode, or use the "Move to Motherlode" action.',
-      );
+      expect(goal.detail, 'Long-press to move, or use "Move to Motherlode".');
       expect(goal.isCashGated, isFalse);
     });
 
@@ -636,17 +630,14 @@ void main() {
       );
 
       expect(goal.title, 'Reach the Osmium Caldera Motherlode');
-      expect(
-        goal.detail,
-        'Long-press to move onto the Motherlode, or use the "Move to Motherlode" action.',
-      );
+      expect(goal.detail, 'Long-press to move, or use "Move to Motherlode".');
       expect(goal.isCashGated, isFalse);
       expect(goal.rewardCash, 90_000_000);
       expect(goal.rewardLabel, '+90.00M');
       expect(
         goal.semanticsLabel,
         'Next goal: Reach the Osmium Caldera Motherlode. '
-        'Long-press to move onto the Motherlode, or use the "Move to Motherlode" action. '
+        'Long-press to move, or use "Move to Motherlode". '
         'Mastery pays 90.00M cash.',
       );
       expect(

@@ -474,13 +474,15 @@ class _GoalLadder {
     _DirectMoveState move, {
     String? actionLabel,
   }) {
-    final instruction = move == _DirectMoveState.cargoOnly
-        ? 'Sell cargo, then long-press to move onto $destination'
-        : 'Long-press to move onto $destination';
-    final alternative = actionLabel == null
-        ? '.'
-        : ', or use the "$actionLabel" action.';
-    return '$instruction$alternative';
+    if (actionLabel != null) {
+      final instruction = move == _DirectMoveState.cargoOnly
+          ? 'Sell cargo: long-press'
+          : 'Long-press to move';
+      return '$instruction, or use "$actionLabel".';
+    }
+    return move == _DirectMoveState.cargoOnly
+        ? 'Sell cargo, then long-press to move onto $destination.'
+        : 'Long-press to move onto $destination.';
   }
 
   bool _isStorageFull(

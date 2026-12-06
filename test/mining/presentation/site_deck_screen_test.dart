@@ -1990,10 +1990,7 @@ void main() {
         final selected = <MiningGoalTarget>[];
         final state = _ioRewardState();
         final goal = _goalFor(state);
-        expect(
-          goal.detail,
-          'Long-press to move onto the Motherlode, or use the "Move to Motherlode" action.',
-        );
+        expect(goal.detail, 'Long-press to move, or use "Move to Motherlode".');
         expect(goal.rewardLabel, '+90.00M');
 
         await _pumpDeck(
