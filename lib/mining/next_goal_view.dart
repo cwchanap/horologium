@@ -475,11 +475,11 @@ class _GoalLadder {
     String? actionLabel,
   }) {
     final instruction = move == _DirectMoveState.cargoOnly
-        ? 'Sell cargo, then long-press a rig to move it onto $destination.'
-        : 'Long-press a rig to move it onto $destination.';
+        ? 'Sell cargo, then long-press to move onto $destination'
+        : 'Long-press to move onto $destination';
     final alternative = actionLabel == null
-        ? ''
-        : ' Assistive navigation can use the rig\'s "$actionLabel" action instead.';
+        ? '.'
+        : ', or use the "$actionLabel" action.';
     return '$instruction$alternative';
   }
 

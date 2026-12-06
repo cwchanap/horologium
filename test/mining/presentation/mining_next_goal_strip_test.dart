@@ -167,7 +167,7 @@ void main() {
     semantics.dispose();
   });
 
-  testWidgets('compact variant is a single 48 px row', (tester) async {
+  testWidgets('compact variant is a 48 px summary', (tester) async {
     await _pumpStrip(tester, _unlockGoal, compact: true, width: 760);
 
     expect(tester.getSize(find.byType(MiningNextGoalStrip)).height, 48);

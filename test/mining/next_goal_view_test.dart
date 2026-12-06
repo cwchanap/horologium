@@ -206,7 +206,7 @@ void main() {
       expect(goal.title, 'Reach the Landing Basin Motherlode');
       expect(
         goal.detail,
-        'Exhaust 2 more seams: long-press a rig to move it onto an '
+        'Exhaust 2 more seams: long-press to move onto an '
         'unexhausted seam.',
       );
       expect(goal.isCashGated, isFalse);
@@ -256,7 +256,7 @@ void main() {
 
       expect(
         goal.detail,
-        'Exhaust 2 more seams: long-press a rig to move it onto an '
+        'Exhaust 2 more seams: long-press to move onto an '
         'unexhausted seam.',
       );
       expect(goal.isCashGated, isFalse);
@@ -317,7 +317,7 @@ void main() {
       // move onto a better deposit immediately.
       expect(
         goal.detail,
-        'Exhaust 2 more seams: long-press a rig to move it onto an '
+        'Exhaust 2 more seams: long-press to move onto an '
         'unexhausted seam.',
       );
       expect(goal.isCashGated, isFalse);
@@ -340,7 +340,7 @@ void main() {
       // is legal even while storage is full.
       expect(
         goal.detail,
-        'Exhaust 2 more seams: long-press a rig to move it onto an '
+        'Exhaust 2 more seams: long-press to move onto an '
         'unexhausted seam.',
       );
       expect(goal.isCashGated, isFalse);
@@ -368,7 +368,7 @@ void main() {
       // A dry rig still long-press moves; dry destinations stay legal.
       expect(
         goal.detail,
-        'Exhaust 2 more seams: long-press a rig to move it onto an '
+        'Exhaust 2 more seams: long-press to move onto an '
         'unexhausted seam.',
       );
       expect(goal.isCashGated, isFalse);
@@ -434,7 +434,7 @@ void main() {
 
       expect(
         goal.detail,
-        'Long-press a rig to move it onto the Motherlode. Assistive navigation can use the rig\'s "Move to Motherlode" action instead.',
+        'Long-press to move onto the Motherlode, or use the "Move to Motherlode" action.',
       );
       expect(goal.isCashGated, isFalse);
     });
@@ -460,7 +460,7 @@ void main() {
       // block never applies to the direct move.
       expect(
         goal.detail,
-        'Long-press a rig to move it onto the Motherlode. Assistive navigation can use the rig\'s "Move to Motherlode" action instead.',
+        'Long-press to move onto the Motherlode, or use the "Move to Motherlode" action.',
       );
       expect(goal.isCashGated, isFalse);
     });
@@ -526,7 +526,7 @@ void main() {
 
       expect(
         goal.detail,
-        'Exhaust 2 more seams: long-press a rig to move it onto an '
+        'Exhaust 2 more seams: long-press to move onto an '
         'unexhausted seam.',
       );
       expect(goal.detail, isNot(contains('Free a dock bay')));
@@ -638,7 +638,7 @@ void main() {
       expect(goal.title, 'Reach the Osmium Caldera Motherlode');
       expect(
         goal.detail,
-        'Long-press a rig to move it onto the Motherlode. Assistive navigation can use the rig\'s "Move to Motherlode" action instead.',
+        'Long-press to move onto the Motherlode, or use the "Move to Motherlode" action.',
       );
       expect(goal.isCashGated, isFalse);
       expect(goal.rewardCash, 90_000_000);
@@ -646,7 +646,7 @@ void main() {
       expect(
         goal.semanticsLabel,
         'Next goal: Reach the Osmium Caldera Motherlode. '
-        'Long-press a rig to move it onto the Motherlode. Assistive navigation can use the rig\'s "Move to Motherlode" action instead. '
+        'Long-press to move onto the Motherlode, or use the "Move to Motherlode" action. '
         'Mastery pays 90.00M cash.',
       );
       expect(
