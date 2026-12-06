@@ -26,8 +26,11 @@ List<MiningRigContribution> miningRigContributions({
 
 /// Why [evaluateRigMove] rejected a same-site move.
 enum RigMoveRejection {
-  /// The source cell holds no rig, or source and destination are the same.
+  /// The source cell holds no rig.
   noSource,
+
+  /// Source and destination are the same cell.
+  sameCell,
 
   /// The shared grid placement predicate blocked the destination.
   placement,
@@ -85,8 +88,11 @@ RigMoveEvaluation evaluateRigMove({
   final sourceIndex = progress.rigPlacements.indexWhere(
     (placement) => placement.cell == from,
   );
-  if (sourceIndex < 0 || from == to) {
+  if (sourceIndex < 0) {
     return const RigMoveEvaluation.rejected(RigMoveRejection.noSource);
+  }
+  if (from == to) {
+    return const RigMoveEvaluation.rejected(RigMoveRejection.sameCell);
   }
 
   final placement = evaluateMiningPlacement(

@@ -3073,6 +3073,35 @@ void main() {
     }
   });
 
+  testWidgets('a busy site does not lift a placed rig or block its scroll', (
+    tester,
+  ) async {
+    const cell = MiningGridCell(0, 14);
+    final view = _view(
+      MiningSiteId.landingBasin,
+      rigs: const [MiningRigPlacement(tier: RigTier.t1, cell: cell)],
+      isBusy: true,
+    );
+    final harness = await _pumpDragMap(tester, view);
+    final point = await _revealCell(tester, cell);
+    final before = _position(tester).pixels;
+    final delta = before > 0 ? const Offset(0, 60) : const Offset(0, -60);
+
+    final gesture = await tester.startGesture(point, pointer: 56);
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(harness.source, isNull);
+    for (var step = 0; step < 6; step++) {
+      await gesture.moveBy(delta / 6);
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(harness.source, isNull);
+    expect(harness.ended, isNull);
+    expect(_position(tester).pixels, isNot(before));
+
+    await gesture.up();
+    await tester.pump();
+  });
+
   testWidgets('a force-cancelled placed drag cannot move the next drag '
       'pointer', (tester) async {
     const first = MiningGridCell(0, 14);
