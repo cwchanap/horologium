@@ -66,11 +66,17 @@ const double _mapSellGap = 4;
 /// the bottom map row stays reachable below the rail at maximum scroll.
 const double _portraitRailSellGap = 12;
 
-/// Copy of the compact, noninteractive idle strip. A long press is the direct
-/// move gesture, so old recall-only guidance stays out of the strip.
+/// Copy of the compact idle strip. A long press is the direct move gesture,
+/// so old recall-only guidance stays out of the strip.
 String mineSiteIdleHintLabel(int idleRigCount) =>
     '$idleRigCount RIG${idleRigCount == 1 ? '' : 'S'} IDLE - '
     'LONG-PRESS TO MOVE';
+
+/// Screen-reader label of the idle strip, which is a button that scrolls to
+/// the next idle rig.
+String mineSiteIdleHintSemantics(int idleRigCount) =>
+    '$idleRigCount ${idleRigCount == 1 ? 'rig' : 'rigs'} idle. '
+    'Long-press a rig to move it. Find the next idle rig.';
 
 /// Worst-case rendered height of the idle hint strip at [textScaler]. The
 /// strip is measured, not fixed, so large text reserves its real row instead
@@ -218,7 +224,12 @@ class MineSiteScreenState extends State<MineSiteScreen> {
   /// drag source is stored here.
   late final MiningRigDragHint _dragHint = MiningRigDragHint(
     labelOf: () => widget.dragSource == null ? null : dragReleaseHint,
+    overBayOf: () => _hoveredBayId != null,
   );
+
+  /// Raised by the idle strip; the map answers by scrolling to the next idle
+  /// rig. Presentation only, never persisted.
+  final ValueNotifier<int> _findIdleRig = ValueNotifier(0);
 
   MiningGridCell? _hoveredCell;
   DockBayId? _hoveredBayId;
@@ -385,6 +396,7 @@ class MineSiteScreenState extends State<MineSiteScreen> {
 
   @override
   void dispose() {
+    _findIdleRig.dispose();
     _dragHint.dispose();
     super.dispose();
   }
@@ -555,6 +567,7 @@ class MineSiteScreenState extends State<MineSiteScreen> {
                   onRigMove: widget.onRigMove,
                   resolveDragSource: widget.resolveDragSource,
                   visibleDragSession: widget.visibleDragSession,
+                  findIdleRig: _findIdleRig,
                 ),
               ),
               if (idleRigCount > 0)
@@ -567,36 +580,52 @@ class MineSiteScreenState extends State<MineSiteScreen> {
                           ? landscapeRightRailWidth + pad.right
                           : pad.right) +
                       12,
-                  child: IgnorePointer(
-                    child: Container(
-                      padding: _idleHintPadding,
-                      decoration: BoxDecoration(
-                        color: const Color(0xD9060A10),
+                  child: Semantics(
+                    container: true,
+                    excludeSemantics: true,
+                    button: true,
+                    label: mineSiteIdleHintSemantics(idleRigCount),
+                    onTap: () => _findIdleRig.value++,
+                    child: Material(
+                      color: const Color(0xD9060A10),
+                      shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(8),
-                        border: Border.all(
+                        side: BorderSide(
                           color: MiningTheme.warning.withValues(alpha: .55),
                         ),
                       ),
-                      child: Row(
-                        children: [
-                          const Icon(
-                            Icons.pause_circle_outline_rounded,
-                            color: MiningTheme.warning,
-                            size: 14,
-                          ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              alignment: Alignment.centerLeft,
-                              child: Text(
-                                mineSiteIdleHintLabel(idleRigCount),
-                                maxLines: 1,
-                                style: _idleHintStyle,
+                      child: InkWell(
+                        onTap: () => _findIdleRig.value++,
+                        borderRadius: BorderRadius.circular(8),
+                        child: Padding(
+                          padding: _idleHintPadding,
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.pause_circle_outline_rounded,
+                                color: MiningTheme.warning,
+                                size: 14,
                               ),
-                            ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.centerLeft,
+                                  child: Text(
+                                    mineSiteIdleHintLabel(idleRigCount),
+                                    maxLines: 1,
+                                    style: _idleHintStyle,
+                                  ),
+                                ),
+                              ),
+                              const Icon(
+                                Icons.chevron_right_rounded,
+                                color: MiningTheme.warning,
+                                size: 14,
+                              ),
+                            ],
                           ),
-                        ],
+                        ),
                       ),
                     ),
                   ),
@@ -759,6 +788,7 @@ class _CavernScene extends StatelessWidget {
     this.onDragPointer,
     this.dragHintListenable,
     this.onRigMove,
+    this.findIdleRig,
   });
 
   final MineSiteView view;
@@ -790,6 +820,7 @@ class _CavernScene extends StatelessWidget {
   final ValueChanged<Offset>? onDragPointer;
   final MiningRigDragHint? dragHintListenable;
   final void Function(MiningGridCell from, MiningGridCell to)? onRigMove;
+  final Listenable? findIdleRig;
 
   @override
   Widget build(BuildContext context) {
@@ -830,6 +861,7 @@ class _CavernScene extends StatelessWidget {
                 onDragPointer: onDragPointer,
                 dragHintListenable: dragHintListenable,
                 onRigMove: onRigMove,
+                findIdleRig: findIdleRig,
                 resolveDragSource: resolveDragSource,
                 visibleDragSession: visibleDragSession,
                 cavernWidth: constraints.maxWidth,
@@ -922,6 +954,7 @@ class _MineCavern extends StatelessWidget {
     this.onDragPointer,
     this.dragHintListenable,
     this.onRigMove,
+    this.findIdleRig,
     this.cavernWidth = 0,
     this.railTop = 0,
     this.railBottom = double.infinity,
@@ -955,6 +988,7 @@ class _MineCavern extends StatelessWidget {
   final ValueChanged<Offset>? onDragPointer;
   final MiningRigDragHint? dragHintListenable;
   final void Function(MiningGridCell from, MiningGridCell to)? onRigMove;
+  final Listenable? findIdleRig;
   final double cavernWidth;
   final double railTop;
   final double railBottom;
@@ -1044,6 +1078,7 @@ class _MineCavern extends StatelessWidget {
             onDragPointer: onDragPointer,
             dragHintListenable: landscape ? dragHintListenable : null,
             onRigMove: onRigMove,
+            findIdleRig: findIdleRig,
             resolveDragSource: resolveDragSource,
             visibleDragSession: visibleDragSession,
             upperHudHitRect: landscape
