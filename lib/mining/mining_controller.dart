@@ -405,8 +405,10 @@ class MiningController {
       case null:
         break;
       case RigMoveRejection.noSource:
-        return MiningActionResult.failure(
-          from == to ? 'Choose a different grid cell.' : 'Grid cell is empty.',
+        return const MiningActionResult.failure('Grid cell is empty.');
+      case RigMoveRejection.sameCell:
+        return const MiningActionResult.failure(
+          'Choose a different grid cell.',
         );
       case RigMoveRejection.placement:
         final target = evaluation.target;

@@ -3621,6 +3621,12 @@ void main() {
         'Choose a different grid cell.',
       );
       await expectRejected(
+        MiningSiteId.landingBasin,
+        cellsOn(3).first,
+        cellsOn(3).first,
+        'Grid cell is empty.',
+      );
+      await expectRejected(
         MiningSiteId.frozenBasin,
         frozenCell,
         firstPerimeterCell(MiningSiteId.frozenBasin),

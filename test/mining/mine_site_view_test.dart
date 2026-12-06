@@ -919,6 +919,10 @@ void main() {
         'Grid cell is empty.',
       );
       expect(
+        view.moveOutcome(pocketCells.last, pocketCells.last).message,
+        'Grid cell is empty.',
+      );
+      expect(
         view
             .moveOutcome(
               seamCells[0],

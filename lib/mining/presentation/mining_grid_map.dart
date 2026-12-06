@@ -2106,7 +2106,9 @@ class _MiningGridMapState extends State<MiningGridMap> {
         dataBuilder: (binding) => MiningRigDragData.cell(binding, cell, tier),
         onClaim: (binding) => _claimCellDrag(cell, binding),
         onDragAborted: (_) => _endCellDrag(cell),
-        maxSimultaneousDrags: widget.dragSource == null ? 1 : 0,
+        maxSimultaneousDrags: !widget.view.isBusy && widget.dragSource == null
+            ? 1
+            : 0,
         dragAnchorStrategy: (draggable, context, position) {
           widget.onDragPointer?.call(claim.avatar.anchor(position));
           return Offset.zero;
