@@ -219,4 +219,19 @@ void main() {
     expect(t5Source.dockHint, 'TAP A HIGHLIGHTED CELL');
     expect(t5Source.bays[DockBayId.b2]!.canMergeWithSelection, isFalse);
   });
+
+  test('a spawned selection offers no tap merge but keeps deploy', () {
+    final view = FleetDockView.from(
+      state: stateWith(bays: {DockBayId.b2: RigTier.t1}),
+      content: content,
+      selectedBayId: DockBayId.b2,
+      isBusy: false,
+      mergeByTap: false,
+    );
+
+    expect(view.bays[DockBayId.b2]!.isSelected, isTrue);
+    expect(view.bays[DockBayId.b1]!.canMergeWithSelection, isFalse);
+    expect(view.bays[DockBayId.b1]!.hint, 'T1 rig.');
+    expect(view.dockHint, 'DEPLOY · UPGRADE');
+  });
 }

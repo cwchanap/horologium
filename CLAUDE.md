@@ -63,6 +63,12 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
   content fits and horizontal affinity only when it actually overflows, so a
   straight vertical bay merge works when it fits and a vertical swipe scrolls
   when it overflows.
+- The shell's one transient `_selectionFromSpawn` marks a selection that a spawn
+  or Build just made (the two-tap spawn-then-deploy flow). While it holds, a tap
+  on another dock rig selects that rig instead of merging, and no bay offers a
+  tap merge (`FleetDockView.from(mergeByTap: false)`); every other selection
+  change clears it. A tap merge needs a rig the player picked, and a drag
+  from the spawned bay still merges. It is never persisted.
 - Legal drag targets reuse the grid painter's teal deployable cells and gold
   upgrade rings. The source keeps its committed art with a dim/dashed
   presentation marker, hover is never persisted, and a drag survives the
