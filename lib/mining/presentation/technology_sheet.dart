@@ -11,6 +11,10 @@ import 'package:horologium/mining/presentation/mining_visuals.dart';
 double _portraitNodeTop(int step) => 55.0 + step * 72.0;
 const double _portraitNodeHeight = 58;
 
+/// Extraction speeds up every rig, so mines also deplete sooner; the card says
+/// so the player is never surprised by an earlier dry mine.
+const _extractionTradeoff = 'Faster rigs also run mines dry sooner.';
+
 class TechnologySheet extends StatefulWidget {
   const TechnologySheet({
     super.key,
@@ -296,6 +300,15 @@ class _TechnologySheetState extends State<TechnologySheet> {
                     style: const TextStyle(color: Colors.white, fontSize: 11),
                   ),
               ],
+              if (track.track == TechnologyTrack.extraction)
+                const Padding(
+                  padding: EdgeInsets.only(top: 4),
+                  child: Text(
+                    _extractionTradeoff,
+                    key: Key('technology-extraction-tradeoff'),
+                    style: TextStyle(color: Colors.white54, fontSize: 10),
+                  ),
+                ),
               if (track.gateSiteName != null) ...[
                 const SizedBox(height: 6),
                 Row(
