@@ -224,6 +224,58 @@ Future<void> tapGridCell(WidgetTester tester, MiningGridCell cell) async {
   await tester.pump();
 }
 
+/// The on-screen rect of a grid cell at the map's current scroll.
+Rect gridCellRect(WidgetTester tester, MiningGridCell cell) {
+  final surface = tester.getRect(find.byKey(const Key('mining-grid-surface')));
+  final size = miningGridCellSize * surface.width / miningGridSceneWidth;
+  return Rect.fromLTWH(
+    surface.left + cell.x * size,
+    surface.top + cell.y * size,
+    size,
+    size,
+  );
+}
+
+/// Scrolls the map so [cell] sits [anchor] (0 top .. 1 bottom) of the way down
+/// the band between the top HUD and the Sell column.
+Future<void> scrollGridCellInBand(
+  WidgetTester tester,
+  MiningGridCell cell,
+  double anchor,
+) async {
+  final frame = find.byKey(const Key('mining-grid-initial-frame-opacity'));
+  for (var i = 0; i < 2; i++) {
+    if (tester.widget<Opacity>(frame).opacity == 1) break;
+    await tester.pump();
+  }
+  final map = tester.getRect(find.byKey(const Key('mining-grid-map')));
+  var clearTop = tester
+      .getRect(find.byKey(const Key('mine-site-cargo')))
+      .bottom;
+  final back = find.byKey(const Key('mine-site-back'));
+  if (tester.any(back)) {
+    clearTop = math.max(clearTop, tester.getRect(back).bottom);
+  }
+  final clearBottom = math.min(
+    map.bottom - 12,
+    tester.getRect(find.byKey(const Key('mine-site-sell'))).top - 2,
+  );
+  final rect = gridCellRect(tester, cell);
+  final wanted = clearTop + anchor * (clearBottom - clearTop - rect.height);
+  final position = tester
+      .state<ScrollableState>(
+        find
+            .descendant(
+              of: find.byKey(const Key('mining-grid-map')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      )
+      .position;
+  position.jumpTo(position.pixels + rect.top - wanted);
+  await tester.pump();
+}
+
 /// Pumps the frame that starts a modal sheet route, then its animation.
 Future<void> pumpSheet(WidgetTester tester) async {
   await tester.pump();

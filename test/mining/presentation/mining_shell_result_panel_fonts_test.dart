@@ -757,4 +757,70 @@ void main() {
       );
     },
   );
+
+  // The gold commissioning message with the real Orbitron wrapping: a rig that
+  // just reached the Motherlode's lowest row stays visible beside it wherever
+  // the player had scrolled that row to.
+  for (final config in const [
+    (size: Size(360, 640), padding: EdgeInsets.zero),
+    (size: Size(390, 844), padding: EdgeInsets.only(top: 47, bottom: 34)),
+    (size: Size(874, 402), padding: EdgeInsets.only(left: 47, right: 47)),
+  ]) {
+    for (final (anchor, where) in const [
+      (0.0, 'top'),
+      (.5, 'middle'),
+      (1.0, 'bottom'),
+    ]) {
+      testWidgets(
+        'the commissioning message leaves a rig placed at the $where of the '
+        'band visible at ${config.size}',
+        (tester) async {
+          const cell = MiningGridCell(4, 6);
+          final repository = CountingMiningSaveRepository();
+          final initial = MiningSave.initial(nowUtc: miningShellTestStart);
+          await repository.save(
+            initial.copyWith(
+              sites: {
+                ...initial.sites,
+                MiningSiteId.landingBasin: initial
+                    .sites[MiningSiteId.landingBasin]!
+                    .copyWith(unlocked: true, mines: commissionedMineHistory()),
+              },
+            ),
+          );
+          await pumpShell(
+            tester,
+            repository: repository,
+            viewport: config.size,
+            safeArea: config.padding,
+            useViewSafeArea: true,
+          );
+          await tester.tap(
+            find.byKey(const Key('site-card-landingBasin-enter')),
+          );
+          await tester.pump();
+          await tester.tap(find.byKey(const ValueKey<String>('b1')));
+          await tester.pump();
+          await scrollGridCellInBand(tester, cell, anchor);
+          await tester.tapAt(gridCellRect(tester, cell).center);
+          await tester.pump(const Duration(milliseconds: 300));
+
+          expect(find.textContaining('commissioned'), findsOneWidget);
+          final panel = tester.getRect(
+            find.byKey(const Key('mining-result-panel')),
+          );
+          expect(
+            panel.overlaps(gridCellRect(tester, cell)),
+            isFalse,
+            reason: 'panel $panel hides the placed rig',
+          );
+          for (final key in const ['mine-site-back', 'mining-depth-rail']) {
+            if (tester.any(find.byKey(Key(key)))) {
+              expectPanelClearOf(tester, find.byKey(Key(key)));
+            }
+          }
+        },
+      );
+    }
+  }
 }
