@@ -1118,6 +1118,7 @@ class _MiningShellState extends State<MiningShell>
     setState(() {
       _openSiteId = null;
       _selectedBayId = null;
+      _messageAvoid = null;
     });
   }
 
@@ -1276,6 +1277,7 @@ class _MiningShellState extends State<MiningShell>
       _selectedDestination = destination;
       _openSiteId = null;
       _selectedBayId = null;
+      _messageAvoid = null;
     });
   }
 
