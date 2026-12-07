@@ -157,6 +157,7 @@ class MineSiteScreen extends StatefulWidget {
     required this.onSettings,
     this.onDestinationSelected,
     this.onRigMove,
+    this.gridSurfaceKey,
     this.dragSource,
     this.mergeReward,
     this.resolveDragSource,
@@ -185,6 +186,10 @@ class MineSiteScreen extends StatefulWidget {
 
   /// A legal direct move dispatched from a placed rig's semantics action.
   final void Function(MiningGridCell from, MiningGridCell to)? onRigMove;
+
+  /// Names the map's scene surface so the shell can measure a cell's on-screen
+  /// rect with [miningGridCellRect].
+  final GlobalKey? gridSurfaceKey;
 
   /// The shell-owned drag source, read-only here. The screen keeps no second
   /// copy; hover geometry is local to the gesture targets.
@@ -583,6 +588,7 @@ class MineSiteScreenState extends State<MineSiteScreen> {
                   resolveDragSource: widget.resolveDragSource,
                   visibleDragSession: widget.visibleDragSession,
                   findIdleRig: _findIdleRig,
+                  gridSurfaceKey: widget.gridSurfaceKey,
                 ),
               ),
               if (idleRigCount > 0)
@@ -820,6 +826,7 @@ class _CavernScene extends StatelessWidget {
     this.dragHintListenable,
     this.onRigMove,
     this.findIdleRig,
+    this.gridSurfaceKey,
   });
 
   final MineSiteView view;
@@ -852,6 +859,7 @@ class _CavernScene extends StatelessWidget {
   final MiningRigDragHint? dragHintListenable;
   final void Function(MiningGridCell from, MiningGridCell to)? onRigMove;
   final Listenable? findIdleRig;
+  final GlobalKey? gridSurfaceKey;
 
   @override
   Widget build(BuildContext context) {
@@ -893,6 +901,7 @@ class _CavernScene extends StatelessWidget {
                 dragHintListenable: dragHintListenable,
                 onRigMove: onRigMove,
                 findIdleRig: findIdleRig,
+                gridSurfaceKey: gridSurfaceKey,
                 resolveDragSource: resolveDragSource,
                 visibleDragSession: visibleDragSession,
                 cavernWidth: constraints.maxWidth,
@@ -988,6 +997,7 @@ class _MineCavern extends StatelessWidget {
     this.dragHintListenable,
     this.onRigMove,
     this.findIdleRig,
+    this.gridSurfaceKey,
     this.cavernWidth = 0,
     this.railTop = 0,
     this.railBottom = double.infinity,
@@ -1022,6 +1032,7 @@ class _MineCavern extends StatelessWidget {
   final MiningRigDragHint? dragHintListenable;
   final void Function(MiningGridCell from, MiningGridCell to)? onRigMove;
   final Listenable? findIdleRig;
+  final GlobalKey? gridSurfaceKey;
   final double cavernWidth;
   final double railTop;
   final double railBottom;
@@ -1112,6 +1123,7 @@ class _MineCavern extends StatelessWidget {
             dragHintListenable: landscape ? dragHintListenable : null,
             onRigMove: onRigMove,
             findIdleRig: findIdleRig,
+            surfaceKey: gridSurfaceKey,
             resolveDragSource: resolveDragSource,
             visibleDragSession: visibleDragSession,
             upperHudHitRect: landscape

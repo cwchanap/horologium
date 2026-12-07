@@ -155,7 +155,12 @@ migration.
   (`bandLockMessage`). The portrait idle strip moves the
   top chrome only when it would reach the cargo gauge. On Mine Site the
   pass-through shell message starts below Back (portrait) or the first band
-  heading (landscape), still under the HUD and left of the rail.
+  heading (landscape), still under the HUD and left of the rail. The gold
+  commissioning message also never covers the cell the rig just filled: the
+  shell measures that cell through the map's surface key
+  (`miningGridCellRect`) when it shows the message, and the panel moves into
+  the run above or below it (or the left-of-Sell region), ending with an
+  ellipsis when short. Other messages keep their fixed placement.
 
 Do not add a second state owner, direct widget/repository writes, a parallel
 mutation path, or a speculative processing/sink/currency layer.

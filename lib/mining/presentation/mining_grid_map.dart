@@ -140,6 +140,23 @@ double depositVisualSize(int footprint) => switch (footprint) {
 String _depositKey(MiningDepositDefinition definition) =>
     '${definition.x}-${definition.y}-${definition.size}';
 
+/// The on-screen rect of scene [cell], scroll and scale included, measured
+/// through the [MiningGridMap.surfaceKey] given to the map; null until that
+/// surface has laid out.
+Rect? miningGridCellRect(GlobalKey surfaceKey, MiningGridCell cell) {
+  final box = surfaceKey.currentContext?.findRenderObject();
+  if (box is! RenderBox || !box.hasSize) return null;
+  return MatrixUtils.transformRect(
+    box.getTransformTo(null),
+    Rect.fromLTWH(
+      cell.x * miningGridCellSize,
+      cell.y * miningGridCellSize,
+      miningGridCellSize,
+      miningGridCellSize,
+    ),
+  );
+}
+
 class MiningGridMap extends StatefulWidget {
   const MiningGridMap({
     super.key,
@@ -176,6 +193,7 @@ class MiningGridMap extends StatefulWidget {
     this.dragHintListenable,
     this.onRigMove,
     this.findIdleRig,
+    this.surfaceKey,
     this.scrim,
   });
 
@@ -299,6 +317,11 @@ class MiningGridMap extends StatefulWidget {
   /// order. The screen's idle strip raises it; the map owns where it lands.
   final Listenable? findIdleRig;
 
+  /// Key of the scene surface, supplied by an owner that needs a cell's
+  /// on-screen rect through [miningGridCellRect]. The map makes its own when
+  /// none is supplied.
+  final GlobalKey? surfaceKey;
+
   /// Non-interactive shading the screen paints over the scene and under the
   /// depth rail, so edge gradients darken the cavern without dimming the jump
   /// buttons they sit beside.
@@ -316,7 +339,8 @@ class _MiningGridMapState extends State<MiningGridMap> {
 
   /// Scene-local hit box of the scaled grid surface, used to map a drag
   /// pointer through the same FittedBox transform as a physical tap.
-  final GlobalKey _surfaceHitKey = GlobalKey();
+  final GlobalKey _ownSurfaceKey = GlobalKey();
+  GlobalKey get _surfaceHitKey => widget.surfaceKey ?? _ownSurfaceKey;
 
   /// One claim per placed cell, referenced by its avatar payload. The claim
   /// mints the per-gesture binding from the recognizer's actual pointer.
