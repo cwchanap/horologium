@@ -471,6 +471,25 @@ MiningSave _idleSpreadState() => _stateWith(
   ),
 );
 
+/// Lodes open and every seam dry, with an idle T1 rig above the seams and one
+/// under each of three seams (rows 14 and 17): one tall screen shows all four.
+MiningSave _idleSeamEdgesState() => _stateWith(
+  landing: _progress(
+    storedAmount: 10,
+    mines: _mineStates(
+      {4: 0, 5: 0, 6: 0},
+      refillAtUtc: _start.add(const Duration(hours: 2)),
+      exhausted: {0, 1},
+    ),
+    rigs: const [
+      MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(0, 14)),
+      MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(1, 17)),
+      MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(3, 17)),
+      MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(6, 17)),
+    ],
+  ),
+);
+
 /// Idle rig cells in the reading order the strip cycles through.
 List<MiningGridCell> _idleCellsInOrder(MineSiteView view) => [
   for (final rig in view.rigs)
@@ -5871,6 +5890,112 @@ void main() {
       _expectCellClearOfChrome(tester, idle[1], reason: 'no animation');
     });
 
+    group('a strip tap keeps a map that already shows the rig', () {
+      final strip = find.byKey(const Key('mine-site-idle-hint'));
+      final ring = find.byKey(const Key('mining-idle-rig-highlight'));
+
+      Future<void> tapStrip(WidgetTester tester) async {
+        await tester.tap(strip);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+      }
+
+      testWidgets('leaves the scroll alone for every rig one screen shows', (
+        tester,
+      ) async {
+        final state = _idleSeamEdgesState();
+        final view = _siteView(state);
+        final idle = _idleCellsInOrder(view);
+        expect(idle, hasLength(4));
+        await _pumpMineSite(
+          tester,
+          size: const Size(412, 915),
+          view: view,
+          dock: _dockView(state),
+        );
+        final opened = _scrollPosition(tester).pixels;
+        for (final cell in idle) {
+          _expectCellClearOfChrome(tester, cell, reason: 'on open');
+        }
+
+        // Each tap frames the next rig and wraps back to the first.
+        for (var tap = 1; tap <= idle.length; tap++) {
+          await tapStrip(tester);
+          expect(_scrollPosition(tester).pixels, opened, reason: 'tap $tap');
+          final target = _cellRectOnScreen(tester, idle[tap % idle.length]);
+          expect(ring, findsOneWidget, reason: 'tap $tap');
+          expect(tester.getRect(ring).center.dx, closeTo(target.center.dx, .5));
+          expect(tester.getRect(ring).center.dy, closeTo(target.center.dy, .5));
+          await tester.pump(const Duration(seconds: 1));
+        }
+      });
+
+      testWidgets('still scrolls a rig that is not clear', (tester) async {
+        final state = _idleSeamEdgesState();
+        final view = _siteView(state);
+        final idle = _idleCellsInOrder(view);
+        await _pumpMineSite(
+          tester,
+          size: const Size(412, 915),
+          view: view,
+          dock: _dockView(state),
+        );
+        final scroll = _scrollPosition(tester);
+        scroll.jumpTo(scroll.minScrollExtent);
+        await tester.pump();
+        final dock = tester.getRect(find.byKey(const Key('fleet-dock')));
+        expect(_cellRectOnScreen(tester, idle[1]).top, greaterThan(dock.top));
+
+        await tapStrip(tester);
+
+        expect(scroll.pixels, greaterThan(scroll.minScrollExtent));
+        _expectCellClearOfChrome(tester, idle[1], reason: 'scrolled clear');
+        expect(ring, findsOneWidget);
+      });
+
+      for (final size in const [Size(390, 844), Size(360, 640)]) {
+        testWidgets('is not pushed by a rail that only grazes the rig at '
+            '${size.width.toInt()}x${size.height.toInt()}', (tester) async {
+          final state = _idleSeamEdgesState();
+          final view = _siteView(state);
+          const edge = MiningGridCell(6, 17);
+          expect(_idleCellsInOrder(view).last, edge);
+          await _pumpMineSite(
+            tester,
+            size: size,
+            view: view,
+            dock: _dockView(state),
+          );
+          // The strip continues from the rig before the edge one.
+          await tapStrip(tester);
+          await tapStrip(tester);
+          await tester.pump(const Duration(seconds: 1));
+          // Park the edge rig beside the middle of the rail: its edge
+          // reaches under the rail, its centre does not.
+          final rail = tester.getRect(
+            find.byKey(const Key('mining-depth-rail')),
+          );
+          final scroll = _scrollPosition(tester);
+          scroll.jumpTo(
+            (scroll.pixels +
+                    _cellRectOnScreen(tester, edge).center.dy -
+                    rail.center.dy)
+                .clamp(scroll.minScrollExtent, scroll.maxScrollExtent),
+          );
+          await tester.pump();
+          final rect = _cellRectOnScreen(tester, edge);
+          expect(rect.overlaps(rail), isTrue, reason: '$rect grazes $rail');
+          expect(rect.center.dx, lessThan(rail.left));
+          final parked = scroll.pixels;
+
+          await tapStrip(tester);
+
+          expect(scroll.pixels, parked);
+          expect(ring, findsOneWidget);
+        });
+      }
+    });
+
     group('the strip rings the rig it framed', () {
       final ring = find.byKey(const Key('mining-idle-rig-highlight'));
       Rect ringRect(WidgetTester tester) => tester.getRect(ring);
@@ -5958,7 +6083,35 @@ void main() {
         expect(ring, findsNothing, reason: 'cleared while scrolling on');
         await tester.pump(const Duration(milliseconds: 300));
         expectRingOn(tester, idle[2]);
-        await tester.pump(const Duration(milliseconds: 1100));
+        // The first ring's timer would end here, before this ring's own:
+        // the newer tap cancels it.
+        await tester.pump(const Duration(milliseconds: 750));
+        expectRingOn(tester, idle[2]);
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(ring, findsNothing);
+      });
+
+      testWidgets('a tap mid-scroll supersedes the scroll it interrupted', (
+        tester,
+      ) async {
+        final state = _idleSpreadState();
+        final view = _siteView(state);
+        final idle = _idleCellsInOrder(view);
+        await _pumpMineSite(tester, view: view, dock: _dockView(state));
+
+        await tester.tap(find.byKey(const Key('mine-site-idle-hint')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.tap(find.byKey(const Key('mine-site-idle-hint')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(ring, findsNothing, reason: 'the interrupted rig is not rung');
+        await tester.pump(const Duration(milliseconds: 200));
+        expectRingOn(tester, idle[2]);
+        // Ring one never showed, so nothing of it may end this one early.
+        await tester.pump(const Duration(milliseconds: 750));
+        expectRingOn(tester, idle[2]);
+        await tester.pump(const Duration(milliseconds: 250));
         expect(ring, findsNothing);
       });
 
