@@ -1449,6 +1449,52 @@ void main() {
         expect(tester.getRect(_resultPanel).top, carried);
       });
     }
+
+    // Only the commissioning message dodges the cell: a newer message replaces
+    // it and rests where the same message does without any commissioning.
+    for (final config in configs.where(
+      (config) => config.size.width < config.size.height,
+    )) {
+      testWidgets('a newer message replaces the dodge and rests in its usual '
+          'place at ${config.size} ${config.padding}', (tester) async {
+        Future<void> tapEmptyBay() async {
+          await tester.tap(
+            find.ancestor(
+              of: find.byKey(const ValueKey<String>('b3')),
+              matching: find.byType(InkWell),
+            ),
+          );
+          await tester.pump(const Duration(milliseconds: 300));
+          expect(find.text('Select an occupied rig bay.'), findsOneWidget);
+        }
+
+        await openWithMotherlode(
+          tester,
+          byMove: false,
+          size: config.size,
+          padding: config.padding,
+        );
+        const cell = MiningGridCell(4, 6);
+        await scrollGridCellInBand(tester, cell, 0);
+        await tapEmptyBay();
+        final resting = tester.getRect(_resultPanel).topLeft;
+        await tester.pump(const Duration(seconds: 5));
+
+        await _selectBay(tester, DockBayId.b1);
+        await tester.tapAt(gridCellRect(tester, cell).center);
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.text(message), findsOneWidget);
+        expect(
+          tester.getRect(_resultPanel).topLeft,
+          isNot(resting),
+          reason: 'the commissioning message moves off the placed rig',
+        );
+
+        await tapEmptyBay();
+        expect(find.text(message), findsNothing);
+        expect(tester.getRect(_resultPanel).topLeft, resting);
+      });
+    }
   });
 
   testWidgets('a first Motherlode arrival by move shows the commissioned '
