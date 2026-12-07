@@ -90,15 +90,17 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
   damage. Dry deposits keep rubble art with a bounded DRY countdown and IDLE
   rig badges, and the shell shows a `RIG(S) IDLE - LONG-PRESS TO MOVE` strip
   with the count and pluralization. The strip is a button (44dp hit height
-  under its compact look): each tap scrolls the map to the next idle rig in
-  scene reading order (cycling), and a site with idle rigs opens framed on the
-  first one, clear of the dock, Sell and Build controls, instead of its newest
-  band (`MiningGridMap.findIdleRig`; presentation only, framed once so
-  refreshes and user scrolling are left alone). A drag never auto-scrolls the
-  map, so when the Motherlode is open that opening frame also keeps its drop
-  target below the top HUD with the first idle rig: the whole deposit if both
-  fit one clear band, else its lowest placement row, else the idle rig alone
-  (the strip's taps always frame just the next idle rig). Every strip tap then
+  under its compact look): each tap frames the next idle rig in scene reading
+  order (cycling) and scrolls only when the map does not already show it clear
+  of the chrome (the depth rail counts only over a cell's centre column), and
+  a site with idle rigs opens framed on the first one, clear of the dock, Sell
+  and Build controls, instead of its newest band (`MiningGridMap.findIdleRig`;
+  presentation only, framed once so refreshes and user scrolling are left
+  alone). A drag never auto-scrolls the map, so when the Motherlode is open
+  that opening frame also keeps its drop target below the top HUD with the
+  first idle rig: the whole deposit if both fit one clear band, else its lowest
+  placement row, else the idle rig alone (the strip's taps always frame just
+  the next idle rig). Every strip tap then
   rings that rig for a second once the map has settled (a static ring under
   reduced motion; pointer-transparent, never restarted by a refresh), so a
   rig already on screen still answers. Site Deck cards add a compact dry/idle
@@ -156,11 +158,12 @@ migration.
   top chrome only when it would reach the cargo gauge. On Mine Site the
   pass-through shell message starts below Back (portrait) or the first band
   heading (landscape), still under the HUD and left of the rail. The gold
-  commissioning message also never covers the cell the rig just filled: the
-  shell measures that cell through the map's surface key
-  (`miningGridCellRect`) when it shows the message, and the panel moves into
-  the run above or below it (or the left-of-Sell region), ending with an
-  ellipsis when short. Other messages keep their fixed placement.
+  commissioning message also moves clear of the cell the rig just filled when
+  a run beside it holds a text line, else it stays put: the shell measures that
+  cell once through the map's surface key (`miningGridCellRect`) when it shows
+  the message, and the panel moves into the run above or below it (or the
+  left-of-Sell region), ending with an ellipsis when short. Leaving the site
+  drops the cell; other messages keep their fixed placement.
 
 Do not add a second state owner, direct widget/repository writes, a parallel
 mutation path, or a speculative processing/sink/currency layer.
