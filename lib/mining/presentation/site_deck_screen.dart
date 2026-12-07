@@ -473,56 +473,69 @@ class _PrototypeSiteCard extends StatelessWidget {
                 else ...[
                   Positioned(
                     left: 12,
+                    // Step clear of the rig-slot pips; a long resource name
+                    // plus the tag scales down instead of overflowing.
+                    right: card.isUnlocked ? 12 + _rigSlotPipsWidth + 8 : 12,
                     top: 11,
-                    child: Container(
-                      key: Key('site-card-${card.id.name}-resource-pill'),
-                      padding: const EdgeInsets.fromLTRB(6, 5, 11, 5),
-                      decoration: BoxDecoration(
-                        color: const Color(0xB8060A10),
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: Row(
-                        children: [
-                          Image.asset(
-                            card.definition.depositAsset,
-                            width: 22,
-                            height: 22,
-                          ),
-                          const SizedBox(width: 7),
-                          Text(
-                            (silhouette?.name ?? 'Resource').toUpperCase(),
-                            style: TextStyle(
-                              color: silhouette?.color ?? MiningTheme.warning,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 1.1,
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              key: Key(
+                                'site-card-${card.id.name}-resource-pill',
+                              ),
+                              padding: const EdgeInsets.fromLTRB(6, 5, 11, 5),
+                              decoration: BoxDecoration(
+                                color: const Color(0xB8060A10),
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                              child: Row(
+                                children: [
+                                  Image.asset(
+                                    card.definition.depositAsset,
+                                    width: 22,
+                                    height: 22,
+                                  ),
+                                  const SizedBox(width: 7),
+                                  Text(
+                                    (silhouette?.name ?? 'Resource')
+                                        .toUpperCase(),
+                                    style: TextStyle(
+                                      color:
+                                          silhouette?.color ??
+                                          MiningTheme.warning,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: 1.1,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
-                          ),
-                        ],
+                            if (card.isCommissioned) ...[
+                              const SizedBox(width: 6),
+                              _CommissionedTag(
+                                key: Key(
+                                  'site-card-${card.id.name}-commissioned',
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                  if (card.isOperational)
+                  if (card.isUnlocked)
                     Positioned(
-                      key: Key('site-card-${card.id.name}-node-dots'),
                       top: 14,
                       right: 12,
-                      child: Row(
-                        children: [
-                          for (var index = 0; index < 5; index++) ...[
-                            Container(
-                              width: 7,
-                              height: 7,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: index < card.deployedRigs.length + 1
-                                    ? MiningTheme.warning
-                                    : const Color.fromRGBO(255, 255, 255, .24),
-                              ),
-                            ),
-                            if (index != 4) const SizedBox(width: 4),
-                          ],
-                        ],
+                      child: _RigSlotPips(
+                        key: Key('site-card-${card.id.name}-rig-pips'),
+                        rigs: card.deployedRigs.length,
                       ),
                     ),
                   if (height >= 200 && card.deployedRigs.isNotEmpty)
@@ -654,6 +667,73 @@ class _PrototypeSiteCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Rig-slot pips: one per site slot, lit for each deployed rig.
+const double _rigSlotPipSize = 7;
+const double _rigSlotPipGap = 4;
+const double _rigSlotPipsWidth =
+    MiningContentRegistry.maxDeployedRigsPerSite * _rigSlotPipSize +
+    (MiningContentRegistry.maxDeployedRigsPerSite - 1) * _rigSlotPipGap;
+
+class _RigSlotPips extends StatelessWidget {
+  const _RigSlotPips({super.key, required this.rigs});
+
+  final int rigs;
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (
+          var index = 0;
+          index < MiningContentRegistry.maxDeployedRigsPerSite;
+          index++
+        ) ...[
+          Container(
+            width: _rigSlotPipSize,
+            height: _rigSlotPipSize,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: index < rigs
+                  ? MiningTheme.warning
+                  : const Color.fromRGBO(255, 255, 255, .24),
+            ),
+          ),
+          if (index != MiningContentRegistry.maxDeployedRigsPerSite - 1)
+            const SizedBox(width: _rigSlotPipGap),
+        ],
+      ],
+    ),
+  );
+}
+
+/// Gold tag on a card whose Motherlode has been reached.
+class _CommissionedTag extends StatelessWidget {
+  const _CommissionedTag({super.key});
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      decoration: BoxDecoration(
+        color: const Color(0xB8060A10),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: MiningTheme.warning.withAlpha(130)),
+      ),
+      child: const Text(
+        'COMMISSIONED',
+        maxLines: 1,
+        style: TextStyle(
+          color: MiningTheme.warning,
+          fontSize: 9,
+          fontWeight: FontWeight.w900,
+          letterSpacing: .6,
+        ),
+      ),
+    ),
+  );
 }
 
 class _AvailableSiteMetrics extends StatelessWidget {
@@ -1179,14 +1259,17 @@ String _siteCardLabel(MiningSiteCardView card) => card.isCargoFull
       };
 
 /// Card semantics: name and state, the time to full while producing, the
-/// reached depth and the shared dry/idle warning when one applies.
+/// reached depth, the shared dry/idle warning when one applies, the rig slots
+/// in use and whether the site is commissioned.
 String _siteCardSemantics(MiningSiteCardView card) {
   final timeToFull = card.timeToFull;
   final warning = _siteCardWarning(card);
   return '${card.name}, ${_siteCardLabel(card)} site'
       '${timeToFull == null ? '' : ', full in ${formatMiningDuration(timeToFull)}'}'
       '${warning.isEmpty ? '' : ', ${warning.toLowerCase()}'}'
-      '${_siteDepthSemantics(card)}';
+      '${_siteDepthSemantics(card)}'
+      '${card.isUnlocked ? ', ${card.deployedRigs.length} of ${MiningContentRegistry.maxDeployedRigsPerSite} rigs deployed' : ''}'
+      '${card.isCommissioned ? ', commissioned' : ''}';
 }
 
 /// Sell action for Site Deck chrome. Enabled only by `view.sale.canSell`;
@@ -1360,6 +1443,25 @@ class _SiteCard extends StatelessWidget {
                 right: 10,
                 child: _StateChip(label: stateLabel, state: card.state),
               ),
+              if (card.isUnlocked)
+                Positioned(
+                  top: 12,
+                  left: 12,
+                  child: Row(
+                    children: [
+                      _RigSlotPips(
+                        key: Key('site-card-${card.id.name}-rig-pips'),
+                        rigs: card.deployedRigs.length,
+                      ),
+                      if (card.isCommissioned) ...[
+                        const SizedBox(width: 8),
+                        _CommissionedTag(
+                          key: Key('site-card-${card.id.name}-commissioned'),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
               Positioned(
                 left: 12,
                 right: card.isUnlocked ? 74 : 12,

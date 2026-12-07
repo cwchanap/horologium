@@ -168,6 +168,10 @@ class _MiningShellState extends State<MiningShell>
   late final DateTime Function() _nowUtc;
   Timer? _refreshTimer;
   String? _message;
+
+  /// Gold styling for the first-commissioning message; every other message is
+  /// the standard cyan panel.
+  bool _messageMilestone = false;
   int _messageSequence = 0;
   Timer? _messageTimer;
 
@@ -1315,14 +1319,17 @@ class _MiningShellState extends State<MiningShell>
         }
         // First commissioning covers planet mastery and the Io completion
         // reward; it stays independent of the notification permission.
-        final commissioned = _controller.state.sites.entries.any(
-          (entry) =>
-              entry.value.commissioned &&
-              !before.sites[entry.key]!.commissioned,
-        );
+        final commissionedSiteId = _controller.state.sites.entries
+            .where(
+              (entry) =>
+                  entry.value.commissioned &&
+                  !before.sites[entry.key]!.commissioned,
+            )
+            .map((entry) => entry.key)
+            .firstOrNull;
         // A late merge on a surface that is gone stays silent; milestone
         // precedence and every other action's cue are unchanged.
-        final cue = commissioned
+        final cue = commissionedSiteId != null
             ? GameSound.milestone
             : mergeAction && !surfaceCurrent
             ? null
@@ -1331,6 +1338,12 @@ class _MiningShellState extends State<MiningShell>
         final masteredPlanetId = result.masteredPlanetId;
         if (masteredPlanetId != null) {
           unawaited(_showPlanetMastered(masteredPlanetId));
+        } else if (commissionedSiteId != null) {
+          _showResult(
+            '${_content.site(commissionedSiteId).name} commissioned. '
+            'Motherlode never runs dry.',
+            milestone: true,
+          );
         } else {
           final message = result.message ?? successMessage;
           if (message != null) {
@@ -1371,11 +1384,12 @@ class _MiningShellState extends State<MiningShell>
   /// the visible message and restarts its single four-second expiry timer;
   /// there is no queue. The panel is IgnorePointer, so it never swallows a
   /// tap, and it has no entrance/exit animation.
-  void _showResult(String message) {
+  void _showResult(String message, {bool milestone = false}) {
     if (!mounted) return;
     _messageTimer?.cancel();
     setState(() {
       _message = message;
+      _messageMilestone = milestone;
       // A repeated message keeps the same text, so re-key the live region to
       // make screen readers announce it again.
       _messageSequence++;
@@ -1785,6 +1799,9 @@ class _MiningShellState extends State<MiningShell>
         }
       }
     }
+    final messageStyle = _messageMilestone
+        ? MiningShell._messageStyle.copyWith(color: MiningTheme.warning)
+        : MiningShell._messageStyle;
     int? maxLines;
     if (maxPanelHeight.isFinite) {
       final available = maxPanelHeight - MiningShell._panelVerticalChrome;
@@ -1819,7 +1836,9 @@ class _MiningShellState extends State<MiningShell>
               color: MiningTheme.panel,
               borderRadius: BorderRadius.circular(12),
               border: Border.all(
-                color: MiningTheme.accent,
+                color: _messageMilestone
+                    ? MiningTheme.warning
+                    : MiningTheme.accent,
                 width: MiningShell._panelBorderWidth,
               ),
             ),
@@ -1830,10 +1849,10 @@ class _MiningShellState extends State<MiningShell>
               key: ValueKey(_messageSequence),
               liveRegion: true,
               child: DefaultTextStyle(
-                style: MiningShell._messageStyle,
+                style: messageStyle,
                 child: Text(
                   _message!,
-                  style: MiningShell._messageStyle,
+                  style: messageStyle,
                   maxLines: maxLines,
                   overflow: maxLines == null ? null : TextOverflow.ellipsis,
                 ),

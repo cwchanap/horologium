@@ -1086,6 +1086,11 @@ void main() {
         ).controller.state.sites[MiningSiteId.landingBasin]!.commissioned,
         isTrue,
       );
+      expect(
+        find.text('Landing Basin commissioned. Motherlode never runs dry.'),
+        findsOneWidget,
+      );
+      expect(find.text('Rig deployed.'), findsNothing);
 
       await tapGridCell(tester, _landingMotherlodeCell);
       await tester.pump(const Duration(milliseconds: 300));
@@ -1094,12 +1099,135 @@ void main() {
       await tapGridCell(tester, _landingMotherlodeCell);
       await tester.pump(const Duration(milliseconds: 300));
       expect(effects.playedAssets.last, 'audio/rig.wav');
+      // A later deploy to the commissioned site is the plain message again.
+      expect(find.text('Rig deployed.'), findsOneWidget);
+      expect(find.textContaining('commissioned'), findsNothing);
       expect(
         effects.playedAssets.where((path) => path == 'audio/milestone.wav'),
         hasLength(1),
       );
     },
   );
+
+  for (final size in _feedbackViewports) {
+    testWidgets(
+      'the commissioned message is gold and clear of Back and the rail at '
+      '${size.width.toInt()}x${size.height.toInt()}',
+      (tester) async {
+        final repository = CountingMiningSaveRepository();
+        final initial = MiningSave.initial(nowUtc: _start);
+        await repository.save(
+          initial.copyWith(
+            sites: {
+              ...initial.sites,
+              MiningSiteId.landingBasin: initial
+                  .sites[MiningSiteId.landingBasin]!
+                  .copyWith(unlocked: true, mines: commissionedMineHistory()),
+            },
+          ),
+        );
+        await pumpShell(
+          tester,
+          repository: repository,
+          viewport: size,
+          useViewSafeArea: true,
+        );
+        await tester.tap(find.byKey(const Key('site-card-landingBasin-enter')));
+        await tester.pump();
+        await tester.tap(find.byKey(const ValueKey<String>('b1')));
+        await tester.pump();
+        await tapGridCell(tester, _landingMotherlodeCell);
+        await tester.pump(const Duration(milliseconds: 300));
+
+        const message =
+            'Landing Basin commissioned. Motherlode never runs dry.';
+        final text = find.descendant(
+          of: _resultPanel,
+          matching: find.text(message),
+        );
+        expect(text, findsOneWidget);
+        final decoration =
+            tester.widget<Container>(_resultPanel).decoration! as BoxDecoration;
+        expect((decoration.border! as Border).top.color, MiningTheme.warning);
+        expect(tester.widget<Text>(text).style?.color, MiningTheme.warning);
+        final panel = tester.getRect(_resultPanel);
+        expect(panel.left, greaterThanOrEqualTo(0));
+        expect(panel.top, greaterThanOrEqualTo(0));
+        expect(panel.right, lessThanOrEqualTo(size.width));
+        expect(panel.bottom, lessThanOrEqualTo(size.height));
+        // Landscape has no Back button; its first band heading is covered by
+        // the batch-1 placement tests.
+        if (size.width < size.height) {
+          expectPanelClearOf(tester, find.byKey(const Key('mine-site-back')));
+        }
+        expectPanelClearOf(tester, find.byKey(const Key('mining-depth-rail')));
+        // Pass-through like every other result message.
+        expect(
+          tester
+              .widget<IgnorePointer>(
+                find
+                    .ancestor(
+                      of: _resultPanel,
+                      matching: find.byType(IgnorePointer),
+                    )
+                    .first,
+              )
+              .ignoring,
+          isTrue,
+        );
+      },
+    );
+  }
+
+  testWidgets('a first Motherlode arrival by move shows the commissioned '
+      'message with the milestone cue', (tester) async {
+    final handle = tester.ensureSemantics();
+    final base = deployedLandingState(_start);
+    final repository = CountingMiningSaveRepository();
+    await repository.save(
+      base.copyWith(
+        sites: {
+          ...base.sites,
+          MiningSiteId.landingBasin: base.sites[MiningSiteId.landingBasin]!
+              .copyWith(commissioned: false),
+        },
+      ),
+    );
+    final audio = RecordingAudioManager();
+    addTearDown(audio.dispose);
+    await pumpShell(tester, repository: repository, audioManager: audio);
+    await _enterLanding(tester);
+    final source = landingRigCell;
+    await _revealGridCell(tester, source);
+    final motherlode = _dragMineSite(tester)
+        .view
+        .firstMoveCellByDeposit[source]!
+        .keys
+        .firstWhere(
+          (deposit) => bandForDeposit(deposit) == MiningBand.motherlode,
+        );
+    final node = tester.getSemantics(
+      find.byKey(Key('mining-rig-action-${source.x}-${source.y}')),
+    );
+    node.owner!.performAction(
+      node.id,
+      SemanticsAction.customAction,
+      CustomSemanticsAction.getIdentifier(
+        CustomSemanticsAction(label: _moveActionLabel(motherlode)),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+
+    final state = shellHandles(tester).controller.state;
+    expect(state.sites[MiningSiteId.landingBasin]!.commissioned, isTrue);
+    expect(
+      find.text('Landing Basin commissioned. Motherlode never runs dry.'),
+      findsOneWidget,
+    );
+    expect(find.text('Rig moved.'), findsNothing);
+    expect(audio.count(GameSound.milestone), 1);
+    handle.dispose();
+  });
 
   testWidgets('failed persistence rejects the action without success audio', (
     tester,
@@ -11074,6 +11202,8 @@ void main() {
       );
 
       expect(find.byKey(const Key('planet-mastery-card')), findsOneWidget);
+      // The mastery card replaces the commissioned message, as before.
+      expect(find.textContaining('Motherlode never runs dry'), findsNothing);
       expect(audio.count(GameSound.milestone), greaterThan(0));
       expect(audio.count(GameSound.merge), 0);
       expect(reward(), findsNothing);

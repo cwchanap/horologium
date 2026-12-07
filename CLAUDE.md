@@ -274,7 +274,9 @@ Deploying a rig onto a site's Motherlode commissions that site on the first
 arrival and only then; recall, upgrade, refill, and later Motherlode work do
 not change the flag. Individual commission flags drive Stellar Map progress and
 portrait pips, so one pip can light before mastery; commissioning all three
-sites on a planet is its mastery. Mastery is the prerequisite for the next
+sites on a planet is its mastery. Unlocked Site Deck cards show four rig-slot
+pips (deployed rigs out of four), and a commissioned card a COMMISSIONED tag.
+Mastery is the prerequisite for the next
 planet's unlock — which still checks that mastery, its Surveying level and
 cash — and for rewards and Relaunch. A staffed, uncommissioned site is
 operational and produces, and landscape Site Deck ONLINE counts those
@@ -351,8 +353,10 @@ An unsupported platform projects nothing; with alerts turned off the shell
 skips the forecast but still clears a stale pending alert on the same
 serialized cancel path. The shell requests storage-alert permission once on the
 first empty→staffed site placement, not on commissioning; first commissioning
-independently triggers the milestone sound, and a resulting mastery shows the
-mastery card.
+independently triggers the milestone sound and, by deploy or move, shows the
+gold shell message "<Site> commissioned. Motherlode never runs dry." once (the
+shell diffs the commissioned flags, no controller field), while a resulting
+mastery shows the mastery card instead.
 An animated site's visual reports its visible strike through `onMiningImpact`;
 the shell decides whether to play it. Cargo-full cues are foreground transitions,
 and commissioning/mastery cues follow successful persistence. Taps and mining
