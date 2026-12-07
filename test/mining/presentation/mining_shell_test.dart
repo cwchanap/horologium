@@ -1382,6 +1382,26 @@ void main() {
         }
       }
     }
+
+    // A roomy landscape window keeps the message in its centred run above the
+    // Sell column instead of stepping right of it, so the dodge also has to
+    // work where the panel is not height-capped. The cell sits just below the
+    // header, where the panel's resting place would cover it.
+    testWidgets('after a deploy in a landscape window that does not step the '
+        'message aside', (tester) async {
+      await openWithMotherlode(
+        tester,
+        byMove: false,
+        size: const Size(1280, 720),
+        padding: EdgeInsets.zero,
+      );
+      const cell = MiningGridCell(4, 6);
+      await scrollGridCellInBand(tester, cell, .15);
+      await tester.tapAt(gridCellRect(tester, cell).center);
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expectPanelClearOfCellAndChrome(tester, cell);
+    });
   });
 
   testWidgets('a first Motherlode arrival by move shows the commissioned '
