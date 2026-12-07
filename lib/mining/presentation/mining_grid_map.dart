@@ -770,7 +770,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
     final seq = ++_idleHighlightSeq;
     _idleHighlightTimer?.cancel();
     if (_idleHighlight != null) setState(() => _idleHighlight = null);
-    _scrollToCell(next, animate: true).then((_) {
+    _scrollToCell(next, animate: true, keepIfClear: true).then((_) {
       if (!mounted || seq != _idleHighlightSeq) return;
       setState(() => _idleHighlight = next);
       _idleHighlightTimer = Timer(_idleRigHighlightDuration, () {
@@ -787,11 +787,13 @@ class _MiningGridMapState extends State<MiningGridMap> {
   /// [alsoShowRows] lists scene rows (best first) that should stay fully below
   /// the top HUD together with [cell]: the first one that fits the same clear
   /// band is framed with [cell], and a [cell] alone is framed when none does.
+  /// With [keepIfClear] a map that already shows [cell] clear stays put.
   /// Presentation only: nothing is persisted.
   Future<void> _scrollToCell(
     MiningGridCell cell, {
     required bool animate,
     List<int> alsoShowRows = const [],
+    bool keepIfClear = false,
   }) {
     _lastIdleFocus = cell;
     final target =
@@ -799,7 +801,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
             .map((row) => _cellFrame(cell, alsoShowRow: row))
             .nonNulls
             .firstOrNull ??
-        _cellFrame(cell)!;
+        _cellFrame(cell, keepIfClear: keepIfClear)!;
     if (animate && !widget.reducedMotion) {
       return _scrollController.animateTo(
         target,
@@ -813,8 +815,13 @@ class _MiningGridMapState extends State<MiningGridMap> {
 
   /// The scroll offset that frames [cell], or null when [alsoShowRow] cannot be
   /// framed with it. With [alsoShowRow], the pair is centred as one window and
-  /// the row stays fully below the top HUD.
-  double? _cellFrame(MiningGridCell cell, {int? alsoShowRow}) {
+  /// the row stays fully below the top HUD. With [keepIfClear], the current
+  /// offset is the frame when it already shows [cell] clear of every control.
+  double? _cellFrame(
+    MiningGridCell cell, {
+    int? alsoShowRow,
+    bool keepIfClear = false,
+  }) {
     final position = _scrollController.position;
     final maxTarget = math.max(0.0, position.maxScrollExtent);
     final cellSize = miningGridCellSize * _sceneScale;
@@ -832,25 +839,33 @@ class _MiningGridMapState extends State<MiningGridMap> {
       highest = math.min(highest, rowTop - insets.top);
     }
     final left = _sceneLeft + cell.x * cellSize;
+    final centerX = left + cellSize / 2;
     final mapBox = context.findRenderObject();
     final hitRects = [
       if (widget.upperHudHitRect != null) widget.upperHudHitRect!,
       if (mapBox is RenderBox && mapBox.hasSize) ...[
         ..._measuredHitRects(widget.hudHitKeys, mapBox),
         ..._measuredHitRects(widget.dropBlockerHitKeys, mapBox),
-        ..._measuredHitRects(_railHitKeys.values, mapBox),
       ],
     ];
-    // Scroll values that would park the cell under a control.
+    final railRects = mapBox is RenderBox && mapBox.hasSize
+        ? _measuredHitRects(_railHitKeys.values, mapBox)
+        : const <Rect>[];
+    // Scroll values that would park the cell under a control. The rail only
+    // blocks the cell it covers the centre of, as in [_scrollToBand].
     final blocked = <({double start, double end})>[
       for (final rect in hitRects)
         if (left < rect.right && left + cellSize > rect.left)
+          (start: cellTop - rect.bottom, end: cellTop + cellSize - rect.top),
+      for (final rect in railRects)
+        if (rect.left <= centerX && centerX < rect.right)
           (start: cellTop - rect.bottom, end: cellTop + cellSize - rect.top),
     ];
     bool allowed(double value) =>
         value >= lowest &&
         value <= highest &&
         blocked.every((range) => value <= range.start || value >= range.end);
+    if (keepIfClear && allowed(position.pixels)) return position.pixels;
     final candidates = <double>{
       centered,
       lowest,
