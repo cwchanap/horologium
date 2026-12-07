@@ -1011,22 +1011,18 @@ class _MiningGridMapState extends State<MiningGridMap> {
   }
 
   /// Scene-space horizontal insets for a band heading whose screen row
-  /// overlaps the bottom chrome band (where the Sell column lives). The row
-  /// keeps its full dark background; only its text content moves into the
-  /// wider free span beside the actual Sell column, so the heading stays full
-  /// size instead of shrinking into the narrow left strip.
+  /// overlaps the bottom chrome band (where the Sell column lives) or the
+  /// depth rail. The row keeps its full dark background; only its text content
+  /// moves into the wider free span beside the actual Sell column and the
+  /// rail, so the heading stays as large as that span allows instead of
+  /// shrinking into the narrow left strip.
   EdgeInsets _bandLabelInsets(
     MiningBand band,
     double viewportHeight,
     _RailGeometry rail,
   ) {
     final base = _sellClearInsets(band, viewportHeight);
-    // A heading row beside the right-edge jump column keeps its text left of
-    // it. Only the column does this: the compact row fallback is not a
-    // right-edge strip.
-    if (rail.width > miningDepthRailWidth || !_scrollController.hasClients) {
-      return base;
-    }
+    if (!_scrollController.hasClients) return base;
     final scale = _sceneScale;
     final rowTop =
         widget.viewportInsets.top -
@@ -1034,7 +1030,16 @@ class _MiningGridMapState extends State<MiningGridMap> {
         band.labelRow * miningGridCellSize * scale;
     final rowBottom = rowTop + miningGridCellSize * scale;
     if (rowBottom <= rail.top || rowTop >= rail.top + rail.height) return base;
+    // A heading row beside the depth rail keeps its text on the wider free
+    // side of it: left of the right-edge column, right of a compact row that
+    // starts at the left edge.
     final sceneRight = _sceneLeft + miningGridSceneWidth * scale;
+    final railRight = rail.left + rail.width;
+    if (sceneRight - railRight > rail.left - _sceneLeft) {
+      final reserve = (railRight - _sceneLeft) / scale + 4;
+      if (reserve <= base.left) return base;
+      return EdgeInsets.only(left: reserve, right: base.right);
+    }
     final reserve = (sceneRight - rail.left) / scale + 4;
     if (reserve <= base.right) return base;
     return EdgeInsets.only(left: base.left, right: reserve);
