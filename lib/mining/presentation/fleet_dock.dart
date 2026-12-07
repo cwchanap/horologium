@@ -543,7 +543,7 @@ class _BuildPill extends StatelessWidget {
       fit: BoxFit.scaleDown,
       child: Text(
         'BUILD ${tier.name.toUpperCase()} · '
-        '${formatMiningCash(view.buildCost)}',
+        '${formatMiningCompact(view.buildCost)}',
         maxLines: 1,
         style: TextStyle(
           color: enabled ? MiningTheme.highlight : Colors.white38,
@@ -610,7 +610,7 @@ class _SpawnHex extends StatelessWidget {
               width: 24,
               height: 24,
             ),
-          // Frontier spawn costs (`40,000`, `4.00M`) scale down to fit the hex.
+          // Frontier spawn costs (`40K`, `4.00M`) stay short enough for the hex.
           FittedBox(
             fit: BoxFit.scaleDown,
             child: Row(
@@ -623,7 +623,7 @@ class _SpawnHex extends StatelessWidget {
                 ),
                 if (showRig) const SizedBox(width: 2),
                 Text(
-                  formatMiningCash(view.spawnCost),
+                  formatMiningCompact(view.spawnCost),
                   style: TextStyle(
                     color: MiningTheme.highlight,
                     fontSize: showRig ? 9 : 8,

@@ -2179,8 +2179,12 @@ class _MiningGridMapState extends State<MiningGridMap> {
     required bool exhausted,
     required String countdown,
   }) {
-    final remaining = formatMiningUnits(remainingHp, hpPrecision: true);
-    final max = formatMiningUnits(maxHp, hpPrecision: true);
+    final remaining = formatMiningUnits(
+      remainingHp,
+      hpPrecision: true,
+      compact: true,
+    );
+    final max = formatMiningUnits(maxHp, hpPrecision: true, compact: true);
     return Column(
       key: Key('mining-deposit-hp-$keySuffix'),
       mainAxisSize: MainAxisSize.min,

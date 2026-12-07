@@ -63,6 +63,55 @@ void main() {
     }
   });
 
+  test('formats tight-chrome amounts compactly from 10,000, truncated', () {
+    for (final entry in {
+      0: '0',
+      9999: '9,999',
+      10000: '10K',
+      10099: '10K',
+      12500: '12.5K',
+      40000: '40K',
+      99999: '99.9K',
+      100000: '100K',
+      160000: '160K',
+      719999: '719K',
+      720000: '720K',
+      999999: '999K',
+      // From one million the compact form is the cash format.
+      1000000: '1.00M',
+      6750000: '6.75M',
+      11520000: '11.52M',
+      3600000000: '3.60B',
+    }.entries) {
+      expect(
+        formatMiningCompact(entry.key),
+        entry.value,
+        reason: '${entry.key}',
+      );
+    }
+  });
+
+  test('compact units switch HP labels to the short form from 10,000', () {
+    for (final entry in {
+      0.0: '0',
+      0.01: '<0.1',
+      999.9: '999.9',
+      9999.0: '9,999',
+      10000.0: '10K',
+      719999.9: '719K',
+      720000.0: '720K',
+      3600000000.0: '3.60B',
+    }.entries) {
+      expect(
+        formatMiningUnits(entry.key, hpPrecision: true, compact: true),
+        entry.value,
+        reason: '${entry.key}',
+      );
+    }
+    // The default mode is unchanged: cash-style separators and M/B.
+    expect(formatMiningUnits(720000, hpPrecision: true), '720,000');
+  });
+
   test('formats waits in whole minutes, rounding up', () {
     for (final entry in {
       Duration.zero: '0m',

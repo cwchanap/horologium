@@ -2773,7 +2773,7 @@ void main() {
             ),
           )
           .data,
-      '720,000/720,000',
+      '720K/720K',
     );
     expect(
       tester
