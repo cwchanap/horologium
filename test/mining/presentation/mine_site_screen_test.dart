@@ -1833,7 +1833,7 @@ void main() {
 
   testWidgets('fits frontier spawn costs inside the Spawn hex', (tester) async {
     for (final (planet, site, cost) in const [
-      (MiningPlanetId.lunarFrontier, MiningSiteId.frozenBasin, '40,000'),
+      (MiningPlanetId.lunarFrontier, MiningSiteId.frozenBasin, '40K'),
       (MiningPlanetId.marsFrontier, MiningSiteId.ochreBasin, '1.00M'),
       (MiningPlanetId.ceresFrontier, MiningSiteId.nickelShoals, '3.00M'),
       (MiningPlanetId.ioFrontier, MiningSiteId.sulfurFlats, '4.00M'),
@@ -1863,6 +1863,97 @@ void main() {
         );
         expect(tester.takeException(), isNull, reason: '$cost at $size');
       }
+    }
+  });
+
+  testWidgets('reads Lunar pocket HP and buy costs whole, never clipped', (
+    tester,
+  ) async {
+    final initial = MiningSave.initial(nowUtc: _start);
+    final state = initial.copyWith(
+      cash: 2000000,
+      unlockedPlanetIds: {
+        MiningPlanetId.homeworld,
+        MiningPlanetId.lunarFrontier,
+      },
+      activePlanetId: MiningPlanetId.lunarFrontier,
+      sites: {
+        ...initial.sites,
+        MiningSiteId.frozenBasin: _progress(unlocked: true, commissioned: true),
+      },
+    );
+    // Rect widths are measured through every ancestor transform, so a
+    // FittedBox shrink shows up as a ratio below one.
+    double shrink(WidgetTester tester, Finder text) =>
+        tester.getRect(text).width / tester.getSize(text).width;
+
+    for (final size in const [Size(360, 640), Size(390, 844), Size(874, 402)]) {
+      await _pumpMineSite(
+        tester,
+        size: size,
+        view: _siteView(state, siteId: MiningSiteId.frozenBasin),
+        dock: _dockView(state, selectedBayId: DockBayId.b1),
+      );
+      final reason = '$size';
+
+      final hp = find.textContaining('720K/720K');
+      expect(hp, findsWidgets, reason: reason);
+      for (final label in hp.evaluate().map((e) => find.byWidget(e.widget))) {
+        final chrome = tester.getRect(
+          find.ancestor(
+            of: label,
+            matching: find.byWidgetPredicate(
+              (w) => w.key.toString().contains('mining-deposit-hp-'),
+            ),
+          ),
+        );
+        final rect = tester.getRect(label);
+        expect(
+          rect.left,
+          greaterThanOrEqualTo(chrome.left - .5),
+          reason: reason,
+        );
+        expect(
+          rect.right,
+          lessThanOrEqualTo(chrome.right + .5),
+          reason: reason,
+        );
+        // The pocket cell is ~42dp wide at 360dp. The old `720,000/720,000`
+        // shrank to about 0.45; `720K/720K` stays above 0.7.
+        if (!kIsWeb) {
+          expect(shrink(tester, label), greaterThan(.7), reason: reason);
+        }
+      }
+
+      final build = find.descendant(
+        of: find.byKey(const Key('fleet-dock-build')),
+        matching: find.textContaining('BUILD T'),
+      );
+      expect(build, findsOneWidget, reason: reason);
+      expect(tester.widget<Text>(build).data, endsWith('K'), reason: reason);
+      expect(
+        tester.getRect(build).right,
+        lessThanOrEqualTo(
+          tester.getRect(find.byKey(const Key('fleet-dock-build'))).right + .5,
+        ),
+        reason: reason,
+      );
+
+      final spawn = find.descendant(
+        of: find.byKey(const Key('fleet-dock-spawn')),
+        matching: find.text('40K'),
+      );
+      expect(spawn, findsOneWidget, reason: reason);
+      final hex = tester.getRect(find.byKey(const Key('fleet-dock-spawn')));
+      final cost = tester.getRect(spawn);
+      expect(hex.contains(cost.topLeft), isTrue, reason: reason);
+      expect(hex.contains(cost.bottomRight), isTrue, reason: reason);
+      if (!kIsWeb) {
+        // The pill keeps most of its type size; the Spawn cost needs no shrink.
+        expect(shrink(tester, build), greaterThan(.65), reason: reason);
+        expect(shrink(tester, spawn), greaterThan(.99), reason: reason);
+      }
+      expect(tester.takeException(), isNull, reason: reason);
     }
   });
 

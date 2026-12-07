@@ -146,6 +146,20 @@ String formatMiningCash(int amount) {
   return (first: format(first), second: format(second));
 }
 
+/// Formats an amount for tight chrome such as mine HP labels and the dock's
+/// buy buttons: separators below 10,000, then thousands as `K` with at most
+/// one truncated decimal (`40000` -> `40K`, `12500` -> `12.5K`), and
+/// [formatMiningCash] from one million. HUD cash, messages and Sell keep
+/// [formatMiningCash] throughout.
+String formatMiningCompact(int amount) {
+  if (amount >= 1000000) return formatMiningCash(amount);
+  if (amount < 10000) return _groupThousands(amount);
+  if (amount >= 100000) return '${amount ~/ 1000}K';
+  final tenths = amount ~/ 100;
+  final fraction = tenths % 10;
+  return '${tenths ~/ 10}${fraction == 0 ? '' : '.$fraction'}K';
+}
+
 /// Formats a sale [multiplier] with up to two decimals, trimming trailing
 /// zeros (`×1.5`, `×1.75`, `×2`), so a tuned two-decimal multiplier never
 /// rounds to `×1.8`.
@@ -160,7 +174,15 @@ String formatSaleMultiplier(double multiplier) =>
 /// below one decimal is `<0.1`, whole values drop the decimal, and larger
 /// values use the same grouped/`M`/`B` rule without a `K` suffix. The ore
 /// default keeps its single decimal below 1,000.
-String formatMiningUnits(double amount, {bool hpPrecision = false}) {
+///
+/// [compact] switches amounts from 10,000 up to [formatMiningCompact], for
+/// labels that must fit a small cell or button.
+String formatMiningUnits(
+  double amount, {
+  bool hpPrecision = false,
+  bool compact = false,
+}) {
+  if (compact && amount >= 10000) return formatMiningCompact(amount.floor());
   if (hpPrecision) {
     if (amount <= 0) return '0';
     if (amount < .1) return '<0.1';
