@@ -1223,6 +1223,212 @@ void main() {
     );
   }
 
+  // The rig that just reached the Motherlode must not hide behind the gold
+  // message, wherever the player had scrolled the cell to.
+  group('the commissioned message keeps the placed rig visible', () {
+    const message = 'Landing Basin commissioned. Motherlode never runs dry.';
+    const configs = [
+      (size: Size(360, 640), padding: EdgeInsets.zero),
+      (size: Size(390, 844), padding: EdgeInsets.only(top: 47, bottom: 34)),
+      (size: Size(412, 915), padding: EdgeInsets.zero),
+      (size: Size(874, 402), padding: EdgeInsets.only(left: 47, right: 47)),
+    ];
+    // The Motherlode's lowest placement row, where a rig dragged up from below
+    // lands, and a cell on its right edge beside the Sell column.
+    const cells = [MiningGridCell(4, 6), MiningGridCell(6, 5)];
+
+    Future<void> openWithMotherlode(
+      WidgetTester tester, {
+      required bool byMove,
+      required Size size,
+      required EdgeInsets padding,
+    }) async {
+      final repository = CountingMiningSaveRepository();
+      if (byMove) {
+        final base = deployedLandingState(_start);
+        await repository.save(
+          base.copyWith(
+            sites: {
+              ...base.sites,
+              MiningSiteId.landingBasin: base.sites[MiningSiteId.landingBasin]!
+                  .copyWith(commissioned: false),
+            },
+          ),
+        );
+      } else {
+        final initial = MiningSave.initial(nowUtc: _start);
+        await repository.save(
+          initial.copyWith(
+            sites: {
+              ...initial.sites,
+              MiningSiteId.landingBasin: initial
+                  .sites[MiningSiteId.landingBasin]!
+                  .copyWith(unlocked: true, mines: commissionedMineHistory()),
+            },
+          ),
+        );
+      }
+      await pumpShell(
+        tester,
+        repository: repository,
+        viewport: size,
+        safeArea: padding,
+        useViewSafeArea: true,
+      );
+      await _enterLanding(tester);
+      if (!byMove) await _selectBay(tester, DockBayId.b1);
+    }
+
+    /// Scrolls the map so [cell] sits [anchor] (0 top .. 1 bottom) of the
+    /// way down the band between the top HUD and the Sell column.
+    Future<void> scrollCellInBand(
+      WidgetTester tester,
+      MiningGridCell cell,
+      double anchor,
+    ) async {
+      for (var i = 0; i < 2; i++) {
+        final frame = find.byKey(
+          const Key('mining-grid-initial-frame-opacity'),
+        );
+        if (tester.widget<Opacity>(frame).opacity == 1) break;
+        await tester.pump();
+      }
+      final map = tester.getRect(find.byKey(const Key('mining-grid-map')));
+      var clearTop = tester
+          .getRect(find.byKey(const Key('mine-site-cargo')))
+          .bottom;
+      final back = find.byKey(const Key('mine-site-back'));
+      if (tester.any(back)) {
+        clearTop = math.max(clearTop, tester.getRect(back).bottom);
+      }
+      final clearBottom = math.min(
+        map.bottom - 12,
+        tester.getRect(find.byKey(const Key('mine-site-sell'))).top - 2,
+      );
+      final rect = _gridCellRect(tester, cell);
+      final wanted = clearTop + anchor * (clearBottom - clearTop - rect.height);
+      final scrollable = find
+          .descendant(
+            of: find.byKey(const Key('mining-grid-map')),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      tester
+          .state<ScrollableState>(scrollable)
+          .position
+          .jumpTo(
+            tester.state<ScrollableState>(scrollable).position.pixels +
+                rect.top -
+                wanted,
+          );
+      await tester.pump();
+    }
+
+    void expectPanelClearOfCellAndChrome(
+      WidgetTester tester,
+      MiningGridCell cell,
+    ) {
+      expect(
+        find.descendant(of: _resultPanel, matching: find.text(message)),
+        findsOneWidget,
+      );
+      final panel = tester.getRect(_resultPanel);
+      final placed = _gridCellRect(tester, cell);
+      expect(
+        panel.overlaps(placed),
+        isFalse,
+        reason: 'panel $panel hides the placed rig at $placed',
+      );
+      final size = tester.view.physicalSize;
+      expect(panel.left, greaterThanOrEqualTo(0));
+      expect(panel.top, greaterThanOrEqualTo(0));
+      expect(panel.right, lessThanOrEqualTo(size.width));
+      expect(panel.bottom, lessThanOrEqualTo(size.height));
+      // Every earlier guarantee stays: Back, the HUD, the rail and the Sell
+      // and dock chrome are never covered.
+      for (final key in const [
+        'mine-site-back',
+        'mining-cash-chip',
+        'mine-site-cargo',
+        'mining-depth-rail',
+        'fleet-dock',
+        'mining-bottom-navigation',
+        'mine-site-toolbar',
+        'mine-site-right-rail',
+      ]) {
+        if (tester.any(find.byKey(Key(key)))) {
+          expectPanelClearOf(tester, find.byKey(Key(key)));
+        }
+      }
+      expectPanelClearOf(
+        tester,
+        find
+            .ancestor(
+              of: find.byKey(const Key('mine-site-sell')),
+              matching: find.byType(Column),
+            )
+            .first,
+      );
+      // Pass-through like every other result message.
+      expect(
+        tester
+            .widget<IgnorePointer>(
+              find
+                  .ancestor(
+                    of: _resultPanel,
+                    matching: find.byType(IgnorePointer),
+                  )
+                  .first,
+            )
+            .ignoring,
+        isTrue,
+      );
+    }
+
+    for (final cell in cells) {
+      for (final config in configs) {
+        for (final (anchor, where) in const [
+          (0.0, 'at the top'),
+          (.5, 'mid-way'),
+          (1.0, 'at the bottom'),
+        ]) {
+          for (final byMove in const [false, true]) {
+            testWidgets('after a ${byMove ? 'move' : 'deploy'} onto $cell with '
+                'the cell $where at ${config.size} ${config.padding}', (
+              tester,
+            ) async {
+              await openWithMotherlode(
+                tester,
+                byMove: byMove,
+                size: config.size,
+                padding: config.padding,
+              );
+              await scrollCellInBand(tester, cell, anchor);
+              if (byMove) {
+                final source = _dragPlacedSource(tester, landingRigCell);
+                await _dragBegin(tester, source);
+                await _dragDropCell(tester, source, cell);
+              } else {
+                await tester.tapAt(_gridCellRect(tester, cell).center);
+                await tester.pump(const Duration(milliseconds: 300));
+              }
+
+              expect(
+                shellHandles(tester)
+                    .controller
+                    .state
+                    .sites[MiningSiteId.landingBasin]!
+                    .commissioned,
+                isTrue,
+              );
+              expectPanelClearOfCellAndChrome(tester, cell);
+            });
+          }
+        }
+      }
+    }
+  });
+
   testWidgets('a first Motherlode arrival by move shows the commissioned '
       'message with the milestone cue', (tester) async {
     final handle = tester.ensureSemantics();

@@ -17,6 +17,7 @@ import 'package:horologium/mining/mining_simulation.dart';
 import 'package:horologium/mining/mining_state.dart';
 import 'package:horologium/mining/next_goal_view.dart';
 import 'package:horologium/mining/presentation/mining_drag.dart';
+import 'package:horologium/mining/presentation/mining_grid_map.dart';
 import 'package:horologium/mining/presentation/mining_merge_reward.dart';
 import 'package:horologium/mining/presentation/mining_navigation.dart';
 import 'package:horologium/mining/presentation/mining_sheet_frame.dart';
@@ -172,8 +173,16 @@ class _MiningShellState extends State<MiningShell>
   /// Gold styling for the first-commissioning message; every other message is
   /// the standard cyan panel.
   bool _messageMilestone = false;
+
+  /// On-screen rect of the cell a milestone message's rig just filled, which
+  /// the panel keeps clear of. Measured once when the message shows.
+  Rect? _messageAvoid;
   int _messageSequence = 0;
   Timer? _messageTimer;
+
+  /// Names the Mine Site map's scene surface, so a placed cell's on-screen
+  /// rect can be measured without the shell knowing the scroll or scale.
+  final GlobalKey _gridSurfaceKey = GlobalKey();
 
   /// The one transient merge/upgrade reward, replaced per confirmed save and
   /// cleared with the surface that showed it. Never persisted.
@@ -1143,6 +1152,7 @@ class _MiningShellState extends State<MiningShell>
             () => _controller.moveRig(siteId, moveFrom, cell),
             successMessage: 'Rig moved.',
             sound: GameSound.rig,
+            placedCell: cell,
           );
           break;
         case MineSiteMoveAction.blocked:
@@ -1168,6 +1178,7 @@ class _MiningShellState extends State<MiningShell>
           () => _controller.deployRig(bay, siteId, cell),
           successMessage: 'Rig deployed.',
           sound: GameSound.rig,
+          placedCell: cell,
         );
         break;
       case MineSiteGridTapAction.recall:
@@ -1274,6 +1285,7 @@ class _MiningShellState extends State<MiningShell>
     required GameSound sound,
     void Function(MiningActionResult result)? onSuccess,
     VoidCallback? onReward,
+    MiningGridCell? placedCell,
     ModalRoute<dynamic>? initiatingRoute,
   }) async {
     if (!_initialized || _controller.isBusy) return;
@@ -1350,6 +1362,10 @@ class _MiningShellState extends State<MiningShell>
             '${_content.site(commissionedSiteId).name} commissioned. '
             'Motherlode never runs dry.',
             milestone: true,
+            // The rig that just arrived must stay visible, not sit under it.
+            avoid: placedCell == null
+                ? null
+                : miningGridCellRect(_gridSurfaceKey, placedCell),
           );
         } else {
           final message = result.message ?? successMessage;
@@ -1391,12 +1407,13 @@ class _MiningShellState extends State<MiningShell>
   /// the visible message and restarts its single four-second expiry timer;
   /// there is no queue. The panel is IgnorePointer, so it never swallows a
   /// tap, and it has no entrance/exit animation.
-  void _showResult(String message, {bool milestone = false}) {
+  void _showResult(String message, {bool milestone = false, Rect? avoid}) {
     if (!mounted) return;
     _messageTimer?.cancel();
     setState(() {
       _message = message;
       _messageMilestone = milestone;
+      _messageAvoid = avoid;
       // A repeated message keeps the same text, so re-key the live region to
       // make screen readers announce it again.
       _messageSequence++;
@@ -1622,7 +1639,8 @@ class _MiningShellState extends State<MiningShell>
   /// cannot fit ends with an ellipsis instead of silently clipping.
   /// On Mine Site the panel starts below the first map row instead: under
   /// Back in portrait, under the first band heading in landscape, and left
-  /// of the depth-rail column in both.
+  /// of the depth-rail column in both. A commissioning message also moves
+  /// clear of the cell its rig just filled ([_placeClearOf]).
   /// IgnorePointer keeps every tap flowing to the control beneath; the panel
   /// appears with no transition, so reduced motion needs no extra handling.
   Widget _buildResultPanel(MediaQueryData media) {
@@ -1689,6 +1707,9 @@ class _MiningShellState extends State<MiningShell>
         stepRightOfSell = true;
       }
     }
+    // The free region left of the Sell column, where the panel falls back to
+    // when it shows more of the message there.
+    ({double left, double width, double top, double bottom})? leftOfSell;
     var panelWidth = usableRight - usableLeft;
     if (panelWidth > 420) panelWidth = 420;
     if (panelWidth < 0) panelWidth = 0;
@@ -1729,6 +1750,12 @@ class _MiningShellState extends State<MiningShell>
         );
         final leftBottomLimit =
             landscapeMineNavTop(media.size.height, pad.bottom) - 8;
+        leftOfSell = (
+          left: pad.left + 16,
+          width: leftWidth,
+          top: leftTopLimit,
+          bottom: leftBottomLimit,
+        );
         final leftHeight =
             MiningShell.measureMessageHeight(
               _message!,
@@ -1779,6 +1806,12 @@ class _MiningShellState extends State<MiningShell>
           );
           final leftBottomLimit =
               portraitMineDockTop(media.size.height, pad.bottom) - 8;
+          leftOfSell = (
+            left: pad.left + 16,
+            width: leftWidth,
+            top: leftTopLimit,
+            bottom: leftBottomLimit,
+          );
           final panelHeight =
               MiningShell.measureMessageHeight(
                 _message!,
@@ -1804,6 +1837,29 @@ class _MiningShellState extends State<MiningShell>
             maxPanelHeight = math.max(0.0, leftBottomLimit - leftTopLimit);
           }
         }
+      }
+    }
+    // The cell a milestone's rig just filled stays visible: a panel that would
+    // cover it moves clear of it (see [_placeClearOf]).
+    final avoid = _messageAvoid;
+    if (avoid != null) {
+      final runBottom = maxPanelHeight.isFinite
+          ? top + maxPanelHeight
+          : landscapeMineSellTop(
+                  media.size.height,
+                  media.textScaler,
+                  ambientTextStyle,
+                ) -
+                8;
+      final clear = _placeClearOf(avoid, media, [
+        (left: left, width: panelWidth, top: top, bottom: runBottom),
+        ?leftOfSell,
+      ]);
+      if (clear != null) {
+        left = clear.left;
+        panelWidth = clear.width;
+        top = clear.top;
+        maxPanelHeight = clear.height;
       }
     }
     final messageStyle = _messageMilestone
@@ -1869,6 +1925,71 @@ class _MiningShellState extends State<MiningShell>
         ),
       ),
     );
+  }
+
+  /// Where a message panel goes so it does not hide [avoid] (the cell a rig
+  /// just filled): null when the first of [regions] already clears it, or
+  /// when no run beside it holds even one text line. Each region is the free
+  /// rectangle a panel may use. Inside one that [avoid] crosses, the runs
+  /// above and below the cell are candidates; the one showing the larger
+  /// share of the message wins, below before above and earlier regions first.
+  /// A region [avoid] misses entirely is a candidate as a whole. A short run
+  /// ends the message with an ellipsis.
+  ({double left, double width, double top, double height})? _placeClearOf(
+    Rect avoid,
+    MediaQueryData media,
+    List<({double left, double width, double top, double bottom})> regions,
+  ) {
+    double fullHeight(double width) =>
+        MiningShell.measureMessageHeight(
+          _message!,
+          panelWidth: width,
+          textScaler: media.textScaler,
+          boldText: media.boldText,
+        ) +
+        MiningShell._panelVerticalChrome;
+    bool crosses(({double left, double width, double top, double bottom}) r) =>
+        avoid.left < r.left + r.width && avoid.right > r.left;
+    final first = regions.first;
+    if (!crosses(first) ||
+        avoid.top >=
+            math.min(first.top + fullHeight(first.width), first.bottom) ||
+        avoid.bottom <= first.top) {
+      return null;
+    }
+    ({double left, double width, double top, double height})? best;
+    var bestShare = 0.0;
+    for (final region in regions) {
+      final full = fullHeight(region.width);
+      final oneLine =
+          MiningShell._messageLineHeight(
+            _message!,
+            panelWidth: region.width,
+            textScaler: media.textScaler,
+            boldText: media.boldText,
+          ) +
+          MiningShell._panelVerticalChrome;
+      final runs = crosses(region)
+          ? [
+              (top: avoid.bottom + 4, bottom: region.bottom),
+              (top: region.top, bottom: avoid.top - 4),
+            ]
+          : [(top: region.top, bottom: region.bottom)];
+      for (final run in runs) {
+        final height = run.bottom - run.top;
+        final share = math.min(1.0, height / full);
+        if (height >= oneLine && share > bestShare) {
+          bestShare = share;
+          best = (
+            left: region.left,
+            width: region.width,
+            top: run.top,
+            height: height,
+          );
+        }
+      }
+    }
+    return best;
   }
 
   /// Top chrome the open Mine Site's idle hint strip consumes, so the result
@@ -2030,6 +2151,7 @@ class _MiningShellState extends State<MiningShell>
           movingFrom: drag?.cell,
         );
         surface = MineSiteScreen(
+          gridSurfaceKey: _gridSurfaceKey,
           view: mineSite,
           fleetDock: fleetDock,
           cash: _displayState.cash,
