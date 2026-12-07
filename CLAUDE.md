@@ -98,9 +98,12 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
   map, so when the Motherlode is open that opening frame also keeps its drop
   target below the top HUD with the first idle rig: the whole deposit if both
   fit one clear band, else its lowest placement row, else the idle rig alone
-  (the strip's taps always frame just the next idle rig). Site Deck cards add
-  a compact dry/idle warning, and an all-dry staffed card stays operational.
-  All of that is presentation state, never persisted.
+  (the strip's taps always frame just the next idle rig). Every strip tap then
+  rings that rig for a second once the map has settled (a static ring under
+  reduced motion; pointer-transparent, never restarted by a refresh), so a
+  rig already on screen still answers. Site Deck cards add a compact dry/idle
+  warning, and an all-dry staffed card stays operational. All of that is
+  presentation state, never persisted.
 - Each planet authors pocket HP and baseline T1 HP drain per second in the
   same player-visible unit (no display multiplier or second HP unit); every
   site inherits those values, adds ×4 seam / ×16 lode HP, and leaves the
