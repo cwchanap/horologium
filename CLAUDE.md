@@ -319,7 +319,10 @@ A recall with cargo that cannot fit the replacement rig is rejected; the
 user must sell before recalling. The shell's foreground timer refreshes the
 controller once per second; initialization/lifecycle accrual remains
 clock-based and deterministic. The offline-return sheet only surfaces for an
-away interval of at least five minutes; shorter absences accrue silently. It
+away interval of at least five minutes; shorter absences accrue silently. A
+foreground return that produced nothing still surfaces it when a site needs the
+player (`OfflineReturnSheet.needsAttention`, headed "Away" instead of
+"Credited"); a cold start has a summary only when something was produced. It
 adds a "Needs you" block listing each unlocked site with idle rigs, dry mines or
 a band that opened while away (`OfflineProductionSummary.openedBands`, the
 deepest band whose `SiteMiningLayout.openBandsOf` depth grew inside the window),

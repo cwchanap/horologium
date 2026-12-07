@@ -3865,6 +3865,113 @@ void main() {
     expect(find.text('1 OF 3 SITES'), findsOneWidget);
   });
 
+  group('a return that produced nothing', () {
+    // Both pockets are already dry with a T1 rig each, so every rig sits idle
+    // before the player leaves and nothing is produced while away.
+    Future<void> leaveAndReturn(
+      WidgetTester tester, {
+      required Duration away,
+      bool dry = true,
+    }) async {
+      final clock = TestClock(_start);
+      final repository = CountingMiningSaveRepository();
+      final site = MiningContentRegistry.stellarMining().site(
+        MiningSiteId.landingBasin,
+      );
+      final base = MiningSave.initial(nowUtc: _start);
+      final landing = base.sites[MiningSiteId.landingBasin]!;
+      await repository.save(
+        base.copyWith(
+          sites: {
+            ...base.sites,
+            MiningSiteId.landingBasin: dry
+                ? landing.copyWith(
+                    rigPlacements: [
+                      for (final deposit in site.deposits.take(2))
+                        MiningRigPlacement(
+                          tier: RigTier.t1,
+                          cell: site.perimeterCellsByDeposit[deposit]!.first,
+                        ),
+                    ],
+                    mines: [
+                      for (var index = 0; index < landing.mines.length; index++)
+                        index < 2
+                            ? MineProgress(
+                                remainingHp: 0,
+                                refillAtUtc: _start.add(
+                                  const Duration(hours: 2),
+                                ),
+                                everExhausted: true,
+                              )
+                            : landing.mines[index],
+                    ],
+                  )
+                : landing,
+          },
+        ),
+      );
+      await pumpShell(tester, repository: repository, clock: clock);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump(const Duration(milliseconds: 500));
+      clock.now = _start.add(away);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(
+        shellHandles(
+          tester,
+        ).controller.state.sites[MiningSiteId.landingBasin]!.storedAmount,
+        0,
+        reason: 'nothing was produced while away',
+      );
+    }
+
+    testWidgets('still lists the idle rigs and dry mines that need the player', (
+      tester,
+    ) async {
+      await leaveAndReturn(tester, away: const Duration(minutes: 10));
+
+      expect(find.byKey(const Key('offline-return-sheet')), findsOneWidget);
+      final row = find.byKey(const Key('offline-return-needs-landingBasin'));
+      expect(
+        find.descendant(
+          of: row,
+          matching: find.text('2 rigs idle · 2 mines dry'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<Text>(find.byKey(const Key('offline-return-next-action')))
+            .data,
+        'Next: move idle rigs to a working mine, then sell.',
+      );
+      // No ore was credited, so nothing claims to be and no resource row shows.
+      expect(find.text('Away\n10m'), findsOneWidget);
+      expect(find.textContaining('Credited'), findsNothing);
+      expect(find.byKey(const Key('offline-resource-gold')), findsNothing);
+    });
+
+    testWidgets('stays hidden for an absence under five minutes', (
+      tester,
+    ) async {
+      await leaveAndReturn(tester, away: const Duration(minutes: 4));
+
+      expect(find.byKey(const Key('offline-return-sheet')), findsNothing);
+    });
+
+    testWidgets('stays hidden when no site needs the player', (tester) async {
+      await leaveAndReturn(
+        tester,
+        away: const Duration(minutes: 10),
+        dry: false,
+      );
+
+      expect(find.byKey(const Key('offline-return-sheet')), findsNothing);
+    });
+  });
+
   testWidgets(
     'inactive then resumed accrues silently with no checkpoint or sheet',
     (tester) async {
