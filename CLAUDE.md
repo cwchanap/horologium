@@ -301,12 +301,15 @@ drain. Each site's
 (2 hours), so storage holds two hours of base production; Logistics extends
 that window and Extraction shortens it. Offline accrual is capped at a fixed
 24 hours (`offlineAccrualCap`) as a clock safety net; Logistics no longer
-changes it. All player-visible cash goes through `formatMiningCash` (compact
-`M`/`B` from one million) and resource amounts through `formatMiningUnits`.
-Tight chrome (the Mine Site HP labels and the dock's Build and Spawn costs)
-uses `formatMiningCompact` instead, which adds truncated `K` from 10,000
-(`720K`, `40K`) and defers to `formatMiningCash` from one million; HUD cash,
-messages and Sell keep `formatMiningCash`.
+changes it. Player-visible cash goes through `formatMiningCash` (compact
+`M`/`B` from one million) and resource amounts through `formatMiningUnits`,
+with two display-only variants. Tight chrome (the Mine Site HP labels and the
+dock's Build and Spawn costs) uses `formatMiningCompact`: truncated `K` from
+10,000 (`720K`, `40K`), `formatMiningCash` from one million. The next-goal
+strip's cash progress uses `formatMiningCashPair`, which keeps both sides in
+one family and writes whole thousands as `200.00K` once either side reaches a
+million (`150.00K / 30.00M`). HUD cash, messages and Sell keep
+`formatMiningCash`.
 Pacing is proven by the public-action journey on its injected clock, never
 by a wall-clock playtest. The simulation stores cargo per flat site and
 produces across all unlocked planets. One `sellAllCargo` sale empties every
