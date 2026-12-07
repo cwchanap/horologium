@@ -35,6 +35,7 @@ class OfflineReturnSheet extends StatelessWidget {
         // scroll underneath it. The same amount is removed from the scroll's
         // inner top padding, keeping the initial composition in place.
         final reportViewportTop = 54 + pad.top + MiningCashChip.height + 12;
+        final needs = _sitesNeedingYou(summary, content, state);
         return Stack(
           children: [
             Positioned(
@@ -118,7 +119,7 @@ class OfflineReturnSheet extends StatelessWidget {
                     children: [
                       Expanded(
                         child: SingleChildScrollView(
-                          child: _reports(framed: false),
+                          child: _reports(needs, framed: false),
                         ),
                       ),
                       const SizedBox(height: 12),
@@ -151,7 +152,7 @@ class OfflineReturnSheet extends StatelessWidget {
                           children: [
                             _summaryHeading(compact: false),
                             const SizedBox(height: 46),
-                            _reports(),
+                            _reports(needs),
                           ],
                         ),
                       ),
@@ -174,9 +175,7 @@ class OfflineReturnSheet extends StatelessWidget {
                           Align(
                             alignment: Alignment.centerLeft,
                             child: Text(
-                              _sitesNeedingYou().any(
-                                    (need) => need.idleRigs > 0,
-                                  )
+                              needs.any((need) => need.idleRigs > 0)
                                   ? 'Next: move idle rigs to a working mine, '
                                         'then sell.'
                                   : 'Next: sell cargo, or fill a free cell.',
@@ -238,7 +237,8 @@ class OfflineReturnSheet extends StatelessWidget {
       ),
       const SizedBox(height: 10),
       Text(
-        'Credited\n${formatMiningDuration(summary.elapsedUsed)}',
+        '${summary.totalProduced > 0 ? 'Credited' : 'Away'}\n'
+        '${formatMiningDuration(summary.elapsedUsed)}',
         style: TextStyle(
           color: Colors.white,
           fontSize: compact ? 26 : 30,
@@ -357,8 +357,7 @@ class OfflineReturnSheet extends StatelessWidget {
     );
   }
 
-  Widget _reports({bool framed = true}) {
-    final needs = _sitesNeedingYou();
+  Widget _reports(List<_SiteNeed> needs, {bool framed = true}) {
     return Column(
       children: [
         for (final entry in summary.productionByPlanet.entries)
@@ -371,9 +370,21 @@ class OfflineReturnSheet extends StatelessWidget {
     );
   }
 
+  /// Whether any unlocked site came back needing the player. The shell shows
+  /// the sheet for a return that produced nothing only when this holds.
+  static bool needsAttention({
+    required OfflineProductionSummary summary,
+    required MiningContentRegistry content,
+    required MiningSave state,
+  }) => _sitesNeedingYou(summary, content, state).isNotEmpty;
+
   /// Every unlocked site that came back with idle rigs, dry mines or a band
   /// that opened while away, read from the post-accrual state.
-  List<_SiteNeed> _sitesNeedingYou() {
+  static List<_SiteNeed> _sitesNeedingYou(
+    OfflineProductionSummary summary,
+    MiningContentRegistry content,
+    MiningSave state,
+  ) {
     final needs = <_SiteNeed>[];
     for (final planet in content.planets.entries) {
       if (!state.unlockedPlanetIds.contains(planet.key)) continue;

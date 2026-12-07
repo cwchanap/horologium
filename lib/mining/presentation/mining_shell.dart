@@ -412,8 +412,15 @@ class _MiningShellState extends State<MiningShell>
   }
 
   Future<void> _showOfflineReturn(OfflineProductionSummary summary) {
+    // A return that produced nothing is still worth a sheet when a site needs
+    // the player: every rig may have idled on a dry mine before they left.
     if (summary.elapsedAway < const Duration(minutes: 5) ||
-        summary.totalProduced <= 0) {
+        (summary.totalProduced <= 0 &&
+            !OfflineReturnSheet.needsAttention(
+              summary: summary,
+              content: _content,
+              state: _displayState,
+            ))) {
       return Future<void>.value();
     }
     return _showModalSheet(
