@@ -5871,6 +5871,224 @@ void main() {
       _expectCellClearOfChrome(tester, idle[1], reason: 'no animation');
     });
 
+    group('the strip rings the rig it framed', () {
+      final ring = find.byKey(const Key('mining-idle-rig-highlight'));
+      Rect ringRect(WidgetTester tester) => tester.getRect(ring);
+      void expectRingOn(WidgetTester tester, MiningGridCell cell) {
+        final expected = _cellRectOnScreen(tester, cell);
+        expect(ring, findsOneWidget);
+        expect(ringRect(tester).center.dx, closeTo(expected.center.dx, .5));
+        expect(ringRect(tester).center.dy, closeTo(expected.center.dy, .5));
+        expect(ringRect(tester).width, closeTo(expected.width, .5));
+      }
+
+      testWidgets('rings a rig that is already on screen, then lets go', (
+        tester,
+      ) async {
+        // Two idle rigs on one row: the second tap needs no scroll at all.
+        final state = _idleBelowMotherlodeState();
+        final view = _siteView(state);
+        final idle = _idleCellsInOrder(view);
+        expect(idle[1].y, idle.first.y);
+        await _pumpMineSite(tester, view: view, dock: _dockView(state));
+        expect(ring, findsNothing, reason: 'opening frames without a ring');
+        final before = _scrollPosition(tester).pixels;
+
+        await tester.tap(find.byKey(const Key('mine-site-idle-hint')));
+        await tester.pump();
+
+        expect(_scrollPosition(tester).pixels, before);
+        expectRingOn(tester, idle[1]);
+        await tester.pump(const Duration(milliseconds: 600));
+        expect(ring, findsOneWidget);
+        await tester.pump(const Duration(milliseconds: 450));
+        expect(ring, findsNothing);
+      });
+
+      testWidgets('rings the rig only after the map has scrolled to it', (
+        tester,
+      ) async {
+        final state = _idleSpreadState();
+        final view = _siteView(state);
+        final idle = _idleCellsInOrder(view);
+        await _pumpMineSite(tester, view: view, dock: _dockView(state));
+
+        await tester.tap(find.byKey(const Key('mine-site-idle-hint')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(ring, findsNothing, reason: 'still scrolling');
+        await tester.pump(const Duration(milliseconds: 300));
+        expectRingOn(tester, idle[1]);
+        await tester.pump(const Duration(milliseconds: 1100));
+        expect(ring, findsNothing);
+      });
+
+      testWidgets('rings every tap, even for a single idle rig', (
+        tester,
+      ) async {
+        final state = _idleLodeState();
+        final view = _siteView(state);
+        await _pumpMineSite(tester, view: view, dock: _dockView(state));
+
+        for (var tap = 0; tap < 2; tap++) {
+          await tester.tap(find.byKey(const Key('mine-site-idle-hint')));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 300));
+          expectRingOn(tester, _idleCellsInOrder(view).single);
+          await tester.pump(const Duration(milliseconds: 1100));
+          expect(ring, findsNothing, reason: 'tap $tap');
+        }
+      });
+
+      testWidgets('a newer tap replaces the ring instead of stacking', (
+        tester,
+      ) async {
+        final state = _idleSpreadState();
+        final view = _siteView(state);
+        final idle = _idleCellsInOrder(view);
+        await _pumpMineSite(tester, view: view, dock: _dockView(state));
+
+        await tester.tap(find.byKey(const Key('mine-site-idle-hint')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expectRingOn(tester, idle[1]);
+
+        await tester.tap(find.byKey(const Key('mine-site-idle-hint')));
+        await tester.pump();
+        expect(ring, findsNothing, reason: 'cleared while scrolling on');
+        await tester.pump(const Duration(milliseconds: 300));
+        expectRingOn(tester, idle[2]);
+        await tester.pump(const Duration(milliseconds: 1100));
+        expect(ring, findsNothing);
+      });
+
+      testWidgets('pulses in and out, or stays a still ring when reduced', (
+        tester,
+      ) async {
+        final state = _idleBelowMotherlodeState();
+        final view = _siteView(state);
+        for (final reduced in const [false, true]) {
+          await _pumpMineSite(
+            tester,
+            view: view,
+            dock: _dockView(state),
+            disableAnimations: reduced,
+            freshMount: true,
+          );
+          await tester.tap(find.byKey(const Key('mine-site-idle-hint')));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 20));
+          double scale() => tester
+              .widget<Transform>(
+                find.descendant(of: ring, matching: find.byType(Transform)),
+              )
+              .transform
+              .getMaxScaleOnAxis();
+          double opacity() => tester
+              .widget<Opacity>(
+                find.descendant(of: ring, matching: find.byType(Opacity)),
+              )
+              .opacity;
+          final tween = find.descendant(
+            of: ring,
+            matching: find.byType(TweenAnimationBuilder<double>),
+          );
+          if (reduced) {
+            expect(tween, findsNothing);
+            for (final at in const [0, 500, 400]) {
+              await tester.pump(Duration(milliseconds: at));
+              expect([scale(), opacity()], [1.0, 1.0], reason: 'static ring');
+            }
+          } else {
+            expect(tween, findsOneWidget);
+            expect(scale(), greaterThan(1.4), reason: 'starts zoomed out');
+            await tester.pump(const Duration(milliseconds: 500));
+            expect([scale(), opacity()], [1.0, 1.0], reason: 'settled');
+            await tester.pump(const Duration(milliseconds: 450));
+            expect(opacity(), lessThan(.5), reason: 'fading out');
+          }
+          await tester.pump(const Duration(milliseconds: 200));
+          expect(ring, findsNothing, reason: 'reduced $reduced');
+        }
+      });
+
+      testWidgets('leaves the rig under it tappable and long-pressable', (
+        tester,
+      ) async {
+        final state = _idleBelowMotherlodeState();
+        final view = _siteView(state);
+        final idle = _idleCellsInOrder(view);
+        final taps = <MiningGridCell>[];
+        final lifted = <MiningRigDragSource>[];
+        await _pumpMineSite(
+          tester,
+          view: view,
+          dock: _dockView(state),
+          onGridCellTap: taps.add,
+          onDragStart: (source) {
+            lifted.add(source);
+            return true;
+          },
+        );
+        await tester.tap(find.byKey(const Key('mine-site-idle-hint')));
+        await tester.pump();
+        expectRingOn(tester, idle[1]);
+        expect(tester.widget<IgnorePointer>(ring).ignoring, isTrue);
+
+        await tester.tapAt(_cellPoint(tester, idle[1]));
+        await tester.pump();
+        expect(taps, [idle[1]]);
+        final gesture = await tester.startGesture(_cellPoint(tester, idle[1]));
+        await tester.pump(const Duration(milliseconds: 600));
+        expect(lifted.map((source) => source.cell), [idle[1]]);
+        await gesture.up();
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+      });
+
+      testWidgets('a refresh rebuild neither drops nor restarts the ring', (
+        tester,
+      ) async {
+        final state = _idleBelowMotherlodeState();
+        final view = _siteView(state);
+        final idle = _idleCellsInOrder(view);
+        await _pumpMineSite(tester, view: view, dock: _dockView(state));
+        await tester.tap(find.byKey(const Key('mine-site-idle-hint')));
+        await tester.pump();
+
+        await tester.pump(const Duration(milliseconds: 400));
+        await _pumpMineSite(
+          tester,
+          view: _siteView(state),
+          dock: _dockView(state),
+        );
+        expectRingOn(tester, idle[1]);
+        await tester.pump(const Duration(milliseconds: 500));
+        expectRingOn(tester, idle[1]);
+        // 1.1s after the tap: a restart at the rebuild would still be up.
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(ring, findsNothing);
+      });
+
+      testWidgets('leaves no timer behind when the screen goes away', (
+        tester,
+      ) async {
+        final state = _idleBelowMotherlodeState();
+        await _pumpMineSite(
+          tester,
+          view: _siteView(state),
+          dock: _dockView(state),
+        );
+        await tester.tap(find.byKey(const Key('mine-site-idle-hint')));
+        await tester.pump();
+        expect(ring, findsOneWidget);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+      });
+    });
+
     testWidgets('a refresh tick neither moves the map nor the strip target', (
       tester,
     ) async {

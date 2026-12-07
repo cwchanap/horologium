@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -76,6 +77,9 @@ const List<double> _dryDepositGrey = <double>[
 
 /// Height of the bounded IDLE badge at the bottom of an idle rig cell.
 const double _rigIdleChipHeight = 13;
+
+/// How long the ring around the idle rig an idle-strip tap just framed stays.
+const Duration _idleRigHighlightDuration = Duration(seconds: 1);
 
 /// Deposit chrome sits just inside the authored footprint, so a 1x1 pocket at
 /// either edge never paints into its neighbour or the cavern gutter.
@@ -328,6 +332,13 @@ class _MiningGridMapState extends State<MiningGridMap> {
 
   /// The idle rig the map last framed, so each find continues from there.
   MiningGridCell? _lastIdleFocus;
+
+  /// The idle rig the strip just framed, ringed for a second so a tap whose
+  /// target is already on screen still answers. Transient: a new strip tap,
+  /// the timer or dispose ends it, and a rebuild never restarts it.
+  MiningGridCell? _idleHighlight;
+  int _idleHighlightSeq = 0;
+  Timer? _idleHighlightTimer;
   final Map<MiningBand, FocusNode> _railFocusNodes = {
     for (final band in MiningBand.values) band: FocusNode(),
   };
@@ -359,6 +370,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
   @override
   void dispose() {
     widget.findIdleRig?.removeListener(_focusNextIdleRig);
+    _idleHighlightTimer?.cancel();
     _scrollController.removeListener(_handleDragScroll);
     _scrollController.dispose();
     for (final node in _railFocusNodes.values) {
@@ -730,7 +742,17 @@ class _MiningGridMapState extends State<MiningGridMap> {
             (cell) => cell.y > last.y || (cell.y == last.y && cell.x > last.x),
             orElse: () => idle.first,
           );
-    _scrollToCell(next, animate: true);
+    // Ring the rig once the map has settled on it; a newer tap supersedes.
+    final seq = ++_idleHighlightSeq;
+    _idleHighlightTimer?.cancel();
+    if (_idleHighlight != null) setState(() => _idleHighlight = null);
+    _scrollToCell(next, animate: true).then((_) {
+      if (!mounted || seq != _idleHighlightSeq) return;
+      setState(() => _idleHighlight = next);
+      _idleHighlightTimer = Timer(_idleRigHighlightDuration, () {
+        if (mounted) setState(() => _idleHighlight = null);
+      });
+    });
   }
 
   /// Scrolls so [cell] sits fully inside the band between the top HUD and the
@@ -742,7 +764,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
   /// the top HUD together with [cell]: the first one that fits the same clear
   /// band is framed with [cell], and a [cell] alone is framed when none does.
   /// Presentation only: nothing is persisted.
-  void _scrollToCell(
+  Future<void> _scrollToCell(
     MiningGridCell cell, {
     required bool animate,
     List<int> alsoShowRows = const [],
@@ -755,14 +777,14 @@ class _MiningGridMapState extends State<MiningGridMap> {
             .firstOrNull ??
         _cellFrame(cell)!;
     if (animate && !widget.reducedMotion) {
-      _scrollController.animateTo(
+      return _scrollController.animateTo(
         target,
         duration: const Duration(milliseconds: 260),
         curve: Curves.easeOutCubic,
       );
-    } else {
-      _scrollController.jumpTo(target);
     }
+    _scrollController.jumpTo(target);
+    return SynchronousFuture<void>(null);
   }
 
   /// The scroll offset that frames [cell], or null when [alsoShowRow] cannot be
@@ -851,10 +873,12 @@ class _MiningGridMapState extends State<MiningGridMap> {
       if (idle.isEmpty) {
         _scrollToBand(_highestOpenBand(), animate: false);
       } else {
-        _scrollToCell(
-          idle.first,
-          animate: false,
-          alsoShowRows: _motherlodeRows(),
+        unawaited(
+          _scrollToCell(
+            idle.first,
+            animate: false,
+            alsoShowRows: _motherlodeRows(),
+          ),
         );
       }
       if (!_initialFrameVisible) {
@@ -1580,6 +1604,18 @@ class _MiningGridMapState extends State<MiningGridMap> {
                                           height: miningGridCellSize,
                                           child: MiningMergeRewardOverlay(
                                             reward: reward,
+                                            reducedMotion: widget.reducedMotion,
+                                          ),
+                                        ),
+                                      if (_idleHighlight case final cell?
+                                          when view.rigAt(cell) != null)
+                                        Positioned(
+                                          left: cell.x * miningGridCellSize,
+                                          top: cell.y * miningGridCellSize,
+                                          width: miningGridCellSize,
+                                          height: miningGridCellSize,
+                                          child: _IdleRigHighlight(
+                                            sequence: _idleHighlightSeq,
                                             reducedMotion: widget.reducedMotion,
                                           ),
                                         ),
@@ -2624,6 +2660,52 @@ class MiningGridPainter extends CustomPainter {
       !setEquals(oldDelegate.deployableCells, deployableCells) ||
       !setEquals(oldDelegate.upgradeableCells, upgradeableCells) ||
       !setEquals(oldDelegate.moveCells, moveCells);
+}
+
+/// The gold ring an idle-strip tap puts around the rig it framed. It zooms in
+/// onto the cell, holds, then fades; reduced motion keeps a static ring with
+/// no scale or fade. Pointer-transparent and semantics-excluded, so the rig
+/// below stays tappable and long-pressable.
+class _IdleRigHighlight extends StatelessWidget {
+  const _IdleRigHighlight({
+    required this.sequence,
+    required this.reducedMotion,
+  });
+
+  final int sequence;
+  final bool reducedMotion;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget ring(double scale, double opacity) => Opacity(
+      opacity: opacity,
+      child: Transform.scale(
+        scale: scale,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: _upgradeGold.withValues(alpha: .16),
+            border: Border.all(color: _upgradeGold, width: 3),
+          ),
+        ),
+      ),
+    );
+    return IgnorePointer(
+      key: const Key('mining-idle-rig-highlight'),
+      child: ExcludeSemantics(
+        child: reducedMotion
+            ? ring(1, 1)
+            : TweenAnimationBuilder<double>(
+                key: ValueKey<int>(sequence),
+                tween: Tween(begin: 0, end: 1),
+                duration: _idleRigHighlightDuration,
+                builder: (context, t, _) => ring(
+                  1 + .6 * (1 - Curves.easeOut.transform(math.min(1, t / .4))),
+                  t < .6 ? 1 : (1 - t) / .4,
+                ),
+              ),
+      ),
+    );
+  }
 }
 
 /// Dashed/dim marker over a placed drag's source cell.
