@@ -354,11 +354,93 @@ void main() {
           }
           expect(tops.last + 58, 401);
         }
+        // Neighbouring labels keep a gap too, so a wide label never runs
+        // into the next column's name.
+        final labels = [
+          for (final track in TechnologyTrack.values)
+            tester.getRect(find.text(_trackDisplayName(track).toUpperCase())),
+        ];
+        for (var index = 0; index + 1 < labels.length; index++) {
+          expect(
+            labels[index + 1].left - labels[index].right,
+            greaterThan(0),
+            reason: 'label $index must clear label ${index + 1} at $scale',
+          );
+        }
         final root = tester.getRect(find.byKey(const Key('technology-root')));
         expect(root.top - tree.top, 427);
         expect(tester.takeException(), isNull);
       },
     );
+  }
+
+  for (final viewport in const [
+    Size(360, 640),
+    Size(390, 844),
+    Size(874, 402),
+  ]) {
+    for (final scale in const [1.0, 1.3]) {
+      testWidgets(
+        'the Extraction card warns that faster rigs run mines dry sooner at '
+        '$viewport and text scale $scale',
+        (tester) async {
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = viewport;
+          addTearDown(() {
+            tester.view.resetPhysicalSize();
+            tester.view.resetDevicePixelRatio();
+          });
+          await tester.pumpWidget(
+            _app(
+              MediaQuery(
+                data: MediaQueryData(
+                  size: viewport,
+                  textScaler: TextScaler.linear(scale),
+                ),
+                child: Scaffold(
+                  body: TechnologySheet(view: _view(), onPurchase: (_) {}),
+                ),
+              ),
+            ),
+          );
+          await tester.pump();
+
+          final copy = find.byKey(const Key('technology-extraction-tradeoff'));
+          expect(copy, findsOneWidget);
+          expect(
+            tester.widget<Text>(copy).data,
+            'Faster rigs also run mines dry sooner.',
+          );
+
+          // The extra line stays inside the pinned footer, beside the buy
+          // action, and never pushes the action off the viewport.
+          final footer = tester.getRect(
+            find.byKey(const Key('mining-sheet-pinned-footer')),
+          );
+          final text = tester.getRect(copy);
+          final buy = tester.getRect(
+            find.byKey(const Key('mining-technology-buy-extraction')),
+          );
+          expect(footer.contains(text.topLeft), isTrue);
+          expect(footer.contains(text.bottomRight), isTrue);
+          expect(text.right, lessThanOrEqualTo(buy.left));
+          expect(buy.bottom, lessThanOrEqualTo(viewport.height));
+          expect(
+            tester.getRect(find.byKey(const Key('mining-sheet-body'))).bottom,
+            lessThanOrEqualTo(footer.top),
+          );
+          expect(tester.takeException(), isNull);
+
+          // Only the Extraction card carries the trade-off.
+          await tester.ensureVisible(
+            find.byKey(const Key('technology-track-logistics')),
+          );
+          await tester.tap(find.byKey(const Key('technology-track-logistics')));
+          await tester.pump();
+          expect(copy, findsNothing);
+        },
+      );
+    }
   }
 
   testWidgets('the pinned buy action updates cost and level after a purchase', (
