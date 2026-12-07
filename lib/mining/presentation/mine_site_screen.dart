@@ -28,6 +28,9 @@ const double _portraitBackTop = 146;
 const double _idleHintTop = 4;
 const double _idleHintGap = 4;
 const EdgeInsets _idleHintPadding = EdgeInsets.fromLTRB(8, 5, 10, 5);
+
+/// Minimum hit height of the idle strip, which is a button.
+const double _idleHintMinHitHeight = 44;
 const double _portraitBackLeft = 14;
 const double _portraitBackWidth = _MineChromeButton.width;
 const double _portraitCargoTop = 50;
@@ -598,44 +601,60 @@ class MineSiteScreenState extends State<MineSiteScreen> {
                     button: true,
                     label: mineSiteIdleHintSemantics(idleRigCount),
                     onTap: () => _findIdleRig.value++,
-                    child: Material(
-                      color: const Color(0xD9060A10),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(8),
-                        side: BorderSide(
-                          color: MiningTheme.warning.withValues(alpha: .55),
+                    child: GestureDetector(
+                      // The visible strip stays compact; transparent padding
+                      // below it brings the hit region up to a 44dp target.
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => _findIdleRig.value++,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(
+                          minHeight: _idleHintMinHitHeight,
                         ),
-                      ),
-                      child: InkWell(
-                        onTap: () => _findIdleRig.value++,
-                        borderRadius: BorderRadius.circular(8),
-                        child: Padding(
-                          padding: _idleHintPadding,
-                          child: Row(
-                            children: [
-                              const Icon(
-                                Icons.pause_circle_outline_rounded,
-                                color: MiningTheme.warning,
-                                size: 14,
-                              ),
-                              const SizedBox(width: 6),
-                              Expanded(
-                                child: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  alignment: Alignment.centerLeft,
-                                  child: Text(
-                                    mineSiteIdleHintLabel(idleRigCount),
-                                    maxLines: 1,
-                                    style: _idleHintStyle,
-                                  ),
+                        child: Align(
+                          alignment: Alignment.topCenter,
+                          child: Material(
+                            color: const Color(0xD9060A10),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8),
+                              side: BorderSide(
+                                color: MiningTheme.warning.withValues(
+                                  alpha: .55,
                                 ),
                               ),
-                              const Icon(
-                                Icons.chevron_right_rounded,
-                                color: MiningTheme.warning,
-                                size: 14,
+                            ),
+                            child: InkWell(
+                              onTap: () => _findIdleRig.value++,
+                              borderRadius: BorderRadius.circular(8),
+                              child: Padding(
+                                padding: _idleHintPadding,
+                                child: Row(
+                                  children: [
+                                    const Icon(
+                                      Icons.pause_circle_outline_rounded,
+                                      color: MiningTheme.warning,
+                                      size: 14,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: FittedBox(
+                                        fit: BoxFit.scaleDown,
+                                        alignment: Alignment.centerLeft,
+                                        child: Text(
+                                          mineSiteIdleHintLabel(idleRigCount),
+                                          maxLines: 1,
+                                          style: _idleHintStyle,
+                                        ),
+                                      ),
+                                    ),
+                                    const Icon(
+                                      Icons.chevron_right_rounded,
+                                      color: MiningTheme.warning,
+                                      size: 14,
+                                    ),
+                                  ],
+                                ),
                               ),
-                            ],
+                            ),
                           ),
                         ),
                       ),

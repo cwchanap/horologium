@@ -5709,6 +5709,46 @@ void main() {
       handle.dispose();
     });
 
+    testWidgets('the compact idle strip keeps a 44dp hit region clear of the '
+        'HUD', (tester) async {
+      final state = _idleSpreadState();
+      final view = _siteView(state);
+      final idle = _idleCellsInOrder(view);
+      for (final config in configs) {
+        for (final scale in const [1.0, 1.3]) {
+          await _pumpMineSite(
+            tester,
+            size: config.size,
+            padding: config.padding,
+            view: view,
+            dock: _dockView(state),
+            textScale: scale,
+          );
+          final reason = '${config.size} ${config.padding} x$scale';
+          final hint = find.byKey(const Key('mine-site-idle-hint'));
+          final hit = tester.getRect(hint);
+          final strip = tester.getRect(
+            find.descendant(of: hint, matching: find.byType(Material)).first,
+          );
+          expect(hit.height, greaterThanOrEqualTo(44), reason: reason);
+          expect(hit.top, strip.top, reason: reason);
+          expect(strip.height, lessThan(44), reason: 'stays compact $reason');
+          for (final chrome in _hudRects(tester)) {
+            expect(hit.overlaps(chrome), isFalse, reason: '$reason $chrome');
+          }
+        }
+      }
+
+      // A tap on the transparent padding below the visible strip finds the
+      // next idle rig.
+      await _pumpMineSite(tester, view: view, dock: _dockView(state));
+      final hit = tester.getRect(find.byKey(const Key('mine-site-idle-hint')));
+      await tester.tapAt(Offset(hit.center.dx, hit.bottom - 2));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      _expectCellClearOfChrome(tester, idle[1], reason: 'padding tap');
+    });
+
     testWidgets('reduced motion jumps to the next idle rig', (tester) async {
       final state = _idleSpreadState();
       final view = _siteView(state);
@@ -5906,7 +5946,16 @@ void main() {
       dock: _dockView(state),
     );
 
-    final hint = tester.getRect(find.byKey(const Key('mine-site-idle-hint')));
+    // The visible strip: its 44dp hit region may reach under the chip, which
+    // paints and hit-tests above it.
+    final hint = tester.getRect(
+      find
+          .descendant(
+            of: find.byKey(const Key('mine-site-idle-hint')),
+            matching: find.byType(Material),
+          )
+          .first,
+    );
     for (final key in const ['mining-cash-chip', 'mine-site-cargo']) {
       final chrome = tester.getRect(find.byKey(Key(key)));
       expect(
