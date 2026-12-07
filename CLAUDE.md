@@ -89,14 +89,14 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
   deposits; unlimited deposits expose true slot fractions but never HP or
   damage. Dry deposits keep rubble art with a bounded DRY countdown and IDLE
   rig badges, and the shell shows a `RIG(S) IDLE - LONG-PRESS TO MOVE` strip
-  with the count and pluralization. The strip is a button: each tap scrolls the
-  map to the next idle rig in scene reading order (cycling), and a site with
-  idle rigs opens framed on the first one, clear of the dock, Sell and Build
-  controls, instead of its newest band (`MiningGridMap.findIdleRig`;
-  presentation only, framed once so refreshes and user scrolling are left
-  alone). Site Deck cards add a compact dry/idle warning, and an
-  all-dry staffed card stays operational. All of that is presentation state,
-  never persisted.
+  with the count and pluralization. The strip is a button (44dp hit height
+  under its compact look): each tap scrolls the map to the next idle rig in
+  scene reading order (cycling), and a site with idle rigs opens framed on the
+  first one, clear of the dock, Sell and Build controls, instead of its newest
+  band (`MiningGridMap.findIdleRig`; presentation only, framed once so
+  refreshes and user scrolling are left alone). Site Deck cards add a compact
+  dry/idle warning, and an all-dry staffed card stays operational. All of that
+  is presentation state, never persisted.
 - Each planet authors pocket HP and baseline T1 HP drain per second in the
   same player-visible unit (no display multiplier or second HP unit); every
   site inherits those values, adds ×4 seam / ×16 lode HP, and leaves the
