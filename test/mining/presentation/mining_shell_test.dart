@@ -1279,51 +1279,6 @@ void main() {
       if (!byMove) await _selectBay(tester, DockBayId.b1);
     }
 
-    /// Scrolls the map so [cell] sits [anchor] (0 top .. 1 bottom) of the
-    /// way down the band between the top HUD and the Sell column.
-    Future<void> scrollCellInBand(
-      WidgetTester tester,
-      MiningGridCell cell,
-      double anchor,
-    ) async {
-      for (var i = 0; i < 2; i++) {
-        final frame = find.byKey(
-          const Key('mining-grid-initial-frame-opacity'),
-        );
-        if (tester.widget<Opacity>(frame).opacity == 1) break;
-        await tester.pump();
-      }
-      final map = tester.getRect(find.byKey(const Key('mining-grid-map')));
-      var clearTop = tester
-          .getRect(find.byKey(const Key('mine-site-cargo')))
-          .bottom;
-      final back = find.byKey(const Key('mine-site-back'));
-      if (tester.any(back)) {
-        clearTop = math.max(clearTop, tester.getRect(back).bottom);
-      }
-      final clearBottom = math.min(
-        map.bottom - 12,
-        tester.getRect(find.byKey(const Key('mine-site-sell'))).top - 2,
-      );
-      final rect = _gridCellRect(tester, cell);
-      final wanted = clearTop + anchor * (clearBottom - clearTop - rect.height);
-      final scrollable = find
-          .descendant(
-            of: find.byKey(const Key('mining-grid-map')),
-            matching: find.byType(Scrollable),
-          )
-          .first;
-      tester
-          .state<ScrollableState>(scrollable)
-          .position
-          .jumpTo(
-            tester.state<ScrollableState>(scrollable).position.pixels +
-                rect.top -
-                wanted,
-          );
-      await tester.pump();
-    }
-
     void expectPanelClearOfCellAndChrome(
       WidgetTester tester,
       MiningGridCell cell,
@@ -1333,7 +1288,7 @@ void main() {
         findsOneWidget,
       );
       final panel = tester.getRect(_resultPanel);
-      final placed = _gridCellRect(tester, cell);
+      final placed = gridCellRect(tester, cell);
       expect(
         panel.overlaps(placed),
         isFalse,
@@ -1403,13 +1358,13 @@ void main() {
                 size: config.size,
                 padding: config.padding,
               );
-              await scrollCellInBand(tester, cell, anchor);
+              await scrollGridCellInBand(tester, cell, anchor);
               if (byMove) {
                 final source = _dragPlacedSource(tester, landingRigCell);
                 await _dragBegin(tester, source);
                 await _dragDropCell(tester, source, cell);
               } else {
-                await tester.tapAt(_gridCellRect(tester, cell).center);
+                await tester.tapAt(gridCellRect(tester, cell).center);
                 await tester.pump(const Duration(milliseconds: 300));
               }
 
@@ -5695,7 +5650,7 @@ void main() {
               .reduce((best, cell) => cell.y > best.y ? cell : best);
           _expectGridCellClearOfChrome(tester, dropCell);
           expect(
-            _gridCellRect(tester, dropCell).top,
+            gridCellRect(tester, dropCell).top,
             greaterThanOrEqualTo(
               tester.getRect(find.byKey(const Key('mine-site-cargo'))).bottom -
                   .01,
@@ -11696,23 +11651,11 @@ Offset _gridCellPoint(WidgetTester tester, MiningGridCell cell) {
 
 /// Scrolls [cell] into the map's clear band and returns a point inside it,
 /// clear of the depth rail, for a real drag release.
-/// The on-screen rect of a grid cell at the map's current scroll.
-Rect _gridCellRect(WidgetTester tester, MiningGridCell cell) {
-  final surface = tester.getRect(find.byKey(const Key('mining-grid-surface')));
-  final size = miningGridCellSize * surface.width / miningGridSceneWidth;
-  return Rect.fromLTWH(
-    surface.left + cell.x * size,
-    surface.top + cell.y * size,
-    size,
-    size,
-  );
-}
-
 /// Whether [cell] sits fully inside the map and clear of every Mine Site
 /// control, the Sell column and the depth rail, so it can be long-pressed or
 /// dropped on. Keys absent in the current orientation are skipped.
 void _expectGridCellClearOfChrome(WidgetTester tester, MiningGridCell cell) {
-  final rect = _gridCellRect(tester, cell);
+  final rect = gridCellRect(tester, cell);
   final map = tester
       .getRect(find.byKey(const Key('mining-grid-map')))
       .inflate(.01);
