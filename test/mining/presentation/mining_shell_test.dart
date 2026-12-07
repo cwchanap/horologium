@@ -1257,6 +1257,170 @@ void main() {
     expect(find.byKey(const Key('planet-mastery-card')), findsNothing);
   });
 
+  /// A T2 in B2 with B1, B3 and B4 free: two spawns put a T1 in B1, then B3
+  /// (selected), the UAT repro for the accidental tap merge.
+  Future<void> pumpTwoSpawnedT1s(WidgetTester tester) async {
+    final base = MiningSave.initial(nowUtc: _start);
+    final repository = CountingMiningSaveRepository();
+    await repository.save(
+      base.copyWith(
+        docks: {
+          ...base.docks,
+          MiningPlanetId.homeworld: {
+            DockBayId.b1: null,
+            DockBayId.b2: RigTier.t2,
+            DockBayId.b3: null,
+            DockBayId.b4: null,
+          },
+        },
+      ),
+    );
+    await pumpShell(tester, repository: repository);
+    await tester.tap(find.byKey(const Key('site-card-landingBasin-enter')));
+    await tester.pump();
+    for (var i = 0; i < 2; i++) {
+      await tester.tap(find.byKey(const Key('fleet-dock-spawn')));
+      await tester.binding.idle();
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+    final dock = shellHandles(
+      tester,
+    ).controller.state.docks[MiningPlanetId.homeworld]!;
+    expect(dock[DockBayId.b1], RigTier.t1);
+    expect(dock[DockBayId.b3], RigTier.t1);
+  }
+
+  Map<DockBayId, RigTier?> homeworldDock(WidgetTester tester) =>
+      shellHandles(tester).controller.state.docks[MiningPlanetId.homeworld]!;
+
+  for (final size in const [Size(360, 640), Size(390, 844), Size(874, 402)]) {
+    testWidgets(
+      'tapping another dock rig after a spawn selects it without merging at '
+      '${size.width.toInt()}x${size.height.toInt()}',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        final base = MiningSave.initial(nowUtc: _start);
+        final repository = CountingMiningSaveRepository();
+        await repository.save(
+          base.copyWith(
+            docks: {
+              ...base.docks,
+              MiningPlanetId.homeworld: {
+                DockBayId.b1: null,
+                DockBayId.b2: RigTier.t2,
+                DockBayId.b3: null,
+                DockBayId.b4: null,
+              },
+            },
+          ),
+        );
+        await pumpShell(tester, repository: repository, viewport: size);
+        if (size.width > size.height) {
+          await tester.dragUntilVisible(
+            find.byKey(const Key('site-card-landingBasin-enter')),
+            find.byKey(const Key('site-deck-scroll')),
+            const Offset(0, -200),
+          );
+        }
+        await tester.tap(find.byKey(const Key('site-card-landingBasin-enter')));
+        await tester.pump();
+        for (var i = 0; i < 2; i++) {
+          await tester.tap(find.byKey(const Key('fleet-dock-spawn')));
+          await tester.binding.idle();
+          await tester.pump(const Duration(milliseconds: 300));
+        }
+        expect(
+          find.bySemanticsLabel('Dock bay B3: Selected T1 rig.'),
+          findsOneWidget,
+        );
+        // The spawned selection offers no tap merge, in copy or semantics.
+        expect(
+          find.bySemanticsLabel('Dock bay B1: Merge with selected bay.'),
+          findsNothing,
+        );
+        final saves = repository.saveCount;
+
+        await tester.tap(find.byKey(const ValueKey<String>('b1')));
+        await tester.pump(const Duration(milliseconds: 300));
+
+        expect(homeworldDock(tester), {
+          DockBayId.b1: RigTier.t1,
+          DockBayId.b2: RigTier.t2,
+          DockBayId.b3: RigTier.t1,
+          DockBayId.b4: null,
+        });
+        expect(repository.saveCount, saves);
+        expect(find.text('Rigs merged.'), findsNothing);
+        expect(
+          find.bySemanticsLabel('Dock bay B1: Selected T1 rig.'),
+          findsOneWidget,
+        );
+        expect(
+          find.bySemanticsLabel('Dock bay B3: Selected T1 rig.'),
+          findsNothing,
+        );
+
+        // The picked rig deploys on the next cell tap.
+        await tapGridCell(tester, _freeLandingDeployCell);
+        await tester.pump(const Duration(milliseconds: 300));
+        final state = shellHandles(tester).controller.state;
+        expect(homeworldDock(tester)[DockBayId.b1], isNull);
+        expect(homeworldDock(tester)[DockBayId.b3], RigTier.t1);
+        expect(
+          state.sites[MiningSiteId.landingBasin]!.rigPlacements,
+          contains(
+            MiningRigPlacement(tier: RigTier.t1, cell: _freeLandingDeployCell),
+          ),
+        );
+        semantics.dispose();
+      },
+    );
+  }
+
+  testWidgets('a rig the player picked by tap still merges with a tap', (
+    tester,
+  ) async {
+    await pumpTwoSpawnedT1s(tester);
+
+    // B1 is selected by the player after the spawn selection moved on, so the
+    // next tap on the matching B3 merges exactly as before.
+    await tester.tap(find.byKey(const ValueKey<String>('b1')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey<String>('b3')));
+    await tester.binding.idle();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(homeworldDock(tester), {
+      DockBayId.b1: null,
+      DockBayId.b2: RigTier.t2,
+      DockBayId.b3: RigTier.t2,
+      DockBayId.b4: null,
+    });
+    expect(find.text('Rigs merged.'), findsOneWidget);
+  });
+
+  testWidgets('a spawned rig still merges when dragged onto another rig', (
+    tester,
+  ) async {
+    await pumpTwoSpawnedT1s(tester);
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byKey(const ValueKey<String>('b3'))),
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+    await gesture.moveTo(
+      tester.getCenter(find.byKey(const ValueKey<String>('b1'))),
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+    await gesture.up();
+    await tester.binding.idle();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(homeworldDock(tester)[DockBayId.b3], isNull);
+    expect(homeworldDock(tester)[DockBayId.b1], RigTier.t2);
+    expect(find.text('Rigs merged.'), findsOneWidget);
+  });
+
   testWidgets('merge keeps the combined rig selected so it deploys directly', (
     tester,
   ) async {

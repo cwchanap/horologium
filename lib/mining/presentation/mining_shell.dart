@@ -188,7 +188,17 @@ class _MiningShellState extends State<MiningShell>
   bool _backgrounded = false;
   bool _reducedMotion = false;
   bool _recoverySnackBarScheduled = false;
-  DockBayId? _selectedBayId;
+  DockBayId? _selectedBay;
+
+  /// True while [_selectedBayId] is the rig a spawn just placed, so the next
+  /// tap on another dock rig selects it instead of merging by accident. Any
+  /// other selection change clears it; a drag from the bay still merges.
+  bool _selectionFromSpawn = false;
+  DockBayId? get _selectedBayId => _selectedBay;
+  set _selectedBayId(DockBayId? bay) {
+    _selectedBay = bay;
+    _selectionFromSpawn = false;
+  }
 
   /// The single transient drag session, beside the tap selection it projects
   /// over. Null whenever no drag is committed.
@@ -878,7 +888,10 @@ class _MiningShellState extends State<MiningShell>
       () => _controller.spawnRig(tier: tier),
       successMessage: '${tier.name.toUpperCase()} rig spawned.',
       sound: GameSound.rig,
-      onSuccess: (result) => _selectedBayId = result.dockBayId,
+      onSuccess: (result) {
+        _selectedBayId = result.dockBayId;
+        _selectionFromSpawn = true;
+      },
     );
   }
 
@@ -952,6 +965,7 @@ class _MiningShellState extends State<MiningShell>
       content: _content,
       selectedBayId: _selectedBayId,
       isBusy: false,
+      mergeByTap: !_selectionFromSpawn,
     );
     final tappedBay = dockView.bay(bayId);
     if (tappedBay.rig == null) {
@@ -1979,6 +1993,7 @@ class _MiningShellState extends State<MiningShell>
           content: _content,
           selectedBayId: projectedBayId,
           isBusy: _controller.isBusy,
+          mergeByTap: drag != null || !_selectionFromSpawn,
         );
         final mineSite = MineSiteView.from(
           state: _displayState,

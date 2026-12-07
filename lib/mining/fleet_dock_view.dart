@@ -62,11 +62,15 @@ class FleetDockView {
   String? get spawnReason => spawnDisabledReason;
   String? get disabledReason => spawnDisabledReason;
 
+  /// [mergeByTap] is false while the selection is a freshly spawned rig: a tap
+  /// on another rig then selects it, so no bay offers (or hints) a tap merge.
+  /// A drag source builds its own view and still merges.
   static FleetDockView from({
     required MiningSave state,
     required MiningContentRegistry content,
     required DockBayId? selectedBayId,
     required bool isBusy,
+    bool mergeByTap = true,
   }) {
     final dock = state.docks[state.activePlanetId]!;
     final spawnCost = content.planet(state.activePlanetId).rigSpawnCost;
@@ -77,7 +81,7 @@ class FleetDockView {
     } else if (selectedRig == RigTier.t5) {
       dockHint = 'TAP A HIGHLIGHTED CELL';
     } else {
-      dockHint = 'DEPLOY · UPGRADE · MERGE';
+      dockHint = mergeByTap ? 'DEPLOY · UPGRADE · MERGE' : 'DEPLOY · UPGRADE';
     }
     final hasEmptyBay = DockBayId.values.any((id) => dock[id] == null);
     final spawnDisabledReason = isBusy
@@ -106,6 +110,7 @@ class FleetDockView {
       final rig = dock[id];
       final isSelected = selectedBayId == id;
       final canMergeWithSelection =
+          mergeByTap &&
           !isBusy &&
           !isSelected &&
           rig != null &&
