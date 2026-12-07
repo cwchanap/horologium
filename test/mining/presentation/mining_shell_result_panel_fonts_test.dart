@@ -626,8 +626,7 @@ void main() {
   );
 
   testWidgets(
-    'recovery notice stays above portrait Mine Site controls at 360x640 '
-    'text 2.0',
+    'recovery notice clears portrait Mine Site controls at 360x640 text 2.0',
     (tester) async {
       // Fixed-size HUD and dock chrome overflow at 2.0 (pre-existing);
       // swallow only exceptions sourced under keyed chrome so a panel
@@ -642,6 +641,8 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.text(recoveryMessage), findsOneWidget);
       for (final key in const [
+        'mining-cash-chip',
+        'mine-site-back',
         'mine-site-sell',
         'fleet-dock',
         'mining-bottom-navigation',
@@ -653,12 +654,26 @@ void main() {
         find.byKey(const Key('mining-result-panel')),
       );
       expect(panel.height, greaterThan(30), reason: '$panel');
-      expect(panel.bottom, lessThanOrEqualTo(sell.top - 8 + .5));
-      // The free run is shorter than the notice, so the panel must show a
-      // visible truncation cue instead of silently clipping the last lines.
+      // The run above Sell and the region left of it hold nearly the same
+      // share of the notice here, so font metrics decide which one wins (the
+      // VM and Chrome differ). Either placement is legal.
+      expect(
+        panel.bottom <= sell.top - 8 + .5 || panel.right <= sell.left - 12 + .5,
+        isTrue,
+        reason: 'panel $panel must sit above or left of sell $sell',
+      );
+      // The notice is either whole or ends with a visible truncation cue; it
+      // is never silently clipped.
       final text = tester.widget<Text>(find.text(recoveryMessage));
-      expect(text.maxLines, isNotNull);
-      expect(text.overflow, TextOverflow.ellipsis);
+      expect(
+        text.maxLines == null || text.overflow == TextOverflow.ellipsis,
+        isTrue,
+      );
+      expect(
+        tester.getRect(find.text(recoveryMessage)).bottom,
+        lessThanOrEqualTo(panel.bottom + .5),
+        reason: 'text must stay inside $panel',
+      );
     },
   );
 
