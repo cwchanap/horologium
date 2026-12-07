@@ -7,6 +7,7 @@ import 'package:horologium/mining/presentation/mining_hex.dart';
 import 'package:horologium/mining/presentation/mining_hud.dart';
 import 'package:horologium/mining/presentation/mining_theme.dart';
 import 'package:horologium/mining/presentation/mining_visuals.dart';
+import 'package:horologium/mining/site_deck_view.dart';
 
 class OfflineReturnSheet extends StatelessWidget {
   const OfflineReturnSheet({
@@ -170,12 +171,17 @@ class OfflineReturnSheet extends StatelessWidget {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Align(
+                          Align(
                             alignment: Alignment.centerLeft,
                             child: Text(
-                              'Next: sell cargo, or fill a free cell.',
-                              key: Key('offline-return-next-action'),
-                              style: TextStyle(
+                              _sitesNeedingYou().any(
+                                    (need) => need.idleRigs > 0,
+                                  )
+                                  ? 'Next: move idle rigs to a working mine, '
+                                        'then sell.'
+                                  : 'Next: sell cargo, or fill a free cell.',
+                              key: const Key('offline-return-next-action'),
+                              style: const TextStyle(
                                 fontFamily: 'IBM Plex Mono',
                                 color: Colors.white60,
                                 fontSize: 11,
@@ -351,14 +357,102 @@ class OfflineReturnSheet extends StatelessWidget {
     );
   }
 
-  Widget _reports({bool framed = true}) => Column(
-    children: [
-      for (final entry in summary.productionByPlanet.entries)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: _planetSection(entry.key, entry.value, framed: framed),
+  Widget _reports({bool framed = true}) {
+    final needs = _sitesNeedingYou();
+    return Column(
+      children: [
+        for (final entry in summary.productionByPlanet.entries)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: _planetSection(entry.key, entry.value, framed: framed),
+          ),
+        if (needs.isNotEmpty) _needsYou(needs),
+      ],
+    );
+  }
+
+  /// Every unlocked site that came back with idle rigs, dry mines or a band
+  /// that opened while away, read from the post-accrual state.
+  List<_SiteNeed> _sitesNeedingYou() {
+    final needs = <_SiteNeed>[];
+    for (final planet in content.planets.entries) {
+      if (!state.unlockedPlanetIds.contains(planet.key)) continue;
+      for (final site in planet.value.sites) {
+        final progress = state.sites[site.id]!;
+        if (!progress.unlocked) continue;
+        final need = _SiteNeed.of(
+          site: site,
+          metrics: SiteMetrics.of(
+            content: content,
+            site: site,
+            progress: progress,
+            technology: state.technology,
+          ),
+          opened: summary.openedBands[site.id],
+        );
+        if (need != null) needs.add(need);
+      }
+    }
+    return needs;
+  }
+
+  Widget _needsYou(List<_SiteNeed> needs) => Container(
+    key: const Key('offline-return-needs-you'),
+    width: double.infinity,
+    margin: const EdgeInsets.only(bottom: 12),
+    padding: const EdgeInsets.all(14),
+    decoration: BoxDecoration(
+      color: MiningTheme.warning.withAlpha(20),
+      border: Border.all(color: MiningTheme.warning.withAlpha(120)),
+      borderRadius: BorderRadius.circular(14),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'NEEDS YOU',
+          style: TextStyle(
+            fontFamily: 'IBM Plex Mono',
+            color: MiningTheme.warning,
+            fontSize: 10,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 1.2,
+          ),
         ),
-    ],
+        for (final need in needs)
+          Padding(
+            key: Key('offline-return-needs-${need.siteId.name}'),
+            padding: const EdgeInsets.only(top: 8),
+            // The detail drops below the name instead of overflowing when a
+            // narrow screen or a large text scale cannot hold both.
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 12,
+              runSpacing: 2,
+              children: [
+                Text(
+                  need.name,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Text(
+                  need.detail,
+                  style: const TextStyle(
+                    fontFamily: 'IBM Plex Mono',
+                    color: MiningTheme.warning,
+                    fontSize: 11,
+                    height: 1.35,
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    ),
   );
 
   Widget _planetSection(
@@ -370,6 +464,9 @@ class OfflineReturnSheet extends StatelessWidget {
     final fullOnPlanet = planet.sites
         .where((site) => summary.fullSites.contains(site.id))
         .toList();
+    final unlockedSites = planet.sites
+        .where((site) => state.sites[site.id]!.unlocked)
+        .length;
     return Container(
       key: Key('offline-return-planet-${id.name}'),
       padding: framed ? const EdgeInsets.all(14) : EdgeInsets.zero,
@@ -407,7 +504,9 @@ class OfflineReturnSheet extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Text(
-                    '${planet.sites.length} SITES',
+                    unlockedSites == planet.sites.length
+                        ? '${planet.sites.length} SITES'
+                        : '$unlockedSites OF ${planet.sites.length} SITES',
                     style: const TextStyle(
                       fontFamily: 'IBM Plex Mono',
                       color: Colors.white38,
@@ -532,4 +631,38 @@ class OfflineReturnSheet extends StatelessWidget {
             ),
     );
   }
+}
+
+/// One site's return-sheet entry: its idle rigs, dry mines and newly opened
+/// band, pluralized once for the visible copy.
+class _SiteNeed {
+  const _SiteNeed._(this.siteId, this.name, this.idleRigs, this.detail);
+
+  static _SiteNeed? of({
+    required MiningSiteDefinition site,
+    required SiteMetrics metrics,
+    required MiningBand? opened,
+  }) {
+    final parts = [
+      if (metrics.idleRigCount > 0)
+        '${metrics.idleRigCount} '
+            '${metrics.idleRigCount == 1 ? 'rig' : 'rigs'} idle',
+      if (metrics.dryMineCount > 0)
+        '${metrics.dryMineCount} '
+            '${metrics.dryMineCount == 1 ? 'mine' : 'mines'} dry',
+      if (opened != null) '${opened.label.toLowerCase()} opened',
+    ];
+    if (parts.isEmpty) return null;
+    return _SiteNeed._(
+      site.id,
+      site.name,
+      metrics.idleRigCount,
+      parts.join(' · '),
+    );
+  }
+
+  final MiningSiteId siteId;
+  final String name;
+  final int idleRigs;
+  final String detail;
 }

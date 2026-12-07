@@ -3517,6 +3517,62 @@ void main() {
     },
   );
 
+  testWidgets('the return sheet lists the sites whose rigs idled while away', (
+    tester,
+  ) async {
+    final clock = TestClock(_start);
+    final repository = CountingMiningSaveRepository();
+    final site = MiningContentRegistry.stellarMining().site(
+      MiningSiteId.landingBasin,
+    );
+    // One T1 on each of two pockets: both run dry within minutes, and the
+    // second distinct exhaustion opens the seams while the player is away.
+    final base = MiningSave.initial(nowUtc: _start);
+    await repository.save(
+      base.copyWith(
+        sites: {
+          ...base.sites,
+          MiningSiteId.landingBasin: base.sites[MiningSiteId.landingBasin]!
+              .copyWith(
+                rigPlacements: [
+                  for (final deposit in site.deposits.take(2))
+                    MiningRigPlacement(
+                      tier: RigTier.t1,
+                      cell: site.perimeterCellsByDeposit[deposit]!.first,
+                    ),
+                ],
+              ),
+        },
+      ),
+    );
+    await pumpShell(tester, repository: repository, clock: clock);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump(const Duration(milliseconds: 500));
+    clock.now = _start.add(const Duration(hours: 1));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.byKey(const Key('offline-return-sheet')), findsOneWidget);
+    final row = find.byKey(const Key('offline-return-needs-landingBasin'));
+    expect(row, findsOneWidget);
+    expect(
+      find.descendant(
+        of: row,
+        matching: find.text('2 rigs idle · 2 mines dry · seams opened'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      tester
+          .widget<Text>(find.byKey(const Key('offline-return-next-action')))
+          .data,
+      'Next: move idle rigs to a working mine, then sell.',
+    );
+    expect(find.text('1 OF 3 SITES'), findsOneWidget);
+  });
+
   testWidgets(
     'inactive then resumed accrues silently with no checkpoint or sheet',
     (tester) async {

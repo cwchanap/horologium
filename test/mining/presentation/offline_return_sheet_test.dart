@@ -1324,6 +1324,257 @@ void main() {
     expect(chip.bottom, lessThanOrEqualTo(402));
     expect(tester.takeException(), isNull);
   });
+
+  group('Needs you', () {
+    final content = MiningContentRegistry.stellarMining();
+    final landing = content.site(MiningSiteId.landingBasin);
+    final carbon = content.site(MiningSiteId.carbonRidge);
+
+    MiningRigPlacement rigOn(MiningSiteDefinition site, int deposit) =>
+        MiningRigPlacement(
+          tier: RigTier.t1,
+          cell: site.perimeterCellsByDeposit[site.deposits[deposit]]!.first,
+        );
+
+    List<MineProgress> dryPockets(Iterable<int> dry) => [
+      for (var index = 0; index < MiningContentRegistry.minesPerSite; index++)
+        dry.contains(index)
+            ? MineProgress(
+                remainingHp: 0,
+                refillAtUtc: _now.add(const Duration(hours: 2)),
+                everExhausted: true,
+              )
+            : const MineProgress(),
+    ];
+
+    // Landing Basin: both staffed pockets dry (two idle rigs, two dry mines).
+    // Carbon Ridge: one unstaffed dry pocket. Granite Crater stays locked.
+    MiningSave idleState() => _state(
+      sites: {
+        MiningSiteId.landingBasin: SiteProgress(
+          unlocked: true,
+          commissioned: false,
+          storedAmount: 4,
+          rigPlacements: [rigOn(landing, 0), rigOn(landing, 1)],
+          mines: dryPockets([0, 1]),
+        ),
+        MiningSiteId.carbonRidge: SiteProgress(
+          unlocked: true,
+          commissioned: false,
+          storedAmount: 0,
+          rigPlacements: const [],
+          mines: dryPockets([2]),
+        ),
+      },
+    );
+
+    const idleSummary = OfflineProductionSummary(
+      elapsedAway: Duration(hours: 3),
+      elapsedUsed: Duration(hours: 3),
+      produced: {ResourceType.gold: 4},
+      productionByPlanet: {
+        MiningPlanetId.homeworld: {ResourceType.gold: 4},
+      },
+      fullSites: {},
+      wasOfflineCapped: false,
+      openedBands: {MiningSiteId.landingBasin: MiningBand.seams},
+    );
+
+    Future<void> pumpSheet(
+      WidgetTester tester,
+      Size size, {
+      required OfflineProductionSummary summary,
+      required MiningSave state,
+      double textScale = 1,
+    }) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+      await tester.pumpWidget(
+        _app(
+          Builder(
+            builder: (context) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: TextScaler.linear(textScale)),
+              child: Scaffold(
+                body: OfflineReturnSheet(
+                  summary: summary,
+                  content: content,
+                  state: state,
+                  onSellCargo: () {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+    }
+
+    for (final size in const [Size(360, 640), Size(390, 844), Size(874, 402)]) {
+      testWidgets('lists idle rigs, dry mines and an opened band at '
+          '${size.width.toInt()}x${size.height.toInt()}', (tester) async {
+        await pumpSheet(tester, size, summary: idleSummary, state: idleState());
+
+        final needs = find.byKey(const Key('offline-return-needs-you'));
+        await tester.ensureVisible(needs);
+        await tester.pump();
+        expect(
+          find.descendant(of: needs, matching: find.text('NEEDS YOU')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('offline-return-needs-landingBasin')),
+            matching: find.text('Landing Basin'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('offline-return-needs-landingBasin')),
+            matching: find.text('2 rigs idle · 2 mines dry · seams opened'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('offline-return-needs-carbonRidge')),
+            matching: find.text('1 mine dry'),
+          ),
+          findsOneWidget,
+        );
+        // A locked site and a healthy one never appear.
+        expect(
+          find.byKey(const Key('offline-return-needs-graniteCrater')),
+          findsNothing,
+        );
+        // The block is reachable inside the screen, and a planet with two of
+        // its three sites unlocked reports that.
+        final rect = tester.getRect(needs);
+        expect(rect.left, greaterThanOrEqualTo(0));
+        expect(rect.right, lessThanOrEqualTo(size.width));
+        expect(find.text('2 OF 3 SITES'), findsOneWidget);
+        expect(find.text('3 SITES'), findsNothing);
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('keeps every row inside the block at 360x640 and scale 1.3', (
+      tester,
+    ) async {
+      await pumpSheet(
+        tester,
+        const Size(360, 640),
+        summary: idleSummary,
+        state: idleState(),
+        textScale: 1.3,
+      );
+      final needs = find.byKey(const Key('offline-return-needs-you'));
+      await tester.ensureVisible(needs);
+      await tester.pump();
+      final block = tester.getRect(needs);
+      for (final key in const [
+        'offline-return-needs-landingBasin',
+        'offline-return-needs-carbonRidge',
+      ]) {
+        final row = tester.getRect(find.byKey(Key(key)));
+        expect(row.left, greaterThanOrEqualTo(block.left));
+        expect(row.right, lessThanOrEqualTo(block.right));
+        expect(row.bottom, lessThanOrEqualTo(block.bottom));
+      }
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('the Next line points at idle rigs before selling', (
+      tester,
+    ) async {
+      await pumpSheet(
+        tester,
+        const Size(390, 844),
+        summary: idleSummary,
+        state: idleState(),
+      );
+      expect(
+        tester
+            .widget<Text>(find.byKey(const Key('offline-return-next-action')))
+            .data,
+        'Next: move idle rigs to a working mine, then sell.',
+      );
+    });
+
+    testWidgets('dry mines without idle rigs keep the sell Next line', (
+      tester,
+    ) async {
+      await pumpSheet(
+        tester,
+        const Size(390, 844),
+        summary: idleSummary,
+        state: _state(
+          sites: {
+            MiningSiteId.carbonRidge: SiteProgress(
+              unlocked: true,
+              commissioned: false,
+              storedAmount: 0,
+              rigPlacements: const [],
+              mines: dryPockets([2]),
+            ),
+          },
+        ),
+      );
+      expect(find.text('1 mine dry'), findsOneWidget);
+      expect(
+        tester
+            .widget<Text>(find.byKey(const Key('offline-return-next-action')))
+            .data,
+        'Next: sell cargo, or fill a free cell.',
+      );
+    });
+
+    testWidgets('a healthy return shows no block and the sell Next line', (
+      tester,
+    ) async {
+      await pumpSheet(
+        tester,
+        const Size(390, 844),
+        summary: _fivePlanetSummary,
+        state: _state(),
+      );
+      expect(find.byKey(const Key('offline-return-needs-you')), findsNothing);
+      expect(
+        tester
+            .widget<Text>(find.byKey(const Key('offline-return-next-action')))
+            .data,
+        'Next: sell cargo, or fill a free cell.',
+      );
+    });
+
+    testWidgets('an all-unlocked planet keeps the plain site count', (
+      tester,
+    ) async {
+      await pumpSheet(
+        tester,
+        const Size(390, 844),
+        summary: idleSummary,
+        state: _state(
+          sites: {
+            for (final id in [
+              MiningSiteId.landingBasin,
+              MiningSiteId.carbonRidge,
+              MiningSiteId.graniteCrater,
+            ])
+              id: _site(),
+          },
+        ),
+      );
+      expect(find.text('3 SITES'), findsOneWidget);
+      expect(find.textContaining(' OF 3'), findsNothing);
+    });
+  });
 }
 
 const _fivePlanetSummary = OfflineProductionSummary(
