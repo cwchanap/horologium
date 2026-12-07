@@ -490,6 +490,22 @@ MiningSave _idleSeamEdgesState() => _stateWith(
   ),
 );
 
+/// Seams open with the right seam dry and its only rig idle below the
+/// seam's right column, in the grid's last column where the depth rail runs.
+MiningSave _idleRightEdgeState() => _stateWith(
+  landing: _progress(
+    storedAmount: 10,
+    mines: _mineStates(
+      {6: 0},
+      refillAtUtc: _start.add(const Duration(hours: 2)),
+      exhausted: {0, 1},
+    ),
+    rigs: const [
+      MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(7, 17)),
+    ],
+  ),
+);
+
 /// Idle rig cells in the reading order the strip cycles through.
 List<MiningGridCell> _idleCellsInOrder(MineSiteView view) => [
   for (final rig in view.rigs)
@@ -5992,6 +6008,49 @@ void main() {
 
           expect(scroll.pixels, parked);
           expect(ring, findsOneWidget);
+        });
+      }
+    });
+
+    group('a rig in the last column stays clear of the depth rail', () {
+      for (final size in const [
+        Size(360, 640),
+        Size(390, 844),
+        Size(412, 915),
+      ]) {
+        testWidgets('on open and after a strip tap at '
+            '${size.width.toInt()}x${size.height.toInt()}', (tester) async {
+          final state = _idleRightEdgeState();
+          final view = _siteView(state);
+          const edge = MiningGridCell(7, 17);
+          expect(_idleCellsInOrder(view), [edge]);
+          await _pumpMineSite(
+            tester,
+            size: size,
+            view: view,
+            dock: _dockView(state),
+          );
+
+          void expectClearOfRail(String when) {
+            _expectCellClearOfChrome(tester, edge, reason: when);
+            final rect = _cellRectOnScreen(tester, edge);
+            for (final band in MiningBand.values) {
+              final jump = tester.getRect(
+                find.byKey(Key('mining-depth-rail-${band.name}')),
+              );
+              expect(
+                rect.overlaps(jump),
+                isFalse,
+                reason: '$when: $rect sits under the ${band.name} jump $jump',
+              );
+            }
+          }
+
+          expectClearOfRail('on open');
+          await tester.tap(find.byKey(const Key('mine-site-idle-hint')));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 400));
+          expectClearOfRail('after a strip tap');
         });
       }
     });
