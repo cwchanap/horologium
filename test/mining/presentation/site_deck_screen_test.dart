@@ -134,6 +134,20 @@ SiteDeckView _deckView(
   isBusy: isBusy,
 );
 
+/// How many of a card's four rig-slot pips are lit.
+int _litPips(WidgetTester tester, MiningSiteId id) {
+  final pips = find.byKey(Key('site-card-${id.name}-rig-pips'));
+  expect(pips, findsOneWidget);
+  final dots = find.descendant(of: pips, matching: find.byType(DecoratedBox));
+  expect(dots, findsNWidgets(MiningContentRegistry.maxDeployedRigsPerSite));
+  return dots
+      .evaluate()
+      .map((element) => (element.widget as DecoratedBox).decoration)
+      .whereType<BoxDecoration>()
+      .where((decoration) => decoration.color == MiningTheme.warning)
+      .length;
+}
+
 MiningNextGoalView _goalFor(MiningSave state) => MiningNextGoalView.from(
   state: state,
   content: _content,
@@ -351,10 +365,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(
-      find.byKey(const Key('site-card-landingBasin-node-dots')),
-      findsOneWidget,
-    );
+    expect(_litPips(tester, MiningSiteId.landingBasin), 2);
   });
 
   testWidgets('renders reached depth segments without commissioning', (
@@ -729,6 +740,156 @@ void main() {
     expect(idle.border, const Color.fromRGBO(83, 212, 232, .3));
   });
 
+  group('commissioned tag and rig-slot pips', () {
+    // Lunar's Titanium Highlands has the longest resource pill ("TITANIUM
+    // ORE"): staffed by four rigs and commissioned, beside an unstaffed
+    // commissioned card and an unstaffed uncommissioned one.
+    MiningSave state() {
+      final titanium = _content.site(MiningSiteId.titaniumHighlands);
+      final motherlode =
+          titanium.perimeterCellsByDeposit[titanium.deposits.last]!;
+      final pocket = titanium.perimeterCellsByDeposit[titanium.deposits.first]!;
+      return _stateWith(
+        cash: 2_000,
+        unlockedPlanetIds: const {
+          MiningPlanetId.homeworld,
+          MiningPlanetId.lunarFrontier,
+        },
+        activePlanetId: MiningPlanetId.lunarFrontier,
+        sites: {
+          MiningSiteId.frozenBasin: _progress(
+            unlocked: true,
+            commissioned: true,
+            mines: _openMotherlodeHistory(),
+          ),
+          MiningSiteId.titaniumHighlands: _progress(
+            unlocked: true,
+            commissioned: true,
+            mines: _openMotherlodeHistory(),
+            rigs: [
+              for (final cell in motherlode.take(2))
+                MiningRigPlacement(tier: RigTier.t1, cell: cell),
+              for (final cell in pocket.take(2))
+                MiningRigPlacement(tier: RigTier.t2, cell: cell),
+            ],
+          ),
+          MiningSiteId.heliumMare: _progress(unlocked: true),
+        },
+      );
+    }
+
+    for (final (size, scale) in const [
+      (Size(360, 640), 1.0),
+      (Size(360, 640), 1.3),
+      (Size(390, 844), 1.0),
+      (Size(874, 402), 1.0),
+    ]) {
+      testWidgets('tags commissioned cards and lights one pip per rig at '
+          '${size.width.toInt()}x${size.height.toInt()} x$scale', (
+        tester,
+      ) async {
+        final semantics = tester.ensureSemantics();
+        await _pumpDeck(
+          tester,
+          view: _deckView(state()),
+          size: size,
+          textScale: scale,
+        );
+
+        // The landscape list builds lazily, so reveal cards top to bottom.
+        Future<void> reveal(MiningSiteId id) async {
+          await tester.dragUntilVisible(
+            find.byKey(Key('site-card-${id.name}')),
+            find.byKey(const Key('site-deck-scroll')),
+            const Offset(0, -150),
+          );
+          await tester.ensureVisible(find.byKey(Key('site-card-${id.name}')));
+          await tester.pump();
+        }
+
+        // Commissioned but unstaffed: tag and four dim pips. Uncommissioned:
+        // pips only.
+        await reveal(MiningSiteId.frozenBasin);
+        expect(
+          find.byKey(const Key('site-card-frozenBasin-commissioned')),
+          findsOneWidget,
+        );
+        expect(_litPips(tester, MiningSiteId.frozenBasin), 0);
+        const tag = 'site-card-titaniumHighlands-commissioned';
+        await reveal(MiningSiteId.titaniumHighlands);
+        expect(_litPips(tester, MiningSiteId.titaniumHighlands), 4);
+        expect(find.byKey(const Key(tag)), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key(tag)),
+            matching: find.text('COMMISSIONED'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.bySemanticsLabel(
+            RegExp(
+              r'Titanium Highlands, OPERATIONAL site.*4 of 4 rigs deployed, '
+              r'commissioned',
+            ),
+          ),
+          findsOneWidget,
+        );
+
+        // The tag, the resource pill and the pips never collide and stay
+        // inside the card, even with the longest resource name.
+        final card = tester.getRect(
+          find.byKey(const Key('site-card-titaniumHighlands')),
+        );
+        final rects = [
+          // Landscape cards carry the resource beside the name instead.
+          if (size.width < size.height)
+            tester.getRect(
+              find.byKey(
+                const Key('site-card-titaniumHighlands-resource-pill'),
+              ),
+            ),
+          tester.getRect(find.byKey(const Key(tag))),
+          tester.getRect(
+            find.byKey(const Key('site-card-titaniumHighlands-rig-pips')),
+          ),
+        ];
+        for (final rect in rects) {
+          expect(card.contains(rect.topLeft), isTrue, reason: '$rect in $card');
+          expect(
+            card.contains(rect.bottomRight),
+            isTrue,
+            reason: '$rect in $card',
+          );
+        }
+        for (var a = 0; a < rects.length; a++) {
+          for (var b = a + 1; b < rects.length; b++) {
+            expect(
+              rects[a].overlaps(rects[b]),
+              isFalse,
+              reason: '${rects[a]} overlaps ${rects[b]}',
+            );
+          }
+        }
+
+        await reveal(MiningSiteId.heliumMare);
+        expect(
+          find.byKey(const Key('site-card-heliumMare-commissioned')),
+          findsNothing,
+        );
+        expect(_litPips(tester, MiningSiteId.heliumMare), 0);
+        expect(
+          find.bySemanticsLabel(
+            RegExp(r'Helium Mare, AVAILABLE site.*0 of 4 rigs deployed'),
+          ),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+        semantics.dispose();
+      });
+    }
+  });
+
   testWidgets('renders each projected card state with canonical asset art', (
     tester,
   ) async {
@@ -736,9 +897,11 @@ void main() {
       _stateWith(sites: {MiningSiteId.landingBasin: _progress(unlocked: true)}),
     );
     await _pumpDeck(tester, view: fresh);
+    expect(_litPips(tester, MiningSiteId.landingBasin), 0);
     expect(
-      find.byKey(const Key('site-card-landingBasin-node-dots')),
+      find.byKey(const Key('site-card-carbonRidge-rig-pips')),
       findsNothing,
+      reason: 'A locked card has no rig slots to show.',
     );
     expect(
       find.bySemanticsLabel(
@@ -789,14 +952,8 @@ void main() {
       const Offset(0, -500),
     );
     await tester.pump();
-    expect(
-      find.byKey(const Key('site-card-carbonRidge-node-dots')),
-      findsNothing,
-    );
-    expect(
-      find.byKey(const Key('site-card-graniteCrater-node-dots')),
-      findsOneWidget,
-    );
+    expect(_litPips(tester, MiningSiteId.carbonRidge), 0);
+    expect(_litPips(tester, MiningSiteId.graniteCrater), 1);
     expect(MiningSiteCardState.values, <MiningSiteCardState>[
       MiningSiteCardState.locked,
       MiningSiteCardState.available,
@@ -1104,10 +1261,7 @@ void main() {
           'the FULL · SELL TO RESUME copy must render completely '
           'at 360px and text scale 1.3, not ellipsize',
     );
-    expect(
-      find.byKey(const Key('site-card-landingBasin-node-dots')),
-      findsOneWidget,
-    );
+    expect(_litPips(tester, MiningSiteId.landingBasin), 1);
 
     await tester.drag(
       find.byKey(const Key('site-deck-scroll')),
