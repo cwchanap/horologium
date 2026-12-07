@@ -737,9 +737,38 @@ class _MiningGridMapState extends State<MiningGridMap> {
   /// bottom chrome (the dock, Sell, and Build clearance in the bottom inset),
   /// centred where possible and never under a measured HUD, Sell or depth-rail
   /// control. The rail owns the right edge, so a right-column cell lands in
-  /// the strip reserved below it. Presentation only: nothing is persisted.
-  void _scrollToCell(MiningGridCell cell, {required bool animate}) {
+  /// the strip reserved below it. A drag never auto-scrolls the map, so
+  /// [alsoShowRows] lists scene rows (best first) that should stay fully below
+  /// the top HUD together with [cell]: the first one that fits the same clear
+  /// band is framed with [cell], and a [cell] alone is framed when none does.
+  /// Presentation only: nothing is persisted.
+  void _scrollToCell(
+    MiningGridCell cell, {
+    required bool animate,
+    List<int> alsoShowRows = const [],
+  }) {
     _lastIdleFocus = cell;
+    final target =
+        alsoShowRows
+            .map((row) => _cellFrame(cell, alsoShowRow: row))
+            .nonNulls
+            .firstOrNull ??
+        _cellFrame(cell)!;
+    if (animate && !widget.reducedMotion) {
+      _scrollController.animateTo(
+        target,
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.easeOutCubic,
+      );
+    } else {
+      _scrollController.jumpTo(target);
+    }
+  }
+
+  /// The scroll offset that frames [cell], or null when [alsoShowRow] cannot be
+  /// framed with it. With [alsoShowRow], the pair is centred as one window and
+  /// the row stays fully below the top HUD.
+  double? _cellFrame(MiningGridCell cell, {int? alsoShowRow}) {
     final position = _scrollController.position;
     final maxTarget = math.max(0.0, position.maxScrollExtent);
     final cellSize = miningGridCellSize * _sceneScale;
@@ -747,9 +776,15 @@ class _MiningGridMapState extends State<MiningGridMap> {
     final clearBottom = position.viewportDimension - insets.bottom;
     // The cell's top in viewport space at scroll 0.
     final cellTop = insets.top + cell.y * cellSize;
-    final centered = cellTop + cellSize / 2 - (insets.top + clearBottom) / 2;
+    var centered = cellTop + cellSize / 2 - (insets.top + clearBottom) / 2;
     final lowest = math.max(0.0, cellTop + cellSize - clearBottom);
-    final highest = math.min(maxTarget, cellTop - insets.top);
+    var highest = math.min(maxTarget, cellTop - insets.top);
+    if (alsoShowRow != null) {
+      final rowTop = insets.top + alsoShowRow * cellSize;
+      if (cellTop + cellSize - rowTop > clearBottom - insets.top) return null;
+      centered = (rowTop + cellTop + cellSize - insets.top - clearBottom) / 2;
+      highest = math.min(highest, rowTop - insets.top);
+    }
     final left = _sceneLeft + cell.x * cellSize;
     final mapBox = context.findRenderObject();
     final hitRects = [
@@ -776,27 +811,35 @@ class _MiningGridMapState extends State<MiningGridMap> {
       highest,
       for (final range in blocked) ...[range.start, range.end],
     }.map((value) => value.clamp(0.0, maxTarget).toDouble()).where(allowed);
-    final target = candidates.isEmpty
-        ? centered.clamp(0.0, maxTarget).toDouble()
-        : candidates.reduce(
-            (best, value) => (value - centered).abs() < (best - centered).abs()
-                ? value
-                : best,
-          );
-    if (animate && !widget.reducedMotion) {
-      _scrollController.animateTo(
-        target,
-        duration: const Duration(milliseconds: 260),
-        curve: Curves.easeOutCubic,
-      );
-    } else {
-      _scrollController.jumpTo(target);
+    if (candidates.isEmpty) {
+      return alsoShowRow == null
+          ? centered.clamp(0.0, maxTarget).toDouble()
+          : null;
     }
+    return candidates.reduce(
+      (best, value) =>
+          (value - centered).abs() < (best - centered).abs() ? value : best,
+    );
+  }
+
+  /// Scene rows the opening frame keeps below the top HUD beside the first
+  /// idle rig, best first: the open Motherlode's top row, then its lowest
+  /// placement row, the nearest drop target for a rig idling below it.
+  List<int> _motherlodeRows() {
+    final deposits = _depositsIn(MiningBand.motherlode);
+    if (!_isBandOpen(MiningBand.motherlode) || deposits.isEmpty) {
+      return const [];
+    }
+    return [
+      deposits.first.definition.y,
+      _bottomPlacementRow(MiningBand.motherlode),
+    ];
   }
 
   /// Frames the site once, after the scroll view has laid out: the first idle
-  /// rig when any rig idles, so it never hides under the bottom controls, and
-  /// the highest open band otherwise. Depth-band progress and one-second
+  /// rig when any rig idles, so it never hides under the bottom controls (with
+  /// the open Motherlode's drop target when both fit one screen), and the
+  /// highest open band otherwise. Depth-band progress and one-second
   /// refreshes rebuild the view behind the same key and never move the scroll
   /// position.
   void _scheduleInitialFrame() {
@@ -808,7 +851,11 @@ class _MiningGridMapState extends State<MiningGridMap> {
       if (idle.isEmpty) {
         _scrollToBand(_highestOpenBand(), animate: false);
       } else {
-        _scrollToCell(idle.first, animate: false);
+        _scrollToCell(
+          idle.first,
+          animate: false,
+          alsoShowRows: _motherlodeRows(),
+        );
       }
       if (!_initialFrameVisible) {
         setState(() => _initialFrameVisible = true);

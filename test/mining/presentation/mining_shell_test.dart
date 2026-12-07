@@ -242,6 +242,50 @@ MiningSave dryRefillingLandingState(
   );
 }
 
+/// Landing Basin with the Motherlode open and one T1 rig idling on each deposit
+/// of [dryDeposits] (indices into the authored list), the state a player is in
+/// when the goal strip says to reach the Motherlode.
+MiningSave idleBelowMotherlodeState(
+  DateTime now, {
+  required List<int> dryDeposits,
+}) {
+  final base = MiningSave.initial(nowUtc: now);
+  final landing = base.sites[MiningSiteId.landingBasin]!;
+  final site = MiningContentRegistry.stellarMining().site(
+    MiningSiteId.landingBasin,
+  );
+  final mines = commissionedMineHistory();
+  final rigs = <MiningRigPlacement>[];
+  for (final index in dryDeposits) {
+    final deposit = site.deposits[index];
+    mines[index] = MineProgress(
+      remainingHp: 0,
+      refillAtUtc: now.add(const Duration(hours: 2)),
+      everExhausted: true,
+    );
+    rigs.add(
+      MiningRigPlacement(
+        tier: RigTier.t1,
+        cell: deployableMiningCells(site, openBands: deposit.size).firstWhere(
+          (cell) =>
+              uniqueAdjacentDeposit(deposits: site.deposits, cell: cell) ==
+              deposit,
+        ),
+      ),
+    );
+  }
+  return base.copyWith(
+    sites: {
+      ...base.sites,
+      MiningSiteId.landingBasin: landing.copyWith(
+        unlocked: true,
+        mines: mines,
+        rigPlacements: rigs,
+      ),
+    },
+  );
+}
+
 Finder _inGoalStrip(Finder matching) => find.descendant(
   of: find.byKey(const Key('site-deck-next-goal')),
   matching: matching,
@@ -5385,6 +5429,75 @@ void main() {
         MiningSiteId.landingBasin,
       );
     });
+
+    // A drag never auto-scrolls, so the goal's opening frame must hold the
+    // first idle rig and the Motherlode's lowest drop row in one clear band
+    // whenever they fit.
+    for (final config in const [
+      (size: Size(360, 640), padding: EdgeInsets.zero),
+      (size: Size(390, 844), padding: EdgeInsets.only(top: 47, bottom: 34)),
+      (size: Size(412, 915), padding: EdgeInsets.zero),
+      (size: Size(874, 402), padding: EdgeInsets.only(left: 47, right: 47)),
+    ]) {
+      for (final fixture in [
+        // A dry lode: two rows under the drop row.
+        (name: 'a lode rig', dry: const [7], fits: config.size.width < 800),
+        // Dry seams: eight rows under it.
+        (
+          name: 'seam rigs',
+          dry: const [4, 5],
+          fits: config.size == const Size(412, 915),
+        ),
+      ]) {
+        testWidgets('the Motherlode goal opens ${fixture.name} usable at '
+            '${config.size} ${config.padding}', (tester) async {
+          final repository = CountingMiningSaveRepository();
+          await repository.save(
+            idleBelowMotherlodeState(_start, dryDeposits: fixture.dry),
+          );
+          await pumpShell(
+            tester,
+            repository: repository,
+            viewport: config.size,
+            safeArea: config.padding,
+            useViewSafeArea: true,
+          );
+          expect(
+            _inGoalStrip(
+              find.textContaining('Reach the Landing Basin Motherlode'),
+            ),
+            findsOneWidget,
+          );
+          await tester.tap(find.byKey(const Key('site-deck-next-goal')));
+          await tester.pump();
+          await tester.pump();
+
+          final view = tester
+              .widget<MineSiteScreen>(find.byType(MineSiteScreen))
+              .view;
+          final idle = [
+            for (final rig in view.rigs)
+              if (rig.isIdle) rig.placement.cell,
+          ]..sort((a, b) => a.y != b.y ? a.y - b.y : a.x - b.x);
+          expect(idle, isNotEmpty);
+          _expectGridCellClearOfChrome(tester, idle.first);
+          if (!fixture.fits) return;
+          final site = MiningContentRegistry.stellarMining().site(
+            MiningSiteId.landingBasin,
+          );
+          final dropCell = site.perimeterCellsByDeposit[site.deposits.last]!
+              .reduce((best, cell) => cell.y > best.y ? cell : best);
+          _expectGridCellClearOfChrome(tester, dropCell);
+          expect(
+            _gridCellRect(tester, dropCell).top,
+            greaterThanOrEqualTo(
+              tester.getRect(find.byKey(const Key('mine-site-cargo'))).bottom -
+                  .01,
+            ),
+          );
+        });
+      }
+    }
 
     testWidgets('a Surveying goal opens the Technology sheet', (tester) async {
       final repository = CountingMiningSaveRepository();
@@ -11377,6 +11490,56 @@ Offset _gridCellPoint(WidgetTester tester, MiningGridCell cell) {
 
 /// Scrolls [cell] into the map's clear band and returns a point inside it,
 /// clear of the depth rail, for a real drag release.
+/// The on-screen rect of a grid cell at the map's current scroll.
+Rect _gridCellRect(WidgetTester tester, MiningGridCell cell) {
+  final surface = tester.getRect(find.byKey(const Key('mining-grid-surface')));
+  final size = miningGridCellSize * surface.width / miningGridSceneWidth;
+  return Rect.fromLTWH(
+    surface.left + cell.x * size,
+    surface.top + cell.y * size,
+    size,
+    size,
+  );
+}
+
+/// Whether [cell] sits fully inside the map and clear of every Mine Site
+/// control, the Sell column and the depth rail, so it can be long-pressed or
+/// dropped on. Keys absent in the current orientation are skipped.
+void _expectGridCellClearOfChrome(WidgetTester tester, MiningGridCell cell) {
+  final rect = _gridCellRect(tester, cell);
+  final map = tester
+      .getRect(find.byKey(const Key('mining-grid-map')))
+      .inflate(.01);
+  expect(
+    map.contains(rect.topLeft) && map.contains(rect.bottomRight),
+    isTrue,
+    reason: '$cell $rect leaves the map $map',
+  );
+  final sell = find
+      .ancestor(
+        of: find.byKey(const Key('mine-site-sell')),
+        matching: find.byType(Column),
+      )
+      .first;
+  for (final chrome in [
+    for (final key in const [
+      'mining-cash-chip',
+      'mine-site-back',
+      'mine-site-cargo',
+      'fleet-dock',
+      'mining-bottom-navigation',
+      'mine-site-toolbar',
+      'mine-site-right-rail',
+      'mining-depth-rail',
+    ])
+      if (tester.any(find.byKey(Key(key))))
+        tester.getRect(find.byKey(Key(key))),
+    tester.getRect(sell),
+  ]) {
+    expect(rect.overlaps(chrome), isFalse, reason: '$cell $rect vs $chrome');
+  }
+}
+
 Future<Offset> _revealGridCell(WidgetTester tester, MiningGridCell cell) async {
   final map = find.byKey(const Key('mining-grid-map'));
   final initialFrame = find.byKey(
