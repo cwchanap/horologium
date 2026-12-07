@@ -137,12 +137,15 @@ migration.
 - `_displayNotifier` remains a shell rebuild channel for live modal HUDs, not state ownership
 - PR #26 non-grid Mine Site chrome remains the presentation baseline
 - Mine Site depth rail and messages: the four jump buttons are one right-edge
-  column (44dp wide, 36-44dp pitch) whenever four 36dp targets fit between the
-  cargo gauge and the reserved bottom row; only a shorter clear band falls back
-  to the compact row. The edge scrims paint under the rail (`MiningGridMap.scrim`)
-  so it looks the same in both orientations, band headings step left of the
-  column, and locked bands are shaded below their heading, which keeps the
-  existing unlock rule (`bandLockMessage`). The portrait idle strip moves the
+  column (44dp wide, 36-44dp target height) whenever four 36dp targets fit
+  between the cargo gauge and the reserved bottom row; only a shorter clear
+  band, such as a 360x640 phone with a status bar, falls back to the compact
+  row. The edge scrims paint under the rail (`MiningGridMap.scrim`) so it looks
+  the same in both orientations. A band heading's text moves into the widest
+  free span beside the column or row and the Sell column, so a jump button
+  never covers it (shrinking where that span is narrow). Locked bands are
+  shaded below their heading, which keeps the existing unlock rule
+  (`bandLockMessage`). The portrait idle strip moves the
   top chrome only when it would reach the cargo gauge. On Mine Site the
   pass-through shell message starts below Back (portrait) or the first band
   heading (landscape), still under the HUD and left of the rail.
