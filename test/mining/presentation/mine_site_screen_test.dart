@@ -411,6 +411,47 @@ MiningSave _idleBottomRowState() => _stateWith(
   ),
 );
 
+/// The Motherlode is open and the player's rigs idle on dry seams and pockets
+/// below it, the state a "Reach the Motherlode" goal tap opens on.
+MiningSave _idleBelowMotherlodeState() => _stateWith(
+  landing: _progress(
+    storedAmount: 10,
+    mines: _mineStates(
+      {0: 0, 4: 0, 5: 0},
+      refillAtUtc: _start.add(const Duration(hours: 2)),
+      exhausted: {1, 7, 8},
+    ),
+    rigs: [
+      for (final deposit in _landingDefinition.deposits.where(
+        (deposit) =>
+            deposit == _landingDefinition.deposits[0] ||
+            deposit == _landingDefinition.deposits[4] ||
+            deposit == _landingDefinition.deposits[5],
+      ))
+        MiningRigPlacement(tier: RigTier.t1, cell: _cellForDeposit(deposit)),
+    ],
+  ),
+);
+
+/// The Motherlode is open and the only idle rig is on a dry lode, the band
+/// right under it.
+MiningSave _idleLodeState() => _stateWith(
+  landing: _progress(
+    storedAmount: 10,
+    mines: _mineStates(
+      {7: 0},
+      refillAtUtc: _start.add(const Duration(hours: 2)),
+      exhausted: {0, 1, 4, 5, 8},
+    ),
+    rigs: [
+      MiningRigPlacement(
+        tier: RigTier.t1,
+        cell: _cellForDeposit(_landingDefinition.deposits[7]),
+      ),
+    ],
+  ),
+);
+
 /// Lodes open with one dry mine and an idle T1 rig in each of the lodes, seams
 /// and pockets bands (rows 8, 14 and 21), so every idle rig needs its own
 /// framing.
@@ -5682,6 +5723,72 @@ void main() {
         }
         expect(tester.takeException(), isNull);
       });
+    }
+
+    // The "Reach the Motherlode" goal opens a site whose rigs idle below an
+    // open Motherlode. A drag never auto-scrolls, so the first idle rig and the
+    // Motherlode's lowest drop row must share one clear band whenever they fit.
+    final motherlodeDeposit = _landingDefinition.deposits.last;
+    final motherlodeDropCell = _landingDefinition
+        .perimeterCellsByDeposit[motherlodeDeposit]!
+        .reduce((best, cell) => cell.y > best.y ? cell : best);
+    final fixtures = [
+      // The first idle rig is on a dry lode, two rows under the drop row:
+      // three rows hold both, which every portrait screen but the status-bar
+      // 360x640 and the landscape band (under two rows tall) can.
+      (
+        name: 'a lode rig',
+        state: _idleLodeState(),
+        fits: (Size size, EdgeInsets padding) =>
+            size != const Size(874, 402) && padding.bottom != 48,
+      ),
+      // Seam rigs sit eight rows under it: only a tall screen holds both.
+      (
+        name: 'seam rigs',
+        state: _idleBelowMotherlodeState(),
+        fits: (Size size, EdgeInsets padding) => size == const Size(412, 915),
+      ),
+    ];
+    for (final config in configs) {
+      for (final fixture in fixtures) {
+        testWidgets(
+          'opens with the first idle rig and the Motherlode drop row clear '
+          'when they fit (${fixture.name}) at ${config.size} ${config.padding}',
+          (tester) async {
+            final view = _siteView(fixture.state);
+            final idle = _idleCellsInOrder(view);
+            expect(view.openBands, MiningBand.values.length);
+            await _pumpMineSite(
+              tester,
+              size: config.size,
+              padding: config.padding,
+              view: view,
+              dock: _dockView(fixture.state),
+              textScale: 1.0,
+            );
+
+            _expectCellClearOfChrome(
+              tester,
+              idle.first,
+              reason: 'first idle rig',
+            );
+            if (!fixture.fits(config.size, config.padding)) return;
+            _expectCellClearOfChrome(
+              tester,
+              motherlodeDropCell,
+              reason: 'Motherlode drop row',
+            );
+            // Fully below the cargo gauge that closes the top HUD band.
+            final hudBottom = tester
+                .getRect(find.byKey(const Key('mine-site-cargo')))
+                .bottom;
+            expect(
+              _cellRectOnScreen(tester, motherlodeDropCell).top,
+              greaterThanOrEqualTo(hudBottom - .01),
+            );
+          },
+        );
+      }
     }
 
     testWidgets('the idle strip is a labelled button that finds rigs', (
