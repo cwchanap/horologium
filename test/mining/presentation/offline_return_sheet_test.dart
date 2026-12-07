@@ -1328,7 +1328,6 @@ void main() {
   group('Needs you', () {
     final content = MiningContentRegistry.stellarMining();
     final landing = content.site(MiningSiteId.landingBasin);
-    final carbon = content.site(MiningSiteId.carbonRidge);
 
     MiningRigPlacement rigOn(MiningSiteDefinition site, int deposit) =>
         MiningRigPlacement(
