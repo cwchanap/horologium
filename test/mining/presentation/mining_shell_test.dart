@@ -244,10 +244,12 @@ MiningSave dryRefillingLandingState(
 
 /// Landing Basin with the Motherlode open and one T1 rig idling on each deposit
 /// of [dryDeposits] (indices into the authored list), the state a player is in
-/// when the goal strip says to reach the Motherlode.
+/// when the goal strip says to reach the Motherlode. A deposit's rig takes its
+/// first perimeter cell unless [rigCells] names another.
 MiningSave idleBelowMotherlodeState(
   DateTime now, {
   required List<int> dryDeposits,
+  Map<int, MiningGridCell> rigCells = const {},
 }) {
   final base = MiningSave.initial(nowUtc: now);
   final landing = base.sites[MiningSiteId.landingBasin]!;
@@ -266,11 +268,13 @@ MiningSave idleBelowMotherlodeState(
     rigs.add(
       MiningRigPlacement(
         tier: RigTier.t1,
-        cell: deployableMiningCells(site, openBands: deposit.size).firstWhere(
-          (cell) =>
-              uniqueAdjacentDeposit(deposits: site.deposits, cell: cell) ==
-              deposit,
-        ),
+        cell:
+            rigCells[index] ??
+            deployableMiningCells(site, openBands: deposit.size).firstWhere(
+              (cell) =>
+                  uniqueAdjacentDeposit(deposits: site.deposits, cell: cell) ==
+                  deposit,
+            ),
       ),
     );
   }
@@ -1402,6 +1406,49 @@ void main() {
 
       expectPanelClearOfCellAndChrome(tester, cell);
     });
+
+    // The dodge belongs to the Mine Site that showed the cell: leaving it,
+    // by Back or by the landscape toolbar, drops the cell, so the message rests
+    // where any Site Deck message does.
+    for (final config in configs) {
+      final landscape = config.size.width > config.size.height;
+      testWidgets('leaving the site puts it back at the Site Deck resting '
+          'place at ${config.size} ${config.padding}', (tester) async {
+        Future<void> leaveSite() async {
+          await tester.tap(
+            find.byKey(
+              landscape
+                  ? const Key('mining-nav-siteDeck')
+                  : const Key('mine-site-back'),
+            ),
+          );
+          await tester.pump();
+          expect(find.byKey(const Key('site-deck-scroll')), findsOneWidget);
+        }
+
+        await openWithMotherlode(
+          tester,
+          byMove: false,
+          size: config.size,
+          padding: config.padding,
+        );
+        const cell = MiningGridCell(4, 6);
+        await scrollGridCellInBand(tester, cell, 0);
+        await tester.tapAt(gridCellRect(tester, cell).center);
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.text(message), findsOneWidget);
+
+        await leaveSite();
+        expect(find.text(message), findsOneWidget);
+        final carried = tester.getRect(_resultPanel).top;
+
+        // A message that never dodged a cell rests at the same place.
+        await tester.pump(const Duration(seconds: 5));
+        await showRejectionFeedback(tester, settle: Duration.zero);
+        await leaveSite();
+        expect(tester.getRect(_resultPanel).top, carried);
+      });
+    }
   });
 
   testWidgets('a first Motherlode arrival by move shows the commissioned '
@@ -5622,11 +5669,24 @@ void main() {
     ]) {
       for (final fixture in [
         // A dry lode: two rows under the drop row.
-        (name: 'a lode rig', dry: const [7], fits: config.size.width < 800),
+        (
+          name: 'a lode rig',
+          dry: const [7],
+          cells: const <int, MiningGridCell>{},
+          fits: config.size.width < 800,
+        ),
         // Dry seams: eight rows under it.
         (
           name: 'seam rigs',
           dry: const [4, 5],
+          cells: const <int, MiningGridCell>{},
+          fits: config.size == const Size(412, 915),
+        ),
+        // A rig on the row under the dry lode: six rows under the drop row.
+        (
+          name: 'a rig under the lode',
+          dry: const [7],
+          cells: const {7: MiningGridCell(0, 12)},
           fits: config.size == const Size(412, 915),
         ),
       ]) {
@@ -5634,7 +5694,11 @@ void main() {
             '${config.size} ${config.padding}', (tester) async {
           final repository = CountingMiningSaveRepository();
           await repository.save(
-            idleBelowMotherlodeState(_start, dryDeposits: fixture.dry),
+            idleBelowMotherlodeState(
+              _start,
+              dryDeposits: fixture.dry,
+              rigCells: fixture.cells,
+            ),
           );
           await pumpShell(
             tester,
@@ -11669,8 +11733,6 @@ Offset _gridCellPoint(WidgetTester tester, MiningGridCell cell) {
   return surface.topLeft + Offset((cell.x + .5) * size, (cell.y + .5) * size);
 }
 
-/// Scrolls [cell] into the map's clear band and returns a point inside it,
-/// clear of the depth rail, for a real drag release.
 /// Whether [cell] sits fully inside the map and clear of every Mine Site
 /// control, the Sell column and the depth rail, so it can be long-pressed or
 /// dropped on. Keys absent in the current orientation are skipped.
@@ -11709,6 +11771,8 @@ void _expectGridCellClearOfChrome(WidgetTester tester, MiningGridCell cell) {
   }
 }
 
+/// Scrolls [cell] into the map's clear band and returns a point inside it,
+/// clear of the depth rail, for a real drag release.
 Future<Offset> _revealGridCell(WidgetTester tester, MiningGridCell cell) async {
   final map = find.byKey(const Key('mining-grid-map'));
   final initialFrame = find.byKey(
