@@ -2480,6 +2480,75 @@ void main() {
     });
   });
 
+  group('opened bands in the away summary', () {
+    // Pocket 1 already holds exhaustion history, so exhausting pocket 2 (the
+    // quickest) is the second distinct pocket that opens the seams.
+    final history = {1: const MineProgress(everExhausted: true)};
+
+    test('reports the band a window opens and nothing else', () {
+      final state = eventState(
+        now: start,
+        rigs: [eventRig(2, RigTier.t1)],
+        mines: history,
+      );
+
+      final opened = accrueEvent(state, const Duration(seconds: 1));
+      expect(opened.summary.openedBands, {
+        MiningSiteId.landingBasin: MiningBand.seams,
+      });
+      expect(
+        SiteMiningLayout.openBandsOf(
+          site: _eventSite,
+          progress: eventSite(opened.state),
+        ),
+        2,
+      );
+
+      // Depth never relocks and an already-open band is not opened again.
+      expect(
+        accrueEvent(opened.state, const Duration(hours: 3)).summary.openedBands,
+        isEmpty,
+      );
+      // A window that exhausts nothing reports nothing.
+      expect(
+        accrueEvent(
+          eventState(now: start, rigs: [eventRig(0, RigTier.t1)]),
+          const Duration(seconds: 1),
+        ).summary.openedBands,
+        isEmpty,
+      );
+    });
+
+    test('merging two windows keeps each site\'s deeper band', () {
+      const shallow = OfflineProductionSummary(
+        elapsedAway: Duration(hours: 1),
+        elapsedUsed: Duration(hours: 1),
+        produced: {},
+        productionByPlanet: {},
+        fullSites: {},
+        wasOfflineCapped: false,
+        openedBands: {
+          MiningSiteId.landingBasin: MiningBand.seams,
+          MiningSiteId.carbonRidge: MiningBand.seams,
+        },
+      );
+      const deeper = OfflineProductionSummary(
+        elapsedAway: Duration(hours: 1),
+        elapsedUsed: Duration(hours: 1),
+        produced: {},
+        productionByPlanet: {},
+        fullSites: {},
+        wasOfflineCapped: false,
+        openedBands: {MiningSiteId.landingBasin: MiningBand.lodes},
+      );
+
+      expect(mergeOfflineProductionSummaries(shallow, deeper)!.openedBands, {
+        MiningSiteId.landingBasin: MiningBand.lodes,
+        MiningSiteId.carbonRidge: MiningBand.seams,
+      });
+    });
+  });
+
   group('accrual equivalence and caps', () {
     test('long accrual matches short and irregular partitions', () async {
       final state = eventState(

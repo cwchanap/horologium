@@ -304,7 +304,12 @@ A recall with cargo that cannot fit the replacement rig is rejected; the
 user must sell before recalling. The shell's foreground timer refreshes the
 controller once per second; initialization/lifecycle accrual remains
 clock-based and deterministic. The offline-return sheet only surfaces for an
-away interval of at least five minutes; shorter absences accrue silently.
+away interval of at least five minutes; shorter absences accrue silently. It
+adds a "Needs you" block listing each unlocked site with idle rigs, dry mines or
+a band that opened while away (`OfflineProductionSummary.openedBands`, the
+deepest band whose `SiteMiningLayout.openBandsOf` depth grew inside the window),
+points its Next line at idle rigs before selling, and counts unlocked sites
+("2 OF 3 SITES"). The summary is never persisted and adds no notification.
 
 `SiteMetrics` is the shared instantaneous read model: rate over working rigs,
 capacity over all deployed rigs, and `dryMineCount`/`idleRigCount` (dry mines
