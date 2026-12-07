@@ -414,6 +414,9 @@ class MineSiteScreenState extends State<MineSiteScreen> {
     _dragHint.pointer = pointer;
   }
 
+  /// The idle strip's one tap: asks the map to frame the next idle rig.
+  void _findNextIdleRig() => _findIdleRig.value++;
+
   @override
   void dispose() {
     _findIdleRig.dispose();
@@ -606,12 +609,12 @@ class MineSiteScreenState extends State<MineSiteScreen> {
                     excludeSemantics: true,
                     button: true,
                     label: mineSiteIdleHintSemantics(idleRigCount),
-                    onTap: () => _findIdleRig.value++,
+                    onTap: _findNextIdleRig,
                     child: GestureDetector(
                       // The visible strip stays compact; transparent padding
                       // below it brings the hit region up to a 44dp target.
                       behavior: HitTestBehavior.opaque,
-                      onTap: () => _findIdleRig.value++,
+                      onTap: _findNextIdleRig,
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(
                           minHeight: _idleHintMinHitHeight,
@@ -629,7 +632,7 @@ class MineSiteScreenState extends State<MineSiteScreen> {
                               ),
                             ),
                             child: InkWell(
-                              onTap: () => _findIdleRig.value++,
+                              onTap: _findNextIdleRig,
                               borderRadius: BorderRadius.circular(8),
                               child: Padding(
                                 padding: _idleHintPadding,
