@@ -12,6 +12,7 @@ class OfflineProductionSummary {
     required this.productionByPlanet,
     required this.fullSites,
     required this.wasOfflineCapped,
+    this.openedBands = const {},
   });
 
   final Duration elapsedAway;
@@ -20,6 +21,10 @@ class OfflineProductionSummary {
   final Map<MiningPlanetId, Map<ResourceType, double>> productionByPlanet;
   final Set<MiningSiteId> fullSites;
   final bool wasOfflineCapped;
+
+  /// The deepest band each site opened inside this window (depth never
+  /// relocks). Presentation only.
+  final Map<MiningSiteId, MiningBand> openedBands;
 
   double get totalProduced =>
       produced.values.fold(0, (sum, value) => sum + value);
@@ -61,6 +66,8 @@ OfflineProductionSummary? mergeOfflineProductionSummaries(
     productionByPlanet: byPlanet,
     fullSites: {...first.fullSites, ...second.fullSites},
     wasOfflineCapped: first.wasOfflineCapped || second.wasOfflineCapped,
+    // The second window starts where the first ended, so its band is deeper.
+    openedBands: {...first.openedBands, ...second.openedBands},
   );
 }
 
@@ -395,6 +402,7 @@ class MiningSimulation {
     final produced = <ResourceType, double>{};
     final producedByPlanet = <MiningPlanetId, Map<ResourceType, double>>{};
     final full = <MiningSiteId>{};
+    final openedBands = <MiningSiteId, MiningBand>{};
     final sites = <MiningSiteId, SiteProgress>{...state.sites};
 
     for (final entry in content.planets.entries) {
@@ -421,6 +429,17 @@ class MiningSimulation {
           }
         }
         sites[definition.id] = siteProgress;
+        final depthAfter = SiteMiningLayout.openBandsOf(
+          site: definition,
+          progress: siteProgress,
+        );
+        if (depthAfter >
+            SiteMiningLayout.openBandsOf(
+              site: definition,
+              progress: progress,
+            )) {
+          openedBands[definition.id] = MiningBand.values[depthAfter - 1];
+        }
         final deployed = progress.rigPlacements;
         if (deployed.isNotEmpty) {
           produced.update(
@@ -456,6 +475,7 @@ class MiningSimulation {
             }),
         fullSites: Set.unmodifiable(full),
         wasOfflineCapped: capped,
+        openedBands: Map.unmodifiable(openedBands),
       ),
     );
   }
