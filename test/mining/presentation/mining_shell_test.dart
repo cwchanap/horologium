@@ -1407,6 +1407,45 @@ void main() {
       expectPanelClearOfCellAndChrome(tester, cell);
     });
 
+    // The Motherlode's lowest placement row sits right above the Lodes heading
+    // row, so the run just under the rig's cell begins on that heading. The
+    // message steps past it: no visible band heading is covered, and the rig
+    // stays visible.
+    for (final (config, byMove) in [(configs[1], true), (configs[3], false)]) {
+      testWidgets('after a ${byMove ? 'move' : 'deploy'} onto the lowest '
+          'Motherlode row the message leaves the band headings readable at '
+          '${config.size} ${config.padding}', (tester) async {
+        await openWithMotherlode(
+          tester,
+          byMove: byMove,
+          size: config.size,
+          padding: config.padding,
+        );
+        const cell = MiningGridCell(4, 6);
+        await scrollGridCellInBand(tester, cell, 0);
+        if (byMove) {
+          final source = _dragPlacedSource(tester, landingRigCell);
+          await _dragBegin(tester, source);
+          await _dragDropCell(tester, source, cell);
+        } else {
+          await tester.tapAt(gridCellRect(tester, cell).center);
+          await tester.pump(const Duration(milliseconds: 300));
+        }
+
+        expectPanelClearOfCellAndChrome(tester, cell);
+        final screen = Offset.zero & tester.view.physicalSize;
+        var headings = 0;
+        for (final band in MiningBand.values) {
+          final label = find.byKey(Key('mining-band-label-${band.name}'));
+          if (tester.getRect(label).overlaps(screen)) {
+            headings++;
+            expectPanelClearOf(tester, label);
+          }
+        }
+        expect(headings, greaterThan(0), reason: 'a heading must be on screen');
+      });
+    }
+
     // The dodge belongs to the Mine Site that showed the cell: leaving it,
     // by Back or by the landscape toolbar, drops the cell, so the message rests
     // where any Site Deck message does.
