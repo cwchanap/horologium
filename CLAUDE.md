@@ -163,7 +163,8 @@ migration.
   cell once through the map's surface key (`miningGridCellRect`) when it shows
   the message, and the panel moves into the run above or below it (or the
   left-of-Sell region), ending with an ellipsis when short. The shell measures
-  the visible band heading rows (one cell tall each) once with the cell. Inside
+  the band heading rows (one cell tall each) once with the cell; rows that are
+  off screen cut nothing. Inside
   its region the panel keeps the cell and those headings clear whenever a run
   holds a text line, even moving the resting panel off a heading the cell is not
   under; otherwise a retry ignoring the headings keeps the cell clear if a run

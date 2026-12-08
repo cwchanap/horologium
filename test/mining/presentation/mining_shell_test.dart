@@ -1498,7 +1498,10 @@ void main() {
     // the cell was far from it, and its runs were not bounded by the region:
     // a cell below the region pulled the panel down onto the Sell column, a
     // cell above it pulled the panel up onto Back, the cash chip and the cargo
-    // gauge. The panel stays inside its region and clear of all of them.
+    // gauge. The panel stays inside its region and clear of all of them. The
+    // two 360x640 cases scroll the map past its top (jumpTo does not clamp),
+    // so no player can reach them; they still pin the clamp for a cell below
+    // the region. The two 390x844 cases are reachable.
     for (final (config, cell, top, byMove) in [
       (configs[0], const MiningGridCell(1, 3), 384.0, false),
       (configs[0], const MiningGridCell(4, 6), 520.0, false),
