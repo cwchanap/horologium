@@ -174,9 +174,9 @@ class _MiningShellState extends State<MiningShell>
   /// the standard cyan panel.
   bool _messageMilestone = false;
 
-  /// On-screen rect of the cell a milestone message's rig just filled, which
-  /// the panel keeps clear of. Measured once when the message shows.
-  Rect? _messageAvoid;
+  /// What a milestone message's panel keeps clear of, measured once when the
+  /// message shows so a later scroll or refresh never moves the panel.
+  _MessageAvoid? _messageAvoid;
   int _messageSequence = 0;
   Timer? _messageTimer;
 
@@ -1365,9 +1365,7 @@ class _MiningShellState extends State<MiningShell>
             'Motherlode never runs dry.',
             milestone: true,
             // The rig that just arrived must stay visible, not sit under it.
-            avoid: placedCell == null
-                ? null
-                : miningGridCellRect(_gridSurfaceKey, placedCell),
+            avoid: _measureMessageAvoid(placedCell),
           );
         } else {
           final message = result.message ?? successMessage;
@@ -1405,11 +1403,30 @@ class _MiningShellState extends State<MiningShell>
     _showResult(message);
   }
 
+  /// Measures [cell] and the band heading rows on screen now; null without a
+  /// cell or before the map has laid out.
+  _MessageAvoid? _measureMessageAvoid(MiningGridCell? cell) {
+    final rect = cell == null
+        ? null
+        : miningGridCellRect(_gridSurfaceKey, cell);
+    if (rect == null) return null;
+    // A heading row that is off screen or outside a run cuts nothing from it.
+    final headings = [
+      for (final band in MiningBand.values)
+        ?miningGridCellRect(_gridSurfaceKey, MiningGridCell(0, band.labelRow)),
+    ]..sort((a, b) => a.top.compareTo(b.top));
+    return (cell: rect, headings: headings);
+  }
+
   /// Shows the shell's one pass-through result message. Every call replaces
   /// the visible message and restarts its single four-second expiry timer;
   /// there is no queue. The panel is IgnorePointer, so it never swallows a
   /// tap, and it has no entrance/exit animation.
-  void _showResult(String message, {bool milestone = false, Rect? avoid}) {
+  void _showResult(
+    String message, {
+    bool milestone = false,
+    _MessageAvoid? avoid,
+  }) {
     if (!mounted) return;
     _messageTimer?.cancel();
     setState(() {
@@ -1641,9 +1658,10 @@ class _MiningShellState extends State<MiningShell>
   /// cannot fit ends with an ellipsis instead of silently clipping.
   /// On Mine Site the panel starts below the first map row instead: under
   /// Back in portrait, under the first band heading in landscape, and left
-  /// of the depth-rail column in both. A commissioning message also moves
-  /// clear of the cell its rig just filled and of the band headings
-  /// ([_placeClearOf]).
+  /// of the depth-rail column in both. A commissioning message keeps the cell
+  /// its rig just filled and the band headings the map showed clear, measured
+  /// once with the cell, whenever a run in its region holds a text line, and
+  /// otherwise stays put ([_placeClearOf]).
   /// IgnorePointer keeps every tap flowing to the control beneath; the panel
   /// appears with no transition, so reduced motion needs no extra handling.
   Widget _buildResultPanel(MediaQueryData media) {
@@ -1842,8 +1860,9 @@ class _MiningShellState extends State<MiningShell>
         }
       }
     }
-    // The cell a milestone's rig just filled stays visible: a panel that would
-    // cover it moves clear of it (see [_placeClearOf]).
+    // The cell a milestone's rig just filled and the band headings stay
+    // visible: a panel that would cover one moves clear of it inside its
+    // region (see [_placeClearOf]).
     final avoid = _messageAvoid;
     if (avoid != null) {
       final runBottom = maxPanelHeight.isFinite
@@ -1930,21 +1949,22 @@ class _MiningShellState extends State<MiningShell>
     );
   }
 
-  /// Where a message panel goes so it does not hide [avoid] (the cell a rig
-  /// just filled): null when the first of [regions] already clears it, or
-  /// when no run beside it holds even one text line. Each region is the free
-  /// rectangle a panel may use. Inside one that [avoid] crosses, the runs
-  /// above and below the cell are candidates; the one showing the larger
-  /// share of the message wins, below before above and earlier regions first.
-  /// A region [avoid] misses entirely is a candidate as a whole. A short run
-  /// ends the message with an ellipsis. The panel also leaves the band
-  /// heading rows the map shows (one cell tall, measured like [avoid])
-  /// readable: a first region whose panel would cover one is not clear, and
-  /// every run is cut around them. When no heading-free run holds a text line
-  /// the search repeats with [avoidHeadings] false, so the message may then
-  /// cover a heading, as it never covers the cell.
+  /// Where a message panel goes so it does not hide [avoid]'s cell (the one a
+  /// rig just filled) or its band headings, always inside one of [regions]:
+  /// null when the first region already clears both, or when no run holds even
+  /// one text line (the panel then stays put). Each region is the free
+  /// rectangle a panel may use. Inside one that the cell crosses, the runs
+  /// above and below the cell are candidates, clamped to the region; the one
+  /// showing the larger share of the message wins, below before above and
+  /// earlier regions first. A region the cell misses entirely is a candidate
+  /// as a whole, so the resting panel also moves off a heading when the cell
+  /// is not under it. A short run ends the message with an ellipsis. Every run
+  /// is cut around the headings; a first region whose panel would cover one
+  /// is not clear. When no heading-free run holds a text line the search
+  /// repeats with [avoidHeadings] false, so the message may then cover a
+  /// heading but still clears the cell whenever a run holds a line.
   ({double left, double width, double top, double height})? _placeClearOf(
-    Rect avoid,
+    _MessageAvoid avoid,
     MediaQueryData media,
     List<({double left, double width, double top, double bottom})> regions, {
     bool avoidHeadings = true,
@@ -1957,25 +1977,18 @@ class _MiningShellState extends State<MiningShell>
           boldText: media.boldText,
         ) +
         MiningShell._panelVerticalChrome;
+    final cell = avoid.cell;
+    final headings = avoidHeadings ? avoid.headings : const <Rect>[];
     bool crosses(({double left, double width, double top, double bottom}) r) =>
-        avoid.left < r.left + r.width && avoid.right > r.left;
-    // A heading row off screen or outside a run cuts nothing from it.
-    final headings = [
-      if (avoidHeadings)
-        for (final band in MiningBand.values)
-          ?miningGridCellRect(
-            _gridSurfaceKey,
-            MiningGridCell(0, band.labelRow),
-          ),
-    ]..sort((a, b) => a.top.compareTo(b.top));
+        cell.left < r.left + r.width && cell.right > r.left;
     final first = regions.first;
     final restBottom = math.min(
       first.top + fullHeight(first.width),
       first.bottom,
     );
     if ((!crosses(first) ||
-            avoid.top >= restBottom ||
-            avoid.bottom <= first.top) &&
+            cell.top >= restBottom ||
+            cell.bottom <= first.top) &&
         !headings.any(
           (row) => row.top < restBottom && row.bottom > first.top,
         )) {
@@ -1993,10 +2006,14 @@ class _MiningShellState extends State<MiningShell>
             boldText: media.boldText,
           ) +
           MiningShell._panelVerticalChrome;
+      // Clamped to the region: a cell beyond it must not pull the panel out.
       final runs = crosses(region)
           ? [
-              (top: avoid.bottom + 4, bottom: region.bottom),
-              (top: region.top, bottom: avoid.top - 4),
+              (
+                top: math.max(cell.bottom + 4, region.top),
+                bottom: region.bottom,
+              ),
+              (top: region.top, bottom: math.min(cell.top - 4, region.bottom)),
             ]
           : [(top: region.top, bottom: region.bottom)];
       for (final run in [
@@ -2256,6 +2273,11 @@ class _MiningShellState extends State<MiningShell>
     );
   }
 }
+
+/// What a milestone message keeps clear of, in screen coordinates: the cell
+/// its rig just filled and the band heading rows the map shows (one cell tall
+/// each, top to bottom), all measured at the moment the message shows.
+typedef _MessageAvoid = ({Rect cell, List<Rect> headings});
 
 class _MiningDisplayNotifier extends ValueNotifier<MiningSave> {
   _MiningDisplayNotifier(super.value);
