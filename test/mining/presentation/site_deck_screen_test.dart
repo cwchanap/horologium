@@ -783,6 +783,8 @@ void main() {
       (Size(360, 640), 1.3),
       (Size(390, 844), 1.0),
       (Size(874, 402), 1.0),
+      // Narrowest plausible landscape phone at a large text scale.
+      (Size(568, 320), 1.3),
     ]) {
       testWidgets('tags commissioned cards and lights one pip per rig at '
           '${size.width.toInt()}x${size.height.toInt()} x$scale', (
@@ -836,18 +838,32 @@ void main() {
           findsOneWidget,
         );
 
-        // The tag, the resource pill and the pips never collide and stay
-        // inside the card, even with the longest resource name.
+        // The tag, the resource pill, the state chip and the pips never
+        // collide and stay inside the card, even with the longest resource
+        // name.
         final card = tester.getRect(
           find.byKey(const Key('site-card-titaniumHighlands')),
         );
         final rects = [
-          // Landscape cards carry the resource beside the name instead.
+          // Landscape cards carry the resource beside the name instead, and
+          // the state chip (the longest label, OPERATIONAL) top right.
           if (size.width < size.height)
             tester.getRect(
               find.byKey(
                 const Key('site-card-titaniumHighlands-resource-pill'),
               ),
+            )
+          else
+            tester.getRect(
+              find
+                  .ancestor(
+                    of: find.descendant(
+                      of: find.byKey(const Key('site-card-titaniumHighlands')),
+                      matching: find.text('OPERATIONAL'),
+                    ),
+                    matching: find.byType(Container),
+                  )
+                  .first,
             ),
           tester.getRect(find.byKey(const Key(tag))),
           tester.getRect(
