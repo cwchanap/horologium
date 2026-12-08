@@ -6333,6 +6333,48 @@ void main() {
         expect(ring, findsNothing);
       });
 
+      testWidgets('a refresh keeps the ring only while the rig stays idle', (
+        tester,
+      ) async {
+        final state = _idleBelowMotherlodeState();
+        final rigs = state.sites[MiningSiteId.landingBasin]!.rigPlacements;
+        final idle = _idleCellsInOrder(_siteView(state));
+        await _pumpMineSite(
+          tester,
+          view: _siteView(state),
+          dock: _dockView(state),
+        );
+        await tester.tap(find.byKey(const Key('mine-site-idle-hint')));
+        await tester.pump();
+        expectRingOn(tester, idle[1]);
+
+        // A refresh that leaves the rig idle keeps the ring.
+        await tester.pump(const Duration(milliseconds: 200));
+        await _pumpMineSite(
+          tester,
+          view: _siteView(state),
+          dock: _dockView(state),
+        );
+        expectRingOn(tester, idle[1]);
+
+        // The same rigs on refilled mines: the rig stays in its cell but is
+        // working, so a refresh must not leave the ring on it.
+        final refilled = _stateWith(
+          landing: _progress(
+            storedAmount: 10,
+            mines: _motherlodeHistory,
+            rigs: rigs,
+          ),
+        );
+        expect(_siteView(refilled).rigAt(idle[1])?.isIdle, isFalse);
+        await _pumpMineSite(
+          tester,
+          view: _siteView(refilled),
+          dock: _dockView(refilled),
+        );
+        expect(ring, findsNothing);
+      });
+
       testWidgets('leaves no timer behind when the screen goes away', (
         tester,
       ) async {
