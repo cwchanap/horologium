@@ -4186,12 +4186,9 @@ void main() {
   group('a return that produced nothing', () {
     // Both pockets are already dry with a T1 rig each, so every rig sits idle
     // before the player leaves and nothing is produced while away.
-    Future<void> leaveAndReturn(
-      WidgetTester tester, {
-      required Duration away,
+    Future<CountingMiningSaveRepository> saveIdleFleet({
       bool dry = true,
     }) async {
-      final clock = TestClock(_start);
       final repository = CountingMiningSaveRepository();
       final site = MiningContentRegistry.stellarMining().site(
         MiningSiteId.landingBasin,
@@ -4228,6 +4225,16 @@ void main() {
           },
         ),
       );
+      return repository;
+    }
+
+    Future<void> leaveAndReturn(
+      WidgetTester tester, {
+      required Duration away,
+      bool dry = true,
+    }) async {
+      final clock = TestClock(_start);
+      final repository = await saveIdleFleet(dry: dry);
       await pumpShell(tester, repository: repository, clock: clock);
 
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
@@ -4285,6 +4292,61 @@ void main() {
         away: const Duration(minutes: 10),
         dry: false,
       );
+
+      expect(find.byKey(const Key('offline-return-sheet')), findsNothing);
+    });
+
+    // A cold start has no pause/resume pair: the shell is created after the
+    // away interval and reads it from the saved anchor.
+    Future<void> coldStart(
+      WidgetTester tester, {
+      required Duration away,
+      bool dry = true,
+    }) async {
+      final repository = await saveIdleFleet(dry: dry);
+      await pumpShell(
+        tester,
+        repository: repository,
+        clock: TestClock(_start.add(away)),
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(
+        shellHandles(
+          tester,
+        ).controller.state.sites[MiningSiteId.landingBasin]!.storedAmount,
+        0,
+        reason: 'nothing was produced while away',
+      );
+    }
+
+    testWidgets('a cold start still lists the idle rigs and dry mines', (
+      tester,
+    ) async {
+      await coldStart(tester, away: const Duration(minutes: 10));
+
+      expect(find.byKey(const Key('offline-return-sheet')), findsOneWidget);
+      expect(find.text('Away\n10m'), findsOneWidget);
+      expect(find.byKey(const Key('offline-return-needs-you')), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('offline-return-needs-landingBasin')),
+          matching: find.text('2 rigs idle · 2 mines dry'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Credited'), findsNothing);
+    });
+
+    testWidgets('a cold start under five minutes stays hidden', (tester) async {
+      await coldStart(tester, away: const Duration(minutes: 3));
+
+      expect(find.byKey(const Key('offline-return-sheet')), findsNothing);
+    });
+
+    testWidgets('a healthy cold start that produced nothing stays hidden', (
+      tester,
+    ) async {
+      await coldStart(tester, away: const Duration(minutes: 10), dry: false);
 
       expect(find.byKey(const Key('offline-return-sheet')), findsNothing);
     });
