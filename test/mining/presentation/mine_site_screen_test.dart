@@ -6528,6 +6528,8 @@ void main() {
   testWidgets('portrait large text keeps the cash chip clear of Back', (
     tester,
   ) async {
+    // Only fixed-chrome overflows at this accessibility scale are tolerated.
+    swallowOnlyFixedChromeOverflows();
     final leftCell = _cellForDeposit(_leftPocket);
     final state = _stateWith(
       landing: _progress(
@@ -6545,10 +6547,6 @@ void main() {
       view: _siteView(state, content: _finiteContent),
       dock: _dockView(state),
     );
-
-    // Fixed-height hex and dock controls overflow at this accessibility scale;
-    // this regression isolates the cash/back collision being tested here.
-    while (tester.takeException() != null) {}
 
     final cash = tester.getRect(find.byKey(const Key('mining-cash-chip')));
     final back = tester.getRect(find.byKey(const Key('mine-site-back')));
