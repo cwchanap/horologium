@@ -8306,30 +8306,35 @@ void main() {
       DateTime accruedAt() =>
           shellHandles(tester).controller.state.lastAccruedAtUtc;
 
-      // Land just after a one-second tick, so the next one is ~1 s away.
+      // Land just after a one-second tick (the loop ends within 20 ms of it),
+      // then wait 0.75 s: the next tick falls ~0.25 s into the press below.
       clock.now = clock.now.add(const Duration(seconds: 2));
       final landed = accruedAt();
       while (accruedAt() == landed) {
         await tester.pump(const Duration(milliseconds: 20));
       }
-      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 750));
 
-      // The press lands ~0.5 s into the second, so the tick falls inside the
-      // 500 ms hold. Hold with no movement for 0.55 s in total.
       clock.now = clock.now.add(const Duration(seconds: 1));
       final beforeHold = accruedAt();
       final gesture = await tester.startGesture(
         _gridCellPoint(tester, landingRigCell),
         pointer: 94,
       );
-      await tester.pump(const Duration(milliseconds: 250));
-      await tester.pump(const Duration(milliseconds: 300));
 
+      // At 0.3 s the tick has fired and a frame has rebuilt the map, still
+      // 0.2 s short of the 500 ms deadline, so the hold has not lifted yet.
+      await tester.pump(const Duration(milliseconds: 300));
       expect(
         accruedAt(),
         isNot(beforeHold),
         reason: 'the one-second refresh must land during the hold',
       );
+      expect(_dragMineSite(tester).dragSource, isNull);
+      expect(find.byKey(const Key('mining-rig-drag-ghost')), findsNothing);
+
+      // Past the deadline the hold that survived the refresh lifts the rig.
+      await tester.pump(const Duration(milliseconds: 300));
       expect(_dragMineSite(tester).dragSource, isNotNull);
       expect(_dragMineSite(tester).view.movingFrom, landingRigCell);
       expect(find.byKey(const Key('mining-rig-drag-ghost')), findsOneWidget);
