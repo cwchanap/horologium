@@ -1642,7 +1642,8 @@ class _MiningShellState extends State<MiningShell>
   /// On Mine Site the panel starts below the first map row instead: under
   /// Back in portrait, under the first band heading in landscape, and left
   /// of the depth-rail column in both. A commissioning message also moves
-  /// clear of the cell its rig just filled ([_placeClearOf]).
+  /// clear of the cell its rig just filled and of the band headings
+  /// ([_placeClearOf]).
   /// IgnorePointer keeps every tap flowing to the control beneath; the panel
   /// appears with no transition, so reduced motion needs no extra handling.
   Widget _buildResultPanel(MediaQueryData media) {
@@ -1936,12 +1937,18 @@ class _MiningShellState extends State<MiningShell>
   /// above and below the cell are candidates; the one showing the larger
   /// share of the message wins, below before above and earlier regions first.
   /// A region [avoid] misses entirely is a candidate as a whole. A short run
-  /// ends the message with an ellipsis.
+  /// ends the message with an ellipsis. The panel also leaves the band
+  /// heading rows the map shows (one cell tall, measured like [avoid])
+  /// readable: a first region whose panel would cover one is not clear, and
+  /// every run is cut around them. When no heading-free run holds a text line
+  /// the search repeats with [avoidHeadings] false, so the message may then
+  /// cover a heading, as it never covers the cell.
   ({double left, double width, double top, double height})? _placeClearOf(
     Rect avoid,
     MediaQueryData media,
-    List<({double left, double width, double top, double bottom})> regions,
-  ) {
+    List<({double left, double width, double top, double bottom})> regions, {
+    bool avoidHeadings = true,
+  }) {
     double fullHeight(double width) =>
         MiningShell.measureMessageHeight(
           _message!,
@@ -1952,11 +1959,26 @@ class _MiningShellState extends State<MiningShell>
         MiningShell._panelVerticalChrome;
     bool crosses(({double left, double width, double top, double bottom}) r) =>
         avoid.left < r.left + r.width && avoid.right > r.left;
+    // A heading row off screen or outside a run cuts nothing from it.
+    final headings = [
+      if (avoidHeadings)
+        for (final band in MiningBand.values)
+          ?miningGridCellRect(
+            _gridSurfaceKey,
+            MiningGridCell(0, band.labelRow),
+          ),
+    ]..sort((a, b) => a.top.compareTo(b.top));
     final first = regions.first;
-    if (!crosses(first) ||
-        avoid.top >=
-            math.min(first.top + fullHeight(first.width), first.bottom) ||
-        avoid.bottom <= first.top) {
+    final restBottom = math.min(
+      first.top + fullHeight(first.width),
+      first.bottom,
+    );
+    if ((!crosses(first) ||
+            avoid.top >= restBottom ||
+            avoid.bottom <= first.top) &&
+        !headings.any(
+          (row) => row.top < restBottom && row.bottom > first.top,
+        )) {
       return null;
     }
     ({double left, double width, double top, double height})? best;
@@ -1977,7 +1999,9 @@ class _MiningShellState extends State<MiningShell>
               (top: region.top, bottom: avoid.top - 4),
             ]
           : [(top: region.top, bottom: region.bottom)];
-      for (final run in runs) {
+      for (final run in [
+        for (final run in runs) ..._cutAround(run, headings),
+      ]) {
         final height = run.bottom - run.top;
         final share = math.min(1.0, height / full);
         if (height >= oneLine && share > bestShare) {
@@ -1991,7 +2015,26 @@ class _MiningShellState extends State<MiningShell>
         }
       }
     }
-    return best;
+    return best ??
+        (avoidHeadings
+            ? _placeClearOf(avoid, media, regions, avoidHeadings: false)
+            : null);
+  }
+
+  /// The parts of vertical [run] left between [rows] (sorted top to bottom),
+  /// each kept 4dp clear of the row, in the order they appear.
+  static List<({double top, double bottom})> _cutAround(
+    ({double top, double bottom}) run,
+    List<Rect> rows,
+  ) {
+    var top = run.top;
+    final gaps = <({double top, double bottom})>[];
+    for (final row in rows) {
+      if (row.bottom + 4 <= top || row.top - 4 >= run.bottom) continue;
+      gaps.add((top: top, bottom: row.top - 4));
+      top = row.bottom + 4;
+    }
+    return [...gaps, (top: top, bottom: run.bottom)];
   }
 
   /// Top chrome the open Mine Site's idle hint strip consumes, so the result
