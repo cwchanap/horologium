@@ -122,7 +122,9 @@ class OfflineReturnSheet extends StatelessWidget {
                           child: _reports(needs, framed: false),
                         ),
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 8),
+                      _nextAction(needs),
+                      const SizedBox(height: 10),
                       _continueAction(context),
                     ],
                   ),
@@ -172,21 +174,7 @@ class OfflineReturnSheet extends StatelessWidget {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: Text(
-                              needs.any((need) => need.idleRigs > 0)
-                                  ? 'Next: move idle rigs to a working mine, '
-                                        'then sell.'
-                                  : 'Next: sell cargo, or fill a free cell.',
-                              key: const Key('offline-return-next-action'),
-                              style: const TextStyle(
-                                fontFamily: 'IBM Plex Mono',
-                                color: Colors.white60,
-                                fontSize: 11,
-                              ),
-                            ),
-                          ),
+                          _nextAction(needs),
                           const SizedBox(height: 18),
                           _continueAction(context),
                         ],
@@ -279,6 +267,21 @@ class OfflineReturnSheet extends StatelessWidget {
         ),
       ],
     ],
+  );
+
+  Widget _nextAction(List<_SiteNeed> needs) => Align(
+    alignment: Alignment.centerLeft,
+    child: Text(
+      needs.any((need) => need.idleRigs > 0)
+          ? 'Next: move idle rigs to a working mine, then sell.'
+          : 'Next: sell cargo, or fill a free cell.',
+      key: const Key('offline-return-next-action'),
+      style: const TextStyle(
+        fontFamily: 'IBM Plex Mono',
+        color: Colors.white60,
+        fontSize: 11,
+      ),
+    ),
   );
 
   Widget _continueAction(BuildContext context) {
