@@ -162,8 +162,11 @@ migration.
   a run beside it holds a text line, else it stays put: the shell measures that
   cell once through the map's surface key (`miningGridCellRect`) when it shows
   the message, and the panel moves into the run above or below it (or the
-  left-of-Sell region), ending with an ellipsis when short. Leaving the site
-  drops the cell; other messages keep their fixed placement.
+  left-of-Sell region), ending with an ellipsis when short. That run also
+  avoids the visible band heading rows (measured the same way, one cell tall
+  each), so the message leaves a heading readable; only when no heading-free
+  run holds a text line may it cover one, and it never covers the cell.
+  Leaving the site drops the cell; other messages keep their fixed placement.
 
 Do not add a second state owner, direct widget/repository writes, a parallel
 mutation path, or a speculative processing/sink/currency layer.
