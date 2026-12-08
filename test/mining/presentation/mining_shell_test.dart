@@ -1344,6 +1344,63 @@ void main() {
       );
     }
 
+    /// No band heading the map shows is covered by the panel.
+    void expectBandHeadingsClear(WidgetTester tester) {
+      final screen = Offset.zero & tester.view.physicalSize;
+      var headings = 0;
+      for (final band in MiningBand.values) {
+        final label = find.byKey(Key('mining-band-label-${band.name}'));
+        if (tester.getRect(label).overlaps(screen)) {
+          headings++;
+          expectPanelClearOf(tester, label);
+        }
+      }
+      expect(headings, greaterThan(0), reason: 'a heading must be on screen');
+    }
+
+    ScrollPosition gridScrollPosition(WidgetTester tester) => tester
+        .state<ScrollableState>(
+          find
+              .descendant(
+                of: find.byKey(const Key('mining-grid-map')),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        )
+        .position;
+
+    /// Scrolls the map so [cell]'s top edge sits at [top] on screen.
+    Future<void> scrollGridCellTopTo(
+      WidgetTester tester,
+      MiningGridCell cell,
+      double top,
+    ) async {
+      final frame = find.byKey(const Key('mining-grid-initial-frame-opacity'));
+      for (var i = 0; i < 2; i++) {
+        if (tester.widget<Opacity>(frame).opacity == 1) break;
+        await tester.pump();
+      }
+      final position = gridScrollPosition(tester);
+      position.jumpTo(position.pixels + gridCellRect(tester, cell).top - top);
+      await tester.pump();
+      expect(gridCellRect(tester, cell).top, closeTo(top, 1));
+    }
+
+    Future<void> placeRig(
+      WidgetTester tester,
+      MiningGridCell cell, {
+      required bool byMove,
+    }) async {
+      if (byMove) {
+        final source = _dragPlacedSource(tester, landingRigCell);
+        await _dragBegin(tester, source);
+        await _dragDropCell(tester, source, cell);
+      } else {
+        await tester.tapAt(gridCellRect(tester, cell).center);
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+    }
+
     for (final cell in cells) {
       for (final config in configs) {
         for (final (anchor, where) in const [
@@ -1433,16 +1490,68 @@ void main() {
         }
 
         expectPanelClearOfCellAndChrome(tester, cell);
-        final screen = Offset.zero & tester.view.physicalSize;
-        var headings = 0;
-        for (final band in MiningBand.values) {
-          final label = find.byKey(Key('mining-band-label-${band.name}'));
-          if (tester.getRect(label).overlaps(screen)) {
-            headings++;
-            expectPanelClearOf(tester, label);
-          }
-        }
-        expect(headings, greaterThan(0), reason: 'a heading must be on screen');
+        expectBandHeadingsClear(tester);
+      });
+    }
+
+    // The search used to run for a heading under the resting panel even when
+    // the cell was far from it, and its runs were not bounded by the region:
+    // a cell below the region pulled the panel down onto the Sell column, a
+    // cell above it pulled the panel up onto Back, the cash chip and the cargo
+    // gauge. The panel stays inside its region and clear of all of them.
+    for (final (config, cell, top, byMove) in [
+      (configs[0], const MiningGridCell(1, 3), 384.0, false),
+      (configs[0], const MiningGridCell(4, 6), 520.0, false),
+      (configs[1], const MiningGridCell(1, 3), 128.0, false),
+      (configs[1], const MiningGridCell(1, 3), 128.0, true),
+    ]) {
+      testWidgets('after a ${byMove ? 'move' : 'deploy'} onto $cell with its '
+          'top at $top the message stays clear of the chrome and headings at '
+          '${config.size} ${config.padding}', (tester) async {
+        await openWithMotherlode(
+          tester,
+          byMove: byMove,
+          size: config.size,
+          padding: config.padding,
+        );
+        await scrollGridCellTopTo(tester, cell, top);
+        await placeRig(tester, cell, byMove: byMove);
+
+        expectPanelClearOfCellAndChrome(tester, cell);
+        expectBandHeadingsClear(tester);
+      });
+    }
+
+    // The cell is measured once when the message shows; the headings are too,
+    // so a player scrolling while it is up does not make the one-second
+    // refresh move it.
+    for (final (config, byMove) in [(configs[1], true), (configs[3], false)]) {
+      testWidgets('scrolling the map while the message shows does not move it '
+          'after a ${byMove ? 'move' : 'deploy'} at ${config.size} '
+          '${config.padding}', (tester) async {
+        await openWithMotherlode(
+          tester,
+          byMove: byMove,
+          size: config.size,
+          padding: config.padding,
+        );
+        const cell = MiningGridCell(4, 6);
+        await scrollGridCellInBand(tester, cell, 0);
+        await placeRig(tester, cell, byMove: byMove);
+        expectPanelClearOfCellAndChrome(tester, cell);
+        final shown = tester.getRect(_resultPanel);
+
+        final position = gridScrollPosition(tester);
+        final before = position.pixels;
+        position.jumpTo(
+          before + 30 <= position.maxScrollExtent ? before + 30 : before - 30,
+        );
+        await tester.pump();
+        expect(position.pixels, isNot(before), reason: 'the map must scroll');
+        // The shell's one-second foreground refresh rebuilds the panel.
+        await tester.pump(const Duration(milliseconds: 1100));
+        expect(find.text(message), findsOneWidget);
+        expect(tester.getRect(_resultPanel), shown);
       });
     }
 
