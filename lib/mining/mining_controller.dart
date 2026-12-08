@@ -73,11 +73,16 @@ class MiningController {
   OfflineProductionSummary? _pendingReturnSummary;
 
   Future<void> initialize() async {
-    final loaded = await repository.load(nowUtc: _nowUtc().toUtc());
+    // One clock sample anchors both a fresh state and its accrual, so a
+    // missing or recovered save never reports an away interval.
+    final now = _nowUtc().toUtc();
+    final loaded = await repository.load(nowUtc: now);
     recoveredFromInvalidSave = loaded.recoveredFromInvalidSave;
-    final accrued = simulation.accrue(loaded.state, _nowUtc().toUtc());
+    final accrued = simulation.accrue(loaded.state, now);
     _state = accrued.state;
-    if (accrued.summary.totalProduced > 0) {
+    // Forward any positive away interval, even one that produced nothing: the
+    // shell decides whether it is long enough or needs the player.
+    if (accrued.summary.elapsedAway > Duration.zero) {
       _pendingReturnSummary = accrued.summary;
     }
     // Persist the freshly constructed initial or recovered state so a quick

@@ -340,7 +340,8 @@ clock-based and deterministic. The offline-return sheet only surfaces for an
 away interval of at least five minutes; shorter absences accrue silently. A
 foreground return that produced nothing still surfaces it when a site needs the
 player (`OfflineReturnSheet.needsAttention`, headed "Away" instead of
-"Credited"); a cold start has a summary only when something was produced. It
+"Credited"); a cold start does the same under the same five-minute rule,
+because initialization forwards any positive away interval to the shell. It
 adds a "Needs you" block listing each unlocked site with idle rigs, dry mines or
 a band that opened while away (`OfflineProductionSummary.openedBands`, the
 deepest band whose `SiteMiningLayout.openBandsOf` depth grew inside the window),
