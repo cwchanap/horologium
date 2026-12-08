@@ -445,6 +445,51 @@ void main() {
       },
     );
 
+    test(
+      'a cold start after time away keeps a zero-production summary',
+      () async {
+        await MiningSaveRepository().save(
+          MiningSave.initial(nowUtc: clock.now),
+        );
+        clock.now = clock.now.add(const Duration(minutes: 10));
+        final controller = MiningController(
+          content: MiningContentRegistry.stellarMining(),
+          repository: MiningSaveRepository(),
+          nowUtc: clock.call,
+        );
+
+        await controller.initialize();
+
+        final summary = controller.takePendingReturnSummary();
+        expect(summary, isNotNull);
+        expect(summary!.elapsedAway, const Duration(minutes: 10));
+        expect(summary.totalProduced, 0);
+        expect(controller.takePendingReturnSummary(), isNull);
+      },
+    );
+
+    test('a missing or recovered save has no return summary', () async {
+      final fresh = MiningController(
+        content: MiningContentRegistry.stellarMining(),
+        repository: MiningSaveRepository(),
+        nowUtc: clock.call,
+      );
+      await fresh.initialize();
+      expect(fresh.takePendingReturnSummary(), isNull);
+
+      SharedPreferences.setMockInitialValues({
+        MiningSaveRepository.saveKey: '{invalid',
+      });
+      final recovered = MiningController(
+        content: MiningContentRegistry.stellarMining(),
+        repository: MiningSaveRepository(),
+        nowUtc: clock.call,
+      );
+      await recovered.initialize();
+      expect(recovered.recoveredFromInvalidSave, isTrue);
+      expect(recovered.takePendingReturnSummary(), isNull);
+    });
+
     test('refresh accrues in memory without persisting', () async {
       final repository = CountingMiningSaveRepository();
       final controller = await controllerOver(
