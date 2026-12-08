@@ -1489,6 +1489,70 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    // The block's border (1) and padding (14) sit inside its rect.
+    Rect innerOf(WidgetTester tester) => tester
+        .getRect(find.byKey(const Key('offline-return-needs-you')))
+        .deflate(15);
+
+    Rect rowText(WidgetTester tester, String siteKey, String text) =>
+        tester.getRect(
+          find.descendant(
+            of: find.byKey(Key('offline-return-needs-$siteKey')),
+            matching: find.text(text),
+          ),
+        );
+
+    testWidgets('a row that fits one line pins its detail to the right edge', (
+      tester,
+    ) async {
+      await pumpSheet(
+        tester,
+        const Size(390, 844),
+        summary: idleSummary,
+        state: idleState(),
+      );
+      await tester.ensureVisible(
+        find.byKey(const Key('offline-return-needs-you')),
+      );
+      await tester.pump();
+      final inner = innerOf(tester);
+      final name = rowText(tester, 'carbonRidge', 'Carbon Ridge');
+      final detail = rowText(tester, 'carbonRidge', '1 mine dry');
+      expect(name.left, moreOrLessEquals(inner.left, epsilon: .01));
+      expect(detail.right, moreOrLessEquals(inner.right, epsilon: .01));
+      // Same line: the detail sits beside the name, not under it.
+      expect(detail.left, greaterThan(name.right));
+      expect(detail.top, lessThan(name.bottom));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a row that cannot fit one line drops its detail below the '
+        'name at 360x640 and scale 1.3', (tester) async {
+      await pumpSheet(
+        tester,
+        const Size(360, 640),
+        summary: idleSummary,
+        state: idleState(),
+        textScale: 1.3,
+      );
+      await tester.ensureVisible(
+        find.byKey(const Key('offline-return-needs-you')),
+      );
+      await tester.pump();
+      final inner = innerOf(tester);
+      final name = rowText(tester, 'landingBasin', 'Landing Basin');
+      final detail = rowText(
+        tester,
+        'landingBasin',
+        '2 rigs idle · 2 mines dry · seams opened',
+      );
+      expect(name.left, moreOrLessEquals(inner.left, epsilon: .01));
+      expect(detail.top, greaterThanOrEqualTo(name.bottom));
+      expect(detail.left, greaterThanOrEqualTo(inner.left));
+      expect(detail.right, lessThanOrEqualTo(inner.right + .01));
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('the Next line points at idle rigs before selling', (
       tester,
     ) async {
