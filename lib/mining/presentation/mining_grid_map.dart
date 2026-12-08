@@ -1692,7 +1692,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
                                           ),
                                         ),
                                       if (_idleHighlight case final cell?
-                                          when view.rigAt(cell) != null)
+                                          when view.rigAt(cell)?.isIdle == true)
                                         Positioned(
                                           left: cell.x * miningGridCellSize,
                                           top: cell.y * miningGridCellSize,
