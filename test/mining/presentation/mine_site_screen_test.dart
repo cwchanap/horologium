@@ -5669,6 +5669,57 @@ void main() {
       }
     }
 
+    testWidgets(
+      'a heading beside both Sell and the compact rail keeps the widest span '
+      'at 480x350 with a 60dp left inset',
+      (tester) async {
+        final state = _stateWith(landing: _progress(commissioned: true));
+        await _pumpMineSite(
+          tester,
+          size: const Size(480, 350),
+          padding: const EdgeInsets.only(left: 60),
+          view: _siteView(state),
+          dock: _dockView(state),
+          textScale: 1,
+        );
+        final buttons = [
+          for (final band in MiningBand.values)
+            tester.getRect(find.byKey(Key('mining-depth-rail-${band.name}'))),
+        ];
+        final position = _scrollPosition(tester);
+        var bothRows = 0;
+        for (var px = 0.0; px <= position.maxScrollExtent; px += 20) {
+          position.jumpTo(px);
+          await tester.pump();
+          final sell = _sellControlRect(tester);
+          for (final band in MiningBand.values) {
+            final row = tester.getRect(
+              find.byKey(Key('mining-band-label-${band.name}')),
+            );
+            if (!row.overlaps(sell) || !buttons.any(row.overlaps)) continue;
+            bothRows++;
+            final text = tester.getRect(
+              find.descendant(
+                of: find.byKey(Key('mining-band-label-${band.name}')),
+                matching: find.byType(Text),
+              ),
+            );
+            // Sell and the rail leave no gap here, so the free space is the
+            // strip right of Sell or the one left of the rail.
+            final reason = '${band.name} heading $text at $px, Sell $sell';
+            expect(text.isFinite, isTrue, reason: reason);
+            expect(text.width, greaterThan(60), reason: reason);
+            expect(text.overlaps(sell), isFalse, reason: reason);
+            for (final button in buttons) {
+              expect(text.overlaps(button), isFalse, reason: '$reason $button');
+            }
+          }
+        }
+        expect(bothRows, greaterThan(0), reason: 'a row met Sell and the rail');
+        expect(tester.takeException(), isNull);
+      },
+    );
+
     for (final landscape in const [false, true]) {
       testWidgets(
         'the ${landscape ? 'landscape' : 'portrait'} scrim sits under '

@@ -1140,11 +1140,47 @@ class _MiningGridMapState extends State<MiningGridMap> {
         band.labelRow * miningGridCellSize * scale;
     final rowBottom = rowTop + miningGridCellSize * scale;
     if (rowBottom <= rail.top || rowTop >= rail.top + rail.height) return base;
+    final sceneRight = _sceneLeft + miningGridSceneWidth * scale;
+    final railRight = rail.left + rail.width;
+    final sell = _sellSpanBesideHeading(band, viewportHeight);
+    if (sell != null && rail.left < sceneRight && railRight > _sceneLeft) {
+      // The Sell column and the rail both cover this row. Layering their
+      // one-sided reservations can leave no text width, so take the widest
+      // span the two leave free and pad only against what borders it.
+      final obstacles = [
+        (left: sell.left, right: sell.right, pad: 2.0),
+        (left: rail.left, right: railRight, pad: 4.0),
+        // Sentinel so the span after the last obstacle is considered too.
+        (left: sceneRight, right: sceneRight, pad: 0.0),
+      ]..sort((a, b) => a.left.compareTo(b.left));
+      var cursor = _sceneLeft;
+      var cursorPad = 0.0;
+      var best = (left: cursor, right: cursor, leftPad: 0.0, rightPad: 0.0);
+      var bestWidth = double.negativeInfinity;
+      for (final obstacle in obstacles) {
+        final right = math.min(obstacle.left, sceneRight);
+        if (right - cursor > bestWidth) {
+          bestWidth = right - cursor;
+          best = (
+            left: cursor,
+            right: right,
+            leftPad: cursorPad,
+            rightPad: obstacle.pad,
+          );
+        }
+        if (obstacle.right > cursor) {
+          cursor = obstacle.right;
+          cursorPad = obstacle.pad;
+        }
+      }
+      return EdgeInsets.only(
+        left: (best.left - _sceneLeft) / scale + best.leftPad,
+        right: (sceneRight - best.right) / scale + best.rightPad,
+      );
+    }
     // A heading row beside the depth rail keeps its text on the wider free
     // side of it: left of the right-edge column, right of a compact row that
     // starts at the left edge.
-    final sceneRight = _sceneLeft + miningGridSceneWidth * scale;
-    final railRight = rail.left + rail.width;
     if (sceneRight - railRight > rail.left - _sceneLeft) {
       final reserve = (railRight - _sceneLeft) / scale + 4;
       if (reserve <= base.left) return base;
@@ -1156,38 +1192,47 @@ class _MiningGridMapState extends State<MiningGridMap> {
   }
 
   EdgeInsets _sellClearInsets(MiningBand band, double viewportHeight) {
+    final sell = _sellSpanBesideHeading(band, viewportHeight);
+    if (sell == null) return const EdgeInsets.symmetric(horizontal: 10);
+    final scale = _sceneScale;
+    final sceneRight = _sceneLeft + miningGridSceneWidth * scale;
+    final leftFree = sell.left - _sceneLeft;
+    final rightFree = sceneRight - sell.right;
+    if (rightFree >= leftFree) {
+      return EdgeInsets.only(left: (sell.right - _sceneLeft) / scale + 2);
+    }
+    return EdgeInsets.only(right: (sceneRight - sell.left) / scale + 2);
+  }
+
+  /// The Sell column's screen-x span inside the scene when [band]'s heading
+  /// row reaches the bottom chrome band, else null. A Sell entirely outside
+  /// the scene (wide desktop, or a very narrow phone) leaves the heading the
+  /// whole scene.
+  ({double left, double right})? _sellSpanBesideHeading(
+    MiningBand band,
+    double viewportHeight,
+  ) {
     final sellLeft = widget.bandLabelClearLeft;
     final sellRight = widget.bandLabelClearRight;
     if (sellLeft == null ||
         sellRight == null ||
         !_scrollController.hasClients) {
-      return const EdgeInsets.symmetric(horizontal: 10);
+      return null;
     }
     final scale = _sceneScale;
-    if (scale <= 0) return const EdgeInsets.symmetric(horizontal: 10);
+    if (scale <= 0) return null;
     final rowTop =
         widget.viewportInsets.top -
         _scrollController.position.pixels +
         band.labelRow * miningGridCellSize * scale;
     final rowBottom = rowTop + miningGridCellSize * scale;
     if (rowBottom <= viewportHeight - widget.viewportInsets.bottom) {
-      return const EdgeInsets.symmetric(horizontal: 10);
+      return null;
     }
     final sceneRight = _sceneLeft + miningGridSceneWidth * scale;
-    // Intersect the actual Sell span with the scene. A Sell entirely outside
-    // the scene (wide desktop, or a very narrow phone) leaves the heading the
-    // whole scene; never produce a negative padding.
-    final overlapLeft = math.max(sellLeft, _sceneLeft);
-    final overlapRight = math.min(sellRight, sceneRight);
-    if (overlapLeft >= overlapRight) {
-      return const EdgeInsets.symmetric(horizontal: 10);
-    }
-    final leftFree = overlapLeft - _sceneLeft;
-    final rightFree = sceneRight - overlapRight;
-    if (rightFree >= leftFree) {
-      return EdgeInsets.only(left: (overlapRight - _sceneLeft) / scale + 2);
-    }
-    return EdgeInsets.only(right: (sceneRight - overlapLeft) / scale + 2);
+    final left = math.max(sellLeft, _sceneLeft);
+    final right = math.min(sellRight, sceneRight);
+    return left < right ? (left: left, right: right) : null;
   }
 
   /// Four depth-rail targets on the viewport's right edge, or below the grid
