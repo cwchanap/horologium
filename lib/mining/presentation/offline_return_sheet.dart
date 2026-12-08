@@ -435,31 +435,35 @@ class OfflineReturnSheet extends StatelessWidget {
             key: Key('offline-return-needs-${need.siteId.name}'),
             padding: const EdgeInsets.only(top: 8),
             // The detail drops below the name instead of overflowing when a
-            // narrow screen or a large text scale cannot hold both.
-            child: Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 12,
-              runSpacing: 2,
-              children: [
-                Text(
-                  need.name,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
+            // narrow screen or a large text scale cannot hold both. The full
+            // width is what lets spaceBetween push it to the right edge.
+            child: SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 12,
+                runSpacing: 2,
+                children: [
+                  Text(
+                    need.name,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
-                ),
-                Text(
-                  need.detail,
-                  style: const TextStyle(
-                    fontFamily: 'IBM Plex Mono',
-                    color: MiningTheme.warning,
-                    fontSize: 11,
-                    height: 1.35,
+                  Text(
+                    need.detail,
+                    style: const TextStyle(
+                      fontFamily: 'IBM Plex Mono',
+                      color: MiningTheme.warning,
+                      fontSize: 11,
+                      height: 1.35,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
       ],
