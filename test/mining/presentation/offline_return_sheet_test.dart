@@ -1553,22 +1553,24 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('the Next line points at idle rigs before selling', (
-      tester,
-    ) async {
-      await pumpSheet(
-        tester,
-        const Size(390, 844),
-        summary: idleSummary,
-        state: idleState(),
-      );
-      expect(
-        tester
-            .widget<Text>(find.byKey(const Key('offline-return-next-action')))
-            .data,
-        'Next: move idle rigs to a working mine, then sell.',
-      );
-    });
+    for (final size in const [Size(390, 844), Size(874, 402)]) {
+      testWidgets('the Next line points at idle rigs before selling at '
+          '${size.width.toInt()}x${size.height.toInt()}', (tester) async {
+        await pumpSheet(tester, size, summary: idleSummary, state: idleState());
+        expect(
+          tester
+              .widget<Text>(find.byKey(const Key('offline-return-next-action')))
+              .data,
+          'Next: move idle rigs to a working mine, then sell.',
+        );
+        final next = tester.getRect(
+          find.byKey(const Key('offline-return-next-action')),
+        );
+        expect(next.right, lessThanOrEqualTo(size.width));
+        expect(next.bottom, lessThanOrEqualTo(size.height));
+        expect(tester.takeException(), isNull);
+      });
+    }
 
     testWidgets('dry mines without idle rigs keep the sell Next line', (
       tester,
