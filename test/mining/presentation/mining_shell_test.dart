@@ -1858,23 +1858,36 @@ void main() {
     tester,
   ) async {
     final repository = CountingMiningSaveRepository();
-    // A commissioned landing keeps the Motherlode band open, so a T5 placed
-    // on it survives save validation: the noncurrent T5 that flips the
-    // default Spawn offer to T2.
+    // The noncurrent T5 sits on another active-planet site (not the Landing
+    // Basin this test opens): Carbon Ridge is unlocked with an open
+    // Motherlode band, so the placement survives save validation and the
+    // offer flip must scan the whole planet, not the open site.
     final base = deployedLandingState(_start);
     await repository.save(
       base.copyWith(
         sites: {
           ...base.sites,
-          MiningSiteId.landingBasin: base.sites[MiningSiteId.landingBasin]!
+          MiningSiteId.carbonRidge: base.sites[MiningSiteId.carbonRidge]!
               .copyWith(
+                unlocked: true,
+                commissioned: true,
+                mines: commissionedMineHistory(),
                 rigPlacements: [
                   MiningRigPlacement(
                     tier: RigTier.t5,
-                    cell: _landingMotherlodeCell,
+                    cell: motherlodeDeployCell(MiningSiteId.carbonRidge),
                   ),
                 ],
               ),
+        },
+        // B2 holds a T2: if spawn-selection protection broke, tapping it
+        // could merge with the spawned T2.
+        docks: {
+          ...base.docks,
+          MiningPlanetId.homeworld: {
+            ...base.docks[MiningPlanetId.homeworld]!,
+            DockBayId.b2: RigTier.t2,
+          },
         },
       ),
     );
@@ -1900,22 +1913,44 @@ void main() {
     var state = shellHandles(tester).controller.state;
     expect(state.cash, 50);
     // First free bay: deployedLandingState emptied b1 (its rig's origin
-    // bay); b2 still holds the starter T1.
+    // bay); b2 holds the fixture's same-tier T2.
     expect(state.docks[MiningPlanetId.homeworld]![DockBayId.b1], RigTier.t2);
     expect(find.text('T2 rig spawned.'), findsOneWidget);
     expect(audio.count(GameSound.rig), 1);
 
-    // The spawned selection offers no tap merge; the next cell tap deploys
-    // the T2 straight away.
+    // The spawned selection offers no tap merge, not even against the
+    // same-tier T2 in B2: tapping B2 selects it instead of merging.
     expect(
       find.bySemanticsLabel('Dock bay B2: Merge with selected bay.'),
       findsNothing,
     );
+    final saves = repository.saveCount;
+    await tester.tap(find.byKey(const ValueKey<String>('b2')));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(
+      find.bySemanticsLabel('Dock bay B2: Selected T2 rig.'),
+      findsOneWidget,
+    );
+    expect(find.text('Rigs merged.'), findsNothing);
+    expect(repository.saveCount, saves);
+    expect(
+      shellHandles(tester).controller.state.docks[MiningPlanetId.homeworld]!,
+      {
+        DockBayId.b1: RigTier.t2,
+        DockBayId.b2: RigTier.t2,
+        DockBayId.b3: null,
+        DockBayId.b4: null,
+      },
+    );
+
+    // With B2 now selected, the cell tap deploys that T2 and leaves the
+    // spawned T2 docked in B1.
     await tapGridCell(tester, _freeLandingDeployCell);
     await tester.pump(const Duration(milliseconds: 300));
 
     state = shellHandles(tester).controller.state;
-    expect(state.docks[MiningPlanetId.homeworld]![DockBayId.b1], isNull);
+    expect(state.docks[MiningPlanetId.homeworld]![DockBayId.b1], RigTier.t2);
+    expect(state.docks[MiningPlanetId.homeworld]![DockBayId.b2], isNull);
     expect(
       state.sites[MiningSiteId.landingBasin]!.rigPlacements,
       contains(

@@ -212,17 +212,25 @@ void main() {
   });
 
   test('full dock and busy states keep their priority over tier and cash', () {
+    // The specified T5/full-dock scenario: the owned T5 offers an
+    // affordable T2, but the full dock disables Spawn and hides Build even
+    // with cash.
     final full = FleetDockView.from(
       state: stateWith(
         cash: 1000,
-        bays: {for (final bay in DockBayId.values) bay: RigTier.t1},
+        bays: {for (final bay in DockBayId.values) bay: RigTier.t5},
       ),
       content: content,
       selectedBayId: null,
       isBusy: false,
     );
+    expect(full.spawnTier, RigTier.t2);
+    expect(full.spawnCost, 50);
+    expect(full.canSpawn, isFalse);
     expect(full.spawnDisabledReason, 'Dock is full.');
+    expect(full.spawnHint, 'Dock is full.');
     expect(full.bestAffordableTier, isNull);
+    expect(full.canBuild, isFalse);
 
     final busy = FleetDockView.from(
       state: stateWith(cash: 1000, bays: {DockBayId.b3: RigTier.t5}),
@@ -234,6 +242,32 @@ void main() {
     expect(busy.spawnHint, 'Finishing previous action…');
     expect(busy.canBuild, isFalse);
     expect(busy.buildHint, 'Finishing previous action…');
+
+    // Busy wins over a full dock even with cash…
+    final busyFull = FleetDockView.from(
+      state: stateWith(
+        cash: 1000,
+        bays: {for (final bay in DockBayId.values) bay: RigTier.t5},
+      ),
+      content: content,
+      selectedBayId: null,
+      isBusy: true,
+    );
+    expect(busyFull.spawnDisabledReason, 'Finishing previous action…');
+    expect(busyFull.spawnHint, 'Finishing previous action…');
+    expect(busyFull.canBuild, isFalse);
+
+    // …and over insufficient cash (24 < the T2 price of 50) on an open
+    // dock.
+    final busyPoor = FleetDockView.from(
+      state: stateWith(cash: 24, bays: {DockBayId.b3: RigTier.t5}),
+      content: content,
+      selectedBayId: null,
+      isBusy: true,
+    );
+    expect(busyPoor.spawnDisabledReason, 'Finishing previous action…');
+    expect(busyPoor.spawnHint, 'Finishing previous action…');
+    expect(busyPoor.canBuild, isFalse);
   });
 
   test('provides contextual bay hints for empty, selected, and merge bays', () {
