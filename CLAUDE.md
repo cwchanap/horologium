@@ -311,9 +311,15 @@ whose reason names the site, or the planet for a planet-locked starter site.
 Rig tier and Extraction determine rate. `MiningContentRegistry.rigCost` is
 the single rig-price formula (planet `rigSpawnCost` × 2^tier index), shared
 by the controller, fleet dock, and journey. `spawnRig(tier:)` buys exactly
-the requested tier into the first free dock bay and defaults to T1;
-`upgradePlacedRig` raises a placed rig one tier in its cell by consuming a
-same-tier dock rig under the shared `rigMergeFailure` rule. Every deployed
+the requested tier into the first free dock bay; with no explicit tier it
+uses the active planet's adaptive default from
+`MiningSave.spawnTier`: T1 until any T5 the player holds on that planet —
+in a dock bay or placed on any of its sites — flips the default to T2
+(read inside the mutation, never persisted, and active-planet local, so
+other planets keep T1). The fleet dock's Build row offers exactly the tiers
+strictly above that default. `upgradePlacedRig` raises a placed rig one
+tier in its cell by consuming a same-tier dock rig under the shared
+`rigMergeFailure` rule. Every deployed
 rig, including one on a dry mine, counts toward capacity; only rigs on an
 unlimited or positive-HP mine contribute rate, in original placement order.
 Full storage keeps the nominal working rate but stops production and HP
