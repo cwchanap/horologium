@@ -2067,8 +2067,9 @@ void main() {
       MiningSiteId site,
       String cost,
       RigTier tier,
-      bool chipExpected,
-    ) async {
+      bool chipExpected, {
+      bool largeText = false,
+    }) async {
       final initial = MiningSave.initial(nowUtc: _start);
       final state = initial.copyWith(
         cash: 90000000,
@@ -2086,12 +2087,20 @@ void main() {
         },
       );
       final dock = _dockView(state);
-      for (final textScale in const [1.0, 1.3]) {
+      // The large-text probe repeats the review's 2.5x tall-phone case: at
+      // that scale, fixed-size chrome elsewhere on the screen overflows by
+      // design (its own tests assert that), so swallow only those known
+      // overflows and let every hex fit assertion below still see real ones.
+      if (largeText) swallowOnlyFixedChromeOverflows();
+      final scales = [1.0, 1.3, if (largeText) 2.5];
+      for (final textScale in scales) {
         for (final size in const [
           Size(360, 640),
           Size(390, 844),
           Size(874, 402),
         ]) {
+          // 2.5x probes exactly the review's tall-phone case.
+          if (textScale == 2.5 && size != const Size(390, 844)) continue;
           final reason =
               '$planet ${tier.name.toUpperCase()} $cost at $size '
               'scale $textScale';
@@ -2302,6 +2311,7 @@ void main() {
       '8.00M',
       RigTier.t2,
       true,
+      largeText: true,
     );
     semantics.dispose();
   });
