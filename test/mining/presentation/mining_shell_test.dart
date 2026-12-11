@@ -2932,7 +2932,7 @@ void main() {
     // owns the copy for explicit purchases too.
     await tester.tap(find.byKey(const Key('mine-site-sell')));
     await tester.pump(const Duration(milliseconds: 300));
-    var sold = shellHandles(tester).controller.state;
+    final sold = shellHandles(tester).controller.state;
     expect(sold.cash, 460);
     expect(sold.sites[MiningSiteId.landingBasin]!.storedAmount, 0);
 
