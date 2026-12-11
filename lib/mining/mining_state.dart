@@ -355,6 +355,22 @@ class MiningSave {
     return total.floor();
   }
 
+  /// The planet-local default tier for a spawn without an explicit tier:
+  /// T2 once any rig owned on [planet] — docked in one of its four bays or
+  /// placed on any authored site, working, idle or on a dry mine — is a T5,
+  /// otherwise T1. Pure read: never persisted.
+  RigTier spawnTier(MiningContentRegistry content, MiningPlanetId planet) {
+    if (docks[planet]!.containsValue(RigTier.t5)) return RigTier.t2;
+    for (final definition in content.planet(planet).sites) {
+      if (sites[definition.id]!.rigPlacements.any(
+        (placement) => placement.tier == RigTier.t5,
+      )) {
+        return RigTier.t2;
+      }
+    }
+    return RigTier.t1;
+  }
+
   double storedCargo(MiningContentRegistry content, MiningPlanetId planet) {
     var total = 0.0;
     for (final definition in content.planet(planet).sites) {

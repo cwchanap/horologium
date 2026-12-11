@@ -33,6 +33,30 @@ List<MineProgress> minesExhausted(Set<int> indices, {DateTime? deadline}) => [
         : const MineProgress(),
 ];
 
+/// Four dock bays, mirroring the authored dock shape.
+Map<DockBayId, RigTier?> bays({
+  RigTier? b1,
+  RigTier? b2,
+  RigTier? b3,
+  RigTier? b4,
+}) => {DockBayId.b1: b1, DockBayId.b2: b2, DockBayId.b3: b3, DockBayId.b4: b4};
+
+/// Docks for every planet with [bays] replacing [planet]'s four slots.
+Map<MiningPlanetId, Map<DockBayId, RigTier?>> docksOn(
+  MiningPlanetId planet,
+  Map<DockBayId, RigTier?> bays,
+) => {
+  for (final id in MiningPlanetId.values)
+    id: id == planet ? bays : {for (final bay in DockBayId.values) bay: null},
+};
+
+/// First perimeter cell of an authored site's opening deposit.
+MiningGridCell firstCell(MiningSiteId id) {
+  final content = MiningContentRegistry.stellarMining();
+  final site = content.site(id);
+  return site.perimeterCellsByDeposit[site.deposits.first]!.first;
+}
+
 SiteMiningLayout layoutFor(Set<int> exhaustedIndices, {bool unlocked = true}) {
   final content = MiningContentRegistry.stellarMining();
   final site = content.site(MiningSiteId.landingBasin);
@@ -598,6 +622,123 @@ void main() {
       state.copyWith(relaunchCount: 2).saleValueAcrossUnlockedPlanets(content),
       6,
     );
+  });
+
+  test('spawnTier reads T1 on fresh state for every planet', () {
+    final content = MiningContentRegistry.stellarMining();
+    final state = MiningSave.initial(nowUtc: DateTime.utc(2026, 8, 26, 12));
+    for (final planet in MiningPlanetId.values) {
+      expect(state.spawnTier(content, planet), RigTier.t1, reason: planet.name);
+    }
+  });
+
+  test('spawnTier ignores empty bays and every T1-T4 dock rig', () {
+    final content = MiningContentRegistry.stellarMining();
+    final now = DateTime.utc(2026, 8, 26, 12);
+    final base = MiningSave.initial(nowUtc: now);
+    final empty = base.copyWith(
+      docks: docksOn(MiningPlanetId.homeworld, bays()),
+    );
+    expect(empty.spawnTier(content, MiningPlanetId.homeworld), RigTier.t1);
+    for (final tier in const [RigTier.t1, RigTier.t2, RigTier.t3, RigTier.t4]) {
+      final state = base.copyWith(
+        docks: docksOn(MiningPlanetId.homeworld, bays(b1: tier)),
+      );
+      expect(
+        state.spawnTier(content, MiningPlanetId.homeworld),
+        RigTier.t1,
+        reason: tier.name,
+      );
+    }
+  });
+
+  test('a docked T5 raises only that planet\'s default to T2', () {
+    final content = MiningContentRegistry.stellarMining();
+    final state = MiningSave.initial(
+      nowUtc: DateTime.utc(2026, 8, 26, 12),
+    ).copyWith(docks: docksOn(MiningPlanetId.homeworld, bays(b3: RigTier.t5)));
+
+    expect(state.spawnTier(content, MiningPlanetId.homeworld), RigTier.t2);
+    expect(state.spawnTier(content, MiningPlanetId.lunarFrontier), RigTier.t1);
+  });
+
+  test('a placed T5 on any authored site raises the default, even on a dry '
+      'mine', () {
+    final content = MiningContentRegistry.stellarMining();
+    final base = MiningSave.initial(nowUtc: DateTime.utc(2026, 8, 26, 12));
+    const homeworldSites = [
+      MiningSiteId.landingBasin,
+      MiningSiteId.carbonRidge,
+      MiningSiteId.graniteCrater,
+    ];
+    for (final id in homeworldSites) {
+      final state = base.copyWith(
+        docks: docksOn(MiningPlanetId.homeworld, bays()),
+        sites: {
+          ...base.sites,
+          id: base.sites[id]!.copyWith(
+            unlocked: true,
+            rigPlacements: [
+              MiningRigPlacement(tier: RigTier.t5, cell: firstCell(id)),
+            ],
+          ),
+        },
+      );
+      expect(
+        state.spawnTier(content, MiningPlanetId.homeworld),
+        RigTier.t2,
+        reason: id.name,
+      );
+    }
+
+    final dry = base.copyWith(
+      docks: docksOn(MiningPlanetId.homeworld, bays()),
+      sites: {
+        ...base.sites,
+        MiningSiteId.landingBasin: base.sites[MiningSiteId.landingBasin]!
+            .copyWith(
+              unlocked: true,
+              rigPlacements: [
+                MiningRigPlacement(
+                  tier: RigTier.t5,
+                  cell: firstCell(MiningSiteId.landingBasin),
+                ),
+              ],
+              mines: minesExhausted(const {0}),
+            ),
+      },
+    );
+    expect(dry.spawnTier(content, MiningPlanetId.homeworld), RigTier.t2);
+  });
+
+  test('a T5 confined to another planet leaves this planet at T1', () {
+    final content = MiningContentRegistry.stellarMining();
+    final base = MiningSave.initial(nowUtc: DateTime.utc(2026, 8, 26, 12));
+    final state = base.copyWith(
+      unlockedPlanetIds: const {
+        MiningPlanetId.homeworld,
+        MiningPlanetId.lunarFrontier,
+      },
+      activePlanetId: MiningPlanetId.lunarFrontier,
+      docks: docksOn(MiningPlanetId.lunarFrontier, bays(b1: RigTier.t5)),
+      sites: {
+        ...base.sites,
+        MiningSiteId.frozenBasin: base.sites[MiningSiteId.frozenBasin]!
+            .copyWith(
+              unlocked: true,
+              rigPlacements: [
+                MiningRigPlacement(
+                  tier: RigTier.t5,
+                  cell: firstCell(MiningSiteId.frozenBasin),
+                ),
+              ],
+            ),
+      },
+    );
+
+    expect(state.spawnTier(content, MiningPlanetId.lunarFrontier), RigTier.t2);
+    expect(state.spawnTier(content, MiningPlanetId.homeworld), RigTier.t1);
+    expect(state.spawnTier(content, MiningPlanetId.marsFrontier), RigTier.t1);
   });
 
   test('layout opens bands only after two distinct exhausted mines', () {
