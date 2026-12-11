@@ -1854,6 +1854,77 @@ void main() {
     expect(find.byKey(const Key('planet-mastery-card')), findsNothing);
   });
 
+  testWidgets('a noncurrent T5 flips adaptive Spawn to T2 at 50', (
+    tester,
+  ) async {
+    final repository = CountingMiningSaveRepository();
+    // A commissioned landing keeps the Motherlode band open, so a T5 placed
+    // on it survives save validation: the noncurrent T5 that flips the
+    // default Spawn offer to T2.
+    final base = deployedLandingState(_start);
+    await repository.save(
+      base.copyWith(
+        sites: {
+          ...base.sites,
+          MiningSiteId.landingBasin: base.sites[MiningSiteId.landingBasin]!
+              .copyWith(
+                rigPlacements: [
+                  MiningRigPlacement(
+                    tier: RigTier.t5,
+                    cell: _landingMotherlodeCell,
+                  ),
+                ],
+              ),
+        },
+      ),
+    );
+    final audio = RecordingAudioManager();
+    addTearDown(audio.dispose);
+    final semantics = tester.ensureSemantics();
+    await pumpShell(tester, repository: repository, audioManager: audio);
+
+    await tester.tap(find.byKey(const Key('site-card-landingBasin-enter')));
+    await tester.pump();
+
+    // The placed T5 (neither selected nor docked) offers T2 at 50. The hex
+    // merges its cost text into the label, so match the hint as a pattern.
+    expect(
+      find.bySemanticsLabel(RegExp('Spawn a T2 rig for 50 cash')),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byKey(const Key('fleet-dock-spawn')));
+    await tester.binding.idle();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    var state = shellHandles(tester).controller.state;
+    expect(state.cash, 50);
+    // First free bay: deployedLandingState emptied b1 (its rig's origin
+    // bay); b2 still holds the starter T1.
+    expect(state.docks[MiningPlanetId.homeworld]![DockBayId.b1], RigTier.t2);
+    expect(find.text('T2 rig spawned.'), findsOneWidget);
+    expect(audio.count(GameSound.rig), 1);
+
+    // The spawned selection offers no tap merge; the next cell tap deploys
+    // the T2 straight away.
+    expect(
+      find.bySemanticsLabel('Dock bay B2: Merge with selected bay.'),
+      findsNothing,
+    );
+    await tapGridCell(tester, _freeLandingDeployCell);
+    await tester.pump(const Duration(milliseconds: 300));
+
+    state = shellHandles(tester).controller.state;
+    expect(state.docks[MiningPlanetId.homeworld]![DockBayId.b1], isNull);
+    expect(
+      state.sites[MiningSiteId.landingBasin]!.rigPlacements,
+      contains(
+        MiningRigPlacement(tier: RigTier.t2, cell: _freeLandingDeployCell),
+      ),
+    );
+    semantics.dispose();
+  });
+
   /// A T2 in B2 with B1, B3 and B4 free: two spawns put a T1 in B1, then B3
   /// (selected), the UAT repro for the accidental tap merge.
   Future<void> pumpTwoSpawnedT1s(WidgetTester tester) async {
@@ -2740,7 +2811,24 @@ void main() {
     tester,
   ) async {
     final repository = CountingMiningSaveRepository();
-    await repository.save(MiningSave.initial(nowUtc: _start));
+    // A staffed landing holds the seeded cargo (a rig-less site has zero
+    // capacity, so the load would clamp it away); it funds the T5 purchase
+    // added at the end of this test.
+    final base = MiningSave.initial(nowUtc: _start);
+    await repository.save(
+      base.copyWith(
+        sites: {
+          ...base.sites,
+          MiningSiteId.landingBasin: base.sites[MiningSiteId.landingBasin]!
+              .copyWith(
+                storedAmount: 115,
+                rigPlacements: [
+                  MiningRigPlacement(tier: RigTier.t1, cell: landingRigCell),
+                ],
+              ),
+        },
+      ),
+    );
     final effects = FakeBackgroundMusicPlayer();
     final audio = AudioManager(
       backgroundMusicPlayer: FakeBackgroundMusicPlayer(),
@@ -2766,15 +2854,46 @@ void main() {
     await tapGridCell(tester, _freeLandingDeployCell);
     await tester.pump(const Duration(milliseconds: 300));
     state = shellHandles(tester).controller.state;
-    expect(state.sites[MiningSiteId.landingBasin]!.rigPlacements, [
-      MiningRigPlacement(tier: RigTier.t3, cell: _freeLandingDeployCell),
-    ]);
+    expect(
+      state.sites[MiningSiteId.landingBasin]!.rigPlacements,
+      contains(
+        MiningRigPlacement(tier: RigTier.t3, cell: _freeLandingDeployCell),
+      ),
+    );
     expect(effects.playedAssets, [
       'audio/tap.wav',
       'audio/tap.wav',
       'audio/rig.wav',
       'audio/rig.wav',
     ]);
+
+    // Selling the seeded cargo funds a first T5 purchase; the controller
+    // owns the copy for explicit purchases too.
+    await tester.tap(find.byKey(const Key('mine-site-sell')));
+    await tester.pump(const Duration(milliseconds: 300));
+    var sold = shellHandles(tester).controller.state;
+    expect(sold.cash, 460);
+    expect(sold.sites[MiningSiteId.landingBasin]!.storedAmount, 0);
+
+    final pillT5 = find.text('BUILD T5 · 400');
+    expect(pillT5, findsOneWidget);
+    await tester.tap(pillT5);
+    await tester.pump(const Duration(milliseconds: 300));
+
+    state = shellHandles(tester).controller.state;
+    expect(state.cash, 60);
+    expect(state.docks[MiningPlanetId.homeworld]![DockBayId.b3], RigTier.t5);
+    expect(find.text('T5 rig spawned.'), findsOneWidget);
+
+    // The planet's first T5 flips the next default Spawn offer to T2.
+    await tester.tap(find.byKey(const Key('fleet-dock-spawn')));
+    await tester.binding.idle();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    state = shellHandles(tester).controller.state;
+    expect(state.cash, 10);
+    expect(state.docks[MiningPlanetId.homeworld]![DockBayId.b4], RigTier.t2);
+    expect(find.text('T2 rig spawned.'), findsOneWidget);
   });
 
   testWidgets('Mine Site sells active-planet cargo and reports revenue', (

@@ -28,6 +28,7 @@ class FleetDockView {
   const FleetDockView({
     required this.bays,
     required this.selectedBayId,
+    required this.spawnTier,
     required this.spawnCost,
     required this.canSpawn,
     required this.spawnDisabledReason,
@@ -42,6 +43,10 @@ class FleetDockView {
 
   final Map<DockBayId, FleetDockBayView> bays;
   final DockBayId? selectedBayId;
+
+  /// The planet-local tier a default spawn buys at [spawnCost]: T2 once any
+  /// rig owned on the active planet is a T5, else T1.
+  final RigTier spawnTier;
   final int spawnCost;
   final bool canSpawn;
   final String? spawnDisabledReason;
@@ -73,7 +78,8 @@ class FleetDockView {
     bool mergeByTap = true,
   }) {
     final dock = state.docks[state.activePlanetId]!;
-    final spawnCost = content.planet(state.activePlanetId).rigSpawnCost;
+    final spawnTier = state.spawnTier(content, state.activePlanetId);
+    final spawnCost = content.rigCost(state.activePlanetId, spawnTier);
     final selectedRig = selectedBayId == null ? null : dock[selectedBayId];
     final String dockHint;
     if (selectedRig == null) {
@@ -94,7 +100,8 @@ class FleetDockView {
 
     RigTier? bestAffordableTier;
     if (hasEmptyBay) {
-      for (final tier in RigTier.values.skip(1)) {
+      // Build starts above the tier a spawn already buys.
+      for (final tier in RigTier.values.skip(spawnTier.index + 1)) {
         if (state.cash >= content.rigCost(state.activePlanetId, tier)) {
           bestAffordableTier = tier;
         }
@@ -140,11 +147,13 @@ class FleetDockView {
     return FleetDockView(
       bays: Map<DockBayId, FleetDockBayView>.unmodifiable(bays),
       selectedBayId: selectedBayId,
+      spawnTier: spawnTier,
       spawnCost: spawnCost,
       canSpawn: canSpawn,
       spawnDisabledReason: spawnDisabledReason,
       spawnHint: canSpawn
-          ? 'Spawn a T1 rig for ${formatMiningCash(spawnCost)} cash.'
+          ? 'Spawn a ${spawnTier.name.toUpperCase()} rig for '
+                '${formatMiningCash(spawnCost)} cash.'
           : spawnDisabledReason,
       bestAffordableTier: bestAffordableTier,
       buildCost: buildCost,
