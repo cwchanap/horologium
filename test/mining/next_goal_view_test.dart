@@ -835,6 +835,56 @@ void main() {
       final saleFunded = _goal(fallbackState(25), sellableValue: 25);
       expect(saleFunded.sellWouldAfford, isTrue);
       expect(saleFunded.detail, 'Sell cargo to afford it.');
+
+      // Only the other planet owns a T5: a broken planet-wide maximum would
+      // price the homeworld fallback at the T2 offer, so these assertions
+      // pin the target planet's own T1 price.
+      MiningSave otherPlanetT5State(int cash) => _stateWith(
+        cash: cash,
+        unlockedPlanetIds: {
+          MiningPlanetId.homeworld,
+          MiningPlanetId.lunarFrontier,
+        },
+        docks: {MiningPlanetId.homeworld: _dock()},
+        sites: {
+          // Landing Basin's lone T1 works an unlimited Motherlode: not
+          // recallable and not movable, so the ladder still reaches the
+          // spawn fallback with no T5 anywhere on Homeworld.
+          MiningSiteId.landingBasin: _commissioned().copyWith(
+            storedAmount: 10,
+            rigPlacements: [_rigAt(_motherlodeCell(MiningSiteId.landingBasin))],
+          ),
+          MiningSiteId.carbonRidge: _progress(
+            unlocked: true,
+            mines: _openMotherlodeHistory(),
+          ),
+          MiningSiteId.frozenBasin: _commissioned().copyWith(
+            storedAmount: 5,
+            rigPlacements: [
+              _rigAt(
+                _motherlodeCell(MiningSiteId.frozenBasin),
+                tier: RigTier.t5,
+              ),
+            ],
+          ),
+        },
+      );
+
+      final t1Short = _goal(otherPlanetT5State(24));
+      expect(t1Short.cashCost, 25);
+      expect(t1Short.isReady, isFalse);
+      expect(t1Short.sellWouldAfford, isFalse);
+      expect(
+        t1Short.detail,
+        'Spawn a rig for 25 cash, then deploy it on the Motherlode.',
+      );
+      expect(_goal(otherPlanetT5State(25)).isReady, isTrue);
+
+      final t1SaleShort = _goal(otherPlanetT5State(12), sellableValue: 12);
+      expect(t1SaleShort.sellWouldAfford, isFalse);
+      final t1SaleFunded = _goal(otherPlanetT5State(12), sellableValue: 13);
+      expect(t1SaleFunded.sellWouldAfford, isTrue);
+      expect(t1SaleFunded.detail, 'Sell cargo to afford it.');
     });
 
     test('the finite-band spawn fallback uses the derived price too', () {
