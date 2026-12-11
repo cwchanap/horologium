@@ -3,17 +3,32 @@ import 'package:horologium/mining/fleet_dock_view.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_state.dart';
 
-MiningSave stateWith({int? cash, Map<DockBayId, RigTier?>? bays}) {
+import '../support/mining_grid_fixtures.dart';
+
+MiningSave stateWith({
+  int? cash,
+  Map<DockBayId, RigTier?>? bays,
+  Map<DockBayId, RigTier?>? lunarBays,
+  Map<MiningSiteId, SiteProgress>? sites,
+  MiningPlanetId? activePlanetId,
+}) {
   final initial = MiningSave.initial(nowUtc: DateTime.utc(2026, 8, 26));
   return initial.copyWith(
     cash: cash,
+    activePlanetId: activePlanetId,
     docks: {
       ...initial.docks,
       MiningPlanetId.homeworld: {
         ...initial.docks[MiningPlanetId.homeworld]!,
         ...?bays,
       },
+      if (lunarBays != null)
+        MiningPlanetId.lunarFrontier: {
+          ...initial.docks[MiningPlanetId.lunarFrontier]!,
+          ...lunarBays,
+        },
     },
+    sites: sites == null ? null : {...initial.sites, ...sites},
   );
 }
 
@@ -71,6 +86,154 @@ void main() {
     expect(busy.canSpawn, isFalse);
     expect(busy.spawnDisabledReason, 'Finishing previous action…');
     expect(busy.bays[DockBayId.b2]!.canMergeWithSelection, isFalse);
+  });
+
+  test('derives the homeworld spawn offer and Build skip from owned tiers', () {
+    FleetDockView viewFor({int? cash, Map<DockBayId, RigTier?>? bays}) =>
+        FleetDockView.from(
+          state: stateWith(cash: cash, bays: bays),
+          content: content,
+          selectedBayId: null,
+          isBusy: false,
+        );
+
+    // No T5 on the planet: T1 at 25, Build candidates start at T2.
+    final poor = viewFor(cash: 24);
+    expect(poor.spawnTier, RigTier.t1);
+    expect(poor.spawnCost, 25);
+    expect(poor.spawnDisabledReason, 'Need 25 cash.');
+    expect(poor.spawnHint, 'Need 25 cash.');
+    expect(poor.bestAffordableTier, isNull);
+    expect(poor.buildHint, isNull);
+
+    final starter = viewFor(cash: 25);
+    expect(starter.canSpawn, isTrue);
+    expect(starter.spawnHint, 'Spawn a T1 rig for 25 cash.');
+    expect(starter.bestAffordableTier, isNull);
+
+    final withBuild = viewFor(cash: 50);
+    expect(withBuild.spawnTier, RigTier.t1);
+    expect(withBuild.spawnCost, 25);
+    expect(withBuild.bestAffordableTier, RigTier.t2);
+    expect(withBuild.buildCost, 50);
+    expect(withBuild.buildHint, 'Build a T2 rig for 50 cash.');
+
+    // A docked T5 raises the offer to T2/50 and Build skips to T3+.
+    RigTier? buildAt(int cash) => viewFor(
+      cash: cash,
+      bays: {DockBayId.b3: RigTier.t5},
+    ).bestAffordableTier;
+    final gated = viewFor(cash: 49, bays: {DockBayId.b3: RigTier.t5});
+    expect(gated.spawnTier, RigTier.t2);
+    expect(gated.spawnCost, 50);
+    expect(gated.spawnDisabledReason, 'Need 50 cash.');
+    expect(gated.bestAffordableTier, isNull);
+
+    final offered = viewFor(cash: 50, bays: {DockBayId.b3: RigTier.t5});
+    expect(offered.spawnHint, 'Spawn a T2 rig for 50 cash.');
+    expect(offered.bestAffordableTier, isNull);
+    expect(
+      viewFor(cash: 99, bays: {DockBayId.b3: RigTier.t5}).bestAffordableTier,
+      isNull,
+    );
+    expect(buildAt(100), RigTier.t3);
+    expect(
+      viewFor(cash: 100, bays: {DockBayId.b3: RigTier.t5}).buildHint,
+      'Build a T3 rig for 100 cash.',
+    );
+    expect(buildAt(200), RigTier.t4);
+    expect(buildAt(400), RigTier.t5);
+  });
+
+  test('placed and off-planet T5 rigs follow the same derived rule', () {
+    final initial = MiningSave.initial(nowUtc: DateTime.utc(2026, 8, 26));
+    // A T5 placed on Landing Basin raises the homeworld offer with no dock T5.
+    final placed = FleetDockView.from(
+      state: stateWith(
+        cash: 50,
+        sites: {
+          MiningSiteId.landingBasin: initial.sites[MiningSiteId.landingBasin]!
+              .copyWith(
+                rigPlacements: [
+                  MiningRigPlacement(
+                    tier: RigTier.t5,
+                    cell: firstPlayableCell(
+                      content.site(MiningSiteId.landingBasin),
+                    ),
+                  ),
+                ],
+              ),
+        },
+      ),
+      content: content,
+      selectedBayId: null,
+      isBusy: false,
+    );
+    expect(placed.spawnTier, RigTier.t2);
+    expect(placed.spawnCost, 50);
+
+    // A T5 docked on Lunar leaves the homeworld offer at T1/25.
+    final offPlanet = FleetDockView.from(
+      state: stateWith(lunarBays: {DockBayId.b1: RigTier.t5}),
+      content: content,
+      selectedBayId: null,
+      isBusy: false,
+    );
+    expect(offPlanet.spawnTier, RigTier.t1);
+    expect(offPlanet.spawnCost, 25);
+
+    // Frontier prices come from the same rule through rigCost.
+    FleetDockView planetViewFor(MiningPlanetId planet) => FleetDockView.from(
+      state: stateWith(activePlanetId: planet),
+      content: content,
+      selectedBayId: null,
+      isBusy: false,
+    );
+    expect(planetViewFor(MiningPlanetId.lunarFrontier).spawnCost, 40000);
+    final lunarT5 = FleetDockView.from(
+      state: stateWith(
+        activePlanetId: MiningPlanetId.lunarFrontier,
+        lunarBays: {DockBayId.b1: RigTier.t5},
+      ),
+      content: content,
+      selectedBayId: null,
+      isBusy: false,
+    );
+    expect(lunarT5.spawnTier, RigTier.t2);
+    expect(lunarT5.spawnCost, 80000);
+    for (final planet in MiningPlanetId.values) {
+      final view = planetViewFor(planet);
+      expect(
+        view.spawnCost,
+        content.rigCost(planet, view.spawnTier),
+        reason: planet.name,
+      );
+    }
+  });
+
+  test('full dock and busy states keep their priority over tier and cash', () {
+    final full = FleetDockView.from(
+      state: stateWith(
+        cash: 1000,
+        bays: {for (final bay in DockBayId.values) bay: RigTier.t1},
+      ),
+      content: content,
+      selectedBayId: null,
+      isBusy: false,
+    );
+    expect(full.spawnDisabledReason, 'Dock is full.');
+    expect(full.bestAffordableTier, isNull);
+
+    final busy = FleetDockView.from(
+      state: stateWith(cash: 1000, bays: {DockBayId.b3: RigTier.t5}),
+      content: content,
+      selectedBayId: null,
+      isBusy: true,
+    );
+    expect(busy.spawnDisabledReason, 'Finishing previous action…');
+    expect(busy.spawnHint, 'Finishing previous action…');
+    expect(busy.canBuild, isFalse);
+    expect(busy.buildHint, 'Finishing previous action…');
   });
 
   test('provides contextual bay hints for empty, selected, and merge bays', () {

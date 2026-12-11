@@ -756,16 +756,21 @@ class _GoalLadder {
     String prefix = '',
     String? sellDetail,
   }) {
+    // The offer must match what a spawn actually buys on this planet: a T5
+    // owned here raises the default purchase to T2.
+    final cost = content.rigCost(
+      planet.id,
+      state.spawnTier(content, planet.id),
+    );
     final spawnAction =
-        'Spawn a rig for ${formatMiningCash(planet.rigSpawnCost)} cash, '
-        '$deployDetail';
+        'Spawn a rig for ${formatMiningCash(cost)} cash, $deployDetail';
     final spawnDetail = prefix.isEmpty
         ? spawnAction
         : '$prefix${_lowerFirst(spawnAction)}';
     return _cashGoal(
       kind: MiningGoalKind.commissionSite,
       title: title,
-      cost: planet.rigSpawnCost,
+      cost: cost,
       defaultDetail: spawnDetail,
       readyDetail: spawnDetail,
       sellDetail: sellDetail,

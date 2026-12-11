@@ -717,7 +717,7 @@ class _MiningShellState extends State<MiningShell>
     );
   }
 
-  void _spawnRig() => _spawnRigTier(RigTier.t1);
+  void _spawnRig() => _spawnRigTier(null);
 
   /// Claims the one drag session synchronously. A competing or stale source
   /// gets false and can neither clear nor dispatch for the current owner.
@@ -902,11 +902,12 @@ class _MiningShellState extends State<MiningShell>
     });
   }
 
-  void _spawnRigTier(RigTier tier) {
+  /// [tier] null buys the planet-local derived tier; an explicit tier is the
+  /// Build purchase. The controller owns the success copy for both.
+  void _spawnRigTier(RigTier? tier) {
     if (_dragSource != null) return;
     _runSheetAction(
       () => _controller.spawnRig(tier: tier),
-      successMessage: '${tier.name.toUpperCase()} rig spawned.',
       sound: GameSound.rig,
       onSuccess: (result) {
         _selectedBayId = result.dockBayId;
