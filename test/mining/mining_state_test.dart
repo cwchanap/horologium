@@ -676,6 +676,11 @@ void main() {
         docks: docksOn(MiningPlanetId.homeworld, bays()),
         sites: {
           ...base.sites,
+          // Granite Crater requires Carbon Ridge unlocked; keep every
+          // iteration a save the decoder would accept.
+          if (id == MiningSiteId.graniteCrater)
+            MiningSiteId.carbonRidge: base.sites[MiningSiteId.carbonRidge]!
+                .copyWith(unlocked: true),
           id: base.sites[id]!.copyWith(
             unlocked: true,
             rigPlacements: [
