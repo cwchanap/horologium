@@ -2047,7 +2047,9 @@ void main() {
       var outside = 0;
       for (var y = 0; y < height; y++) {
         for (var x = 0; x < width; x++) {
-          if (pixels[(y * width + x) * 4 + 3] <= 32) continue;
+          // Any non-zero alpha counts: a faint anti-aliased fringe outside
+          // the hex is exactly the clipped ink this scan must reject.
+          if (pixels[(y * width + x) * 4 + 3] == 0) continue;
           final inset = hexInset(
             origin + Offset(x / 4.0, y / 4.0),
             hexBox.size,
