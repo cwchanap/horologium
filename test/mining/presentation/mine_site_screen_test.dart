@@ -1,9 +1,10 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui show ImageByteFormat, Tristate;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart'
-    show DiagnosticsDebugCreator, RenderParagraph;
+    show DiagnosticsDebugCreator, RenderParagraph, RenderRepaintBoundary;
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -1931,6 +1932,7 @@ void main() {
   }
 
   testWidgets('fits frontier spawn costs inside the Spawn hex', (tester) async {
+    final semantics = tester.ensureSemantics();
     // Signed distance from p to the pointy-top hex boundary: positive inside.
     double hexInset(Offset p, Size s) {
       final center = Offset(s.width / 2, s.height / 2);
@@ -1959,6 +1961,93 @@ void main() {
       matching: find.text('T2'),
     );
 
+    // Pumps an unclipped clone of _SpawnHex's compact price row at [rowRect]
+    // and counts its glyph subpixels that would land beyond the hex clip
+    // (clear of the 1.5dp border stroke and antialiasing halo). Mirrors the
+    // live FittedBox scaling by sizing the clone to the rendered row.
+    Future<int> paintedOutsideInkPixels(
+      WidgetTester tester, {
+      required Rect rowRect,
+      required RenderBox hexBox,
+      required double textScale,
+      required String cost,
+    }) async {
+      final origin = hexBox.globalToLocal(rowRect.topLeft);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(brightness: Brightness.dark, fontFamily: 'Orbitron'),
+          builder: (context, child) =>
+              Material(type: MaterialType.transparency, child: child!),
+          home: MediaQuery(
+            data: MediaQueryData(textScaler: TextScaler.linear(textScale)),
+            child: Stack(
+              children: [
+                Positioned(
+                  left: rowRect.left,
+                  top: rowRect.top,
+                  child: RepaintBoundary(
+                    key: const Key('spawn-price-clone'),
+                    child: SizedBox(
+                      width: rowRect.width,
+                      height: rowRect.height,
+                      child: Center(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.add_rounded, size: 12),
+                              const SizedBox(width: 2),
+                              Text(
+                                cost,
+                                style: const TextStyle(
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      Uint8List pixels = Uint8List(0);
+      var width = 0;
+      var height = 0;
+      await tester.runAsync(() async {
+        final image = await tester
+            .renderObject<RenderRepaintBoundary>(
+              find.byKey(const Key('spawn-price-clone')),
+            )
+            .toImage(pixelRatio: 4);
+        final data = await image.toByteData(
+          format: ui.ImageByteFormat.rawStraightRgba,
+        );
+        width = image.width;
+        height = image.height;
+        pixels = data!.buffer.asUint8List();
+      });
+      var outside = 0;
+      for (var y = 0; y < height; y++) {
+        for (var x = 0; x < width; x++) {
+          if (pixels[(y * width + x) * 4 + 3] <= 32) continue;
+          final inset = hexInset(
+            origin + Offset(x / 4.0, y / 4.0),
+            hexBox.size,
+          );
+          if (inset < -.75) outside++;
+        }
+      }
+      return outside;
+    }
+
     Future<void> checkTier(
       MiningPlanetId planet,
       MiningSiteId site,
@@ -1983,102 +2072,161 @@ void main() {
         },
       );
       final dock = _dockView(state);
-      for (final size in const [
-        Size(360, 640),
-        Size(390, 844),
-        Size(874, 402),
-      ]) {
-        final reason = '$planet ${tier.name.toUpperCase()} $cost at $size';
-        await _pumpMineSite(
-          tester,
-          size: size,
-          view: _siteView(state, siteId: site),
-          dock: dock,
-        );
-        final spawnKey = find.byKey(const Key('fleet-dock-spawn'));
-        expect(
-          find.descendant(of: spawnKey, matching: find.text(cost)),
-          findsOneWidget,
-          reason: reason,
-        );
-        // C1 keeps the plain hex; only the adaptive tier gets a chip.
-        expect(
-          find.descendant(
-            of: spawnKey,
-            matching: find.text(tier.name.toUpperCase()),
-          ),
-          chipExpected ? findsOneWidget : findsNothing,
-          reason: reason,
-        );
-        expect(
-          find.descendant(
-            of: spawnKey,
-            matching: find.byWidgetPredicate(
-              (widget) =>
-                  widget is Image &&
-                  widget.image is AssetImage &&
-                  (widget.image as AssetImage).assetName ==
-                      MiningVisuals.rigAsset(tier),
+      for (final textScale in const [1.0, 1.3]) {
+        for (final size in const [
+          Size(360, 640),
+          Size(390, 844),
+          Size(874, 402),
+        ]) {
+          final reason =
+              '$planet ${tier.name.toUpperCase()} $cost at $size '
+              'scale $textScale';
+          await _pumpMineSite(
+            tester,
+            size: size,
+            view: _siteView(state, siteId: site),
+            dock: dock,
+            textScale: textScale,
+          );
+          final spawnKey = find.byKey(const Key('fleet-dock-spawn'));
+          expect(
+            find.descendant(of: spawnKey, matching: find.text(cost)),
+            findsOneWidget,
+            reason: reason,
+          );
+          // C1 keeps the plain hex; only the adaptive tier gets a chip.
+          expect(
+            find.descendant(
+              of: spawnKey,
+              matching: find.text(tier.name.toUpperCase()),
             ),
-          ),
-          findsOneWidget,
-          reason: reason,
-        );
-        final hexBox = tester.renderObject<RenderBox>(
-          find.ancestor(of: spawnKey, matching: find.byType(MiningHex)),
-        );
-        expect(
-          tester
-              .widget<MiningHex>(
-                find.ancestor(of: spawnKey, matching: find.byType(MiningHex)),
-              )
-              .semanticLabel,
-          dock.spawnHint,
-          reason: reason,
-        );
-        // Existing target sizes: 60x44 portrait, 56x56 landscape.
-        expect(
-          tester.getSize(spawnKey),
-          size.width > size.height ? const Size(56, 56) : const Size(60, 44),
-          reason: reason,
-        );
-        final priceRect = tester.getRect(
-          find.descendant(of: spawnKey, matching: find.text(cost)),
-        );
-        final iconRect = tester.getRect(
-          find.descendant(
-            of: spawnKey,
-            matching: find.byIcon(Icons.add_rounded),
-          ),
-        );
-        if (chipExpected) {
-          final chipRect = tester.getRect(spawnChipFinder());
-          // The chip must not overlap the compact price or its plus icon.
-          expect(chipRect.overlaps(priceRect), isFalse, reason: reason);
-          expect(chipRect.overlaps(iconRect), isFalse, reason: reason);
-          // Every painted chip corner sits inside the clipped hex, inset
-          // past the 1.5 border stroke.
+            chipExpected ? findsOneWidget : findsNothing,
+            reason: reason,
+          );
+          expect(
+            find.descendant(
+              of: spawnKey,
+              matching: find.byWidgetPredicate(
+                (widget) =>
+                    widget is Image &&
+                    widget.image is AssetImage &&
+                    (widget.image as AssetImage).assetName ==
+                        MiningVisuals.rigAsset(tier),
+              ),
+            ),
+            findsOneWidget,
+            reason: reason,
+          );
+          final hexBox = tester.renderObject<RenderBox>(
+            find.ancestor(of: spawnKey, matching: find.byType(MiningHex)),
+          );
+          expect(
+            tester
+                .widget<MiningHex>(
+                  find.ancestor(of: spawnKey, matching: find.byType(MiningHex)),
+                )
+                .semanticLabel,
+            dock.spawnHint,
+            reason: reason,
+          );
+          // Existing target sizes: 60x44 portrait, 56x56 landscape.
+          expect(
+            tester.getSize(spawnKey),
+            size.width > size.height ? const Size(56, 56) : const Size(60, 44),
+            reason: reason,
+          );
+          final priceRect = tester.getRect(
+            find.descendant(of: spawnKey, matching: find.text(cost)),
+          );
+          final iconRect = tester.getRect(
+            find.descendant(
+              of: spawnKey,
+              matching: find.byIcon(Icons.add_rounded),
+            ),
+          );
           final path = miningHexPath(hexBox.size);
-          for (final corner in [
-            chipRect.topLeft,
-            chipRect.topRight,
-            chipRect.bottomLeft,
-            chipRect.bottomRight,
-          ]) {
-            final local = hexBox.globalToLocal(corner);
-            expect(
-              path.contains(local),
-              isTrue,
-              reason: '$reason: chip corner $corner leaves the hex',
+          if (chipExpected) {
+            final chipRect = tester.getRect(spawnChipFinder());
+            // The chip must not overlap the compact price or its plus icon.
+            expect(chipRect.overlaps(priceRect), isFalse, reason: reason);
+            expect(chipRect.overlaps(iconRect), isFalse, reason: reason);
+            // Every painted chip corner sits inside the clipped hex, inset
+            // past the 1.5 border stroke.
+            for (final corner in [
+              chipRect.topLeft,
+              chipRect.topRight,
+              chipRect.bottomLeft,
+              chipRect.bottomRight,
+            ]) {
+              final local = hexBox.globalToLocal(corner);
+              expect(
+                path.contains(local),
+                isTrue,
+                reason: '$reason: chip corner $corner leaves the hex',
+              );
+              expect(
+                hexInset(local, hexBox.size),
+                greaterThan(.75),
+                reason:
+                    '$reason: chip corner $corner crosses the border stroke',
+              );
+            }
+          }
+          // Rendered semantics: the hex announces exactly the hint plus the
+          // price row's compact copy — and no tier chip line, proving the
+          // decorative chip is excluded — and stays an enabled tap target.
+          final node = tester.getSemantics(
+            find.ancestor(
+              of: spawnKey,
+              matching: find.byWidgetPredicate(
+                (widget) =>
+                    widget is Semantics &&
+                    widget.properties.label == dock.spawnHint,
+              ),
+            ),
+          );
+          final data = node.getSemanticsData();
+          expect(data.label, '${dock.spawnHint}\n$cost', reason: reason);
+          expect(data.flagsCollection.isButton, isTrue, reason: reason);
+          // isEnabled true means the enabled-state flag is set and on.
+          expect(
+            data.flagsCollection.isEnabled,
+            ui.Tristate.isTrue,
+            reason: reason,
+          );
+          expect(data.hasAction(SemanticsAction.tap), isTrue, reason: reason);
+          expect(tester.takeException(), isNull, reason: reason);
+          // Painted fit: the compact price and the plus icon are only
+          // proven visible once no glyph subpixel of an unclipped clone of
+          // the row would land beyond the hexagonal clip, however FittedBox
+          // rescales the row. The glyph scan pumps its own tree, so it runs
+          // last — and VM-only, like the file's other font-sensitive
+          // checks; Chrome still exercises the layout, chip and semantics
+          // assertions above.
+          if (!kIsWeb) {
+            final outside = await paintedOutsideInkPixels(
+              tester,
+              rowRect: Rect.fromPoints(
+                Offset(
+                  math.min(priceRect.left, iconRect.left),
+                  math.min(priceRect.top, iconRect.top),
+                ),
+                Offset(
+                  math.max(priceRect.right, iconRect.right),
+                  math.max(priceRect.bottom, iconRect.bottom),
+                ),
+              ),
+              hexBox: hexBox,
+              textScale: textScale,
+              cost: cost,
             );
             expect(
-              hexInset(local, hexBox.size),
-              greaterThan(.75),
-              reason: '$reason: chip corner $corner crosses the border stroke',
+              outside,
+              0,
+              reason: '$reason: price/plus ink is clipped by the hex edge',
             );
           }
         }
-        expect(tester.takeException(), isNull, reason: reason);
       }
     }
 
@@ -2111,7 +2259,91 @@ void main() {
       RigTier.t2,
       true,
     );
+    semantics.dispose();
   });
+
+  testWidgets(
+    'adaptive Spawn keeps disabled semantics without a duplicate Build offer',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      final initial = MiningSave.initial(nowUtc: _start);
+      // A T5 docked on Homeworld makes a default spawn an adaptive T2 at 50.
+      MiningSave state({int? cash, bool fullDock = false}) => initial.copyWith(
+        cash: cash,
+        docks: {
+          ...initial.docks,
+          MiningPlanetId.homeworld: fullDock
+              ? const {
+                  DockBayId.b1: RigTier.t1,
+                  DockBayId.b2: RigTier.t1,
+                  DockBayId.b3: RigTier.t1,
+                  DockBayId.b4: RigTier.t5,
+                }
+              : {
+                  ...initial.docks[MiningPlanetId.homeworld]!,
+                  DockBayId.b4: RigTier.t5,
+                },
+        },
+        sites: {
+          ...initial.sites,
+          MiningSiteId.landingBasin: _progress(
+            unlocked: true,
+            commissioned: true,
+          ),
+        },
+      );
+
+      // The rendered label is the exact reason plus the price row's compact
+      // copy (the price paragraph merges in; the decorative chip must not).
+      Future<void> checkDisabled(
+        MiningSave save,
+        bool busy,
+        String reason,
+      ) async {
+        final hint = '$reason\n50';
+        await _pumpMineSite(
+          tester,
+          view: _siteView(save, isBusy: busy),
+          dock: _dockView(save, isBusy: busy),
+        );
+        final node = tester.getSemantics(
+          find.ancestor(
+            of: find.byKey(const Key('fleet-dock-spawn')),
+            matching: find.byWidgetPredicate(
+              (widget) =>
+                  widget is Semantics && widget.properties.label == reason,
+            ),
+          ),
+        );
+        final data = node.getSemanticsData();
+        expect(data.label, hint);
+        // isEnabled false means the enabled-state flag is set but off: the
+        // hex reports as a real, disabled control, not a plain label.
+        expect(data.flagsCollection.isEnabled, ui.Tristate.isFalse);
+        expect(data.flagsCollection.isButton, isFalse);
+        expect(data.hasAction(SemanticsAction.tap), isFalse);
+        // Build never repeats the spawn's adaptive tier.
+        expect(find.textContaining('BUILD T2'), findsNothing);
+      }
+
+      await checkDisabled(state(cash: 25), false, 'Need 50 cash.');
+      expect(find.byKey(const Key('fleet-dock-build')), findsNothing);
+      await checkDisabled(
+        state(cash: 1000, fullDock: true),
+        false,
+        'Dock is full.',
+      );
+      expect(find.byKey(const Key('fleet-dock-build')), findsNothing);
+      await checkDisabled(
+        state(cash: 1000),
+        true,
+        'Finishing previous action…',
+      );
+      // Busy keeps the next-tier Build pill, not another T2 offer.
+      expect(find.text('BUILD T5 · 400'), findsOneWidget);
+      semantics.dispose();
+    },
+  );
 
   testWidgets('reads Lunar pocket HP and buy costs whole, never clipped', (
     tester,
@@ -2196,9 +2428,10 @@ void main() {
       expect(hex.contains(cost.topLeft), isTrue, reason: reason);
       expect(hex.contains(cost.bottomRight), isTrue, reason: reason);
       if (!kIsWeb) {
-        // The pill keeps most of its type size; the Spawn cost needs no shrink.
+        // The pill keeps most of its type size; the banded Spawn strip may
+        // rescale the cost to stay inside the hex clip but stays legible.
         expect(shrink(tester, build), greaterThan(.65), reason: reason);
-        expect(shrink(tester, spawn), greaterThan(.99), reason: reason);
+        expect(shrink(tester, spawn), greaterThan(.69), reason: reason);
       }
       expect(tester.takeException(), isNull, reason: reason);
     }
