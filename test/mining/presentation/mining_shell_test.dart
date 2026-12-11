@@ -1918,6 +1918,12 @@ void main() {
     expect(find.text('T2 rig spawned.'), findsOneWidget);
     expect(audio.count(GameSound.rig), 1);
 
+    // Spawn selected the filled bay itself, so what follows exercises real
+    // selection state rather than an absent selection.
+    expect(
+      find.bySemanticsLabel('Dock bay B1: Selected T2 rig.'),
+      findsOneWidget,
+    );
     // The spawned selection offers no tap merge, not even against the
     // same-tier T2 in B2: tapping B2 selects it instead of merging.
     expect(
@@ -1943,14 +1949,34 @@ void main() {
       },
     );
 
-    // With B2 now selected, the cell tap deploys that T2 and leaves the
-    // spawned T2 docked in B1.
+    // A second adaptive Spawn (the remaining 50 cash affords it) fills B3
+    // and selects it. The spawn selection again offers no tap merge, not
+    // even against the same-tier T2 in B1.
+    await tester.tap(find.byKey(const Key('fleet-dock-spawn')));
+    await tester.binding.idle();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    state = shellHandles(tester).controller.state;
+    expect(state.cash, 0);
+    expect(state.docks[MiningPlanetId.homeworld]![DockBayId.b3], RigTier.t2);
+    expect(
+      find.bySemanticsLabel('Dock bay B3: Selected T2 rig.'),
+      findsOneWidget,
+    );
+    expect(
+      find.bySemanticsLabel('Dock bay B1: Merge with selected bay.'),
+      findsNothing,
+    );
+
+    // The very next cell tap deploys the spawned B3 T2 directly, with no
+    // dock tap in between; B1 and B2 stay docked.
     await tapGridCell(tester, _freeLandingDeployCell);
     await tester.pump(const Duration(milliseconds: 300));
 
     state = shellHandles(tester).controller.state;
     expect(state.docks[MiningPlanetId.homeworld]![DockBayId.b1], RigTier.t2);
-    expect(state.docks[MiningPlanetId.homeworld]![DockBayId.b2], isNull);
+    expect(state.docks[MiningPlanetId.homeworld]![DockBayId.b2], RigTier.t2);
+    expect(state.docks[MiningPlanetId.homeworld]![DockBayId.b3], isNull);
     expect(
       state.sites[MiningSiteId.landingBasin]!.rigPlacements,
       contains(
