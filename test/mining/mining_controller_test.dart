@@ -605,7 +605,9 @@ void main() {
         MiningSaveRepository(),
         seed: seededSave(
           clock.now,
-          cash: 1000,
+          // Below the adaptive T2 price so a full dock still wins over
+          // insufficient cash.
+          cash: 49,
           docks: docksFor(
             homeworld: dock(
               b1: RigTier.t1,
