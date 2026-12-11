@@ -605,10 +605,26 @@ class _SpawnHex extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           if (showRig)
-            Image.asset(
-              MiningVisuals.rigAsset(view.spawnTier),
-              width: 24,
-              height: 24,
+            // The adaptive T2 chip rides the art's right half like the
+            // mockup: art-relative so both hex sizes keep it inside the
+            // pointy-top clip and clear of the price row below. Decorative:
+            // the hex already names tier and price.
+            Stack(
+              clipBehavior: Clip.none,
+              alignment: Alignment.center,
+              children: [
+                Image.asset(
+                  MiningVisuals.rigAsset(view.spawnTier),
+                  width: 24,
+                  height: 24,
+                ),
+                if (view.spawnTier != RigTier.t1)
+                  Positioned(
+                    left: 12,
+                    top: 7,
+                    child: ExcludeSemantics(child: _TierLabel(view.spawnTier)),
+                  ),
+              ],
             ),
           // Frontier spawn costs (`40K`, `4.00M`) stay short enough for the hex.
           FittedBox(
@@ -635,6 +651,30 @@ class _SpawnHex extends StatelessWidget {
           ),
         ],
       ),
+    ),
+  );
+}
+
+/// T1/T2 rigs wear the teal accent, T3+ the lavender bay tint.
+Color _tierColor(RigTier? tier) =>
+    tier != null && tier.index >= RigTier.t3.index
+    ? const Color(0xFFC4AFFF)
+    : MiningTheme.accent;
+
+/// A bay's tier tag; the spawn hex reuses it for the adaptive T2 chip.
+class _TierLabel extends StatelessWidget {
+  const _TierLabel(this.tier);
+
+  final RigTier tier;
+
+  @override
+  Widget build(BuildContext context) => Text(
+    tier.name.toUpperCase(),
+    style: TextStyle(
+      color: const Color(0xFF04121A),
+      backgroundColor: _tierColor(tier),
+      fontSize: 8,
+      fontWeight: FontWeight.w800,
     ),
   );
 }
@@ -669,9 +709,7 @@ class _BayButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final bayName = view.id.name.toUpperCase();
     final rig = view.rig;
-    final tierColor = rig != null && rig.index >= RigTier.t3.index
-        ? const Color(0xFFC4AFFF)
-        : MiningTheme.accent;
+    final tierColor = _tierColor(rig);
     final isMergeTarget = view.canMergeWithSelection;
     final hex = Semantics(
       button: true,
@@ -722,19 +760,7 @@ class _BayButton extends StatelessWidget {
                     ),
                   ),
                 ),
-              if (rig != null)
-                Positioned(
-                  bottom: 1,
-                  child: Text(
-                    rig.name.toUpperCase(),
-                    style: TextStyle(
-                      color: const Color(0xFF04121A),
-                      backgroundColor: tierColor,
-                      fontSize: 8,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ),
+              if (rig != null) Positioned(bottom: 1, child: _TierLabel(rig)),
             ],
           ),
         ),
