@@ -1931,38 +1931,186 @@ void main() {
   }
 
   testWidgets('fits frontier spawn costs inside the Spawn hex', (tester) async {
+    // Signed distance from p to the pointy-top hex boundary: positive inside.
+    double hexInset(Offset p, Size s) {
+      final center = Offset(s.width / 2, s.height / 2);
+      final vertices = [
+        Offset(s.width / 2, 0),
+        Offset(s.width, s.height * .25),
+        Offset(s.width, s.height * .75),
+        Offset(s.width / 2, s.height),
+        Offset(0, s.height * .75),
+        Offset(0, s.height * .25),
+      ];
+      var inset = double.infinity;
+      double dot(Offset a, Offset b) => a.dx * b.dx + a.dy * b.dy;
+      for (var i = 0; i < vertices.length; i++) {
+        final a = vertices[i];
+        final b = vertices[(i + 1) % vertices.length];
+        var normal = Offset(-(b.dy - a.dy), b.dx - a.dx);
+        if (dot(center - a, normal) < 0) normal = -normal;
+        inset = math.min(inset, dot(p - a, normal) / (b - a).distance);
+      }
+      return inset;
+    }
+
+    spawnChipFinder() => find.descendant(
+      of: find.byKey(const Key('fleet-dock-spawn')),
+      matching: find.text('T2'),
+    );
+
+    Future<void> checkTier(
+      MiningPlanetId planet,
+      MiningSiteId site,
+      String cost,
+      RigTier tier,
+      bool chipExpected,
+    ) async {
+      final initial = MiningSave.initial(nowUtc: _start);
+      final state = initial.copyWith(
+        cash: 90000000,
+        unlockedPlanetIds: {MiningPlanetId.homeworld, planet},
+        activePlanetId: planet,
+        // A T5 on the planet (any bay or site) is the adaptive-T2 trigger.
+        docks: {
+          ...initial.docks,
+          if (tier == RigTier.t2)
+            planet: {...initial.docks[planet]!, DockBayId.b4: RigTier.t5},
+        },
+        sites: {
+          ...initial.sites,
+          site: _progress(unlocked: true, commissioned: true),
+        },
+      );
+      final dock = _dockView(state);
+      for (final size in const [
+        Size(360, 640),
+        Size(390, 844),
+        Size(874, 402),
+      ]) {
+        final reason = '$planet ${tier.name.toUpperCase()} $cost at $size';
+        await _pumpMineSite(
+          tester,
+          size: size,
+          view: _siteView(state, siteId: site),
+          dock: dock,
+        );
+        final spawnKey = find.byKey(const Key('fleet-dock-spawn'));
+        expect(
+          find.descendant(of: spawnKey, matching: find.text(cost)),
+          findsOneWidget,
+          reason: reason,
+        );
+        // C1 keeps the plain hex; only the adaptive tier gets a chip.
+        expect(
+          find.descendant(
+            of: spawnKey,
+            matching: find.text(tier.name.toUpperCase()),
+          ),
+          chipExpected ? findsOneWidget : findsNothing,
+          reason: reason,
+        );
+        expect(
+          find.descendant(
+            of: spawnKey,
+            matching: find.byWidgetPredicate(
+              (widget) =>
+                  widget is Image &&
+                  widget.image is AssetImage &&
+                  (widget.image as AssetImage).assetName ==
+                      MiningVisuals.rigAsset(tier),
+            ),
+          ),
+          findsOneWidget,
+          reason: reason,
+        );
+        final hexBox = tester.renderObject<RenderBox>(
+          find.ancestor(of: spawnKey, matching: find.byType(MiningHex)),
+        );
+        expect(
+          tester
+              .widget<MiningHex>(
+                find.ancestor(of: spawnKey, matching: find.byType(MiningHex)),
+              )
+              .semanticLabel,
+          dock.spawnHint,
+          reason: reason,
+        );
+        // Existing target sizes: 60x44 portrait, 56x56 landscape.
+        expect(
+          tester.getSize(spawnKey),
+          size.width > size.height ? const Size(56, 56) : const Size(60, 44),
+          reason: reason,
+        );
+        final priceRect = tester.getRect(
+          find.descendant(of: spawnKey, matching: find.text(cost)),
+        );
+        final iconRect = tester.getRect(
+          find.descendant(
+            of: spawnKey,
+            matching: find.byIcon(Icons.add_rounded),
+          ),
+        );
+        if (chipExpected) {
+          final chipRect = tester.getRect(spawnChipFinder());
+          // The chip must not overlap the compact price or its plus icon.
+          expect(chipRect.overlaps(priceRect), isFalse, reason: reason);
+          expect(chipRect.overlaps(iconRect), isFalse, reason: reason);
+          // Every painted chip corner sits inside the clipped hex, inset
+          // past the 1.5 border stroke.
+          final path = miningHexPath(hexBox.size);
+          for (final corner in [
+            chipRect.topLeft,
+            chipRect.topRight,
+            chipRect.bottomLeft,
+            chipRect.bottomRight,
+          ]) {
+            final local = hexBox.globalToLocal(corner);
+            expect(
+              path.contains(local),
+              isTrue,
+              reason: '$reason: chip corner $corner leaves the hex',
+            );
+            expect(
+              hexInset(local, hexBox.size),
+              greaterThan(.75),
+              reason: '$reason: chip corner $corner crosses the border stroke',
+            );
+          }
+        }
+        expect(tester.takeException(), isNull, reason: reason);
+      }
+    }
+
     for (final (planet, site, cost) in const [
       (MiningPlanetId.lunarFrontier, MiningSiteId.frozenBasin, '40K'),
       (MiningPlanetId.marsFrontier, MiningSiteId.ochreBasin, '1.00M'),
       (MiningPlanetId.ceresFrontier, MiningSiteId.nickelShoals, '3.00M'),
       (MiningPlanetId.ioFrontier, MiningSiteId.sulfurFlats, '4.00M'),
     ]) {
-      final initial = MiningSave.initial(nowUtc: _start);
-      final state = initial.copyWith(
-        unlockedPlanetIds: {MiningPlanetId.homeworld, planet},
-        activePlanetId: planet,
-        sites: {
-          ...initial.sites,
-          site: _progress(unlocked: true, commissioned: true),
-        },
-      );
-      for (final size in const [Size(360, 640), Size(874, 402)]) {
-        await _pumpMineSite(
-          tester,
-          size: size,
-          view: _siteView(state, siteId: site),
-          dock: _dockView(state),
-        );
-        expect(
-          find.descendant(
-            of: find.byKey(const Key('fleet-dock-spawn')),
-            matching: find.text(cost),
-          ),
-          findsOneWidget,
-        );
-        expect(tester.takeException(), isNull, reason: '$cost at $size');
-      }
+      await checkTier(planet, site, cost, RigTier.t1, false);
     }
+    await checkTier(
+      MiningPlanetId.homeworld,
+      MiningSiteId.landingBasin,
+      '50',
+      RigTier.t2,
+      true,
+    );
+    await checkTier(
+      MiningPlanetId.lunarFrontier,
+      MiningSiteId.frozenBasin,
+      '80K',
+      RigTier.t2,
+      true,
+    );
+    await checkTier(
+      MiningPlanetId.ioFrontier,
+      MiningSiteId.sulfurFlats,
+      '8.00M',
+      RigTier.t2,
+      true,
+    );
   });
 
   testWidgets('reads Lunar pocket HP and buy costs whole, never clipped', (
