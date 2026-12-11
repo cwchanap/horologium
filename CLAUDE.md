@@ -316,8 +316,9 @@ uses the active planet's adaptive default from
 `MiningSave.spawnTier`: T1 until any T5 the player holds on that planet —
 in a dock bay or placed on any of its sites — flips the default to T2
 (read inside the mutation, never persisted, and active-planet local, so
-other planets keep T1). The fleet dock's Build row offers exactly the tiers
-strictly above that default. `upgradePlacedRig` raises a placed rig one
+a planet's T5 does not change another planet's default). The fleet dock's
+Build row offers exactly the tiers strictly above that default.
+`upgradePlacedRig` raises a placed rig one
 tier in its cell by consuming a same-tier dock rig under the shared
 `rigMergeFailure` rule. Every deployed
 rig, including one on a dry mine, counts toward capacity; only rigs on an

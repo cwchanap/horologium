@@ -674,7 +674,13 @@ class _SpawnHex extends StatelessWidget {
         Positioned(
           left: 7,
           top: 6.5,
-          child: ExcludeSemantics(child: _TierLabel(view.spawnTier)),
+          // Decorative chip: pinned size regardless of system text scale,
+          // so it cannot grow past the hex slope into the price strip.
+          child: ExcludeSemantics(
+            child: MediaQuery.withNoTextScaling(
+              child: _TierLabel(view.spawnTier),
+            ),
+          ),
         ),
     ],
   );
