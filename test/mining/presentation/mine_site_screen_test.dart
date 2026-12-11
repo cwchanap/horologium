@@ -780,7 +780,17 @@ void main() {
     };
   }
 
-  setUpAll(loadProductionTestFonts);
+  setUpAll(() async {
+    await loadProductionTestFonts();
+    // Icons need the generated MaterialIcons asset; the test runner otherwise
+    // substitutes the monospace test font and paints solid squares. Chrome
+    // skips this load: the spawn-price ink scan is VM-only and the web test
+    // fixtures carry no icon font.
+    if (kIsWeb) return;
+    final icons = FontLoader('MaterialIcons')
+      ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
+    await icons.load();
+  });
   tearDownAll(restoreProductionFontsInWebTests);
 
   testWidgets(
@@ -1962,15 +1972,21 @@ void main() {
     );
 
     // Pumps an unclipped clone of _SpawnHex's compact price row at [rowRect]
-    // and counts its glyph subpixels that would land beyond the hex clip
-    // (clear of the 1.5dp border stroke and antialiasing halo). Mirrors the
-    // live FittedBox scaling by sizing the clone to the rendered row.
+    // and counts its glyph subpixels that would land beyond the hex clip.
+    // The clone shares the live row's exact icon size, SizedBox gap and text
+    // style (read off the rendered tree) so scale and glyph positions cannot
+    // drift from the row being checked, and rejects ANY ink outside the hex
+    // path — ink beyond it would be removed by the live ClipRect, which the
+    // scan must never paper over.
     Future<int> paintedOutsideInkPixels(
       WidgetTester tester, {
       required Rect rowRect,
       required RenderBox hexBox,
       required double textScale,
       required String cost,
+      required double iconSize,
+      required double gap,
+      required TextStyle? textStyle,
     }) async {
       final origin = hexBox.globalToLocal(rowRect.topLeft);
       await tester.pumpWidget(
@@ -1996,15 +2012,9 @@ void main() {
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              const Icon(Icons.add_rounded, size: 12),
-                              const SizedBox(width: 2),
-                              Text(
-                                cost,
-                                style: const TextStyle(
-                                  fontSize: 9,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
+                              Icon(Icons.add_rounded, size: iconSize),
+                              if (gap > 0) SizedBox(width: gap),
+                              Text(cost, style: textStyle),
                             ],
                           ),
                         ),
@@ -2042,7 +2052,9 @@ void main() {
             origin + Offset(x / 4.0, y / 4.0),
             hexBox.size,
           );
-          if (inset < -.75) outside++;
+          // hexInset mirrors miningHexPath's vertices exactly, so inset < 0
+          // is ink outside the clip path.
+          if (inset < 0) outside++;
         }
       }
       return outside;
@@ -2204,6 +2216,33 @@ void main() {
           // checks; Chrome still exercises the layout, chip and semantics
           // assertions above.
           if (!kIsWeb) {
+            // The clone must render exactly the live row: read its icon size,
+            // the inter-child SizedBox gap and the price text style straight
+            // off the rendered tree instead of restating layout constants.
+            final liveText = tester.widget<Text>(
+              find.descendant(of: spawnKey, matching: find.text(cost)),
+            );
+            final liveIcon = tester.widget<Icon>(
+              find.descendant(
+                of: spawnKey,
+                matching: find.byIcon(Icons.add_rounded),
+              ),
+            );
+            final liveRow = tester.widget<Row>(
+              find.ancestor(
+                of: find.descendant(of: spawnKey, matching: find.text(cost)),
+                matching: find.byWidgetPredicate(
+                  // The price Row is the one whose children hold this exact
+                  // Text instance; outer dock rows match find.ancestor too.
+                  (widget) =>
+                      widget is Row && widget.children.contains(liveText),
+                ),
+              ),
+            );
+            final gap = liveRow.children
+                .takeWhile((child) => child is! Text)
+                .whereType<SizedBox>()
+                .fold<double>(0, (width, box) => width + (box.width ?? 0));
             final outside = await paintedOutsideInkPixels(
               tester,
               rowRect: Rect.fromPoints(
@@ -2219,6 +2258,9 @@ void main() {
               hexBox: hexBox,
               textScale: textScale,
               cost: cost,
+              iconSize: liveIcon.size ?? 12,
+              gap: gap,
+              textStyle: liveText.style,
             );
             expect(
               outside,
