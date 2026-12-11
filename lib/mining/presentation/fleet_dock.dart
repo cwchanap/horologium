@@ -594,64 +594,109 @@ class _SpawnHex extends StatelessWidget {
   final bool showRig;
 
   @override
-  Widget build(BuildContext context) => MiningHex(
-    fill: const Color.fromRGBO(24, 255, 255, .1),
-    border: const Color.fromRGBO(24, 255, 255, .55),
-    onTap: view.canSpawn ? onSpawnRig : null,
-    semanticLabel: view.spawnHint,
-    child: SizedBox.expand(
-      key: const Key('fleet-dock-spawn'),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          if (showRig)
-            // The adaptive T2 chip rides the art's right half like the
-            // mockup: art-relative so both hex sizes keep it inside the
-            // pointy-top clip and clear of the price row below. Decorative:
-            // the hex already names tier and price.
-            Stack(
-              clipBehavior: Clip.none,
-              alignment: Alignment.center,
-              children: [
-                Image.asset(
-                  MiningVisuals.rigAsset(view.spawnTier),
-                  width: 24,
-                  height: 24,
-                ),
-                if (view.spawnTier != RigTier.t1)
-                  Positioned(
-                    left: 12,
-                    top: 7,
-                    child: ExcludeSemantics(child: _TierLabel(view.spawnTier)),
+  Widget build(BuildContext context) {
+    final cost = formatMiningCompact(view.spawnCost);
+    // Three-glyph-plus compact prices ('40K', '8.00M') shrink onto the
+    // pointy-top hex's sloping lower edges; the banded body keeps their row
+    // inside the hex's full-width band. Two-glyph prices ('25', '50') fit
+    // the centered row and stay on it (golden baselines pin that look).
+    final banded = showRig && cost.length > 2;
+    return MiningHex(
+      fill: const Color.fromRGBO(24, 255, 255, .1),
+      border: const Color.fromRGBO(24, 255, 255, .55),
+      onTap: view.canSpawn ? onSpawnRig : null,
+      semanticLabel: view.spawnHint,
+      child: SizedBox.expand(
+        key: const Key('fleet-dock-spawn'),
+        child: banded
+            ? LayoutBuilder(
+                builder: (context, constraints) {
+                  // The art keeps its column position while the price row
+                  // rides the band between the art and the lower slopes: a
+                  // 12dp strip whose scaled glyphs never reach the edges in
+                  // either orientation.
+                  final artTop = (constraints.maxHeight - 42) / 2;
+                  return Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Positioned(
+                        top: artTop,
+                        left: 0,
+                        right: 0,
+                        child: Center(child: _rigArt()),
+                      ),
+                      Positioned(
+                        top: artTop + 21.6,
+                        left: 6,
+                        right: 6,
+                        height: 12,
+                        child: Center(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: _priceRow(iconSize: 12, fontSize: 9),
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              )
+            : Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  if (showRig) _rigArt(),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: _priceRow(
+                      iconSize: showRig ? 12 : 18,
+                      fontSize: showRig ? 9 : 8,
+                      gap: showRig ? 2 : 0,
+                    ),
                   ),
-              ],
-            ),
-          // Frontier spawn costs (`40K`, `4.00M`) stay short enough for the hex.
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.add_rounded,
-                  color: MiningTheme.highlight,
-                  size: showRig ? 12 : 18,
-                ),
-                if (showRig) const SizedBox(width: 2),
-                Text(
-                  formatMiningCompact(view.spawnCost),
-                  style: TextStyle(
-                    color: MiningTheme.highlight,
-                    fontSize: showRig ? 9 : 8,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
+                ],
+              ),
       ),
-    ),
+    );
+  }
+
+  /// The rig art with the decorative adaptive tier chip riding its right
+  /// half, inset past the sloping upper edges in both orientations.
+  Widget _rigArt() => Stack(
+    clipBehavior: Clip.none,
+    alignment: Alignment.center,
+    children: [
+      Image.asset(
+        MiningVisuals.rigAsset(view.spawnTier),
+        width: 24,
+        height: 24,
+      ),
+      if (view.spawnTier != RigTier.t1)
+        Positioned(
+          left: 7,
+          top: 6.5,
+          child: ExcludeSemantics(child: _TierLabel(view.spawnTier)),
+        ),
+    ],
+  );
+
+  Widget _priceRow({
+    required double iconSize,
+    required double fontSize,
+    double gap = 0,
+  }) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Icon(Icons.add_rounded, color: MiningTheme.highlight, size: iconSize),
+      if (gap > 0) SizedBox(width: gap),
+      Text(
+        formatMiningCompact(view.spawnCost),
+        style: TextStyle(
+          color: MiningTheme.highlight,
+          fontSize: fontSize,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+    ],
   );
 }
 
