@@ -38,6 +38,12 @@ MiningRigPlacement _rig(
 MiningRigPlacement _rigAt(MiningGridCell cell, {RigTier tier = RigTier.t1}) =>
     MiningRigPlacement(tier: tier, cell: cell);
 
+/// First perimeter cell of a site's authored Motherlode.
+MiningGridCell _motherlodeCell(MiningSiteId siteId) {
+  final site = _content.site(siteId);
+  return site.perimeterCellsByDeposit[site.deposits.last]!.first;
+}
+
 /// Every legal perimeter cell of the authored deposit at [mineIndex].
 List<MiningGridCell> _mineCells(
   int mineIndex, {
@@ -766,6 +772,104 @@ void main() {
       expect(
         goal.target,
         const MiningGoalTarget.mineSite(MiningSiteId.ochreBasin),
+      );
+    });
+
+    test('the spawn fallback prices the target planet\'s derived tier', () {
+      // Carbon Ridge needs a rig; the lone T5 on Landing Basin's unlimited
+      // Motherlode (with cargo, empty dock) is neither recallable nor
+      // movable, so the ladder reaches the spawn fallback at the T2 price.
+      MiningSave fallbackState(int cash) => _stateWith(
+        cash: cash,
+        unlockedPlanetIds: {
+          MiningPlanetId.homeworld,
+          MiningPlanetId.lunarFrontier,
+        },
+        docks: {MiningPlanetId.homeworld: _dock()},
+        sites: {
+          MiningSiteId.landingBasin: _commissioned().copyWith(
+            storedAmount: 10,
+            rigPlacements: [
+              _rigAt(
+                _motherlodeCell(MiningSiteId.landingBasin),
+                tier: RigTier.t5,
+              ),
+            ],
+          ),
+          MiningSiteId.carbonRidge: _progress(
+            unlocked: true,
+            mines: _openMotherlodeHistory(),
+          ),
+          // A higher-planet T5 must not raise the homeworld price.
+          MiningSiteId.frozenBasin: _commissioned().copyWith(
+            storedAmount: 5,
+            rigPlacements: [
+              _rigAt(
+                _motherlodeCell(MiningSiteId.frozenBasin),
+                tier: RigTier.t5,
+              ),
+            ],
+          ),
+        },
+      );
+
+      final short = _goal(fallbackState(49));
+      expect(short.title, 'Reach the Carbon Ridge Motherlode');
+      expect(short.cashCost, 50);
+      expect(short.isReady, isFalse);
+      expect(short.sellWouldAfford, isFalse);
+      expect(
+        short.detail,
+        'Spawn a rig for 50 cash, then deploy it on the Motherlode.',
+      );
+
+      expect(_goal(fallbackState(50)).isReady, isTrue);
+
+      final saleShort = _goal(fallbackState(25), sellableValue: 24);
+      expect(saleShort.sellWouldAfford, isFalse);
+      expect(
+        saleShort.detail,
+        'Spawn a rig for 50 cash, then deploy it on the Motherlode.',
+      );
+
+      final saleFunded = _goal(fallbackState(25), sellableValue: 25);
+      expect(saleFunded.sellWouldAfford, isTrue);
+      expect(saleFunded.detail, 'Sell cargo to afford it.');
+    });
+
+    test('the finite-band spawn fallback uses the derived price too', () {
+      // Carbon Ridge with pristine mines stays in the band branch.
+      MiningSave bandState(int cash) => _stateWith(
+        cash: cash,
+        docks: {MiningPlanetId.homeworld: _dock()},
+        sites: {
+          MiningSiteId.landingBasin: _commissioned().copyWith(
+            storedAmount: 10,
+            rigPlacements: [
+              _rigAt(
+                _motherlodeCell(MiningSiteId.landingBasin),
+                tier: RigTier.t5,
+              ),
+            ],
+          ),
+          MiningSiteId.carbonRidge: _progress(unlocked: true),
+        },
+      );
+
+      final goal = _goal(bandState(10));
+      expect(goal.cashCost, 50);
+      expect(
+        goal.detail,
+        'Exhaust 2 more pockets: spawn a rig for 50 cash, then deploy it '
+        'on an unexhausted pocket.',
+      );
+
+      final saleFunded = _goal(bandState(10), sellableValue: 40);
+      expect(saleFunded.sellWouldAfford, isTrue);
+      expect(
+        saleFunded.detail,
+        'Exhaust 2 more pockets: sell cargo to spawn a rig, then deploy on '
+        'an unexhausted pocket.',
       );
     });
 

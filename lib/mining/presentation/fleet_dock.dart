@@ -606,7 +606,7 @@ class _SpawnHex extends StatelessWidget {
         children: [
           if (showRig)
             Image.asset(
-              MiningVisuals.rigAsset(RigTier.t1),
+              MiningVisuals.rigAsset(view.spawnTier),
               width: 24,
               height: 24,
             ),
