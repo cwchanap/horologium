@@ -192,7 +192,7 @@ class MiningController {
     },
   );
 
-  Future<MiningActionResult> spawnRig({RigTier tier = RigTier.t1}) =>
+  Future<MiningActionResult> spawnRig({RigTier? tier}) =>
       _enqueueMutation(() async {
         final candidate = simulation.accrue(_state, _nowUtc().toUtc());
         final planetId = candidate.state.activePlanetId;
@@ -208,7 +208,12 @@ class MiningController {
           return const MiningActionResult.failure('Dock is full.');
         }
 
-        final cost = content.rigCost(planetId, tier);
+        // The nullable tier resolves after accrual against the candidate's
+        // active planet: a T5 docked or placed anywhere on this planet raises
+        // the default purchase to T2. An explicit tier is used exactly.
+        final purchasedTier =
+            tier ?? candidate.state.spawnTier(content, planetId);
+        final cost = content.rigCost(planetId, purchasedTier);
         if (candidate.state.cash < cost) {
           return const MiningActionResult.failure('Not enough cash.');
         }
@@ -217,14 +222,17 @@ class MiningController {
           for (final entry in candidate.state.docks.entries)
             entry.key: <DockBayId, RigTier?>{...entry.value},
         };
-        docks[planetId]![emptyBay] = tier;
+        docks[planetId]![emptyBay] = purchasedTier;
         final next = candidate.state.copyWith(
           cash: candidate.state.cash - cost,
           docks: docks,
         );
         await repository.save(next);
         _state = next;
-        return MiningActionResult.success(dockBayId: emptyBay);
+        return MiningActionResult.success(
+          dockBayId: emptyBay,
+          message: '${purchasedTier.name.toUpperCase()} rig spawned.',
+        );
       });
 
   Future<MiningActionResult> mergeDockRigs(

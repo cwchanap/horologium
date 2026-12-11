@@ -143,6 +143,19 @@ List<MineProgress> commissionedMines() => [
     MineProgress(everExhausted: const {0, 1, 4, 5, 7, 8}.contains(index)),
 ];
 
+/// A full authored-length mine list with [indices] dry: zero HP, a future
+/// refill deadline and exhaustion history.
+List<MineProgress> dryPockets(Set<int> indices) => [
+  for (var i = 0; i < MiningContentRegistry.minesPerSite; i++)
+    indices.contains(i)
+        ? MineProgress(
+            remainingHp: 0,
+            refillAtUtc: DateTime.utc(2026, 8, 18, 14),
+            everExhausted: true,
+          )
+        : const MineProgress(),
+];
+
 /// First perimeter cell of a site's authored Motherlode, legal only once
 /// every preceding band has two distinct exhausted mines.
 MiningGridCell motherlodeCell(MiningSiteId id) {
@@ -544,6 +557,7 @@ void main() {
 
         expect(result.isSuccess, isTrue);
         expect(result.dockBayId, DockBayId.b3);
+        expect(result.message, 'T1 rig spawned.');
         expect(controller.state.cash, 5);
         expect(controller.state.docks[MiningPlanetId.homeworld], {
           DockBayId.b1: RigTier.t1,
@@ -597,7 +611,7 @@ void main() {
               b1: RigTier.t1,
               b2: RigTier.t1,
               b3: RigTier.t2,
-              b4: RigTier.t3,
+              b4: RigTier.t5,
             ),
           ),
         ),
@@ -630,6 +644,11 @@ void main() {
             final result = await controller.spawnRig(tier: tier);
 
             expect(result.isSuccess, isTrue, reason: tier.name);
+            expect(
+              result.message,
+              '${tier.name.toUpperCase()} rig spawned.',
+              reason: tier.name,
+            );
             expect(result.dockBayId, DockBayId.b3, reason: tier.name);
             expect(controller.state.cash, 0, reason: tier.name);
             expect(controller.state.docks[MiningPlanetId.homeworld], {
@@ -662,6 +681,7 @@ void main() {
 
           expect(result.isSuccess, isTrue);
           expect(result.dockBayId, DockBayId.b2);
+          expect(result.message, 'T5 rig spawned.');
           expect(controller.state.cash, 100);
           expect(controller.state.docks[MiningPlanetId.homeworld], {
             DockBayId.b1: RigTier.t1,
@@ -710,6 +730,7 @@ void main() {
             final result = await controller.spawnRig(tier: RigTier.t5);
 
             expect(result.isSuccess, isTrue, reason: planet.name);
+            expect(result.message, 'T5 rig spawned.', reason: planet.name);
             expect(controller.state.cash, 0, reason: planet.name);
             expect(
               controller.state.docks[planet]![result.dockBayId!],
@@ -784,10 +805,195 @@ void main() {
         final result = await spawn;
         expect(result.isSuccess, isTrue);
         expect(result.dockBayId, DockBayId.b1);
+        expect(result.message, 'T3 rig spawned.');
         expect(controller.state.cash, 200);
         expect(
           controller.state.docks[MiningPlanetId.homeworld]![DockBayId.b1],
           RigTier.t3,
+        );
+      });
+    });
+
+    group('adaptive default tier', () {
+      test(
+        'a docked T5 makes the default spawn a T2 at 50 with one save',
+        () async {
+          final repository = CountingMiningSaveRepository();
+          final controller = await controllerOver(
+            repository,
+            seed: seededSave(
+              clock.now,
+              cash: 50,
+              docks: docksFor(homeworld: dock(b1: RigTier.t5)),
+            ),
+          );
+          final savesBefore = repository.saveCount;
+
+          final result = await controller.spawnRig();
+
+          expect(result.isSuccess, isTrue);
+          expect(result.dockBayId, DockBayId.b2);
+          expect(result.message, 'T2 rig spawned.');
+          expect(controller.state.cash, 0);
+          expect(controller.state.docks[MiningPlanetId.homeworld], {
+            DockBayId.b1: RigTier.t5,
+            DockBayId.b2: RigTier.t2,
+            DockBayId.b3: null,
+            DockBayId.b4: null,
+          });
+          expect(repository.saveCount, savesBefore + 1);
+        },
+      );
+
+      test('a placed T5 on a noncurrent site makes the default spawn a T2 '
+          'at 50, dry mine included', () async {
+        final cases = {
+          MiningSiteId.carbonRidge: sitesFor(
+            carbon: site(unlocked: true, rigs: siteRig(carbonCell, RigTier.t5)),
+          ),
+          MiningSiteId.graniteCrater: sitesFor(
+            carbon: site(unlocked: true),
+            granite: site(
+              unlocked: true,
+              rigs: siteRig(graniteCell, RigTier.t5),
+              mines: dryPockets(const {0}),
+            ),
+          ),
+        };
+        for (final MapEntry(key: siteId, value: sites) in cases.entries) {
+          final controller = await controllerOver(
+            MiningSaveRepository(),
+            seed: seededSave(clock.now, cash: 50, sites: sites),
+          );
+
+          final result = await controller.spawnRig();
+
+          expect(result.isSuccess, isTrue, reason: siteId.name);
+          expect(result.dockBayId, DockBayId.b3, reason: siteId.name);
+          expect(result.message, 'T2 rig spawned.', reason: siteId.name);
+          expect(controller.state.cash, 0, reason: siteId.name);
+          expect(
+            controller.state.docks[MiningPlanetId.homeworld]![DockBayId.b3],
+            RigTier.t2,
+            reason: siteId.name,
+          );
+        }
+      });
+
+      test(
+        'insufficient cash for the adaptive T2 does not fall back to T1',
+        () async {
+          final repository = CountingMiningSaveRepository();
+          final controller = await controllerOver(
+            repository,
+            seed: seededSave(
+              clock.now,
+              cash: 49,
+              docks: docksFor(homeworld: dock(b1: RigTier.t5)),
+            ),
+          );
+          final before = controller.state.toJson();
+          final savesBefore = repository.saveCount;
+
+          final result = await controller.spawnRig();
+
+          expect(result.isSuccess, isFalse);
+          expect(result.message, 'Not enough cash.');
+          expect(result.dockBayId, isNull);
+          expect(controller.state.toJson(), before);
+          expect(repository.saveCount, savesBefore);
+        },
+      );
+
+      test('an explicit T1 stays exact when a T5 raises the default', () async {
+        final controller = await controllerOver(
+          MiningSaveRepository(),
+          seed: seededSave(
+            clock.now,
+            cash: 25,
+            docks: docksFor(homeworld: dock(b1: RigTier.t5)),
+          ),
+        );
+
+        final result = await controller.spawnRig(tier: RigTier.t1);
+
+        expect(result.isSuccess, isTrue);
+        expect(result.dockBayId, DockBayId.b2);
+        expect(result.message, 'T1 rig spawned.');
+        expect(controller.state.cash, 0);
+        expect(
+          controller.state.docks[MiningPlanetId.homeworld]![DockBayId.b2],
+          RigTier.t1,
+        );
+      });
+
+      test(
+        'a spawn queued behind a merge reads the fresh T5 and buys T2',
+        () async {
+          final repository = DelayedMiningSaveRepository();
+          final controller = await controllerOver(
+            repository,
+            seed: seededSave(
+              clock.now,
+              cash: 50,
+              docks: docksFor(
+                homeworld: dock(b1: RigTier.t4, b2: RigTier.t4),
+              ),
+            ),
+          );
+
+          final merge = controller.mergeDockRigs(DockBayId.b1, DockBayId.b2);
+          await repository.saveStarted.future;
+          final spawn = controller.spawnRig();
+          repository.allowFirstSave.complete();
+
+          expect((await merge).isSuccess, isTrue);
+          final result = await spawn;
+          expect(result.isSuccess, isTrue);
+          expect(result.dockBayId, DockBayId.b1);
+          expect(result.message, 'T2 rig spawned.');
+          expect(controller.state.cash, 0);
+          expect(
+            controller.state.docks[MiningPlanetId.homeworld]![DockBayId.b1],
+            RigTier.t2,
+          );
+        },
+      );
+
+      test('after switching to Lunar, a Homeworld T5 still defaults to T1 '
+          'at 40,000', () async {
+        final controller = await controllerOver(
+          MiningSaveRepository(),
+          seed: seededSave(
+            clock.now,
+            cash: 40000,
+            unlockedPlanets: const {
+              MiningPlanetId.homeworld,
+              MiningPlanetId.lunarFrontier,
+            },
+            docks: docksFor(
+              homeworld: dock(b1: RigTier.t5),
+              lunar: dock(),
+            ),
+            sites: sitesFor(frozen: site(unlocked: true)),
+          ),
+        );
+
+        expect(
+          (await controller.switchPlanet(
+            MiningPlanetId.lunarFrontier,
+          )).isSuccess,
+          isTrue,
+        );
+        final result = await controller.spawnRig();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.dockBayId, DockBayId.b1);
+        expect(result.message, 'T1 rig spawned.');
+        expect(controller.state.cash, 0);
+        expect(
+          controller.state.docks[MiningPlanetId.lunarFrontier]![DockBayId.b1],
+          RigTier.t1,
         );
       });
     });
@@ -3304,7 +3510,7 @@ void main() {
     test('failed persistence after accrual keeps the previous state', () async {
       final seed = seededSave(
         clock.now,
-        docks: docksFor(homeworld: dock()),
+        docks: docksFor(homeworld: dock(b1: RigTier.t5)),
         sites: sitesFor(landing: site(unlocked: true)),
       );
       await MiningSaveRepository(content: finiteMineContent).save(seed);
