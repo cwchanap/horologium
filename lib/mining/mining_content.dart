@@ -257,28 +257,36 @@ String _groupThousands(int amount) => amount.toString().replaceAllMapped(
 
 const _ioUnlockCashCost = 90000000;
 
-/// The one authored 8x22 layout shared by all fifteen sites.
+/// The one authored 12x22 layout shared by all fifteen sites.
 const _mineBandGeometry = <MiningBand, List<({int x, int y, int size})>>{
   MiningBand.pockets: [
     (x: 0, y: 20, size: 1),
     (x: 2, y: 20, size: 1),
-    (x: 5, y: 20, size: 1),
+    (x: 4, y: 20, size: 1),
     (x: 7, y: 20, size: 1),
+    (x: 9, y: 20, size: 1),
+    (x: 11, y: 20, size: 1),
   ],
   MiningBand.seams: [
     (x: 0, y: 15, size: 2),
     (x: 3, y: 15, size: 2),
-    (x: 6, y: 15, size: 2),
+    (x: 7, y: 15, size: 2),
+    (x: 10, y: 15, size: 2),
   ],
-  MiningBand.lodes: [(x: 0, y: 9, size: 3), (x: 5, y: 9, size: 3)],
-  MiningBand.motherlode: [(x: 2, y: 2, size: 4)],
+  MiningBand.lodes: [
+    (x: 0, y: 9, size: 3),
+    (x: 4, y: 9, size: 3),
+    (x: 9, y: 9, size: 3),
+  ],
+  MiningBand.motherlode: [(x: 4, y: 2, size: 4)],
 };
 
-/// Finite HP multiples over a planet's pocket HP; the Motherlode is absent
-/// because it is unlimited.
+/// Finite HP multiples over a planet's pocket HP; seams x4.5 keeps each
+/// band's total at its old 10-mine value. The Motherlode is absent because
+/// it is unlimited.
 const _mineHpMultiplierByBand = <MiningBand, double>{
   MiningBand.pockets: 1,
-  MiningBand.seams: 4,
+  MiningBand.seams: 4.5,
   MiningBand.lodes: 16,
 };
 
@@ -343,8 +351,8 @@ class MiningPlanetDefinition {
   final int rigSpawnCost;
   final String planetAsset;
 
-  /// Authored pocket HP in the player-visible damage unit. Seams are x4 and
-  /// lodes x16; Motherlodes are unlimited.
+  /// Authored pocket HP in the player-visible damage unit. Seams are x4.5
+  /// and lodes x16; Motherlodes are unlimited.
   final double minePocketHp;
 
   /// Base T1 HP drained per second in the same unit at Extraction 0.
@@ -364,8 +372,8 @@ class MiningContentRegistry {
            }),
        });
 
-  /// Authored finite HP per site: x1/x4/x16 over the planet's pocket HP for
-  /// pockets/seams/lodes, with every Motherlode unlimited.
+  /// Authored finite HP per site: x1/x4.5/x16 over the planet's pocket HP
+  /// for pockets/seams/lodes, with every Motherlode unlimited.
   static Map<MiningSiteId, Map<int, double>> _productionMineHp(
     Map<MiningPlanetId, MiningPlanetDefinition> planets,
   ) => {
@@ -379,7 +387,7 @@ class MiningContentRegistry {
         },
   };
 
-  static const int mineGridWidth = 8;
+  static const int mineGridWidth = 12;
   static const int mineGridHeight = 22;
   static const int maxTechnologyLevel = 5;
   static const int maxDeployedRigsPerSite = 4;
@@ -544,7 +552,7 @@ class MiningContentRegistry {
       masteryRewardCash: 0,
       rigSpawnCost: 25,
       planetAsset: 'assets/images/mining/planets/homeworld.png',
-      minePocketHp: 900,
+      minePocketHp: 600,
       t1DamagePerSecond: 10,
       sites: [
         MiningSiteDefinition(
@@ -609,7 +617,7 @@ class MiningContentRegistry {
       masteryRewardCash: 0,
       rigSpawnCost: 40000,
       planetAsset: 'assets/images/mining/planets/lunar_frontier.png',
-      minePocketHp: 720000,
+      minePocketHp: 480000,
       t1DamagePerSecond: 100,
       sites: [
         MiningSiteDefinition(
@@ -674,7 +682,7 @@ class MiningContentRegistry {
       masteryRewardCash: 0,
       rigSpawnCost: 1000000,
       planetAsset: 'assets/images/mining/planets/mars_frontier.png',
-      minePocketHp: 6750000,
+      minePocketHp: 4500000,
       t1DamagePerSecond: 1000,
       sites: [
         MiningSiteDefinition(
@@ -748,7 +756,7 @@ class MiningContentRegistry {
       masteryRewardCash: 0,
       rigSpawnCost: 3000000,
       planetAsset: 'assets/images/mining/planets/ceres_frontier.png',
-      minePocketHp: 144000000,
+      minePocketHp: 96000000,
       t1DamagePerSecond: 10000,
       sites: [
         MiningSiteDefinition(
@@ -821,7 +829,7 @@ class MiningContentRegistry {
       masteryRewardCash: _ioUnlockCashCost,
       rigSpawnCost: 4000000,
       planetAsset: 'assets/images/mining/planets/io_frontier.png',
-      minePocketHp: 3600000000,
+      minePocketHp: 2400000000,
       t1DamagePerSecond: 100000,
       sites: [
         MiningSiteDefinition(
