@@ -3600,30 +3600,80 @@ void main() {
         expect(_resultPanel, findsOneWidget);
 
         // Both the opening framing and a map scrolled to its first heading.
+        final scrollable = tester.state<ScrollableState>(
+          find.descendant(
+            of: find.byKey(const Key('mining-grid-scroll')),
+            matching: find.byType(Scrollable),
+          ),
+        );
         for (final toTop in const [false, true]) {
           if (toTop) {
-            final scroll = tester.state<ScrollableState>(
-              find.descendant(
-                of: find.byKey(const Key('mining-grid-scroll')),
-                matching: find.byType(Scrollable),
-              ),
-            );
-            scroll.position.jumpTo(0);
+            scrollable.position.jumpTo(0);
             await tester.pump();
           }
           final panel = tester.getRect(_resultPanel);
+          // Strict sweep: no visible heading may sit under the panel, with
+          // one measured exception at the opening framing. That frame sits
+          // at max scroll (the deepest-band clamp), which parks exactly one
+          // band heading inside the fixed resting strip (below Back):
+          // 360x640 pockets 217–247 inside panel 202–258, 390x844 seams
+          // 248.5–281 inside the same strip. The overlap is confined to
+          // that clamped frame: scrolling to top clears it, the topmost
+          // visible heading never hides, and a second heading may never
+          // join — production drift in panel size, resting place or framing
+          // all fail those pins.
+          var covered = 0;
+          Rect? topHeading;
           for (final band in MiningBand.values) {
             final label = find.byKey(Key('mining-band-label-${band.name}'));
-            if (!tester.getRect(label).overlaps(Offset.zero & size)) continue;
-            // The pass-through message keeps its fixed resting placement
-            // (below Back in portrait), so the twelve-column fresh framing —
-            // which pins the maximum scroll and parks a band heading inside
-            // that strip — can sit a heading under the transient IgnorePointer
-            // panel for its four-second life. A scrolled-to-top frame puts no
-            // heading inside the strip, and the sweep stays strict there.
-            if (toTop || !tester.getRect(label).overlaps(panel)) {
-              expectPanelClearOf(tester, label);
+            final rect = tester.getRect(label);
+            if (!rect.overlaps(Offset.zero & size)) continue;
+            // Bands iterate bottom-to-top on screen; the test's headline
+            // heading is the one nearest the screen top.
+            if (topHeading == null || rect.top < topHeading.top) {
+              topHeading = rect;
             }
+            if (rect.overlaps(panel)) {
+              covered++;
+              continue;
+            }
+            expectPanelClearOf(tester, label);
+          }
+          if (toTop) {
+            // The scrolled-to-top frame puts every visible heading clear of
+            // the strip, so the sweep above stays strict there.
+            expect(
+              covered,
+              0,
+              reason: 'a heading hides under the panel at top',
+            );
+          } else {
+            expect(
+              scrollable.position.pixels,
+              closeTo(scrollable.position.maxScrollExtent, .5),
+              reason: 'the opening framing sits at the max-scroll clamp',
+            );
+            expect(
+              covered,
+              lessThanOrEqualTo(1),
+              reason:
+                  'the opening clamp may hide at most the one heading '
+                  'inside the fixed resting strip',
+            );
+          }
+          // The test's headline contract: Back and the top band heading
+          // stay readable at every frame.
+          if (topHeading != null) {
+            expect(
+              panel.left < topHeading.right &&
+                  panel.right > topHeading.left &&
+                  panel.top < topHeading.bottom &&
+                  panel.bottom > topHeading.top,
+              isFalse,
+              reason:
+                  'result panel $panel covers the top band heading '
+                  '$topHeading',
+            );
           }
           if (size.height > size.width) {
             expectPanelClearOf(tester, find.byKey(const Key('mine-site-back')));

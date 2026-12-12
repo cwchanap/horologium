@@ -387,8 +387,9 @@ Future<Offset> _scrollToCell(WidgetTester tester, MiningGridCell cell) async {
 }
 
 /// The UAT save: lodes open and every pocket dry with a T1 rig on its
-/// bottom-row cell, so all rigs idle on row 21, far below the newest band
-/// the map used to open on.
+/// bottom-row cell, so four rigs (left edge to rightmost pocket) idle on
+/// row 21, far below the newest band the map used to open on. Four is the
+/// site's deployed-rig limit.
 MiningSave _idleBottomRowState() => _stateWith(
   landing: _progress(
     storedAmount: 10,
@@ -399,7 +400,7 @@ MiningSave _idleBottomRowState() => _stateWith(
     ),
     rigs: [
       for (final pocket in _landingDefinition.deposits.where(
-        (deposit) => deposit.size == 1,
+        (deposit) => deposit.size == 1 && (deposit.x <= 2 || deposit.x >= 9),
       ))
         MiningRigPlacement(
           tier: RigTier.t1,
@@ -576,21 +577,26 @@ Rect _sellControlRect(WidgetTester tester) => tester.getRect(
       .first,
 );
 
-/// Every visible slot label must stay inside its authored deposit footprint
-/// and clear of any finite HP/countdown chrome. Rail coverage follows the
-/// production corner preference: a label may leave a hit target only when
-/// all four padded corners are blocked (then it must clear every painted
-/// marker disc), and a marker overlap is tolerated only when every corner is
-/// marker-blocked too. With [allowHitOverlap] false the sweep asserts framed
-/// offsets where a hit-clear corner exists, so hit overlaps stay strict.
-/// The rightmost 1x1 pocket's HP block may overlap a painted marker at
-/// intermediate scrolls where no safe placement exists; every other deposit
-/// keeps strict marker avoidance.
+/// Every visible slot label must stay inside its authored deposit footprint,
+/// clear of any finite HP/countdown chrome and clear of every painted
+/// marker disc — always. Rail coverage follows the production corner
+/// preference: a label may overlap the invisible 44dp rail hit target only
+/// when all four padded corners are hit-rect-blocked. With [allowHitOverlap]
+/// false the sweep asserts framed offsets where a hit-clear corner exists,
+/// so hit overlaps stay strict there too.
+/// The HP/countdown block may overlap a painted marker only for the
+/// rail-covered rightmost 1x1 pocket, and only at an intermediate scroll
+/// where production's whole fallback search has no marker-clear placement
+/// left — [_hpSafePlacementExists] rebuilds that candidate set from the
+/// measured rects, so the overlap fails wherever a safe placement exists,
+/// for every other deposit and at every clear framed offset.
 void _expectSlotLabelsSafe(
   WidgetTester tester, {
+  required MineSiteView view,
   required Size size,
   required MiningContentRegistry content,
   required bool allowHitOverlap,
+  EdgeInsets padding = EdgeInsets.zero,
 }) {
   final viewport = Offset.zero & size;
   final hitTargets = [
@@ -667,14 +673,14 @@ void _expectSlotLabelsSafe(
         );
       }
     }
+    // Slot labels never overlap a painted marker disc; only the invisible
+    // rail hit rectangle may be overlapped, and only under the all-corner
+    // precondition checked above.
     for (final disc in discs) {
-      if (!label.overlaps(disc)) continue;
       expect(
-        blockedEverywhere(label, chrome, discs),
-        isTrue,
-        reason:
-            'label $suffix $label overlaps painted marker $disc while a '
-            'padded corner stays marker-clear at $size',
+        label.overlaps(disc),
+        isFalse,
+        reason: 'label $suffix $label overlaps painted marker $disc at $size',
       );
     }
     final hpKey = Key('mining-deposit-hp-$suffix');
@@ -687,17 +693,179 @@ void _expectSlotLabelsSafe(
       );
       for (final disc in discs) {
         if (!hp.overlaps(disc)) continue;
-        // The rail-covered rightmost pocket has no inside strip and its
-        // capped one-cell gutter shift can still graze the disc at some
-        // scrolls; only that deposit may overlap a painted marker.
+        // Only the rail-covered rightmost pocket at an intermediate scroll
+        // with no marker-clear placement left may overlap; the rebuilt
+        // fallback search rejects any avoidable overlap.
+        final safePlacement = _hpSafePlacementExists(
+          tester,
+          view: view,
+          size: size,
+          padding: padding,
+          slotRect: label,
+          discs: discs,
+          deposit: view.deposits.firstWhere(
+            (candidate) => candidate.definition == deposit,
+          ),
+        );
         expect(
-          suffix == '11-20-1',
+          suffix == '11-20-1' && !safePlacement,
           isTrue,
-          reason: 'HP $suffix $hp overlaps painted marker $disc at $size',
+          reason:
+              'HP $suffix $hp overlaps painted marker $disc at $size while '
+              'a safe marker-clear placement '
+              '${safePlacement ? 'exists' : 'exists for another deposit'}',
         );
       }
     }
   }
+}
+
+/// Rebuilds production `_depositChrome`'s HP-block fallback search from
+/// measured rects: the preferred full-width block at the edge opposite the
+/// slot label, the strip narrowed left of the overlapping marker, the capped
+/// one-cell gutter shift, the vertical slide inside the footprint and the
+/// free row above/below. Returns whether any candidate is clear of the slot
+/// label, the painted markers and the placed rigs — i.e. whether production
+/// had a safe marker-clear placement it failed to use.
+bool _hpSafePlacementExists(
+  WidgetTester tester, {
+  required MineSiteView view,
+  required Size size,
+  required EdgeInsets padding,
+  required Rect slotRect,
+  required List<Rect> discs,
+  required MineSiteDepositView deposit,
+}) {
+  final surface = tester.getRect(find.byKey(const Key('mining-grid-surface')));
+  final scale = surface.width / miningGridSceneWidth;
+  final cellScreen = miningGridCellSize * scale;
+  final definition = deposit.definition;
+  final compact = definition.size == 1;
+  // _depositChromePadding is EdgeInsets.all(2) in scene units.
+  const pad = 2.0;
+  final line = (compact ? 8.0 : 9.0) * 1.1;
+  final blockHeight =
+      (line + 2 + (compact ? 3 : 4) + (deposit.isExhausted ? line : 0)) * scale;
+  final innerLeft = surface.left + definition.x * cellScreen + pad * scale;
+  final innerWidthScreen = definition.size * cellScreen - 2 * pad * scale;
+  final innerTop = surface.top + definition.y * cellScreen + pad * scale;
+  final innerBottom =
+      surface.top + (definition.y + definition.size) * cellScreen - pad * scale;
+
+  bool clearsMarkers(Rect rect) => discs.every((disc) => !disc.overlaps(rect));
+  bool clearsSlot(Rect rect) => !rect.overlaps(slotRect.inflate(1));
+  bool clearsRigs(Rect rect) => view.rigs.every((rig) {
+    final cell = rig.placement.cell;
+    final rigRect = Rect.fromLTWH(
+      surface.left + cell.x * cellScreen,
+      surface.top + cell.y * cellScreen,
+      cellScreen,
+      cellScreen,
+    );
+    return !rigRect.overlaps(rect);
+  });
+  bool clears(Rect rect) =>
+      clearsSlot(rect) && clearsMarkers(rect) && clearsRigs(rect);
+  bool clearsFixedChrome(Rect rect) =>
+      (padding.top <= 0 || rect.top >= padding.top) &&
+      (padding.bottom <= 0 || rect.bottom <= size.height - padding.bottom);
+  Rect blockAt(double top, {double left = 0, double? width}) => Rect.fromLTWH(
+    innerLeft + left,
+    top,
+    width ?? innerWidthScreen,
+    blockHeight,
+  );
+
+  // Preferred block: full-width at the edge opposite the slot label.
+  final slotAtBottom = innerBottom - slotRect.bottom < slotRect.top - innerTop;
+  final currentTop = slotAtBottom ? innerTop : innerBottom - blockHeight;
+  if (clears(blockAt(currentTop))) return true;
+
+  // The strip narrowed left of the overlapping markers, else the capped
+  // one-cell gutter shift into the authored gutter.
+  final current = blockAt(currentTop);
+  final overlappingMarkers = discs.where((disc) => disc.overlaps(current));
+  if (overlappingMarkers.isNotEmpty) {
+    final markerLeft = overlappingMarkers
+        .map((disc) => disc.left)
+        .reduce(math.min);
+    final insideClearScreen = markerLeft - 2 * scale - innerLeft;
+    if (insideClearScreen >= 30) {
+      if (clears(blockAt(currentTop, width: insideClearScreen))) return true;
+    } else {
+      final shiftScreen = math.max(
+        markerLeft - 2 * scale - (innerLeft + innerWidthScreen),
+        -cellScreen,
+      );
+      if (innerLeft + shiftScreen >= 0 &&
+          clears(blockAt(currentTop, left: shiftScreen))) {
+        return true;
+      }
+    }
+  }
+
+  // Vertical slide inside the footprint: the inside edges, just above/below
+  // the slot label and just above/below every painted marker.
+  final minTop = innerTop;
+  final maxTop = innerBottom - blockHeight;
+  if (maxTop >= minTop) {
+    final candidates = <double>{currentTop, minTop, maxTop};
+    void add(double value) =>
+        candidates.add(value.clamp(minTop, maxTop).toDouble());
+    add(slotRect.bottom + 2 * scale);
+    add(slotRect.top - 2 * scale - blockHeight);
+    for (final disc in discs) {
+      add(disc.bottom + scale);
+      add(disc.top - scale - blockHeight);
+    }
+    if (candidates.any((top) => clears(blockAt(top)))) return true;
+  }
+
+  // Free row just above or below the deposit when no rig occupies it and
+  // the block stays inside the fixed viewport chrome.
+  bool rowHasRig(int row) => view.rigs.any((rig) {
+    final cell = rig.placement.cell;
+    return cell.y == row &&
+        cell.x >= definition.x &&
+        cell.x < definition.x + definition.size;
+  });
+  double? clearTopInRow(int row, double rowTop, double fallbackTop) {
+    if (row < 0 || row >= view.definition.gridHeight || rowHasRig(row)) {
+      return null;
+    }
+    final rowMin = rowTop + pad * scale;
+    final rowMax = rowTop + cellScreen - pad * scale - blockHeight;
+    if (rowMax < rowMin) return null;
+    final candidates = <double>{
+      fallbackTop.clamp(rowMin, rowMax).toDouble(),
+      rowMin,
+      rowMax,
+    };
+    void add(double value) =>
+        candidates.add(value.clamp(rowMin, rowMax).toDouble());
+    for (final disc in discs) {
+      add(disc.bottom + scale);
+      add(disc.top - scale - blockHeight);
+    }
+    for (final top in candidates) {
+      final rect = blockAt(top);
+      if (clearsFixedChrome(rect) && clears(rect)) return top;
+    }
+    return null;
+  }
+
+  return [
+    ?clearTopInRow(
+      definition.y - 1,
+      surface.top + (definition.y - 1) * cellScreen,
+      innerTop - blockHeight,
+    ),
+    ?clearTopInRow(
+      definition.y + definition.size,
+      surface.top + (definition.y + definition.size) * cellScreen,
+      innerBottom,
+    ),
+  ].isNotEmpty;
 }
 
 /// [extraLegalCells] are rig cells the test state adds on top of the site's
@@ -2972,13 +3140,14 @@ void main() {
           ],
         ),
       );
+      final view = _siteView(state);
 
       Future<void> expectLabelsClear(Size size, {required bool pockets}) async {
         await _pumpMineSite(
           tester,
           size: size,
           textScale: 1,
-          view: _siteView(state),
+          view: view,
           dock: _dockView(state),
         );
         if (pockets) {
@@ -2991,11 +3160,14 @@ void main() {
               ? tester.getRect(find.byKey(const Key('mine-site-back')))
               : Rect.zero;
           // Twelve columns put the rightmost seam and pocket under the rail
-          // column, so the sweep uses the painted-marker fallback (the
-          // corner-precondition logic in the helper still rejects arbitrary
-          // overlaps). Back clearance stays asserted here.
+          // column at some scrolls. Slot labels stay strictly clear of the
+          // painted marker discs everywhere; only an all-corners-hit-blocked
+          // label may keep the invisible 44dp target overlap, and the HP
+          // exception stays gated on the rebuilt fallback search. Back
+          // clearance stays asserted here.
           _expectSlotLabelsSafe(
             tester,
+            view: view,
             size: size,
             content: _content,
             allowHitOverlap: true,
@@ -3065,22 +3237,25 @@ void main() {
         ],
       ),
     );
+    final view = _siteView(state);
     await _pumpMineSite(
       tester,
       size: const Size(390, 730),
       textScale: 1,
       freshMount: true,
-      view: _siteView(state),
+      view: view,
       dock: _dockView(state),
     );
 
     Future<void> check() async {
       // The wider geometry parks the rightmost seam/pocket under the rail
-      // column at some scrolls, so the sweep asserts the painted-marker
-      // fallback; the corner precondition in the helper still rejects
-      // overlaps a hit-clear corner would have avoided.
+      // column at some scrolls. Slot labels stay strictly marker-clear;
+      // only an all-corners-hit-blocked label keeps the invisible target
+      // overlap, and the HP exception stays gated on the rebuilt fallback
+      // search.
       _expectSlotLabelsSafe(
         tester,
+        view: view,
         size: const Size(390, 730),
         content: _content,
         allowHitOverlap: true,
@@ -3127,12 +3302,13 @@ void main() {
           ],
         ),
       );
+      final view = _siteView(state);
       await _pumpMineSite(
         tester,
         size: const Size(390, 680),
         textScale: 1,
         freshMount: true,
-        view: _siteView(state),
+        view: view,
         dock: _dockView(state),
       );
       await tester.tap(find.byKey(const Key('mining-depth-rail-pockets')));
@@ -3143,10 +3319,108 @@ void main() {
       await tester.pump();
       _expectSlotLabelsSafe(
         tester,
+        view: view,
         size: const Size(390, 680),
         content: _content,
         allowHitOverlap: true,
       );
+      // Demonstrate the all-corners-hit-blocked fallback on a real painted
+      // label: sweep until a visible slot label overlaps a rail hit target,
+      // then prove the acceptance precondition (every padded corner of that
+      // label is hit-rect-blocked) and that it still clears every painted
+      // marker disc.
+      final hitTargets = [
+        for (final band in MiningBand.values)
+          tester.getRect(find.byKey(Key('mining-depth-rail-${band.name}'))),
+      ];
+      final discs = [
+        for (final band in MiningBand.values)
+          tester.getRect(find.byKey(Key('mining-depth-disc-${band.name}'))),
+      ];
+      Rect? blockedLabel;
+      String? blockedSuffix;
+      for (
+        var offset = position.maxScrollExtent;
+        offset >= 0 && blockedLabel == null;
+        offset -= 12
+      ) {
+        position.jumpTo(offset);
+        await tester.pump();
+        for (final deposit
+            in _content.site(MiningSiteId.landingBasin).deposits) {
+          final key = Key(
+            'mining-deposit-slots-${deposit.x}-${deposit.y}-${deposit.size}',
+          );
+          if (!tester.any(find.byKey(key))) continue;
+          final label = tester.getRect(find.byKey(key));
+          if (!label.overlaps(Offset.zero & const Size(390, 680))) continue;
+          if (!hitTargets.any((target) => label.overlaps(target))) continue;
+          blockedLabel = label;
+          blockedSuffix = '${deposit.x}-${deposit.y}-${deposit.size}';
+          break;
+        }
+      }
+      expect(
+        blockedLabel,
+        isNotNull,
+        reason:
+            'no all-corners-hit-blocked label exists at 390x680 to '
+            'demonstrate the fallback',
+      );
+      final chrome = tester.getRect(
+        find.byKey(Key('mining-deposit-chrome-$blockedSuffix')),
+      );
+      // The four padded-corner candidate rects production scans (same rule
+      // as the helper: corners of the padded footprint, blockers deflated so
+      // float noise cannot fake a clear corner).
+      final surface = tester.getRect(
+        find.byKey(const Key('mining-grid-surface')),
+      );
+      final inner = chrome.deflate(2 * surface.width / miningGridSceneWidth);
+      final corners = [
+        Rect.fromLTWH(
+          inner.left,
+          inner.top,
+          blockedLabel!.width,
+          blockedLabel.height,
+        ),
+        Rect.fromLTWH(
+          inner.right - blockedLabel.width,
+          inner.top,
+          blockedLabel.width,
+          blockedLabel.height,
+        ),
+        Rect.fromLTWH(
+          inner.left,
+          inner.bottom - blockedLabel.height,
+          blockedLabel.width,
+          blockedLabel.height,
+        ),
+        Rect.fromLTWH(
+          inner.right - blockedLabel.width,
+          inner.bottom - blockedLabel.height,
+          blockedLabel.width,
+          blockedLabel.height,
+        ),
+      ];
+      for (final corner in corners) {
+        expect(
+          hitTargets.any((target) => corner.overlaps(target.deflate(.6))),
+          isTrue,
+          reason:
+              'demonstrated fallback label $blockedLabel must have every '
+              'padded corner hit-blocked ($corner)',
+        );
+      }
+      for (final disc in discs) {
+        expect(
+          blockedLabel.overlaps(disc),
+          isFalse,
+          reason:
+              'demonstrated fallback label $blockedLabel must still '
+              'clear painted marker $disc',
+        );
+      }
       expect(tester.takeException(), isNull);
     },
   );
@@ -3154,9 +3428,12 @@ void main() {
   for (final scale in const [1.0, 1.3]) {
     for (final dry in const [false, true]) {
       testWidgets(
-        'keeps ${dry ? 'dry' : 'working'} finite slot labels clear of HP '
-        'chrome at 390x730 text $scale',
+        'keeps ${dry ? 'dry' : 'working'} rightmost-pocket HP chrome clear '
+        'at the framed pocket offset at 390x730 text $scale',
         (tester) async {
+          // The one legal rig occupies a unique perimeter cell of the
+          // rightmost pocket: (11,21), the bottom row below (11,20).
+          const rigCell = MiningGridCell(11, 21);
           final state = _stateWith(
             landing: _progress(
               commissioned: true,
@@ -3165,49 +3442,172 @@ void main() {
                       _rightPocketIndex: 0,
                     }, refillAtUtc: _start.add(const Duration(hours: 1)))
                   : _mineStates({_rightPocketIndex: 20}),
-              rigs: const [
-                MiningRigPlacement(
-                  tier: RigTier.t1,
-                  cell: MiningGridCell(7, 21),
-                ),
-              ],
+              rigs: const [MiningRigPlacement(tier: RigTier.t1, cell: rigCell)],
             ),
+          );
+          final view = _siteView(state, content: _finiteContent);
+          expect(
+            uniqueAdjacentDeposit(
+              deposits: _landingDefinition.deposits,
+              cell: rigCell,
+            ),
+            _rightPocket,
+            reason: 'the rig must sit beside the rightmost pocket itself',
           );
           await _pumpMineSite(
             tester,
             size: const Size(390, 730),
             textScale: scale,
             freshMount: true,
-            view: _siteView(state, content: _finiteContent),
+            view: view,
             dock: _dockView(state),
           );
+          const size = Size(390, 730);
+          final rightSuffix =
+              '${_rightPocket.x}-${_rightPocket.y}-${_rightPocket.size}';
+          final hpKey = Key('mining-deposit-hp-$rightSuffix');
+          final slotKey = Key('mining-deposit-slots-$rightSuffix');
+          final neighbor = _landingDefinition.deposits.firstWhere(
+            (deposit) => deposit.size == 1 && deposit.x == 9,
+          );
+          final neighborKey = Key(
+            'mining-deposit-chrome-${neighbor.x}-${neighbor.y}-${neighbor.size}',
+          );
+
+          Rect rigCellRect() {
+            final surface = tester.getRect(
+              find.byKey(const Key('mining-grid-surface')),
+            );
+            final cellSize =
+                surface.width / MiningContentRegistry.mineGridWidth;
+            return Rect.fromLTWH(
+              surface.left + rigCell.x * cellSize,
+              surface.top + rigCell.y * cellSize,
+              cellSize,
+              cellSize,
+            );
+          }
+
+          // At a clear viewing offset the HP/countdown block is fully
+          // inside the viewport and clear of every fixed chrome rect,
+          // painted marker, its slot label, the neighboring pocket's
+          // footprint and the occupied legal neighbour rig cell.
+          void expectClearFrame(String frame, Size frameSize) {
+            final hp = tester.getRect(find.byKey(hpKey));
+            final rigRect = rigCellRect();
+            expect(
+              hp.left >= 0 &&
+                  hp.top >= 0 &&
+                  hp.right <= frameSize.width &&
+                  hp.bottom <= frameSize.height,
+              isTrue,
+              reason: '$frame HP $hp must sit fully inside the viewport',
+            );
+            for (final chrome in [
+              ..._hudRects(tester),
+              _sellControlRect(tester),
+              tester.getRect(find.byKey(const Key('mining-depth-rail'))),
+            ]) {
+              expect(
+                hp.overlaps(chrome),
+                isFalse,
+                reason: '$frame HP $hp overlaps fixed chrome $chrome',
+              );
+            }
+            for (final band in MiningBand.values) {
+              final disc = tester.getRect(
+                find.byKey(Key('mining-depth-disc-${band.name}')),
+              );
+              expect(
+                hp.overlaps(disc),
+                isFalse,
+                reason: '$frame HP $hp overlaps painted marker $disc',
+              );
+            }
+            expect(
+              hp.overlaps(tester.getRect(find.byKey(slotKey))),
+              isFalse,
+              reason: '$frame HP $hp overlaps its own slot label',
+            );
+            expect(
+              hp.overlaps(tester.getRect(find.byKey(neighborKey))),
+              isFalse,
+              reason: '$frame HP $hp overlaps the neighbouring pocket',
+            );
+            expect(
+              hp.overlaps(rigRect),
+              isFalse,
+              reason: '$frame HP $hp overlaps the rig cell $rigRect',
+            );
+          }
+
+          // The production pockets jump is the clear framed viewing offset.
           await tester.tap(find.byKey(const Key('mining-depth-rail-pockets')));
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 600));
+          expect(find.byKey(hpKey), findsOneWidget);
+          expect(find.byKey(slotKey), findsOneWidget);
+          expectClearFrame('pockets jump', size);
+
+          // Maximum scroll keeps the same clearance.
           final position = _scrollPosition(tester);
           position.jumpTo(position.maxScrollExtent);
           await tester.pump();
-          final rightSuffix =
-              '${_rightPocket.x}-${_rightPocket.y}-${_rightPocket.size}';
-          final viewport = Offset.zero & const Size(390, 730);
-          for (final key in [
-            Key('mining-deposit-slots-$rightSuffix'),
-            Key('mining-deposit-hp-$rightSuffix'),
-          ]) {
-            final finder = find.byKey(key);
-            expect(finder, findsOneWidget);
-            expect(
-              tester.getRect(finder).overlaps(viewport),
-              isTrue,
-              reason: '$key must be visible at maximum scroll',
+          expectClearFrame('max scroll', size);
+
+          // Intermediate offsets sweep the crossing region under the rail
+          // with the strict helper gate: any HP-vs-marker overlap there
+          // fails unless it is the rightmost pocket's and the rebuilt
+          // fallback search has no marker-clear placement left, and any
+          // label hit overlap must have all four padded corners blocked.
+          // (Measured across every authored viewport: the pocket never
+          // reaches the fixed disc row within max scroll, so no overlap
+          // materializes today — the gate stays the regression guard for
+          // the brief's one allowed exception.)
+          for (
+            var offset = 0.0;
+            offset <= position.maxScrollExtent;
+            offset += 12
+          ) {
+            position.jumpTo(offset);
+            await tester.pump();
+            if (!tester.any(find.byKey(hpKey))) continue;
+            _expectSlotLabelsSafe(
+              tester,
+              view: view,
+              size: size,
+              content: _finiteContent,
+              allowHitOverlap: true,
             );
           }
-          _expectSlotLabelsSafe(
+
+          // Same state at the zero-inset 360x640 viewport keeps the same
+          // strictness across its whole scroll range.
+          await _pumpMineSite(
             tester,
-            size: const Size(390, 730),
-            content: _finiteContent,
-            allowHitOverlap: true,
+            size: const Size(360, 640),
+            textScale: scale,
+            freshMount: true,
+            view: view,
+            dock: _dockView(state),
           );
+          final narrowPosition = _scrollPosition(tester);
+          for (
+            var offset = 0.0;
+            offset <= narrowPosition.maxScrollExtent;
+            offset += 12
+          ) {
+            narrowPosition.jumpTo(offset);
+            await tester.pump();
+            if (!tester.any(find.byKey(hpKey))) continue;
+            _expectSlotLabelsSafe(
+              tester,
+              view: view,
+              size: const Size(360, 640),
+              content: _finiteContent,
+              allowHitOverlap: true,
+            );
+          }
           expect(tester.takeException(), isNull);
         },
       );
@@ -4726,12 +5126,13 @@ void main() {
           rigs: [MiningRigPlacement(tier: RigTier.t1, cell: rigCell)],
         ),
       );
+      final view = _siteView(state);
       await _pumpMineSite(
         tester,
         size: const Size(390, 730),
         textScale: 1,
         freshMount: true,
-        view: _siteView(state),
+        view: view,
         dock: _dockView(state),
       );
       final position = _scrollPosition(tester);
@@ -4744,6 +5145,7 @@ void main() {
         await tester.pump();
         _expectSlotLabelsSafe(
           tester,
+          view: view,
           size: const Size(390, 730),
           content: _content,
           allowHitOverlap: true,
@@ -4785,16 +5187,18 @@ void main() {
     tester,
   ) async {
     final state = _stateWith(landing: _progress(mines: _seamsHistory));
+    final view = _siteView(state);
     await _pumpMineSite(
       tester,
       size: const Size(590, 390),
-      view: _siteView(state),
+      view: view,
       dock: _dockView(state),
     );
     final position = _scrollPosition(tester);
     Future<void> check() async {
       _expectSlotLabelsSafe(
         tester,
+        view: view,
         size: const Size(590, 390),
         content: _content,
         allowHitOverlap: true,
@@ -4970,6 +5374,7 @@ void main() {
       }
       _expectSlotLabelsSafe(
         tester,
+        view: _siteView(state),
         size: const Size(590, 390),
         content: _content,
         allowHitOverlap: true,
