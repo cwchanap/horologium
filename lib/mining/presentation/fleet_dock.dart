@@ -599,8 +599,12 @@ class _SpawnHex extends StatelessWidget {
     // Three-glyph-plus compact prices ('40K', '8.00M') shrink onto the
     // pointy-top hex's sloping lower edges; the banded body keeps their row
     // inside the hex's full-width band. Two-glyph prices ('25', '50') fit
-    // the centered row and stay on it (golden baselines pin that look).
-    final banded = showRig && cost.length > 2;
+    // the centered row at ordinary text scale and stay on it (golden
+    // baselines pin that look), but move to the band before large text can
+    // overflow the fixed-height hex.
+    final banded =
+        showRig &&
+        (cost.length > 2 || MediaQuery.textScalerOf(context).scale(9) > 12);
     return MiningHex(
       fill: const Color.fromRGBO(24, 255, 255, .1),
       border: const Color.fromRGBO(24, 255, 255, .55),
