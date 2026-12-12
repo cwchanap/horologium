@@ -1833,36 +1833,24 @@ void main() {
           'everExhausted': 'yes',
         }),
       );
-      final short = _rawDocument(nowUtc: now);
-      final shortSites = Map<String, Object?>.from(
-        short['sites']! as Map<String, Object?>,
-      );
-      final shortMines = List<Object?>.from(
-        (shortSites['landingBasin']! as Map<String, Object?>)['mines']!
-            as List<Object?>,
-      )..length = 13;
-      final shortLanding = Map<String, Object?>.from(
-        shortSites['landingBasin']! as Map<String, Object?>,
-      )..['mines'] = shortMines;
-      shortSites['landingBasin'] = shortLanding;
-      short['sites'] = shortSites;
-      await expectRecovered(short);
-
-      // A genuine old ten-entry document is invalid for the same reason.
-      final legacy = _rawDocument(nowUtc: now);
-      final legacySites = Map<String, Object?>.from(
-        legacy['sites']! as Map<String, Object?>,
-      );
-      final legacyMines = List<Object?>.from(
-        (legacySites['landingBasin']! as Map<String, Object?>)['mines']!
-            as List<Object?>,
-      )..length = 10;
-      final legacyLanding = Map<String, Object?>.from(
-        legacySites['landingBasin']! as Map<String, Object?>,
-      )..['mines'] = legacyMines;
-      legacySites['landingBasin'] = legacyLanding;
-      legacy['sites'] = legacySites;
-      await expectRecovered(legacy);
+      // A short Landing Basin list is invalid whatever the length: one short
+      // of the current count, or a genuine old ten-entry document.
+      for (final length in [MiningContentRegistry.minesPerSite - 1, 10]) {
+        final short = _rawDocument(nowUtc: now);
+        final shortSites = Map<String, Object?>.from(
+          short['sites']! as Map<String, Object?>,
+        );
+        final shortMines = List<Object?>.from(
+          (shortSites['landingBasin']! as Map<String, Object?>)['mines']!
+              as List<Object?>,
+        )..length = length;
+        final shortLanding = Map<String, Object?>.from(
+          shortSites['landingBasin']! as Map<String, Object?>,
+        )..['mines'] = shortMines;
+        shortSites['landingBasin'] = shortLanding;
+        short['sites'] = shortSites;
+        await expectRecovered(short);
+      }
 
       final notList = _rawDocument(nowUtc: now);
       final notListSites = Map<String, Object?>.from(

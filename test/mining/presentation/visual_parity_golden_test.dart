@@ -18,6 +18,7 @@ import 'package:horologium/mining/presentation/stellar_map_screen.dart';
 import 'package:horologium/mining/site_deck_view.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/mining_grid_fixtures.dart';
 import '../../support/mining_visual_frames.dart';
 import '../../support/test_fonts.dart';
 
@@ -26,6 +27,16 @@ final _now = DateTime.utc(2026, 8, 29, 12);
 
 final _landing = _content.site(MiningSiteId.landingBasin);
 final _deposits = _landing.deposits;
+
+/// Indices where [openMotherlodeHistory] marks exhaustion, feeding the
+/// set-based `_finiteState` helper.
+final _openMotherlodeIndices = () {
+  final history = openMotherlodeHistory(_landing);
+  return <int>{
+    for (var index = 0; index < history.length; index++)
+      if (history[index].everExhausted) index,
+  };
+}();
 
 /// E uses the landing seam pair; F/H use Carbon Ridge, whose seams are still
 /// locked at Surveying 0 so only the featured pockets render deposit readouts.
@@ -169,7 +180,7 @@ MiningSave _operationalState() {
         cell: _landing.perimeterCellsByDeposit[motherlode]!.first,
       ),
     ],
-    exhaustedHistory: {0, 1, 4, 5, 7, 8},
+    exhaustedHistory: _openMotherlodeIndices,
     commissioned: true,
   ).copyWith(cash: 2_000);
 }

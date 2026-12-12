@@ -363,9 +363,9 @@ void main() {
           for (var index = 0; index < mines.length; index++)
             if (mines[index].everExhausted) index,
         ],
-        [0, 1, 4, 5, 7, 8],
+        [0, 1, 6, 7, 10, 11],
       );
-      expect(mines[9].isPristine, isTrue);
+      expect(mines[13].isPristine, isTrue);
       expect(
         SiteMiningLayout.of(
           content: _content,

@@ -604,7 +604,7 @@ void main() {
         // still on a lower band and the site remains uncommissioned.
         MiningSiteId.landingBasin: _progress(
           unlocked: true,
-          mines: _history(const {0, 1, 6, 7, 10, 11}),
+          mines: openMotherlodeHistory(landing),
           rigs: [
             MiningRigPlacement(
               tier: RigTier.t1,
@@ -630,7 +630,9 @@ void main() {
         MiningSiteId.graniteCrater: _progress(
           unlocked: true,
           commissioned: true,
-          mines: _history(const {0, 1, 6, 7, 10, 11}),
+          mines: openMotherlodeHistory(
+            _content.site(MiningSiteId.graniteCrater),
+          ),
         ),
       },
     );
@@ -1468,12 +1470,14 @@ void main() {
         MiningSiteId.carbonRidge: _progress(
           unlocked: true,
           commissioned: true,
-          mines: _history(const {0, 1, 6, 7, 10, 11}),
+          mines: openMotherlodeHistory(_content.site(MiningSiteId.carbonRidge)),
         ),
         MiningSiteId.graniteCrater: _progress(
           unlocked: true,
           commissioned: true,
-          mines: _history(const {0, 1, 6, 7, 10, 11}),
+          mines: openMotherlodeHistory(
+            _content.site(MiningSiteId.graniteCrater),
+          ),
         ),
       },
     );

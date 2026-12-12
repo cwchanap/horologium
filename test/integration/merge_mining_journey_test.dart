@@ -129,6 +129,11 @@ class JourneyPlayer {
 
   Duration step = const Duration(minutes: 1);
   int visits = 0;
+
+  /// How many times [_reassignAll] ran on this player: a return must sweep
+  /// the existing crew exactly once, even when a second sweep would be a
+  /// silent no-op that no save count could catch.
+  int sweeps = 0;
   int lastSaleRevenue = 0;
   final List<String> purchases = [];
   final List<String> milestones = [];
@@ -959,6 +964,7 @@ class JourneyPlayer {
   }
 
   Future<void> _reassignAll() async {
+    sweeps++;
     for (final planet in MiningPlanetId.values) {
       if (!state.unlockedPlanetIds.contains(planet)) continue;
       await travel(planet);
@@ -2188,6 +2194,9 @@ void main() {
       ..step = const Duration(hours: 6);
     repository.saves = 0;
     await returnerPlayer.visit();
+    // A second sweep over an already-optimal crew mutates nothing, so the
+    // save count below cannot catch one on its own; the counter can.
+    expect(returnerPlayer.sweeps, 1, reason: 'a return runs exactly one sweep');
     expect(
       repository.saves,
       sweepSaves,
