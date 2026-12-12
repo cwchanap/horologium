@@ -16,6 +16,7 @@ import 'package:horologium/mining/presentation/mining_grid_map.dart';
 import 'package:horologium/mining/presentation/mining_merge_reward.dart';
 import 'package:horologium/mining/presentation/mining_visuals.dart';
 
+import '../../support/mining_grid_fixtures.dart';
 import '../../support/mining_visual_frames.dart';
 
 final _content = MiningContentRegistry.stellarMining();
@@ -2019,7 +2020,7 @@ void main() {
       tester,
       _view(
         MiningSiteId.landingBasin,
-        mines: minesAt({}, exhausted: {0, 1, 6, 7, 10, 11}),
+        mines: openMotherlodeHistory(_content.site(MiningSiteId.landingBasin)),
       ),
       (_) {},
       size: const Size(430, 423),
@@ -2694,7 +2695,10 @@ void main() {
     final view = _view(
       MiningSiteId.landingBasin,
       content: _finiteContent,
-      mines: minesAt({0: 30}, exhausted: {0, 1, 6, 7, 10, 11}),
+      // Shared open-Motherlode history with the pocket 0 HP override.
+      mines: openMotherlodeHistory(
+        _finiteContent.site(MiningSiteId.landingBasin),
+      )..[0] = const MineProgress(remainingHp: 30, everExhausted: true),
       rigs: const [
         MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(0, 19)),
       ],
