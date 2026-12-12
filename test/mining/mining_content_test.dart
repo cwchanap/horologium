@@ -8,6 +8,14 @@ import 'package:horologium/mining/mining_grid.dart';
 
 import '../support/mining_grid_fixtures.dart';
 
+/// Independent authored HP multiples over each planet's pocket HP; the
+/// Motherlode is absent because it is unlimited.
+const finiteBandHpMultiplier = <MiningBand, double>{
+  MiningBand.pockets: 1,
+  MiningBand.seams: 4.5,
+  MiningBand.lodes: 16,
+};
+
 void main() {
   test('formats cash with separators, then truncated M and B', () {
     for (final entry in {
@@ -190,10 +198,10 @@ void main() {
     );
   });
 
-  test('authors 9 finite deposits and an unlimited Motherlode per site', () {
+  test('authors 13 finite deposits and an unlimited Motherlode per site', () {
     final content = MiningContentRegistry.stellarMining();
 
-    expect(MiningContentRegistry.minesPerSite, 10);
+    expect(MiningContentRegistry.minesPerSite, 14);
     var finite = 0;
     var unlimited = 0;
     for (final site in content.planets.values.expand(
@@ -215,29 +223,26 @@ void main() {
         }
         expect(
           maxHp,
-          authoring.minePocketHp * (1 << (2 * band.index)),
+          authoring.minePocketHp * finiteBandHpMultiplier[band]!,
           reason: '${site.name} mine $index ${band.label}',
         );
         finite++;
       }
     }
-    expect(finite, 135);
+    expect(finite, 195);
     expect(unlimited, 15);
   });
 
   test('uses one authored pocket HP and T1 drain per planet', () {
     final content = MiningContentRegistry.stellarMining();
+    // HPA-1184: pocket HP is 2/3 of the old base so each band keeps its old
+    // total at the new 6/4/3 mine counts (Mars 6.75M -> 4.5M).
     const expected = <MiningPlanetId, (double, double, Duration)>{
-      MiningPlanetId.homeworld: (900, 10, Duration(seconds: 90)),
-      MiningPlanetId.lunarFrontier: (720000, 100, Duration(hours: 2)),
-      // Task 4 measured tuning: Mars pocket 9.0M -> 6.75M for the 6h band.
-      MiningPlanetId.marsFrontier: (
-        6750000,
-        1000,
-        Duration(hours: 1, minutes: 52, seconds: 30),
-      ),
-      MiningPlanetId.ceresFrontier: (144000000, 10000, Duration(hours: 4)),
-      MiningPlanetId.ioFrontier: (3600000000, 100000, Duration(hours: 10)),
+      MiningPlanetId.homeworld: (600, 10, Duration(seconds: 60)),
+      MiningPlanetId.lunarFrontier: (480000, 100, Duration(seconds: 4800)),
+      MiningPlanetId.marsFrontier: (4500000, 1000, Duration(seconds: 4500)),
+      MiningPlanetId.ceresFrontier: (96000000, 10000, Duration(seconds: 9600)),
+      MiningPlanetId.ioFrontier: (2400000000, 100000, Duration(seconds: 24000)),
     };
 
     for (final entry in expected.entries) {
@@ -253,9 +258,36 @@ void main() {
       );
       final firstSite = planet.sites.first;
       expect(content.maxMineHp(firstSite.id, 0), pocketHp);
-      expect(content.maxMineHp(firstSite.id, 4), pocketHp * 4);
-      expect(content.maxMineHp(firstSite.id, 7), pocketHp * 16);
-      expect(content.maxMineHp(firstSite.id, 9), isNull);
+      expect(content.maxMineHp(firstSite.id, 6), pocketHp * 4.5);
+      expect(content.maxMineHp(firstSite.id, 10), pocketHp * 16);
+      expect(content.maxMineHp(firstSite.id, 13), isNull);
+    }
+  });
+
+  test('conserves old finite band totals with the new band counts', () {
+    // Independent literals: the old 10-mine layout had band totals 4P
+    // (pockets), 12P (seams) and 32P (lodes) over the old pocket base P.
+    const oldPocketHp = <MiningPlanetId, int>{
+      MiningPlanetId.homeworld: 900,
+      MiningPlanetId.lunarFrontier: 720000,
+      MiningPlanetId.marsFrontier: 6750000,
+      MiningPlanetId.ceresFrontier: 144000000,
+      MiningPlanetId.ioFrontier: 3600000000,
+    };
+    // New per-mine HP from the design table.
+    const newBandHp = <MiningPlanetId, (int, int, int)>{
+      MiningPlanetId.homeworld: (600, 2700, 9600),
+      MiningPlanetId.lunarFrontier: (480000, 2160000, 7680000),
+      MiningPlanetId.marsFrontier: (4500000, 20250000, 72000000),
+      MiningPlanetId.ceresFrontier: (96000000, 432000000, 1536000000),
+      MiningPlanetId.ioFrontier: (2400000000, 10800000000, 38400000000),
+    };
+
+    for (final entry in oldPocketHp.entries) {
+      final (pocket, seam, lode) = newBandHp[entry.key]!;
+      expect(6 * pocket, 4 * entry.value, reason: '${entry.key} pockets');
+      expect(4 * seam, 12 * entry.value, reason: '${entry.key} seams');
+      expect(3 * lode, 32 * entry.value, reason: '${entry.key} lodes');
     }
   });
 
@@ -274,7 +306,7 @@ void main() {
         MiningSiteId.landingBasin,
         0,
       ),
-      900,
+      600,
     );
 
     final unlimited = MiningContentRegistry.stellarMining(maxMineHp: const {});
@@ -1013,27 +1045,40 @@ void main() {
     );
   });
 
-  test('authors one 8x22 ten-mine layout for every site', () {
+  test('authors one 12x22 fourteen-mine layout for every site', () {
     final content = MiningContentRegistry.stellarMining();
 
+    // Exact 14 ordered origin/size tuples, band then ascending x.
     const expectedGeometry = <MiningBand, List<(int, int, int)>>{
-      MiningBand.pockets: [(0, 20, 1), (2, 20, 1), (5, 20, 1), (7, 20, 1)],
-      MiningBand.seams: [(0, 15, 2), (3, 15, 2), (6, 15, 2)],
-      MiningBand.lodes: [(0, 9, 3), (5, 9, 3)],
-      MiningBand.motherlode: [(2, 2, 4)],
+      MiningBand.pockets: [
+        (0, 20, 1),
+        (2, 20, 1),
+        (4, 20, 1),
+        (7, 20, 1),
+        (9, 20, 1),
+        (11, 20, 1),
+      ],
+      MiningBand.seams: [(0, 15, 2), (3, 15, 2), (7, 15, 2), (10, 15, 2)],
+      MiningBand.lodes: [(0, 9, 3), (4, 9, 3), (9, 9, 3)],
+      MiningBand.motherlode: [(4, 2, 4)],
     };
     final footprintCounts = {
       for (final band in MiningBand.values)
         band.footprint: expectedGeometry[band]!.length,
     };
-    expect(footprintCounts, {1: 4, 2: 3, 3: 2, 4: 1});
+    expect(footprintCounts, {1: 6, 2: 4, 3: 3, 4: 1});
+    expect(
+      [for (final band in MiningBand.values) band.labelRow],
+      [18, 13, 7, 0],
+      reason: 'label rows stay unchanged',
+    );
 
     for (final siteId in MiningSiteId.values) {
       final site = content.site(siteId);
-      expect(site.gridWidth, 8, reason: site.name);
+      expect(site.gridWidth, 12, reason: site.name);
       expect(site.gridHeight, 22, reason: site.name);
-      expect(site.deposits, hasLength(10), reason: site.name);
-      expect(site.deposits.toSet(), hasLength(10), reason: site.name);
+      expect(site.deposits, hasLength(14), reason: site.name);
+      expect(site.deposits.toSet(), hasLength(14), reason: site.name);
       expect(
         [
           for (final deposit in site.deposits)
@@ -1043,16 +1088,14 @@ void main() {
         reason: site.name,
       );
       for (final deposit in site.deposits) {
-        expect(deposit.x, greaterThanOrEqualTo(0), reason: site.name);
-        expect(deposit.y, greaterThanOrEqualTo(0), reason: site.name);
         expect(
-          deposit.x + deposit.size,
-          lessThanOrEqualTo(site.gridWidth),
+          deposit.x,
+          inInclusiveRange(0, site.gridWidth - deposit.size),
           reason: site.name,
         );
         expect(
-          deposit.y + deposit.size,
-          lessThanOrEqualTo(site.gridHeight),
+          deposit.y,
+          inInclusiveRange(0, site.gridHeight - deposit.size),
           reason: site.name,
         );
         expect(
@@ -1061,11 +1104,54 @@ void main() {
           reason: site.name,
         );
       }
+      // No overlapping footprints: the union of all footprint cells counts
+      // every deposit's size² cells exactly once.
+      final footprintCells = {
+        for (final deposit in site.deposits)
+          for (var dy = 0; dy < deposit.size; dy++)
+            for (var dx = 0; dx < deposit.size; dx++)
+              MiningGridCell(deposit.x + dx, deposit.y + dy),
+      };
+      expect(
+        footprintCells,
+        hasLength(6 + 4 * 4 + 3 * 9 + 16),
+        reason: site.name,
+      );
+
+      // At least width unique legal perimeter cells per deposit, each
+      // adjacent to exactly one deposit.
       expect(
         site.perimeterCellsByDeposit.keys.toSet(),
         site.deposits.toSet(),
         reason: site.name,
       );
+      for (final entry in site.perimeterCellsByDeposit.entries) {
+        expect(
+          entry.value.length,
+          greaterThanOrEqualTo(entry.key.size),
+          reason: '${site.name} ${entry.key}',
+        );
+        for (final cell in entry.value) {
+          expect(
+            uniqueAdjacentDeposit(deposits: site.deposits, cell: cell),
+            entry.key,
+            reason: '${site.name} $cell',
+          );
+        }
+      }
+
+      // Edge cells at x=11 stay usable: every deposit whose right edge
+      // reaches the last column keeps a legal cell in that column.
+      for (final deposit in site.deposits) {
+        if (deposit.x + deposit.size != site.gridWidth) continue;
+        expect(
+          site.perimeterCellsByDeposit[deposit]!.any(
+            (cell) => cell.x == site.gridWidth - 1,
+          ),
+          isTrue,
+          reason: '${site.name} edge deposit ${deposit.x},${deposit.y}',
+        );
+      }
     }
   });
 
@@ -1080,14 +1166,19 @@ void main() {
     expect(MiningBand.motherlode.label, 'Motherlode');
   });
 
-  test('names the six expected shared-adjacency cells', () {
+  test('names the eleven expected shared-adjacency cells', () {
     final expected = <MiningGridCell>{
       MiningGridCell(1, 20),
-      MiningGridCell(6, 20),
+      MiningGridCell(3, 20),
+      MiningGridCell(8, 20),
+      MiningGridCell(10, 20),
       MiningGridCell(2, 15),
       MiningGridCell(2, 16),
-      MiningGridCell(5, 15),
-      MiningGridCell(5, 16),
+      MiningGridCell(9, 15),
+      MiningGridCell(9, 16),
+      MiningGridCell(3, 9),
+      MiningGridCell(3, 10),
+      MiningGridCell(3, 11),
     };
     final content = MiningContentRegistry.stellarMining();
 
