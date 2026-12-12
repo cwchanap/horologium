@@ -5,19 +5,12 @@ import 'package:horologium/mining/mining_state.dart';
 import 'package:horologium/mining/site_deck_view.dart';
 import 'package:horologium/mining/site_mining_layout.dart';
 
+import '../support/mining_grid_fixtures.dart';
+
 /// A full authored-length mine list with one entry replaced.
 List<MineProgress> minesWith(MineProgress mine, {int index = 0}) => [
   for (var i = 0; i < MiningContentRegistry.minesPerSite; i++)
     i == index ? mine : const MineProgress(),
-];
-
-/// A full authored-length mine list whose [indices] carry refilled exhaustion
-/// history: full HP, no deadline, everExhausted true.
-List<MineProgress> minesWithHistory(Set<int> indices) => [
-  for (var i = 0; i < MiningContentRegistry.minesPerSite; i++)
-    indices.contains(i)
-        ? const MineProgress(everExhausted: true)
-        : const MineProgress(),
 ];
 
 /// A full authored-length mine list with [indices] exhausted. A future refill
@@ -882,7 +875,7 @@ void main() {
         unlocked: true,
         commissioned: true,
         storedAmount: 0,
-        mines: minesWithHistory(const {0, 1, 6, 7, 10, 11}),
+        mines: openMotherlodeHistory(site),
         rigPlacements: [
           MiningRigPlacement(
             tier: RigTier.t1,
