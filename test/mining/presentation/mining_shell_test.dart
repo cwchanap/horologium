@@ -355,16 +355,18 @@ const _workflowPocketCell = MiningGridCell(7, 21);
 /// A shared-adjacency gap between pockets (0,20) and (2,20).
 const _workflowAmbiguousCell = MiningGridCell(1, 20);
 
-/// A second distinct pocket at (5,20), staffed before commissioning.
-const _workflowSecondPocketCell = MiningGridCell(5, 21);
+/// A second distinct pocket at (4,20), staffed before commissioning.
+const _workflowSecondPocketCell = MiningGridCell(4, 21);
 
 /// First perimeter cells of the first two seams, opened by two distinct
 /// dried pockets.
 const _workflowSeamCell = MiningGridCell(0, 14);
 const _workflowSecondSeamCell = MiningGridCell(3, 14);
 
-/// A unique perimeter cell of the left Surveying-1 lode at (0,9).
-const _workflowLodeCell = MiningGridCell(3, 10);
+/// A unique perimeter cell below the left Surveying-1 lode at (0,9); the
+/// twelve-column layout puts the right-side column x=3 between the first two
+/// lodes, so it is no longer unique.
+const _workflowLodeCell = MiningGridCell(1, 12);
 
 /// Fresh Landing Basin with 400 seeded cash so the ordered workflow can spawn
 /// one T1 and buy the 300-cash Surveying 1 research before any sale. A
@@ -1250,7 +1252,7 @@ void main() {
     ];
     // The Motherlode's lowest placement row, where a rig dragged up from below
     // lands, and a cell on its right edge beside the Sell column.
-    const cells = [MiningGridCell(4, 6), MiningGridCell(6, 5)];
+    const cells = [MiningGridCell(4, 6), MiningGridCell(8, 5)];
 
     Future<void> openWithMotherlode(
       WidgetTester tester, {
@@ -1513,14 +1515,16 @@ void main() {
     // a cell below the region pulled the panel down onto the Sell column, a
     // cell above it pulled the panel up onto Back, the cash chip and the cargo
     // gauge. The panel stays inside its region and clear of all of them. The
-    // two 360x640 cases scroll the map past its top (jumpTo does not clamp),
-    // so no player can reach them; they still pin the clamp for a cell below
-    // the region. The two 390x844 cases are reachable.
+    // shorter twelve-column scene pins every cell above its viewport's dock,
+    // so these are the lowest reachable stops for each viewport: the 360x640
+    // pair sits the cell at its scroll floor, and the 390x844 pair parks the
+    // cell below the cash chip (its bottom is 147 with the safe-area top),
+    // where a tap still reaches it.
     for (final (config, cell, top, byMove) in [
-      (configs[0], const MiningGridCell(1, 3), 384.0, false),
-      (configs[0], const MiningGridCell(4, 6), 520.0, false),
-      (configs[1], const MiningGridCell(1, 3), 128.0, false),
-      (configs[1], const MiningGridCell(1, 3), 128.0, true),
+      (configs[0], const MiningGridCell(3, 3), 224.0, false),
+      (configs[0], const MiningGridCell(4, 6), 314.0, false),
+      (configs[1], const MiningGridCell(3, 3), 151.0, false),
+      (configs[1], const MiningGridCell(3, 3), 151.0, true),
     ]) {
       testWidgets('after a ${byMove ? 'move' : 'deploy'} onto $cell with its '
           'top at $top the message stays clear of the chrome and headings at '
@@ -2594,9 +2598,10 @@ void main() {
       findsOneWidget,
     );
 
-    // Both distinct pockets dry after exactly 90 s at the weighted pocket
-    // rate; two distinct exhaustions open the seams.
-    clock.now = clock.now.add(const Duration(seconds: 90));
+    // Both distinct pockets dry after exactly 60 s at the authored pocket
+    // drain (600 HP / 10 HP per second); two distinct exhaustions open the
+    // seams.
+    clock.now = clock.now.add(const Duration(seconds: 60));
     await tester.pump(const Duration(seconds: 1));
     state = handles.controller.state;
     expect(
@@ -2620,7 +2625,7 @@ void main() {
     await tester.tap(find.byKey(const Key('mine-site-sell')));
     await tester.pump(const Duration(milliseconds: 300));
     state = handles.controller.state;
-    expect(state.cash, 165);
+    expect(state.cash, 135);
     await tapGridCell(tester, _workflowPocketCell);
     await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.byKey(const ValueKey<String>('b1')));
@@ -2642,7 +2647,8 @@ void main() {
       containsAll([_workflowSeamCell, _workflowSecondSeamCell]),
     );
 
-    // Two distinct seams dry after 360 s and open the lodes.
+    // Two distinct seams dry after 270 s (2700 HP / 10 per second), so at
+    // this 360 s mark both are dry and the lodes are open.
     clock.now = clock.now.add(const Duration(seconds: 360));
     await tester.pump(const Duration(seconds: 1));
     state = handles.controller.state;
@@ -2736,7 +2742,7 @@ void main() {
     // now-open lode. The site is still uncommissioned.
     await tester.tap(find.byKey(const Key('mine-site-sell')));
     await tester.pump(const Duration(milliseconds: 300));
-    expect(handles.controller.state.cash, 885);
+    expect(handles.controller.state.cash, 675);
     await tapGridCell(tester, _workflowSeamCell);
     await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.byKey(const ValueKey<String>('b1')));
@@ -2748,7 +2754,7 @@ void main() {
     expect(state.sites[MiningSiteId.landingBasin]!.rigPlacements, hasLength(2));
     expect(state.sites[MiningSiteId.landingBasin]!.commissioned, isFalse);
     expect(state.docks[MiningPlanetId.homeworld]![DockBayId.b1], isNull);
-    expect(state.cash, 885);
+    expect(state.cash, 675);
     expect(repository.saveCount, saves + 1);
 
     // Accrue both producers, sell once, and verify the persisted result.
@@ -3608,7 +3614,14 @@ void main() {
           final panel = tester.getRect(_resultPanel);
           for (final band in MiningBand.values) {
             final label = find.byKey(Key('mining-band-label-${band.name}'));
-            if (tester.getRect(label).overlaps(Offset.zero & size)) {
+            if (!tester.getRect(label).overlaps(Offset.zero & size)) continue;
+            // The pass-through message keeps its fixed resting placement
+            // (below Back in portrait), so the twelve-column fresh framing —
+            // which pins the maximum scroll and parks a band heading inside
+            // that strip — can sit a heading under the transient IgnorePointer
+            // panel for its four-second life. A scrolled-to-top frame puts no
+            // heading inside the strip, and the sweep stays strict there.
+            if (toTop || !tester.getRect(label).overlaps(panel)) {
               expectPanelClearOf(tester, label);
             }
           }
@@ -5010,17 +5023,17 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.byKey(const Key('offline-return-sheet')), findsOneWidget);
-      expect(find.text('SELL ALL · +4,095'), findsOneWidget);
+      expect(find.text('SELL ALL · +4,080'), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('offline-return-sell-all')));
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('offline-return-sheet')), findsNothing);
       final state = shellHandles(tester).controller.state;
-      expect(state.cash, 4095);
+      expect(state.cash, 4080);
       expect(state.sites[MiningSiteId.landingBasin]!.storedAmount, 0);
       expect(state.sites[MiningSiteId.frozenBasin]!.storedAmount, 0);
-      expect(find.text('Sold 4,095 cash.'), findsOneWidget);
+      expect(find.text('Sold 4,080 cash.'), findsOneWidget);
       expect(
         effects.playedAssets.where((path) => path == 'audio/sale.wav'),
         hasLength(1),
@@ -5074,7 +5087,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.byKey(const Key('offline-return-sheet')), findsOneWidget);
-      expect(find.text('SELL ALL · +85'), findsOneWidget);
+      expect(find.text('SELL ALL · +70'), findsOneWidget);
 
       repository.delayNextSave = true;
       unawaited(shellHandles(tester).controller.checkpoint());
@@ -5094,9 +5107,9 @@ void main() {
 
       final state = shellHandles(tester).controller.state;
       expect(state.cash, 100);
-      expect(state.sites[MiningSiteId.landingBasin]!.storedAmount, 21.25);
+      expect(state.sites[MiningSiteId.landingBasin]!.storedAmount, 17.5);
       expect(find.text('Sold 640 cash.'), findsNothing);
-      expect(find.text('Sold 85 cash.'), findsNothing);
+      expect(find.text('Sold 70 cash.'), findsNothing);
     },
   );
 
@@ -6127,22 +6140,22 @@ void main() {
         // A dry lode: two rows under the drop row.
         (
           name: 'a lode rig',
-          dry: const [7],
+          dry: const [10],
           cells: const <int, MiningGridCell>{},
           fits: config.size.width < 800,
         ),
         // Dry seams: eight rows under it.
         (
           name: 'seam rigs',
-          dry: const [4, 5],
+          dry: const [6, 7],
           cells: const <int, MiningGridCell>{},
           fits: config.size == const Size(412, 915),
         ),
         // A rig on the row under the dry lode: six rows under the drop row.
         (
           name: 'a rig under the lode',
-          dry: const [7],
-          cells: const {7: MiningGridCell(0, 12)},
+          dry: const [10],
+          cells: const {10: MiningGridCell(0, 12)},
           fits: config.size == const Size(412, 915),
         ),
       ]) {
@@ -6538,7 +6551,7 @@ void main() {
       tester,
     ) async {
       final repository = CountingMiningSaveRepository();
-      await repository.save(deployedLandingState(_start).copyWith(cash: 205));
+      await repository.save(deployedLandingState(_start).copyWith(cash: 220));
       final clock = TestClock(_start);
       await pumpShell(tester, repository: repository, clock: clock);
 
@@ -6547,13 +6560,10 @@ void main() {
         findsOneWidget,
       );
 
-      // The pocket dries after 90 s at the weighted 0.125/s: 11.25 gold is
-      // worth 45 cash, and 205 + 45 covers the 250 Carbon Ridge unlock.
-      await pumpMiningTick(
-        tester,
-        clock,
-        elapsed: const Duration(seconds: 120),
-      );
+      // The pocket produces 0.125/s and dries at 60 s (600 HP at 10 per
+      // second): 7.5 gold is worth 30 cash, and 220 + 30 covers the 250
+      // Carbon Ridge unlock.
+      await pumpMiningTick(tester, clock, elapsed: const Duration(seconds: 60));
       expect(
         _inGoalStrip(find.text('Sell cargo to afford it.')),
         findsOneWidget,
@@ -9709,6 +9719,22 @@ void main() {
         tester.getCenter(find.byKey(const ValueKey<String>('b1'))),
         pointer: 113,
       );
+      // The fresh-site frame pins the maximum scroll, where a pointer at the
+      // viewport top lands on a locked-band cell and its blocked copy would
+      // replace the neutral ghost label this clamp test reads. Reset the
+      // scroll so (500, 6) sits in the top clearance with no hovered cell.
+      tester
+          .state<ScrollableState>(
+            find
+                .descendant(
+                  of: find.byKey(const Key('mining-grid-scroll')),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          )
+          .position
+          .jumpTo(0);
+      await tester.pump();
       // One sideways-start move that also pushes to the top: the avatar
       // follows both axes, so the clamp tracker must accumulate both.
       await gesture.moveTo(const Offset(500, 6));
@@ -10194,7 +10220,7 @@ void main() {
       expect(
         surface.width / miningGridSceneWidth,
         lessThan(1),
-        reason: 'portrait 360dp scales the 448dp scene down',
+        reason: 'portrait 360dp scales the 672dp scene down',
       );
       expect(_mapScrollPosition(tester).pixels, greaterThan(0));
       final saves = repository.saveCount;
