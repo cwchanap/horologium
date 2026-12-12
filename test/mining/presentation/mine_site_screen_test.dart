@@ -738,7 +738,9 @@ void main() {
   /// Drains only RenderFlex overflows sourced inside the fixed chrome known
   /// to overflow at extreme text scale. Map/band-heading failures are outside
   /// those keyed subtrees, so they are forwarded and still fail the test.
-  void swallowOnlyFixedChromeOverflows() {
+  /// Returns a restore callback for callers that only scope the drain to one
+  /// pump inside a loop.
+  VoidCallback swallowOnlyFixedChromeOverflows() {
     const chromeKeys = {
       'mine-site-toolbar',
       'mine-site-right-rail',
@@ -751,7 +753,14 @@ void main() {
       'mining-cash-chip',
     };
     final previous = FlutterError.onError;
-    addTearDown(() => FlutterError.onError = previous);
+    var active = true;
+    void restore() {
+      if (!active) return;
+      active = false;
+      FlutterError.onError = previous;
+    }
+
+    addTearDown(restore);
     FlutterError.onError = (details) {
       final exception = details.exception;
       var chromeOverflow =
@@ -778,6 +787,7 @@ void main() {
       }
       if (!chromeOverflow) previous?.call(details);
     };
+    return restore;
   }
 
   setUpAll(() async {
@@ -1989,6 +1999,7 @@ void main() {
       required TextStyle? textStyle,
     }) async {
       final origin = hexBox.globalToLocal(rowRect.topLeft);
+      final hexSize = hexBox.size;
       await tester.pumpWidget(
         MaterialApp(
           theme: ThemeData(brightness: Brightness.dark, fontFamily: 'Orbitron'),
@@ -2037,12 +2048,16 @@ void main() {
               find.byKey(const Key('spawn-price-clone')),
             )
             .toImage(pixelRatio: 4);
-        final data = await image.toByteData(
-          format: ui.ImageByteFormat.rawStraightRgba,
-        );
-        width = image.width;
-        height = image.height;
-        pixels = data!.buffer.asUint8List();
+        try {
+          final data = await image.toByteData(
+            format: ui.ImageByteFormat.rawStraightRgba,
+          );
+          width = image.width;
+          height = image.height;
+          pixels = data!.buffer.asUint8List();
+        } finally {
+          image.dispose();
+        }
       });
       var outside = 0;
       for (var y = 0; y < height; y++) {
@@ -2050,10 +2065,7 @@ void main() {
           // Any non-zero alpha counts: a faint anti-aliased fringe outside
           // the hex is exactly the clipped ink this scan must reject.
           if (pixels[(y * width + x) * 4 + 3] == 0) continue;
-          final inset = hexInset(
-            origin + Offset(x / 4.0, y / 4.0),
-            hexBox.size,
-          );
+          final inset = hexInset(origin + Offset(x / 4.0, y / 4.0), hexSize);
           // hexInset mirrors miningHexPath's vertices exactly, so inset < 0
           // is ink outside the clip path.
           if (inset < 0) outside++;
@@ -2091,7 +2103,6 @@ void main() {
       // that scale, fixed-size chrome elsewhere on the screen overflows by
       // design (its own tests assert that), so swallow only those known
       // overflows and let every hex fit assertion below still see real ones.
-      if (largeText) swallowOnlyFixedChromeOverflows();
       final scales = [1.0, 1.3, if (largeText) 2.5];
       for (final textScale in scales) {
         for (final size in const [
@@ -2104,13 +2115,20 @@ void main() {
           final reason =
               '$planet ${tier.name.toUpperCase()} $cost at $size '
               'scale $textScale';
-          await _pumpMineSite(
-            tester,
-            size: size,
-            view: _siteView(state, siteId: site),
-            dock: dock,
-            textScale: textScale,
-          );
+          final restoreOverflowDrain = textScale == 2.5
+              ? swallowOnlyFixedChromeOverflows()
+              : null;
+          try {
+            await _pumpMineSite(
+              tester,
+              size: size,
+              view: _siteView(state, siteId: site),
+              dock: dock,
+              textScale: textScale,
+            );
+          } finally {
+            restoreOverflowDrain?.call();
+          }
           final spawnKey = find.byKey(const Key('fleet-dock-spawn'));
           expect(
             find.descendant(of: spawnKey, matching: find.text(cost)),
@@ -2297,6 +2315,7 @@ void main() {
       '50',
       RigTier.t2,
       true,
+      largeText: true,
     );
     await checkTier(
       MiningPlanetId.lunarFrontier,
