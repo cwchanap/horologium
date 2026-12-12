@@ -89,7 +89,7 @@ List<MineProgress> _mineStates(
 
 /// Refilled history opening every band: the minimum legal state for a
 /// commissioned site.
-final _motherlodeHistory = _mineStates({}, exhausted: {0, 1, 4, 5, 7, 8});
+final _motherlodeHistory = openMotherlodeHistory(_landingDefinition);
 
 /// Refilled history opening pockets and seams only.
 final _seamsHistory = _mineStates({}, exhausted: {0, 1});

@@ -2019,7 +2019,7 @@ void main() {
       tester,
       _view(
         MiningSiteId.landingBasin,
-        mines: minesAt({}, exhausted: {0, 1, 4, 5, 7, 8}),
+        mines: minesAt({}, exhausted: {0, 1, 6, 7, 10, 11}),
       ),
       (_) {},
       size: const Size(430, 423),
@@ -2694,7 +2694,7 @@ void main() {
     final view = _view(
       MiningSiteId.landingBasin,
       content: _finiteContent,
-      mines: minesAt({0: 30}, exhausted: {0, 1, 4, 5, 7, 8}),
+      mines: minesAt({0: 30}, exhausted: {0, 1, 6, 7, 10, 11}),
       rigs: const [
         MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(0, 19)),
       ],
@@ -3372,7 +3372,7 @@ void main() {
     final view = _view(
       MiningSiteId.landingBasin,
       rigs: const [MiningRigPlacement(tier: RigTier.t1, cell: cell)],
-      mines: minesAt({}, exhausted: {0, 1, 4, 5, 7, 8}),
+      mines: minesAt({}, exhausted: {0, 1, 6, 7}),
       dockBays: fullDock,
     );
     expect(view.rigAt(cell)!.canRecall, isFalse);
@@ -3444,13 +3444,13 @@ void main() {
       _view(
         MiningSiteId.landingBasin,
         rigs: const [MiningRigPlacement(tier: RigTier.t1, cell: cell)],
-        mines: minesAt({}, exhausted: {0, 1, 4, 5, 7, 8}),
+        mines: minesAt({}, exhausted: {0, 1, 6, 7}),
         selectedBayId: DockBayId.b1,
       ),
       _view(
         MiningSiteId.landingBasin,
         rigs: const [MiningRigPlacement(tier: RigTier.t1, cell: cell)],
-        mines: minesAt({}, exhausted: {0, 1, 4, 5, 7, 8}),
+        mines: minesAt({}, exhausted: {0, 1, 6, 7}),
         isBusy: true,
       ),
     ]) {
@@ -3475,7 +3475,7 @@ void main() {
     final dragging = _view(
       MiningSiteId.landingBasin,
       rigs: const [MiningRigPlacement(tier: RigTier.t1, cell: cell)],
-      mines: minesAt({}, exhausted: {0, 1, 4, 5, 7, 8}),
+      mines: minesAt({}, exhausted: {0, 1, 6, 7}),
     );
     await _pumpDragMap(
       tester,
