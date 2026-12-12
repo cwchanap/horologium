@@ -1967,11 +1967,15 @@ class _MiningGridMapState extends State<MiningGridMap> {
         definition.y * miningGridCellSize * scale;
     final cellScreenWidth = definition.size * miningGridCellSize * scale;
     final cellScreenHeight = definition.size * miningGridCellSize * scale;
-    // Measure with exactly the style the slot Text renders (it uses
-    // [slotStyle] alone, not the ambient merge), so the block-clearance
-    // candidates track the rendered label box instead of ambient metrics.
+    // Measure the style the slot Text actually paints: [Text] merges its
+    // inheriting [slotStyle] with the ambient DefaultTextStyle (and keeps
+    // this widget's explicit no-scaling textScaler), so the clearance
+    // candidates must apply the same merge to track the rendered label box.
     final painter = TextPainter(
-      text: TextSpan(text: slotLabel, style: slotStyle),
+      text: TextSpan(
+        text: slotLabel,
+        style: DefaultTextStyle.of(context).style.merge(slotStyle),
+      ),
       textDirection: TextDirection.ltr,
       textScaler: TextScaler.noScaling,
     )..layout();
@@ -2048,11 +2052,58 @@ class _MiningGridMapState extends State<MiningGridMap> {
         }
       }
     }
-    final slotAtLeft = chosen?.atLeft ?? true;
+    // Every corner is hit- and marker-blocked (a multi-cell seam under the
+    // rail column): keep an inside corner and slide the label vertically
+    // past the painted discs. The invisible 44dp target overlap stays
+    // accepted; a painted marker never is.
+    double? slotSlideTop;
+    ({double left, double top})? slide;
+    if (chosen == null) {
+      bool clearsMarkersAt(double left, double top) =>
+          railGeometry.targets.every(
+            (target) => !target.marker.overlaps(
+              Rect.fromLTWH(left, top, labelWidth, labelHeight),
+            ),
+          );
+      final slideCandidates = <({double left, double top})>[
+        for (final left in [labelLeft, labelRight])
+          for (final top in {
+            labelTop,
+            labelBottom,
+            for (final target in railGeometry.targets) ...[
+              target.marker.bottom + scale,
+              target.marker.top - scale - labelHeight,
+            ],
+          })
+            (left: left, top: top.clamp(labelTop, labelBottom).toDouble()),
+      ];
+      final clearSlides =
+          slideCandidates
+              .where(
+                (candidate) => clearsMarkersAt(candidate.left, candidate.top),
+              )
+              .toList()
+            ..sort((a, b) {
+              final byDistance = (a.top - labelTop).abs().compareTo(
+                (b.top - labelTop).abs(),
+              );
+              if (byDistance != 0) return byDistance;
+              return a.left == labelLeft ? -1 : 1;
+            });
+      slide = clearSlides.firstOrNull;
+      if (slide != null) {
+        slotSlideTop =
+            (slide.top - cellScreenTop - _depositChromePadding.top * scale) /
+            scale;
+      }
+    }
+    final slotAtLeft = chosen?.atLeft ?? (slide?.left != labelRight);
     final slotAtBottom = chosen?.atBottom ?? false;
     final slotLeft = slotAtLeft ? labelLeft : labelRight;
     final slotTop = slotAtBottom ? labelBottom : labelTop;
-    final slotRect = Rect.fromLTWH(slotLeft, slotTop, labelWidth, labelHeight);
+    final slotRect = slide != null
+        ? Rect.fromLTWH(slide.left, slide.top, labelWidth, labelHeight)
+        : Rect.fromLTWH(slotLeft, slotTop, labelWidth, labelHeight);
     // The slot label already clears the rail at its corner. The opposite
     // readout block (HP/countdown or the unlimited tag) is full-width, so a
     // marker disc can still cover it. Move that block sideways inside its
@@ -2269,8 +2320,10 @@ class _MiningGridMapState extends State<MiningGridMap> {
               clipBehavior: Clip.none,
               children: [
                 Positioned(
-                  top: slotAtBottom ? null : 0,
-                  bottom: slotAtBottom ? 0 : null,
+                  top: slotSlideTop ?? (slotAtBottom ? null : 0),
+                  bottom: slotSlideTop != null
+                      ? null
+                      : (slotAtBottom ? 0 : null),
                   left: slotAtLeft ? 0 : null,
                   right: slotAtLeft ? null : 0,
                   child: Text(
