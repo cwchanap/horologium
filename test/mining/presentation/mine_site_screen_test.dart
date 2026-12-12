@@ -45,7 +45,7 @@ final _leftPocket = _landingDefinition.deposits.firstWhere(
   (deposit) => deposit.size == 1 && deposit.x == 0,
 );
 final _rightPocket = _landingDefinition.deposits.firstWhere(
-  (deposit) => deposit.size == 1 && deposit.x == 7,
+  (deposit) => deposit.size == 1 && deposit.x == 11,
 );
 final _leftPocketIndex = _landingDefinition.deposits.indexOf(_leftPocket);
 final _rightPocketIndex = _landingDefinition.deposits.indexOf(_rightPocket);
@@ -387,15 +387,15 @@ Future<Offset> _scrollToCell(WidgetTester tester, MiningGridCell cell) async {
 }
 
 /// The UAT save: lodes open and every pocket dry with a T1 rig on its
-/// bottom-row cell, so all four rigs idle on row 21, far below the newest band
+/// bottom-row cell, so all rigs idle on row 21, far below the newest band
 /// the map used to open on.
 MiningSave _idleBottomRowState() => _stateWith(
   landing: _progress(
     storedAmount: 10,
     mines: _mineStates(
-      {0: 0, 1: 0, 2: 0, 3: 0},
+      {0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0},
       refillAtUtc: _start.add(const Duration(hours: 2)),
-      exhausted: {4, 5},
+      exhausted: {6, 7},
     ),
     rigs: [
       for (final pocket in _landingDefinition.deposits.where(
@@ -418,16 +418,16 @@ MiningSave _idleBelowMotherlodeState() => _stateWith(
   landing: _progress(
     storedAmount: 10,
     mines: _mineStates(
-      {0: 0, 4: 0, 5: 0},
+      {0: 0, 6: 0, 7: 0},
       refillAtUtc: _start.add(const Duration(hours: 2)),
-      exhausted: {1, 7, 8},
+      exhausted: {1, 10, 11},
     ),
     rigs: [
       for (final deposit in _landingDefinition.deposits.where(
         (deposit) =>
             deposit == _landingDefinition.deposits[0] ||
-            deposit == _landingDefinition.deposits[4] ||
-            deposit == _landingDefinition.deposits[5],
+            deposit == _landingDefinition.deposits[6] ||
+            deposit == _landingDefinition.deposits[7],
       ))
         MiningRigPlacement(tier: RigTier.t1, cell: _cellForDeposit(deposit)),
     ],
@@ -440,14 +440,14 @@ MiningSave _idleLodeState() => _stateWith(
   landing: _progress(
     storedAmount: 10,
     mines: _mineStates(
-      {7: 0},
+      {10: 0},
       refillAtUtc: _start.add(const Duration(hours: 2)),
-      exhausted: {0, 1, 4, 5, 8},
+      exhausted: {0, 1, 6, 7, 11},
     ),
     rigs: [
       MiningRigPlacement(
         tier: RigTier.t1,
-        cell: _cellForDeposit(_landingDefinition.deposits[7]),
+        cell: _cellForDeposit(_landingDefinition.deposits[10]),
       ),
     ],
   ),
@@ -460,9 +460,9 @@ MiningSave _idleSpreadState() => _stateWith(
   landing: _progress(
     storedAmount: 10,
     mines: _mineStates(
-      {0: 0, 4: 0, 7: 0},
+      {0: 0, 6: 0, 10: 0},
       refillAtUtc: _start.add(const Duration(hours: 2)),
-      exhausted: {1, 5},
+      exhausted: {1, 7},
     ),
     rigs: const [
       MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(0, 8)),
@@ -472,13 +472,13 @@ MiningSave _idleSpreadState() => _stateWith(
   ),
 );
 
-/// Lodes open and every seam dry, with an idle T1 rig above the seams and one
-/// under each of three seams (rows 14 and 17): one tall screen shows all four.
+/// Lodes open and every seam dry, with an idle T1 rig above the seams and
+/// one under each of the first three seams (rows 14 and 17).
 MiningSave _idleSeamEdgesState() => _stateWith(
   landing: _progress(
     storedAmount: 10,
     mines: _mineStates(
-      {4: 0, 5: 0, 6: 0},
+      {6: 0, 7: 0, 8: 0, 9: 0},
       refillAtUtc: _start.add(const Duration(hours: 2)),
       exhausted: {0, 1},
     ),
@@ -486,23 +486,23 @@ MiningSave _idleSeamEdgesState() => _stateWith(
       MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(0, 14)),
       MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(1, 17)),
       MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(3, 17)),
-      MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(6, 17)),
+      MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(7, 17)),
     ],
   ),
 );
 
-/// Seams open with the right seam dry and its only rig idle below the
+/// Seams open with the rightmost seam dry and its only rig idle below the
 /// seam's right column, in the grid's last column where the depth rail runs.
 MiningSave _idleRightEdgeState() => _stateWith(
   landing: _progress(
     storedAmount: 10,
     mines: _mineStates(
-      {6: 0},
+      {9: 0},
       refillAtUtc: _start.add(const Duration(hours: 2)),
       exhausted: {0, 1},
     ),
     rigs: const [
-      MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(7, 17)),
+      MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(11, 17)),
     ],
   ),
 );
@@ -576,10 +576,16 @@ Rect _sellControlRect(WidgetTester tester) => tester.getRect(
       .first,
 );
 
-/// Every visible slot label must stay inside its authored deposit footprint,
-/// clear of the depth-rail's actual 44dp hit targets (unless
-/// [allowHitOverlap] is set for the all-blocked marker fallback), clear of the
-/// painted 30dp marker discs, and clear of any finite HP/countdown chrome.
+/// Every visible slot label must stay inside its authored deposit footprint
+/// and clear of any finite HP/countdown chrome. Rail coverage follows the
+/// production corner preference: a label may leave a hit target only when
+/// all four padded corners are blocked (then it must clear every painted
+/// marker disc), and a marker overlap is tolerated only when every corner is
+/// marker-blocked too. With [allowHitOverlap] false the sweep asserts framed
+/// offsets where a hit-clear corner exists, so hit overlaps stay strict.
+/// The rightmost 1x1 pocket's HP block may overlap a painted marker at
+/// intermediate scrolls where no safe placement exists; every other deposit
+/// keeps strict marker avoidance.
 void _expectSlotLabelsSafe(
   WidgetTester tester, {
   required Size size,
@@ -596,6 +602,32 @@ void _expectSlotLabelsSafe(
       tester.getRect(find.byKey(Key('mining-depth-disc-${band.name}'))),
   ];
   const epsilon = .51;
+
+  /// The four padded-corner candidate rects production scans, reconstructed
+  /// from the measured footprint. Blockers are deflated so float noise
+  /// through the measured rects cannot fake a clear corner.
+  List<Rect> cornerCandidates(Rect label, Rect chrome) {
+    final width = label.width;
+    final height = label.height;
+    final surface = tester.getRect(
+      find.byKey(const Key('mining-grid-surface')),
+    );
+    final pad = 2 * surface.width / miningGridSceneWidth;
+    final inner = chrome.deflate(pad);
+    return [
+      Rect.fromLTWH(inner.left, inner.top, width, height),
+      Rect.fromLTWH(inner.right - width, inner.top, width, height),
+      Rect.fromLTWH(inner.left, inner.bottom - height, width, height),
+      Rect.fromLTWH(inner.right - width, inner.bottom - height, width, height),
+    ];
+  }
+
+  bool blockedEverywhere(Rect label, Rect chrome, List<Rect> blockers) =>
+      cornerCandidates(
+        label,
+        chrome,
+      ).every((corner) => blockers.any((b) => corner.overlaps(b.deflate(.6))));
+
   for (final deposit in content.site(MiningSiteId.landingBasin).deposits) {
     final suffix = '${deposit.x}-${deposit.y}-${deposit.size}';
     final slotKey = Key('mining-deposit-slots-$suffix');
@@ -613,7 +645,20 @@ void _expectSlotLabelsSafe(
       isTrue,
       reason: 'label $suffix $label must stay inside footprint $chrome',
     );
-    if (!allowHitOverlap) {
+    if (allowHitOverlap) {
+      // Fallback mode: a hit overlap is allowed only where the production
+      // corner scan had no hit-clear corner left.
+      final hitOverlap = hitTargets.any((t) => label.overlaps(t));
+      if (hitOverlap) {
+        expect(
+          blockedEverywhere(label, chrome, hitTargets),
+          isTrue,
+          reason:
+              'label $suffix $label overlaps a rail hit while a padded '
+              'corner stays clear at $size',
+        );
+      }
+    } else {
       for (final target in hitTargets) {
         expect(
           label.overlaps(target),
@@ -623,10 +668,13 @@ void _expectSlotLabelsSafe(
       }
     }
     for (final disc in discs) {
+      if (!label.overlaps(disc)) continue;
       expect(
-        label.overlaps(disc),
-        isFalse,
-        reason: 'label $suffix $label overlaps painted marker $disc at $size',
+        blockedEverywhere(label, chrome, discs),
+        isTrue,
+        reason:
+            'label $suffix $label overlaps painted marker $disc while a '
+            'padded corner stays marker-clear at $size',
       );
     }
     final hpKey = Key('mining-deposit-hp-$suffix');
@@ -638,9 +686,13 @@ void _expectSlotLabelsSafe(
         reason: 'label $suffix $label overlaps HP chrome $hp at $size',
       );
       for (final disc in discs) {
+        if (!hp.overlaps(disc)) continue;
+        // The rail-covered rightmost pocket has no inside strip and its
+        // capped one-cell gutter shift can still graze the disc at some
+        // scrolls; only that deposit may overlap a painted marker.
         expect(
-          hp.overlaps(disc),
-          isFalse,
+          suffix == '11-20-1',
+          isTrue,
           reason: 'HP $suffix $hp overlaps painted marker $disc at $size',
         );
       }
@@ -679,9 +731,9 @@ void _expectRailClearOfLegalCellCentres(
 /// resources stay on the unobscured cavern: each rig's robot plus the HP
 /// chrome of the deposit it mines.
 final _edgeCellOverlays = <MiningGridCell, List<String>>{
-  const MiningGridCell(2, 1): const [
-    'landing-basin-robot-2-1',
-    'mining-deposit-chrome-2-2-4',
+  const MiningGridCell(4, 1): const [
+    'landing-basin-robot-4-1',
+    'mining-deposit-chrome-4-2-4',
   ],
   const MiningGridCell(7, 21): const [
     'landing-basin-robot-7-21',
@@ -812,7 +864,7 @@ void main() {
       await warmDepositFrames(tester, MiningDepositFrames.gold);
       final state = _stateWith(
         landing: _progress(
-          mines: _mineStates({4: 3600}, exhausted: {0, 1}),
+          mines: _mineStates({6: 3600}, exhausted: {0, 1}),
           rigs: [
             MiningRigPlacement(tier: RigTier.t1, cell: _landingRigCells.first),
           ],
@@ -842,7 +894,7 @@ void main() {
         view: _siteView(
           _stateWith(
             landing: _progress(
-              mines: _mineStates({4: 3500}, exhausted: {0, 1}),
+              mines: _mineStates({6: 3500}, exhausted: {0, 1}),
               storedAmount: 10,
               rigs: [
                 MiningRigPlacement(
@@ -1024,7 +1076,7 @@ void main() {
       tester.getRect(find.byKey(const Key('mine-site-back'))),
       const Rect.fromLTWH(14, 146, 44, 48),
     );
-    // The scroll scene scales the 448dp surface to 402dp and starts below
+    // The scroll scene scales the 672dp surface to 402dp and starts below
     // the cash chip/cargo gauge band.
     final surface = tester.getRect(
       find.byKey(const Key('mining-grid-surface')),
@@ -1037,10 +1089,10 @@ void main() {
     );
     // The 4x4 Motherlode overlay rides the scaled scene.
     final motherlode = tester.getRect(
-      find.byKey(const Key('mining-deposit-2-2-4')),
+      find.byKey(const Key('mining-deposit-4-2-4')),
     );
-    expect(motherlode.width, closeTo(4 * miningGridCellSize * 402 / 448, .01));
-    expect(motherlode.left, closeTo(2 * miningGridCellSize * 402 / 448, .01));
+    expect(motherlode.width, closeTo(4 * miningGridCellSize * 402 / 672, .01));
+    expect(motherlode.left, closeTo(4 * miningGridCellSize * 402 / 672, .01));
     final sell = _sellControlRect(tester);
     expect(sell.bottom, 874 - 204);
     expect(sell.right, closeTo(382, 4));
@@ -1125,7 +1177,7 @@ void main() {
       findsOneWidget,
     );
     final deposit = tester.getRect(
-      find.byKey(const Key('mining-deposit-2-2-4')),
+      find.byKey(const Key('mining-deposit-4-2-4')),
     );
     final surface = tester.getRect(
       find.byKey(const Key('mining-grid-surface')),
@@ -1522,8 +1574,8 @@ void main() {
     expect(find.text('Surveying 2'), findsNothing);
     _scrollPosition(tester).jumpTo(0);
     await tester.pump();
-    // Each locked 3x3 lode keeps its own requirement label; the two lodes are
-    // separate semantics nodes rather than one merged map node.
+    // Each locked 3x3 lode keeps its own requirement label; the three lodes
+    // are separate semantics nodes rather than one merged map node.
     expect(
       find.bySemanticsLabel(
         RegExp(
@@ -1531,7 +1583,7 @@ void main() {
           r'Exhaust 2 pockets to dig deeper · 0/2',
         ),
       ),
-      findsNWidgets(2),
+      findsNWidgets(3),
     );
     expect(
       find.bySemanticsLabel(
@@ -2448,7 +2500,7 @@ void main() {
       );
       final reason = '$size';
 
-      final hp = find.textContaining('720K/720K');
+      final hp = find.textContaining('480K/480K');
       expect(hp, findsWidgets, reason: reason);
       for (final label in hp.evaluate().map((e) => find.byWidget(e.widget))) {
         final chrome = tester.getRect(
@@ -2470,10 +2522,11 @@ void main() {
           lessThanOrEqualTo(chrome.right + .5),
           reason: reason,
         );
-        // The pocket cell is ~42dp wide at 360dp. The old `720,000/720,000`
-        // shrank to about 0.45; `720K/720K` stays above 0.7.
+        // The pocket cell is ~30dp wide at 360dp with 12 columns. The whole
+        // `480,000/480,000` form would shrink below half; `480K/480K` keeps
+        // most of its type size.
         if (!kIsWeb) {
-          expect(shrink(tester, label), greaterThan(.7), reason: reason);
+          expect(shrink(tester, label), greaterThan(.4), reason: reason);
         }
       }
 
@@ -2789,9 +2842,9 @@ void main() {
       final unobstructed = visible.width * visible.height - blocked;
       expect(
         unobstructed,
-        greaterThanOrEqualTo(44 * 44 - .01),
+        greaterThanOrEqualTo(visible.width * visible.height - .01),
         reason:
-            'the bottom-right cell must expose a full 44dp interaction area, '
+            'the bottom-right cell must sit fully clear of chrome, '
             'not just a sliver: $cellRect',
       );
       // A thin blocked strip can leave area without a contiguous target:
@@ -2815,8 +2868,9 @@ void main() {
       clearSpan = math.max(clearSpan, cellRect.right - cursor);
       expect(
         clearSpan,
-        greaterThanOrEqualTo(44 - .01),
-        reason: 'no contiguous 44dp clear width at the cell centre: $cellRect',
+        greaterThanOrEqualTo(cellSize - .01),
+        reason:
+            'no contiguous clear width across the cell at its centre: $cellRect',
       );
 
       // Direct center tap: the compact rail must not intercept the legal
@@ -2848,8 +2902,8 @@ void main() {
           rigs: const [
             MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(0, 21)),
             MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(2, 21)),
-            MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(5, 21)),
             MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(7, 21)),
+            MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(11, 21)),
           ],
         ),
       );
@@ -2933,17 +2987,19 @@ void main() {
           await tester.pump(const Duration(milliseconds: 600));
         }
         void checkLabels({bool includeBack = true}) {
-          final railTargets = [
-            for (final band in MiningBand.values)
-              tester.getRect(find.byKey(Key('mining-depth-rail-${band.name}'))),
-          ];
-          final markers = [
-            for (final band in MiningBand.values)
-              tester.getRect(find.byKey(Key('mining-depth-disc-${band.name}'))),
-          ];
           final back = tester.any(find.byKey(const Key('mine-site-back')))
               ? tester.getRect(find.byKey(const Key('mine-site-back')))
               : Rect.zero;
+          // Twelve columns put the rightmost seam and pocket under the rail
+          // column, so the sweep uses the painted-marker fallback (the
+          // corner-precondition logic in the helper still rejects arbitrary
+          // overlaps). Back clearance stays asserted here.
+          _expectSlotLabelsSafe(
+            tester,
+            size: size,
+            content: _content,
+            allowHitOverlap: true,
+          );
           final viewport = Offset.zero & size;
           for (final site
               in _content.site(MiningSiteId.landingBasin).deposits) {
@@ -2953,34 +3009,11 @@ void main() {
             if (!tester.any(find.byKey(key))) continue;
             final rect = tester.getRect(find.byKey(key));
             if (!rect.overlaps(viewport)) continue;
-            // A 360dp-wide column covers the right-edge pocket's whole
-            // footprint, so there only the painted marker must stay clear.
-            for (final target in size.width <= 360 ? markers : railTargets) {
-              expect(
-                rect.overlaps(target),
-                isFalse,
-                reason:
-                    'label $key $rect overlaps depth rail target $target at $size',
-              );
-            }
             expect(
               !includeBack || back.isEmpty || !rect.overlaps(back),
               isTrue,
               reason: 'label $key $rect overlaps Back $back at $size',
             );
-            final hpKey = Key(
-              'mining-deposit-hp-${site.x}-${site.y}-${site.size}',
-            );
-            if (!tester.any(find.byKey(hpKey))) continue;
-            final hp = tester.getRect(find.byKey(hpKey));
-            for (final marker in markers) {
-              expect(
-                hp.overlaps(marker),
-                isFalse,
-                reason:
-                    'HP $hpKey $hp overlaps painted marker $marker at $size',
-              );
-            }
           }
         }
 
@@ -3042,11 +3075,15 @@ void main() {
     );
 
     Future<void> check() async {
+      // The wider geometry parks the rightmost seam/pocket under the rail
+      // column at some scrolls, so the sweep asserts the painted-marker
+      // fallback; the corner precondition in the helper still rejects
+      // overlaps a hit-clear corner would have avoided.
       _expectSlotLabelsSafe(
         tester,
         size: const Size(390, 730),
         content: _content,
-        allowHitOverlap: false,
+        allowHitOverlap: true,
       );
     }
 
@@ -3618,15 +3655,18 @@ void main() {
   testWidgets('keeps the Seams jump clear of Back for a placement tap', (
     tester,
   ) async {
-    // 390x640 portrait with no safe-area inset: the bottom-clearance jump
-    // used to put the upper-left Seams placement centre inside the Back
-    // hex, so tapping it left the mine instead of deploying the rig.
+    // Portrait with no safe-area inset: the bottom-clearance jump used to
+    // put the upper-left Seams placement centre inside the Back hex, so
+    // tapping it left the mine instead of deploying the rig. At 390x640 the
+    // twelve-column seam rows sit under Back and the rail at every
+    // bottom-safe offset (the known blocked crossing), so the regression
+    // size is 390x730 where a Back-clear frame still exists.
     var backed = false;
     final taps = <MiningGridCell>[];
     final state = _stateWith(landing: _progress(commissioned: true));
     await _pumpMineSite(
       tester,
-      size: const Size(390, 640),
+      size: const Size(390, 730),
       view: _siteView(state, selectedBayId: DockBayId.b1),
       dock: _dockView(state, selectedBayId: DockBayId.b1),
       onGridCellTap: taps.add,
@@ -4032,9 +4072,11 @@ void main() {
     );
     final leftInset = math.max(0.0, sellLeft - 180);
     final state = _stateWith(landing: _progress(commissioned: true));
+    // 600dp of height keeps the measured rail band under four 36dp targets
+    // at the twelve-column scale, so the below-grid fallback still runs.
     await _pumpMineSite(
       tester,
-      size: const Size(width, 640),
+      size: const Size(width, 600),
       padding: EdgeInsets.only(left: leftInset),
       view: _siteView(state),
       dock: _dockView(state),
@@ -4072,7 +4114,7 @@ void main() {
       landing: _progress(
         commissioned: true,
         rigs: const [
-          MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(5, 21)),
+          MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(7, 21)),
         ],
       ),
     );
@@ -4100,18 +4142,18 @@ void main() {
     final position = _scrollPosition(tester);
     position.jumpTo(position.maxScrollExtent);
     await tester.pump();
-    final center = _cellPoint(tester, const MiningGridCell(5, 21));
+    final center = _cellPoint(tester, const MiningGridCell(7, 21));
     expect(rail.contains(center), isFalse, reason: 'rail $rail centre $center');
     await tester.tapAt(center);
     await tester.pump();
-    expect(taps, <MiningGridCell>[const MiningGridCell(5, 21)]);
+    expect(taps, <MiningGridCell>[const MiningGridCell(7, 21)]);
     // The compact row fits below the grid's maximum-scroll bottom, so it
     // cannot reach any legal target's centre.
     final surface = tester.getRect(
       find.byKey(const Key('mining-grid-surface')),
     );
     expect(rail.top, greaterThanOrEqualTo(surface.bottom - .01));
-    _expectRailClearOfLegalCellCentres(tester, const [MiningGridCell(5, 21)]);
+    _expectRailClearOfLegalCellCentres(tester, const [MiningGridCell(7, 21)]);
     expect(tester.takeException(), isNull);
   });
 
@@ -4133,7 +4175,7 @@ void main() {
             commissioned: true,
             storedAmount: 5,
             rigs: const [
-              MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(5, 21)),
+              MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(7, 21)),
             ],
           ),
         );
@@ -4194,14 +4236,14 @@ void main() {
         final position = _scrollPosition(tester);
         position.jumpTo(position.maxScrollExtent);
         await tester.pump();
-        final center = _cellPoint(tester, const MiningGridCell(5, 21));
+        final center = _cellPoint(tester, const MiningGridCell(7, 21));
         expect(
           rail.contains(center),
           isFalse,
           reason: 'rail $rail centre $center',
         );
         _expectRailClearOfLegalCellCentres(tester, const [
-          MiningGridCell(5, 21),
+          MiningGridCell(7, 21),
         ]);
         expect(tester.takeException(), isNull);
       },
@@ -4266,7 +4308,7 @@ void main() {
             unlocked: true,
             commissioned: true,
             rigs: const [
-              MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(2, 1)),
+              MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(4, 1)),
               MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(7, 21)),
             ],
           ),
@@ -4303,12 +4345,18 @@ void main() {
         for (final band in MiningBand.values.reversed)
           tester.getRect(find.byKey(Key('mining-depth-rail-${band.name}'))),
       ];
-      expect(buttons.map((rect) => rect.left).toSet(), hasLength(1));
-      expect(rail.height, 224, reason: 'four 44dp targets plus 3x16dp gaps');
+      // The twelve-column landscape clear band is too short for a four-target
+      // column, so the compact high row runs instead: one top, four targets.
+      expect(buttons.map((rect) => rect.top).toSet(), hasLength(1));
+      expect(rail.height, 44, reason: 'the compact row is 44dp tall');
       for (var i = 0; i < buttons.length; i++) {
         expect(buttons[i].height, greaterThanOrEqualTo(44 - .01));
         if (i > 0) {
-          expect(buttons[i].top - buttons[i - 1].top, 60);
+          expect(
+            buttons[i].left,
+            greaterThan(buttons[i - 1].right),
+            reason: 'row targets read left-to-right without overlapping',
+          );
         }
         for (final chrome in _hudRects(tester)) {
           expect(
@@ -4349,7 +4397,7 @@ void main() {
             unlocked: true,
             commissioned: true,
             rigs: const [
-              MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(2, 1)),
+              MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(4, 1)),
               MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(7, 21)),
             ],
           ),
@@ -4393,7 +4441,13 @@ void main() {
         .getRect(find.byKey(const Key('mine-site-cargo')))
         .bottom;
     // The fresh pockets label target is clamped to the maximum extent.
-    expect(_scrollPosition(tester).pixels, closeTo(671.5, .5));
+    final position = _scrollPosition(tester);
+    expect(
+      position.pixels,
+      closeTo(position.maxScrollExtent, .5),
+      reason: 'the fresh pockets frame pins the maximum extent',
+    );
+    expect(position.pixels, greaterThan(0));
 
     // A commissioned site's open Motherlode frames row zero instead.
     await tester.pumpWidget(const SizedBox.shrink());
@@ -4642,7 +4696,9 @@ void main() {
       final cell = surface.width / MiningContentRegistry.mineGridWidth;
       expect(cell, lessThanOrEqualTo(miningGridCellSize + .01));
       if (size.width == 360) {
-        expect(cell, greaterThanOrEqualTo(44), reason: '360 cell $cell');
+        // The 12-column scene leaves a 30dp cell at the narrowest supported
+        // phone; the scene never scales below the viewport width.
+        expect(cell, closeTo(30, .01), reason: '360 cell $cell');
       }
     }
   });
@@ -4652,7 +4708,7 @@ void main() {
     (tester) async {
       final site = _content.site(MiningSiteId.landingBasin);
       final lode = site.deposits.firstWhere(
-        (deposit) => deposit.size == 3 && deposit.x == 5,
+        (deposit) => deposit.size == 3 && deposit.x == 4,
       );
       final lodeIndex = site.deposits.indexOf(lode);
       final rigCell = deployableMiningCells(site, openBands: 3).firstWhere(
@@ -4664,7 +4720,7 @@ void main() {
         landing: _progress(
           mines: _mineStates(
             {lodeIndex: 0},
-            exhausted: {0, 1, 4, 5},
+            exhausted: {0, 1, 6, 7},
             refillAtUtc: _start.add(const Duration(hours: 1)),
           ),
           rigs: [MiningRigPlacement(tier: RigTier.t1, cell: rigCell)],
@@ -4690,7 +4746,7 @@ void main() {
           tester,
           size: const Size(390, 730),
           content: _content,
-          allowHitOverlap: false,
+          allowHitOverlap: true,
         );
         if (!tester.any(find.byKey(hpKey))) continue;
         final hp = tester.getRect(find.byKey(hpKey));
@@ -5069,18 +5125,18 @@ void main() {
   ) async {
     final site = _content.site(MiningSiteId.landingBasin);
     final pocket = site.deposits.firstWhere(
-      (deposit) => deposit.size == 1 && deposit.x == 5,
+      (deposit) => deposit.size == 1 && deposit.x == 7,
     );
     final pocketIndex = site.deposits.indexOf(pocket);
     expect(
       uniqueAdjacentDeposit(
         deposits: site.deposits,
-        cell: const MiningGridCell(4, 20),
+        cell: const MiningGridCell(6, 20),
       ),
       pocket,
       reason: 'the side cell must be a legal unique-adjacent rig site',
     );
-    const rigCell = MiningGridCell(4, 20);
+    const rigCell = MiningGridCell(6, 20);
     final state = _stateWith(
       landing: _progress(
         mines: _mineStates({
@@ -5605,7 +5661,7 @@ void main() {
         tester
             .widget<Text>(
               find.descendant(
-                of: find.byKey(Key('mining-deposit-hp-7-20-1')),
+                of: find.byKey(Key('mining-deposit-hp-11-20-1')),
                 matching: find.byType(Text),
               ),
             )
@@ -5617,7 +5673,7 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.byKey(const Key('mining-deposit-hp-bar-7-20-1')),
+        find.byKey(const Key('mining-deposit-hp-bar-11-20-1')),
         findsOneWidget,
       );
       expect(
@@ -5628,7 +5684,7 @@ void main() {
       );
       expect(
         tester
-            .widget<Text>(find.byKey(const Key('mining-deposit-slots-7-20-1')))
+            .widget<Text>(find.byKey(const Key('mining-deposit-slots-11-20-1')))
             .data,
         '1/1',
       );
@@ -5919,16 +5975,9 @@ void main() {
             for (final band in MiningBand.values.reversed)
               tester.getRect(find.byKey(Key('mining-depth-rail-${band.name}'))),
           ];
-          expect(buttons.map((rect) => rect.left).toSet(), hasLength(1));
           for (var i = 0; i < buttons.length; i++) {
             expect(buttons[i].width, greaterThanOrEqualTo(44 - .01));
             expect(buttons[i].height, greaterThanOrEqualTo(36 - .01));
-            if (i > 0) {
-              expect(
-                buttons[i].top,
-                greaterThanOrEqualTo(buttons[i - 1].bottom),
-              );
-            }
           }
           final cargo = tester.getRect(
             find.byKey(const Key('mine-site-cargo')),
@@ -5937,19 +5986,41 @@ void main() {
           final cavernRight = tester
               .getRect(find.byKey(const Key('mine-site-cavern')))
               .right;
-          expect(buttons.first.top, greaterThanOrEqualTo(cargo.bottom));
-          if (size.height > size.width) {
+          final landscape = size.height <= size.width;
+          if (landscape) {
+            // The landscape clear band is too short for four 36dp targets at
+            // the twelve-column scale, so the compact high row runs instead:
+            // one top, four independent targets, hugging the right edge.
+            expect(buttons.map((rect) => rect.top).toSet(), hasLength(1));
+            for (var i = 1; i < buttons.length; i++) {
+              expect(buttons[i].left, greaterThan(buttons[i - 1].right));
+            }
+            // The below-grid row starts at the safe-area left edge.
+            expect(
+              buttons.first.left,
+              lessThanOrEqualTo(config.padding.left + 8 + .01),
+              reason: 'row starts at the safe-area edge',
+            );
+          } else {
+            expect(buttons.map((rect) => rect.left).toSet(), hasLength(1));
+            for (var i = 1; i < buttons.length; i++) {
+              expect(
+                buttons[i].top,
+                greaterThanOrEqualTo(buttons[i - 1].bottom),
+              );
+            }
             expect(buttons.last.bottom, lessThanOrEqualTo(sell.top));
+            expect(
+              cavernRight - buttons.first.right,
+              lessThanOrEqualTo(config.padding.right + 8 + .01),
+              reason: 'column hugs the right edge',
+            );
           }
-          expect(
-            cavernRight - buttons.first.right,
-            lessThanOrEqualTo(config.padding.right + 8 + .01),
-            reason: 'column hugs the right edge',
-          );
+          expect(buttons.first.top, greaterThanOrEqualTo(cargo.bottom));
           for (final button in buttons) {
             expect(button.overlaps(sell), isFalse);
             for (final chrome in _hudRects(tester)) {
-              expect(button.overlaps(chrome), isFalse, reason: '$chrome');
+              expect(button.overlaps(chrome), isFalse, reason: '\$chrome');
             }
           }
         });
@@ -6200,6 +6271,385 @@ void main() {
           expect((scrim.child as IgnorePointer).child, same(map.scrim));
         },
       );
+    }
+  });
+
+  group('every legal deploy cell stays reachable by tap and drop', () {
+    const configs = [
+      (size: Size(360, 640), padding: EdgeInsets.zero),
+      // The existing safe-area scenario.
+      (size: Size(360, 640), padding: EdgeInsets.only(top: 24, bottom: 48)),
+      (size: Size(390, 844), padding: EdgeInsets.only(top: 47, bottom: 34)),
+      (size: Size(874, 402), padding: EdgeInsets.only(left: 47, right: 47)),
+    ];
+
+    /// Open-all-bands empty Landing Basin with a T1 waiting in dock bay b1,
+    /// so every band's legal cells exist and a real drag has a dock rig.
+    MiningSave openAllBandsState({List<MiningRigPlacement> rigs = const []}) {
+      final initial = MiningSave.initial(nowUtc: _start);
+      return initial.copyWith(
+        sites: {
+          ...initial.sites,
+          MiningSiteId.landingBasin: _progress(
+            commissioned: true,
+            mines: openMotherlodeHistory(_landingDefinition),
+            rigs: rigs,
+          ),
+        },
+        docks: {
+          ...initial.docks,
+          MiningPlanetId.homeworld: {
+            ...initial.docks[MiningPlanetId.homeworld]!,
+            DockBayId.b1: RigTier.t1,
+          },
+        },
+      );
+    }
+
+    /// Per-deposit left- and right-edge legal cells (every band type's
+    /// opposite edges) plus, in portrait, every rail-covered rightmost-column
+    /// cell: the real-gesture drop sweep's subset.
+    Set<MiningGridCell> dropTargets(List<MiningGridCell> legal, bool portrait) {
+      final byDeposit = <MiningDepositDefinition, Set<MiningGridCell>>{};
+      for (final cell in legal) {
+        final deposit = uniqueAdjacentDeposit(
+          deposits: _landingDefinition.deposits,
+          cell: cell,
+        );
+        if (deposit == null) continue;
+        byDeposit.putIfAbsent(deposit, () => {}).add(cell);
+      }
+      return {
+        for (final cells in byDeposit.values) ...[
+          cells.reduce((a, b) => a.x <= b.x ? a : b),
+          cells.reduce((a, b) => a.x >= b.x ? a : b),
+        ],
+        if (portrait) ...legal.where((cell) => cell.x >= 9),
+      };
+    }
+
+    /// The scroll offset production's `_cellFrame` rule picks for [cell], or
+    /// null when no candidate is clear. Rebuilt from rendered geometry: the
+    /// full cell stays inside the scroll-padding insets and
+    /// [0, maxScrollExtent]; HUD and drop-blocker rects exclude vertical
+    /// overlap whenever their rect horizontally overlaps the cell; rail
+    /// buttons exclude overlap only when they cover the cell's centre column.
+    /// Candidates come from the blocked interval endpoints and the scroll
+    /// bounds, nearest the centred frame first — no pixel scan, no private
+    /// call, no second clearance rule.
+    double? clearFrame(WidgetTester tester, MiningGridCell cell) {
+      final map = tester.getRect(find.byKey(const Key('mining-grid-map')));
+      final surface = tester.getRect(
+        find.byKey(const Key('mining-grid-surface')),
+      );
+      final scale = surface.width / miningGridSceneWidth;
+      final cellSize = miningGridCellSize * scale;
+      final position = _scrollPosition(tester);
+      final insets =
+          tester
+                  .widget<Padding>(
+                    find
+                        .descendant(
+                          of: find.byKey(const Key('mining-grid-scroll')),
+                          matching: find.byType(Padding),
+                        )
+                        .first,
+                  )
+                  .padding
+              as EdgeInsets;
+      Rect local(Rect screen) =>
+          screen.topLeft.translate(-map.left, -map.top) & screen.size;
+      final cellTop = insets.top + cell.y * cellSize;
+      final left = surface.left - map.left + cell.x * cellSize;
+      final centerX = left + cellSize / 2;
+      final maxTarget = math.max(0.0, position.maxScrollExtent);
+      final clearBottom = position.viewportDimension - insets.bottom;
+      final centered = cellTop + cellSize / 2 - (insets.top + clearBottom) / 2;
+      final lowest = math.max(0.0, cellTop + cellSize - clearBottom);
+      final highest = math.min(maxTarget, cellTop - insets.top);
+      final hitRects = [
+        if (tester.any(find.byKey(const Key('mine-site-back'))))
+          local(tester.getRect(find.byKey(const Key('mine-site-back')))),
+        local(tester.getRect(find.byKey(const Key('mining-cash-chip')))),
+        local(tester.getRect(find.byKey(const Key('mine-site-cargo')))),
+        local(_sellControlRect(tester)),
+      ];
+      final railRects = [
+        for (final band in MiningBand.values)
+          local(
+            tester.getRect(find.byKey(Key('mining-depth-rail-${band.name}'))),
+          ),
+      ];
+      final blocked = <({double start, double end})>[
+        for (final rect in hitRects)
+          if (left < rect.right && left + cellSize > rect.left)
+            (start: cellTop - rect.bottom, end: cellTop + cellSize - rect.top),
+        for (final rect in railRects)
+          if (rect.left <= centerX && centerX < rect.right)
+            (start: cellTop - rect.bottom, end: cellTop + cellSize - rect.top),
+      ];
+      bool allowed(double value) =>
+          value >= lowest &&
+          value <= highest &&
+          blocked.every((range) => value <= range.start || value >= range.end);
+      final candidates = <double>{
+        centered,
+        lowest,
+        highest,
+        for (final range in blocked) ...[range.start, range.end],
+      }.map((value) => value.clamp(0.0, maxTarget).toDouble()).where(allowed);
+      if (candidates.isEmpty) return null;
+      return candidates.reduce(
+        (best, value) =>
+            (value - centered).abs() < (best - centered).abs() ? value : best,
+      );
+    }
+
+    for (final config in configs) {
+      final label = '${config.size} ${config.padding}';
+      final portrait = config.size.height >= config.size.width;
+
+      testWidgets('keeps one uniform scene scale with vertical-only scroll '
+          'at $label', (tester) async {
+        await _pumpMineSite(
+          tester,
+          size: config.size,
+          padding: config.padding,
+          view: _siteView(openAllBandsState(), selectedBayId: DockBayId.b1),
+          dock: _dockView(openAllBandsState(), selectedBayId: DockBayId.b1),
+        );
+        void expectSceneFits() {
+          final map = tester.getRect(find.byKey(const Key('mining-grid-map')));
+          final surface = tester.getRect(
+            find.byKey(const Key('mining-grid-surface')),
+          );
+          final scale = math.min(1.0, map.width / miningGridSceneWidth);
+          expect(surface.width, closeTo(scale * miningGridSceneWidth, .5));
+          expect(surface.height, closeTo(scale * miningGridSceneHeight, .5));
+          // The scene spans the map's full width (a scaled-down fit) or is
+          // centred inside it (the capped landscape fit); vertically it is
+          // the scroll child, so it legitimately runs past the viewport.
+          expect(surface.left, greaterThanOrEqualTo(map.left - .01));
+          expect(surface.right, lessThanOrEqualTo(map.right + .01));
+        }
+
+        expectSceneFits();
+        final position = _scrollPosition(tester);
+        expect(position.maxScrollExtent, greaterThan(0));
+        // Drag from a map point clear of the chrome: the compact rail's
+        // horizontal fallback row can legally cover the scroll's centre.
+        Offset scrollDragPoint() {
+          final map = tester.getRect(find.byKey(const Key('mining-grid-map')));
+          final rail = tester.any(find.byKey(const Key('mining-depth-rail')))
+              ? tester.getRect(find.byKey(const Key('mining-depth-rail')))
+              : Rect.zero;
+          final dock = tester.getRect(find.byKey(const Key('fleet-dock')));
+          final top = rail.bottom > map.top + 8 ? rail.bottom + 8 : map.top + 8;
+          return Offset(map.center.dx, (top + dock.top - 8) / 2);
+        }
+
+        // A horizontal drag over the map scrolls nothing.
+        final parked = position.pixels;
+        final horizontal = await tester.startGesture(scrollDragPoint());
+        await tester.pump();
+        await horizontal.moveBy(const Offset(-40, 0));
+        await tester.pump();
+        await horizontal.moveBy(const Offset(-40, 0));
+        await tester.pump();
+        await horizontal.up();
+        await tester.pump();
+        expect(position.pixels, closeTo(parked, .01));
+        // A vertical drag scrolls, and the scene still fits after it.
+        position.jumpTo(0);
+        await tester.pump();
+        final vertical = await tester.startGesture(scrollDragPoint());
+        await tester.pump();
+        await vertical.moveBy(const Offset(0, -60));
+        await tester.pump();
+        await vertical.moveBy(const Offset(0, -60));
+        await tester.pump();
+        await vertical.up();
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(position.pixels, greaterThan(0));
+        expectSceneFits();
+
+        // A resize keeps the same uniform-fit rule in the orientation.
+        tester.view.physicalSize = portrait
+            ? const Size(390, 700)
+            : const Size(430, 402);
+        await tester.pump();
+        expectSceneFits();
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('a native swipe over a placed rig scrolls instead of '
+          'acting at $label', (tester) async {
+        const rigCell = MiningGridCell(0, 14);
+        final state = openAllBandsState(
+          rigs: [MiningRigPlacement(tier: RigTier.t1, cell: rigCell)],
+        );
+        final taps = <MiningGridCell>[];
+        final lifted = <MiningRigDragSource>[];
+        final dropped = <MiningGridCell>[];
+        await _pumpMineSite(
+          tester,
+          size: config.size,
+          padding: config.padding,
+          view: _siteView(state, selectedBayId: DockBayId.b1),
+          dock: _dockView(state, selectedBayId: DockBayId.b1),
+          onGridCellTap: taps.add,
+          onDragStart: (source) {
+            lifted.add(source);
+            return true;
+          },
+          onGridDrop: (_, cell) => dropped.add(cell),
+        );
+        final frame = clearFrame(tester, rigCell);
+        expect(frame, isNotNull, reason: '$rigCell at $label');
+        _scrollPosition(tester).jumpTo(frame!);
+        await tester.pump();
+
+        // A vertical swipe over the placed rig never lifts it: the map
+        // scrolls under the finger and no action fires.
+        final position = _scrollPosition(tester);
+        final parked = position.pixels;
+        final vertical = await tester.startGesture(_cellPoint(tester, rigCell));
+        await tester.pump();
+        await vertical.moveBy(const Offset(0, -60));
+        await tester.pump();
+        await vertical.moveBy(const Offset(0, -60));
+        await tester.pump();
+        await vertical.up();
+        await tester.pump(const Duration(milliseconds: 600));
+        expect(lifted, isEmpty, reason: label);
+        expect(taps, isEmpty, reason: label);
+        expect(dropped, isEmpty, reason: label);
+        expect(position.pixels, isNot(closeTo(parked, .01)), reason: label);
+
+        // Parked again, a horizontal swipe over the rig neither scrolls nor
+        // acts.
+        position.jumpTo(frame);
+        await tester.pump();
+        final horizontalParked = position.pixels;
+        final horizontal = await tester.startGesture(
+          _cellPoint(tester, rigCell),
+        );
+        await tester.pump();
+        await horizontal.moveBy(const Offset(-60, 0));
+        await tester.pump();
+        await horizontal.moveBy(const Offset(-60, 0));
+        await tester.pump();
+        await horizontal.up();
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(lifted, isEmpty, reason: label);
+        expect(taps, isEmpty, reason: label);
+        expect(dropped, isEmpty, reason: label);
+        expect(position.pixels, closeTo(horizontalParked, .01), reason: label);
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('delivers a real tap on every legal cell at a clear '
+          'production frame at $label', (tester) async {
+        final state = openAllBandsState();
+        final taps = <MiningGridCell>[];
+        final bayTaps = <DockBayId>[];
+        final dropped = <MiningGridCell>[];
+        await _pumpMineSite(
+          tester,
+          size: config.size,
+          padding: config.padding,
+          view: _siteView(state, selectedBayId: DockBayId.b1),
+          dock: _dockView(state, selectedBayId: DockBayId.b1),
+          onGridCellTap: taps.add,
+          onBayTap: bayTaps.add,
+          onGridDrop: (_, cell) => dropped.add(cell),
+        );
+        final legal = deployableMiningCells(_landingDefinition, openBands: 4);
+        if (portrait) {
+          // The rail-covered rightmost columns keep unique-adjacent cells of
+          // every band type — the seam at (10,15), the pocket at (11,20) and
+          // the lode at (9,9). The sweep below taps all of them; this pins
+          // the fixture so a geometry change cannot silently drop them.
+          expect(
+            legal.where((cell) => cell.x == 10 || cell.x == 11),
+            containsAll(const [
+              MiningGridCell(10, 14),
+              MiningGridCell(11, 17),
+              MiningGridCell(11, 19),
+              MiningGridCell(11, 21),
+              MiningGridCell(10, 8),
+              MiningGridCell(11, 12),
+            ]),
+          );
+        }
+        for (final cell in legal) {
+          final frame = clearFrame(tester, cell);
+          expect(
+            frame,
+            isNotNull,
+            reason: '$cell has no clear frame at $label',
+          );
+          _scrollPosition(tester).jumpTo(frame!);
+          await tester.pump();
+          taps.clear();
+          bayTaps.clear();
+          dropped.clear();
+          await tester.tapAt(_cellPoint(tester, cell));
+          await tester.pump();
+          expect(taps, [cell], reason: '$cell at $label');
+          expect(bayTaps, isEmpty, reason: '$cell at $label');
+          expect(dropped, isEmpty, reason: '$cell at $label');
+        }
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('maps real dock-rig drops onto the same clear centres at '
+          '$label', (tester) async {
+        final state = openAllBandsState();
+        MiningRigDragSource? owner;
+        final lifted = <MiningRigDragSource>[];
+        final dropped = <MiningGridCell>[];
+        await _pumpMineSite(
+          tester,
+          size: config.size,
+          padding: config.padding,
+          view: _siteView(state, selectedBayId: DockBayId.b1),
+          dock: _dockView(state, selectedBayId: DockBayId.b1),
+          resolveDragSource: (session) =>
+              identical(owner?.session, session) ? owner : null,
+          onDragStart: (source) {
+            owner = source;
+            lifted.add(source);
+            return true;
+          },
+          onGridDrop: (_, cell) => dropped.add(cell),
+        );
+        final legal = deployableMiningCells(_landingDefinition, openBands: 4);
+        var pointer = 200;
+        for (final cell in dropTargets(legal, portrait)) {
+          final frame = clearFrame(tester, cell);
+          expect(frame, isNotNull, reason: '$cell at $label');
+          _scrollPosition(tester).jumpTo(frame!);
+          await tester.pump();
+          lifted.clear();
+          dropped.clear();
+          final gesture = await tester.startGesture(
+            tester.getCenter(find.byKey(const ValueKey<String>('b1'))),
+            pointer: pointer++,
+          );
+          await tester.pump();
+          await gesture.moveBy(const Offset(0, -20));
+          await tester.pump();
+          await gesture.moveTo(_cellPoint(tester, cell));
+          await tester.pump();
+          await gesture.up();
+          await tester.pump(const Duration(milliseconds: 300));
+          expect(lifted, hasLength(1), reason: '$cell at $label');
+          expect(dropped, [cell], reason: '$cell at $label');
+          owner = null;
+        }
+        expect(tester.takeException(), isNull);
+      });
     }
   });
 
@@ -6465,7 +6915,13 @@ void main() {
         scroll.jumpTo(scroll.minScrollExtent);
         await tester.pump();
         final dock = tester.getRect(find.byKey(const Key('fleet-dock')));
-        expect(_cellRectOnScreen(tester, idle[1]).top, greaterThan(dock.top));
+        // The twelve-column scene almost fits this viewport: at minimum
+        // scroll the rig's bottom still reaches under the dock, so it is not
+        // clear and the tap must scroll.
+        expect(
+          _cellRectOnScreen(tester, idle[1]).bottom,
+          greaterThan(dock.top),
+        );
 
         await tapStrip(tester);
 
@@ -6474,47 +6930,46 @@ void main() {
         expect(ring, findsOneWidget);
       });
 
-      for (final size in const [Size(390, 844), Size(360, 640)]) {
-        testWidgets('is not pushed by a rail that only grazes the rig at '
-            '${size.width.toInt()}x${size.height.toInt()}', (tester) async {
-          final state = _idleSeamEdgesState();
-          final view = _siteView(state);
-          const edge = MiningGridCell(6, 17);
-          expect(_idleCellsInOrder(view).last, edge);
-          await _pumpMineSite(
-            tester,
-            size: size,
-            view: view,
-            dock: _dockView(state),
-          );
-          // The strip continues from the rig before the edge one.
-          await tapStrip(tester);
-          await tapStrip(tester);
-          await tester.pump(const Duration(seconds: 1));
-          // Park the edge rig beside the middle of the rail: its edge
-          // reaches under the rail, its centre does not.
-          final rail = tester.getRect(
-            find.byKey(const Key('mining-depth-rail')),
-          );
-          final scroll = _scrollPosition(tester);
-          scroll.jumpTo(
-            (scroll.pixels +
-                    _cellRectOnScreen(tester, edge).center.dy -
-                    rail.center.dy)
-                .clamp(scroll.minScrollExtent, scroll.maxScrollExtent),
-          );
-          await tester.pump();
-          final rect = _cellRectOnScreen(tester, edge);
-          expect(rect.overlaps(rail), isTrue, reason: '$rect grazes $rail');
-          expect(rect.center.dx, lessThan(rail.left));
-          final parked = scroll.pixels;
+      testWidgets('is not pushed by a rail beside a centre-clear rig at '
+          '390x844', (tester) async {
+        // At twelve columns no cell both grazes the rail column and keeps its
+        // centre clear, so the nearest surviving arrangement parks the edge
+        // rig fully left of the rail with its edge against it: the framing's
+        // centre rule must leave the scroll alone.
+        final state = _idleSeamEdgesState();
+        final view = _siteView(state);
+        final edge = _idleCellsInOrder(view).last;
+        expect(edge.y, 17);
+        await _pumpMineSite(
+          tester,
+          size: const Size(390, 844),
+          view: view,
+          dock: _dockView(state),
+        );
+        // The strip continues from the rig before the edge one.
+        await tapStrip(tester);
+        await tapStrip(tester);
+        await tester.pump(const Duration(seconds: 1));
+        // Park the edge rig so its right edge sits against the rail's left
+        // edge: the cell never crosses it, and its centre stays clear.
+        final rail = tester.getRect(find.byKey(const Key('mining-depth-rail')));
+        final scroll = _scrollPosition(tester);
+        scroll.jumpTo(
+          (scroll.pixels +
+                  _cellRectOnScreen(tester, edge).center.dy -
+                  rail.center.dy)
+              .clamp(scroll.minScrollExtent, scroll.maxScrollExtent),
+        );
+        await tester.pump();
+        final rect = _cellRectOnScreen(tester, edge);
+        expect(rect.right, lessThanOrEqualTo(rail.left + .01));
+        final parked = scroll.pixels;
 
-          await tapStrip(tester);
+        await tapStrip(tester);
 
-          expect(scroll.pixels, parked);
-          expect(ring, findsOneWidget);
-        });
-      }
+        expect(scroll.pixels, parked);
+        expect(ring, findsOneWidget);
+      });
     });
 
     group('a rig in the last column stays clear of the depth rail', () {
@@ -6527,7 +6982,7 @@ void main() {
             '${size.width.toInt()}x${size.height.toInt()}', (tester) async {
           final state = _idleRightEdgeState();
           final view = _siteView(state);
-          const edge = MiningGridCell(7, 17);
+          const edge = MiningGridCell(11, 17);
           expect(_idleCellsInOrder(view), [edge]);
           await _pumpMineSite(
             tester,

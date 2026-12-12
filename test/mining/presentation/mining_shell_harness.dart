@@ -266,7 +266,15 @@ Future<void> scrollGridCellInBand(
             .first,
       )
       .position;
-  position.jumpTo(position.pixels + rect.top - wanted);
+  // The shorter twelve-column scene cannot always park a cell at the demanded
+  // anchor; clamping keeps the jump from leaving an overscrolled position
+  // whose ballistic settle would move the cell after a message measured it.
+  position.jumpTo(
+    (position.pixels + rect.top - wanted).clamp(
+      position.minScrollExtent,
+      position.maxScrollExtent,
+    ),
+  );
   await tester.pump();
 }
 

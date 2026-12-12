@@ -209,8 +209,8 @@ class MiningGridMap extends StatefulWidget {
 
   /// Vertical scroll clearance around the map scene. The left value is also
   /// the compact depth rail's safe left edge; the right value is ignored
-  /// because the map keeps the full viewport width so the 8-cell scene can
-  /// scale down instead of shrinking under HUD columns.
+  /// because the map keeps the full viewport width so the full-width scene
+  /// can scale down instead of shrinking under HUD columns.
   final EdgeInsets viewportInsets;
 
   /// Actionable upper-chrome bounds in the map's local coordinates. Chrome
@@ -551,8 +551,9 @@ class _MiningGridMapState extends State<MiningGridMap> {
   }
 
   /// One scroll path for the once-per-entry frame and every rail tap. The
-  /// preferred target is the scale-aware row offset `labelRow * 56 *
-  /// min(1, width / 448)` in scroll-content coordinates. Because the
+  /// preferred target is the scale-aware row offset `labelRow * 56 * scale`
+  /// in scroll-content coordinates, where `scale` is the uniform
+  /// `min(1, width / (miningGridWidth * 56))` scene fit. Because the
   /// scrollable child already starts after the top padding, that target
   /// places the label at viewportInsets.top rather than screen y=0. When that
   /// leaves an open band's deepest placement row in the bottom HUD clearance,
@@ -1966,9 +1967,11 @@ class _MiningGridMapState extends State<MiningGridMap> {
         definition.y * miningGridCellSize * scale;
     final cellScreenWidth = definition.size * miningGridCellSize * scale;
     final cellScreenHeight = definition.size * miningGridCellSize * scale;
-    final renderedStyle = DefaultTextStyle.of(context).style.merge(slotStyle);
+    // Measure with exactly the style the slot Text renders (it uses
+    // [slotStyle] alone, not the ambient merge), so the block-clearance
+    // candidates track the rendered label box instead of ambient metrics.
     final painter = TextPainter(
-      text: TextSpan(text: slotLabel, style: renderedStyle),
+      text: TextSpan(text: slotLabel, style: slotStyle),
       textDirection: TextDirection.ltr,
       textScaler: TextScaler.noScaling,
     )..layout();
@@ -2080,7 +2083,10 @@ class _MiningGridMapState extends State<MiningGridMap> {
     );
     bool clearsMarkers(Rect rect) =>
         railGeometry.targets.every((target) => !target.marker.overlaps(rect));
-    bool clearsSlot(Rect rect) => !rect.overlaps(slotRect);
+    // Keep a full screen pixel of real clearance over the slot label: the
+    // candidate arithmetic can leave a sub-pixel gap that rendered text
+    // boxes and transform rounding turn into a visible graze.
+    bool clearsSlot(Rect rect) => !rect.overlaps(slotRect.inflate(1));
     bool clearsRigs(Rect rect) => widget.view.rigs.every((rig) {
       final cell = rig.placement.cell;
       final rigRect = Rect.fromLTWH(

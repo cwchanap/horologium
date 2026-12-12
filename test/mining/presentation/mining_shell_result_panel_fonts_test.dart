@@ -587,12 +587,14 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
 
     expect(find.textContaining('Sold'), findsOneWidget);
-    // Mine Site starts the panel below the first band heading row (cargo
-    // bottom 126 + 56 + 8 = 190). Sell's top is only 198 at this height, so
-    // the panel steps into the free region right of the Sell column.
+    // Mine Site starts the panel below the first band heading row: cargo
+    // bottom plus one cell at the cavern's scene scale, plus 8. Sell's top
+    // is only 198 at this height, so the panel steps into the free region
+    // right of the Sell column.
+    final cavernWidth = 640 - 44 - landscapeRightRailWidth;
     final panel = tester.getRect(find.byKey(const Key('mining-result-panel')));
     final sell = tester.getRect(find.byKey(const Key('mine-site-sell')));
-    expect(panel.top, closeTo(190, .5));
+    expect(panel.top, closeTo(landscapeMineHeaderBottom(cavernWidth) + 8, .5));
     expect(panel.left, greaterThanOrEqualTo(sell.right + 12 - .5));
     expectPanelClearOf(tester, find.byKey(const Key('mine-site-sell')));
   });

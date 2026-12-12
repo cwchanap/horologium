@@ -23,7 +23,7 @@ final _content = MiningContentRegistry.stellarMining();
 final _start = DateTime.utc(2026, 8, 26, 12);
 
 /// Landing Basin with finite authored HP on pocket 0 (the left 1x1) and lode
-/// 7 (the left 3x3), so HP chrome and real drain exist without changing the
+/// 10 (the left 3x3), so HP chrome and real drain exist without changing the
 /// shipped content.
 final _finiteContent = MiningContentRegistry.stellarMining(
   // Finite in every band so depth history never sits on an unlimited mine.
@@ -32,10 +32,11 @@ final _finiteContent = MiningContentRegistry.stellarMining(
       0: 40,
       1: 900,
       3: 40,
-      4: 3600,
-      5: 3600,
-      7: 120,
-      8: 14400,
+      5: 40,
+      6: 3600,
+      7: 3600,
+      10: 120,
+      11: 14400,
     },
   },
 );
@@ -392,9 +393,9 @@ void main() {
         find.byKey(const Key('static-mining-grid-visual-layer')),
         findsNothing,
       );
-      expect(find.byKey(const Key('mining-deposit-2-2-4')), findsOneWidget);
+      expect(find.byKey(const Key('mining-deposit-4-2-4')), findsOneWidget);
 
-      // The cavern tile is behind the scroll view, not inside the 448dp scene.
+      // The cavern tile is behind the scroll view, not inside the scene.
       final background = find.byKey(const Key('mining-grid-background'));
       expect(background, findsOneWidget);
       expect(
@@ -417,19 +418,19 @@ void main() {
     },
   );
 
-  testWidgets('renders exactly ten resource images on a static site', (
+  testWidgets('renders exactly fourteen resource images on a static site', (
     tester,
   ) async {
     final view = _view(staticMiningSiteId);
     await _pumpMap(tester, view, (_) {});
 
-    expect(view.deposits.length, 10);
+    expect(view.deposits.length, 14);
     expect(
       find.descendant(
         of: find.byKey(const Key('static-mining-grid-visual-layer')),
         matching: find.byType(Image),
       ),
-      findsNWidgets(10),
+      findsNWidgets(14),
     );
     expect(tester.takeException(), isNull);
   });
@@ -521,9 +522,9 @@ void main() {
         reason: id.name,
       );
     }
-    // The authored Motherlode is the 4x4 at (2,2); a literal key keeps this
+    // The authored Motherlode is the 4x4 at (4,2); a literal key keeps this
     // overlay check able to fail.
-    expect(find.byKey(const Key('mining-deposit-2-2-4')), findsOneWidget);
+    expect(find.byKey(const Key('mining-deposit-4-2-4')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -531,7 +532,7 @@ void main() {
     await _pumpMap(tester, _view(MiningSiteId.landingBasin), (_) {});
 
     expect(find.byKey(const Key('mining-deposit-0-20-1')), findsOneWidget);
-    expect(find.byKey(const Key('mining-deposit-2-2-4')), findsOneWidget);
+    expect(find.byKey(const Key('mining-deposit-4-2-4')), findsOneWidget);
     expect(find.byKey(const Key('mining-deposit-d1')), findsNothing);
   });
 
@@ -657,14 +658,18 @@ void main() {
       tester,
       _view(
         MiningSiteId.landingBasin,
-        mines: minesAt({}, exhausted: {0, 1, 4, 5}),
+        mines: minesAt({}, exhausted: {0, 1, 6, 7}),
         selectedBayId: DockBayId.b1,
       ),
       taps.add,
+      size: const Size(430, 460),
     );
 
     // A legal cell in view owns its exact action; a cell scrolled out of the
-    // viewport exposes none until the map scrolls it back into view.
+    // viewport exposes none until the map scrolls it back into view. The
+    // three-band fixture frames the newest open band (lodes), so the lode
+    // rig (0,8) is the in-view action and the pocket rig (7,21) starts
+    // offscreen.
     const offscreen = MiningGridCell(7, 21);
     final inView = find.semantics.byLabel('Place T1 rig at (0,8).');
     expect(inView, findsOneWidget);
@@ -679,7 +684,7 @@ void main() {
     expect(taps, const [MiningGridCell(0, 8), MiningGridCell(7, 21)]);
 
     // A legal but band-locked Motherlode cell has no deploy action.
-    expect(find.bySemanticsLabel('Place T1 rig at (2,1).'), findsNothing);
+    expect(find.bySemanticsLabel('Place T1 rig at (4,1).'), findsNothing);
     handle.dispose();
   });
 
@@ -691,7 +696,7 @@ void main() {
       tester,
       _view(
         MiningSiteId.landingBasin,
-        mines: minesAt({}, exhausted: {0, 1, 4, 5}),
+        mines: minesAt({}, exhausted: {0, 1, 6, 7}),
         selectedBayId: DockBayId.b1,
       ),
       (_) {},
@@ -791,19 +796,20 @@ void main() {
       expect(global.width, closeTo(size, .1));
     }
 
-    _position(tester).jumpTo(650);
+    _position(tester).jumpTo(400);
     await tester.pump();
     expectAligned();
 
-    // Growing the viewport to 844 moves the focal offset to 552.5 through the
-    // resize physics' correctPixels, which notifies no listener. The first
-    // resized frame must still place the action on the painted cell.
+    // Growing the viewport to 844 moves the interior focal offset 400 to
+    // 302.5 through the resize physics' correctPixels, which notifies no
+    // listener. The first resized frame must still place the action on the
+    // painted cell.
     tester.view.physicalSize = const Size(390, 844);
     await tester.pump();
-    expect(_position(tester).pixels, closeTo(552.5, .5));
+    expect(_position(tester).pixels, closeTo(302.5, .5));
     expectAligned();
 
-    _position(tester).jumpTo(500);
+    _position(tester).jumpTo(300);
     await tester.pump();
     expectAligned();
 
@@ -819,7 +825,7 @@ void main() {
       viewportInsets: const EdgeInsets.fromLTRB(58, 154, 96, 283.5),
       pumpAfterAttach: false,
     );
-    expect(_position(tester).pixels, closeTo(520, .5));
+    expect(_position(tester).pixels, closeTo(308.5, .5));
     expectAligned();
     handle.dispose();
   });
@@ -860,23 +866,24 @@ void main() {
       tester,
       _view(MiningSiteId.landingBasin),
       (_) {},
-      size: const Size(390, 844),
+      size: const Size(390, 500),
     );
 
     final position = _position(tester);
     position.jumpTo(100);
     await tester.pump();
     final focalSceneY =
-        (100 + 844 / 2) / (390 / miningGridSceneWidth).clamp(0.0, 1.0);
+        (100 + 500 / 2) / (390 / miningGridSceneWidth).clamp(0.0, 1.0);
     double? paintedPixels;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       paintedPixels = position.pixels;
     });
 
-    tester.view.physicalSize = const Size(844, 390);
+    tester.view.physicalSize = const Size(500, 390);
     await tester.pump();
 
-    final expected = focalSceneY - 390 / 2;
+    final expected =
+        focalSceneY * (500 / miningGridSceneWidth).clamp(0.0, 1.0) - 390 / 2;
     expect(
       paintedPixels,
       closeTo(expected, .5),
@@ -1405,7 +1412,7 @@ void main() {
                 )
                 .painter
             as MiningGridPainter;
-    expect(painter.width, 8);
+    expect(painter.width, 12);
     expect(painter.height, 22);
     expect(painter.upgradeableCells, {cells[0]});
     expect(painter.deployableCells, view.deployableCells);
@@ -1734,8 +1741,15 @@ void main() {
 
     // The scaling ancestor must not scale the rail collision rects in map
     // coordinates: the fresh-site pocket frame is the same as the unscaled
-    // 430x423 case.
-    expect(_position(tester).pixels, closeTo(859.5, .5));
+    // 430x423 case. Transform.scale paints only, so the map still lays out
+    // at 430x423 and the frame is the pinned maximum extent.
+    expect(
+      _position(tester).pixels,
+      closeTo(
+        50 + 50 + miningGridSceneHeight * 430 / miningGridSceneWidth - 423,
+        .5,
+      ),
+    );
   });
 
   testWidgets('keeps deposit semantics only while they are visible', (
@@ -1771,15 +1785,15 @@ void main() {
   testWidgets('does not clip oversized edge art to the logical grid', (
     tester,
   ) async {
-    // A 500dp viewport leaves horizontal margin around the 448dp scene, so
-    // the x=0 pocket's overscan is inside the map even though it crosses the
-    // logical grid edge.
+    // A 720dp viewport leaves horizontal margin around the unscaled 672dp
+    // scene, so the x=0 pocket's overscan is inside the map even though it
+    // crosses the logical grid edge.
     final boundaryKey = GlobalKey();
     await _pumpMap(
       tester,
       _view(staticMiningSiteId),
       (_) {},
-      size: const Size(500, 500),
+      size: const Size(720, 500),
       repaintBoundaryKey: boundaryKey,
     );
 
@@ -2013,9 +2027,10 @@ void main() {
       reason: 'the label row must remain visible',
     );
 
-    // The Motherlode prefers row 0 once digging opens it, but must scroll far
-    // enough to lift its bottom placement row (row 6) out of the bottom
-    // clearance. A locked band instead keeps its requirement label visible.
+    // The Motherlode prefers row 0 once digging opens it, and the taller
+    // effective viewport already lifts its bottom placement row (row 6) out
+    // of the bottom clearance, so no rescue scroll is needed. A locked band
+    // instead keeps its requirement label visible.
     await _pumpMap(
       tester,
       _view(
@@ -2029,13 +2044,16 @@ void main() {
     await tester.tap(find.byKey(const Key('mining-depth-rail-motherlode')));
     await tester.pump();
     final cellSize = miningGridCellSize * scale;
-    final motherlodeTarget = insets.top + 7 * cellSize - (423 - insets.bottom);
+    final motherlodeTarget = math.max(
+      0.0,
+      insets.top + 7 * cellSize - (423 - insets.bottom),
+    );
     expect(_position(tester).pixels, closeTo(motherlodeTarget, .5));
-    final bottomRowCenter = _cellPoint(tester, const MiningGridCell(2, 6));
+    final bottomRowCenter = _cellPoint(tester, const MiningGridCell(4, 6));
     expect(
       bottomRowCenter.dy + cellSize / 2,
-      closeTo(423 - insets.bottom, .5),
-      reason: 'the bottom placement row must end at the clear edge',
+      lessThanOrEqualTo(423 - insets.bottom + .5),
+      reason: 'the bottom placement row must end at or above the clear edge',
     );
   });
 
@@ -2046,7 +2064,7 @@ void main() {
       tester,
       _view(MiningSiteId.landingBasin),
       (_) {},
-      size: const Size(390, 844),
+      size: const Size(390, 500),
       reducedMotion: false,
     );
 
@@ -2060,7 +2078,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100)); // mid-flight
 
     // The band's scale-aware target moves with the new scale and extent; the
-    // jump must not land on the stale 228.5dp offset.
+    // jump must not land on the stale 215dp offset.
     tester.view.physicalSize = const Size(480, 350);
     await tester.pump();
     await tester.pump(); // the retargeted animation's first tick
@@ -2085,6 +2103,7 @@ void main() {
       _view(MiningSiteId.landingBasin),
       (_) {},
       size: const Size(390, 844),
+      viewportInsets: const EdgeInsets.only(top: 134, bottom: 196),
       reducedMotion: false,
     );
 
@@ -2099,19 +2118,23 @@ void main() {
       _view(MiningSiteId.landingBasin),
       (_) {},
       size: const Size(390, 844),
-      viewportInsets: const EdgeInsets.only(bottom: 196),
+      viewportInsets: const EdgeInsets.only(top: 134, bottom: 303.5),
       reducedMotion: false,
     );
     await tester.pump(const Duration(milliseconds: 400));
 
     final position = _position(tester);
-    expect(position.maxScrollExtent, greaterThan(228.5));
+    expect(position.maxScrollExtent, greaterThan(201));
     expect(position.pixels, closeTo(position.maxScrollExtent, .5));
   });
 
   testWidgets('keeps a vertical rail, shrinking toward 36dp targets, above '
       'the reserved bottom row', (tester) async {
-    Future<List<Rect>> pumpRail(double top, double bottom) async {
+    Future<List<Rect>> pumpRail(
+      double top,
+      double bottom, {
+      double? belowBottom,
+    }) async {
       await _pumpMap(
         tester,
         _view(MiningSiteId.landingBasin),
@@ -2119,6 +2142,7 @@ void main() {
         size: const Size(390, 844),
         railTop: top,
         railBottom: bottom,
+        railBelowBottom: belowBottom,
       );
       return [
         for (final band in _depthOrder())
@@ -2126,20 +2150,23 @@ void main() {
       ];
     }
 
-    // A 248.75dp clear band leaves a 48.75dp bottom-row reserve and 200dp of
-    // rail room: one column, gaps shrink to 8 so the four 44dp targets fit.
-    // Map-depth order puts the Motherlode target first.
+    // A 248.75dp clear band leaves a 32.5dp bottom-row reserve (one scaled
+    // cell) and 216.25dp of rail room: one column; the four 44dp targets
+    // spread the remaining 40.25dp as gaps. Map-depth order puts the
+    // Motherlode target first.
     var buttons = await pumpRail(100, 348.75);
+    final reserve = miningGridCellSize * 390 / miningGridSceneWidth;
+    final spreadGap = ((248.75 - reserve) - 4 * 44) / 3;
     expect(buttons.map((rect) => rect.left).toSet(), hasLength(1));
     for (var i = 0; i < buttons.length; i++) {
       expect(buttons[i].height, greaterThanOrEqualTo(44 - .01));
       if (i > 0) {
-        expect(buttons[i].top - buttons[i - 1].bottom, 8);
+        expect(buttons[i].top - buttons[i - 1].bottom, closeTo(spreadGap, .01));
         expect(buttons[i].overlaps(buttons[i - 1]), isFalse);
       }
     }
     expect(buttons.first.top, 100);
-    expect(buttons.last.bottom, 300);
+    expect(buttons.last.bottom, closeTo(100 + 4 * 44 + 3 * spreadGap, .01));
     expect(
       buttons.last.bottom,
       lessThanOrEqualTo(
@@ -2156,11 +2183,13 @@ void main() {
       if (i > 0) expect(buttons[i].top, closeTo(buttons[i - 1].bottom, .01));
     }
     expect(buttons.first.top, 100);
-    expect(buttons.last.bottom, lessThanOrEqualTo(300 - 48.75 + .01));
+    expect(buttons.last.bottom, lessThanOrEqualTo(300 - reserve + .01));
 
-    // 180dp leaves 131dp above the bottom-row reserve, under four 36dp
-    // targets: only then does the rail fall back to the high horizontal row.
-    buttons = await pumpRail(100, 280);
+    // 76dp leaves 43.5dp above the 32.5dp bottom-row reserve, under four
+    // 36dp targets: only then does the rail fall back to the high horizontal
+    // row (the scene is shorter than this viewport, so the below-grid strip
+    // is pinned to the viewport bottom by railBelowBottom).
+    buttons = await pumpRail(100, 176, belowBottom: 500);
     expect(buttons.map((rect) => rect.top).toSet(), hasLength(1));
     expect(buttons.map((rect) => rect.left).toSet(), hasLength(4));
     for (final button in buttons) {
@@ -2189,12 +2218,17 @@ void main() {
 
     final rail = tester.getRect(find.byKey(const Key('mining-depth-rail')));
     expect(rail.left, closeTo(32.3, .001));
-    expect(rail.top, closeTo(800, .5));
+    expect(
+      rail.top,
+      closeTo(miningGridSceneHeight * 390 / miningGridSceneWidth, .5),
+    );
   });
 
   testWidgets(
     'uses one high horizontal row when four 36dp targets cannot fit',
     (tester) async {
+      // railBelowBottom pins the below-grid strip out of reach, so the row
+      // must sit high inside the measured band.
       await _pumpMap(
         tester,
         _view(MiningSiteId.landingBasin),
@@ -2202,6 +2236,7 @@ void main() {
         size: const Size(390, 844),
         railTop: 134,
         railBottom: 289,
+        railBelowBottom: 500,
       );
       final rail = tester.getRect(find.byKey(const Key('mining-depth-rail')));
       final buttons = [
@@ -2243,6 +2278,7 @@ void main() {
         size: const Size(390, 844),
         railTop: 181,
         railBottom: 289,
+        railBelowBottom: 500,
       );
       final worstRail = tester.getRect(
         find.byKey(const Key('mining-depth-rail')),
@@ -2366,7 +2402,7 @@ void main() {
     for (final siteId in MiningSiteId.values) {
       await _pumpMap(tester, _view(siteId), (_) {}, reducedMotion: false);
       expect(
-        find.byKey(const Key('mining-deposit-2-2-4')),
+        find.byKey(const Key('mining-deposit-4-2-4')),
         findsOneWidget,
         reason: siteId.name,
       );
@@ -2477,7 +2513,7 @@ void main() {
     final view = _view(
       MiningSiteId.landingBasin,
       content: _finiteContent,
-      mines: minesAt({}, exhausted: {0, 1, 4, 5}),
+      mines: minesAt({}, exhausted: {0, 1, 6, 7}),
       rigs: const [
         MiningRigPlacement(tier: RigTier.t1, cell: oneByOneRig),
         MiningRigPlacement(tier: RigTier.t1, cell: threeByThreeRig),
@@ -2500,12 +2536,13 @@ void main() {
         reason: '${entry.key} chip $chip overlaps HP $hp',
       );
       expect(
-        chip.topLeft,
-        surface.topLeft +
-            Offset(
-              entry.key.x * miningGridCellSize * scale,
-              entry.key.y * miningGridCellSize * scale,
-            ),
+        chip.left,
+        closeTo(surface.left + entry.key.x * miningGridCellSize * scale, .5),
+        reason: '${entry.key}',
+      );
+      expect(
+        chip.top,
+        closeTo(surface.top + entry.key.y * miningGridCellSize * scale, .5),
         reason: '${entry.key}',
       );
     }
@@ -2517,24 +2554,24 @@ void main() {
     final view = _view(
       MiningSiteId.landingBasin,
       content: _finiteContent,
-      mines: minesAt(const {3: 30}),
+      mines: minesAt(const {5: 30}),
     );
     await _pumpMap(
       tester,
       view,
       (_) {},
       size: const Size(390, 500),
-      railTop: 380,
-      railBottom: 500,
+      railTop: 420,
+      railBottom: 470,
     );
 
     final hp = tester.getRect(
-      find.byKey(const Key('mining-deposit-hp-7-20-1')),
+      find.byKey(const Key('mining-deposit-hp-11-20-1')),
     );
     final surface = _surfaceRect(tester);
     final scale = _sceneScale(tester);
     final cellWidth = miningGridCellSize * scale;
-    final depositLeft = surface.left + 7 * cellWidth;
+    final depositLeft = surface.left + 11 * cellWidth;
     final depositTop = surface.top + 20 * cellWidth;
     final deposit = Rect.fromLTWH(
       depositLeft,
@@ -2562,13 +2599,13 @@ void main() {
   ) async {
     final content = MiningContentRegistry.stellarMining(
       maxMineHp: {
-        MiningSiteId.landingBasin: {2: 40},
+        MiningSiteId.landingBasin: {3: 40},
       },
     );
     final view = _view(
       MiningSiteId.landingBasin,
       content: content,
-      mines: minesAt(const {2: 30}),
+      mines: minesAt(const {3: 30}),
     );
     await _pumpMap(
       tester,
@@ -2592,11 +2629,11 @@ void main() {
     await tester.pump();
 
     final hp = tester.getRect(
-      find.byKey(const Key('mining-deposit-hp-5-20-1')),
+      find.byKey(const Key('mining-deposit-hp-7-20-1')),
     );
     final surface = _surfaceRect(tester);
     final deposit = Rect.fromLTWH(
-      surface.left + 5 * cellWidth,
+      surface.left + 7 * cellWidth,
       surface.top + 20 * cellWidth,
       cellWidth,
       cellWidth,
@@ -2736,12 +2773,12 @@ void main() {
     // fabricated HP chrome; it states the authored never-dry rule instead.
     expect(
       tester
-          .widget<Text>(find.byKey(const Key('mining-deposit-slots-2-2-4')))
+          .widget<Text>(find.byKey(const Key('mining-deposit-slots-4-2-4')))
           .data,
       'RIGS 0/4',
     );
-    expect(find.byKey(const Key('mining-deposit-hp-2-2-4')), findsNothing);
-    final unlimited = find.byKey(const Key('mining-deposit-unlimited-2-2-4'));
+    expect(find.byKey(const Key('mining-deposit-hp-4-2-4')), findsNothing);
+    final unlimited = find.byKey(const Key('mining-deposit-unlimited-4-2-4'));
     expect(unlimited, findsOneWidget);
     expect(
       find.descendant(of: unlimited, matching: find.text('NEVER DRY')),
@@ -2759,12 +2796,12 @@ void main() {
   testWidgets('formats Lunar and Io HP compactly on the normal map', (
     tester,
   ) async {
-    // Lunar Frontier: pocket 720,000, lode 11.52M in the player-visible unit.
+    // Lunar Frontier: pocket 480,000, lode 7.68M in the player-visible unit.
     await _pumpMap(
       tester,
       _view(
         MiningSiteId.frozenBasin,
-        mines: minesAt({}, exhausted: {0, 1, 4, 5}),
+        mines: minesAt({}, exhausted: {0, 1, 6, 7}),
       ),
       (_) {},
     );
@@ -2777,7 +2814,7 @@ void main() {
             ),
           )
           .data,
-      '720K/720K',
+      '480K/480K',
     );
     expect(
       tester
@@ -2788,14 +2825,14 @@ void main() {
             ),
           )
           .data,
-      'HP 11.52M/11.52M',
+      'HP 7.68M/7.68M',
     );
 
-    // Io Frontier is a static site: the normal map reads its real 3.60B pocket
-    // and 57.60B lode without assuming the animated layer.
+    // Io Frontier is a static site: the normal map reads its real 2.40B
+    // pocket and 38.40B lode without assuming the animated layer.
     final ioView = _view(
       MiningSiteId.osmiumCaldera,
-      mines: minesAt({}, exhausted: {0, 1, 4, 5}),
+      mines: minesAt({}, exhausted: {0, 1, 6, 7}),
     );
     await _pumpMap(tester, ioView, (_) {});
     expect(
@@ -2812,7 +2849,7 @@ void main() {
             ),
           )
           .data,
-      '3.60B/3.60B',
+      '2.40B/2.40B',
     );
     expect(
       tester
@@ -2823,7 +2860,7 @@ void main() {
             ),
           )
           .data,
-      'HP 57.60B/57.60B',
+      'HP 38.40B/38.40B',
     );
     expect(
       tester
@@ -2854,7 +2891,7 @@ void main() {
             ),
           )
           .data,
-      'HP 57.60B/57.60B',
+      'HP 38.40B/38.40B',
     );
     expect(tester.takeException(), isNull);
   });
@@ -3227,7 +3264,7 @@ void main() {
     expect(
       _surfaceRect(tester).width / miningGridSceneWidth,
       lessThan(1),
-      reason: 'the 360dp map scales the 448dp scene',
+      reason: 'the 360dp map scales the 672dp scene',
     );
     expect(_position(tester).pixels, greaterThan(0));
 
@@ -3278,14 +3315,14 @@ void main() {
     final harness = await _pumpDragMap(
       tester,
       view,
-      size: const Size(600, 640),
+      size: const Size(760, 640),
     );
     await _revealCell(tester, cell);
     final map = _mapRect(tester);
     expect(
       _surfaceRect(tester).left,
       greaterThan(map.left + 8),
-      reason: 'the wide viewport leaves a margin beside the 448dp scene',
+      reason: 'the wide viewport leaves a margin beside the 672dp scene',
     );
 
     final gesture = await _liftRig(tester, cell, pointer: 63);
@@ -3304,7 +3341,7 @@ void main() {
     final view = _view(
       MiningSiteId.landingBasin,
       rigs: const [MiningRigPlacement(tier: RigTier.t1, cell: cell)],
-      mines: minesAt({}, exhausted: {0, 1, 4, 5}),
+      mines: minesAt({}, exhausted: {0, 1, 6, 7}),
       movingFrom: cell,
     );
     final legal = view.movableCellsByRig[cell]!;
@@ -3336,7 +3373,7 @@ void main() {
         MiningRigPlacement(tier: RigTier.t1, cell: cell),
         MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(1, 14)),
       ],
-      mines: minesAt({}, exhausted: {0, 1, 4, 5}),
+      mines: minesAt({}, exhausted: {0, 1, 6, 7}),
       movingFrom: cell,
     );
     expect(

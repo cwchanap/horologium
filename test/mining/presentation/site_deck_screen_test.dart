@@ -376,7 +376,7 @@ void main() {
       sites: {
         MiningSiteId.landingBasin: _progress(
           unlocked: true,
-          mines: _history({0, 1, 4}),
+          mines: _history({0, 1, 6}),
           rigs: [
             MiningRigPlacement(
               tier: RigTier.t1,
@@ -433,7 +433,7 @@ void main() {
       sites: {
         MiningSiteId.landingBasin: _progress(
           unlocked: true,
-          mines: _history({0, 1, 4, 5, 7}),
+          mines: _history({0, 1, 6, 7, 10}),
         ),
       },
     );
@@ -478,7 +478,7 @@ void main() {
       final refilledPocket = pockets[1];
       final dryIndex = granite.deposits.indexOf(dryPocket);
       final refilledIndex = granite.deposits.indexOf(refilledPocket);
-      final mines = _history({dryIndex, refilledIndex, 4});
+      final mines = _history({dryIndex, refilledIndex, 6});
       mines[dryIndex] = MineProgress(
         remainingHp: 0,
         refillAtUtc: _start.add(const Duration(hours: 1)),
@@ -541,7 +541,7 @@ void main() {
           .toList();
       final dryIndex = landing.deposits.indexOf(pockets.first);
       final refilledIndex = landing.deposits.indexOf(pockets[1]);
-      final mines = _history({dryIndex, refilledIndex, 4});
+      final mines = _history({dryIndex, refilledIndex, 6});
       mines[dryIndex] = MineProgress(
         remainingHp: 0,
         refillAtUtc: _start.add(const Duration(hours: 1)),
