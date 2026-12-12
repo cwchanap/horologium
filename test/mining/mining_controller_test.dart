@@ -15,6 +15,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
 import '../support/mining_content_fixtures.dart';
+import '../support/mining_grid_fixtures.dart';
 import '../support/rejecting_shared_preferences_store.dart';
 
 final _content = MiningContentRegistry.stellarMining();
@@ -138,10 +139,7 @@ List<MiningRigPlacement> placements({RigTier? n1, RigTier? n2}) => [
 
 /// Refilled history for the two authored mines in each band below the
 /// Motherlode: the minimum legal state for a commissioned site.
-List<MineProgress> commissionedMines() => [
-  for (var index = 0; index < MiningContentRegistry.minesPerSite; index++)
-    MineProgress(everExhausted: const {0, 1, 4, 5, 7, 8}.contains(index)),
-];
+List<MineProgress> commissionedMines() => openMotherlodeHistory(_landingSite);
 
 /// A full authored-length mine list with [indices] dry: zero HP, a future
 /// refill deadline and exhaustion history.
@@ -349,7 +347,7 @@ void main() {
     const id = MiningSiteId.landingBasin;
     final content = MiningContentRegistry.stellarMining(
       maxMineHp: const {
-        id: {0: 123000, 1: 123000, 4: 1, 5: 1, 7: 1, 8: 1},
+        id: {0: 123000, 1: 123000, 6: 1, 7: 1, 10: 1, 11: 1},
       },
     );
     final repository = MiningSaveRepository(content: content);
@@ -3139,8 +3137,10 @@ void main() {
         4,
       );
       expect(state.technology, const TechnologyLevels());
-      // Only sale income was added: 22.5 + 180 + 1080 cargo at 4 cash each.
-      expect(state.cash, 100 + ((22.5 + 180 + 1080) * 4).floor());
+      // Only sale income was added: each band stops producing when its HP
+      // runs out inside the wait — 2 × 60 s of pockets, 2 × 270 s of seams
+      // and 2 × 960 s of lodes at 4 cash per unit.
+      expect(state.cash, 100 + ((15 + 135 + 720) * 4).floor());
       expect(
         state.docks[MiningPlanetId.homeworld]!.values.whereType<RigTier>(),
         isEmpty,
@@ -3715,8 +3715,8 @@ void main() {
     );
 
     test('a full site and a capped mine move their own rig', () async {
-      final seam = cellsOn(4);
-      final otherSeam = cellsOn(5);
+      final seam = cellsOn(6);
+      final otherSeam = cellsOn(7);
       final rigs = [
         MiningRigPlacement(tier: RigTier.t1, cell: seam[0]),
         MiningRigPlacement(tier: RigTier.t2, cell: seam[1]),
@@ -3767,8 +3767,8 @@ void main() {
 
     test('invalid moves fail without saving or publishing', () async {
       final repository = CountingMiningSaveRepository();
-      final seam = cellsOn(4);
-      final otherSeam = cellsOn(5);
+      final seam = cellsOn(6);
+      final otherSeam = cellsOn(7);
       final carbon = _content.site(MiningSiteId.carbonRidge);
       final carbonPocket =
           carbon.perimeterCellsByDeposit[carbon.deposits.first]!.first;
@@ -3852,7 +3852,7 @@ void main() {
       await expectRejected(
         MiningSiteId.landingBasin,
         seam[0],
-        const MiningGridCell(8, 0),
+        const MiningGridCell(12, 0),
         'Choose a valid grid cell.',
       );
       await expectRejected(
@@ -3929,8 +3929,8 @@ void main() {
     test(
       'a smaller mine needs exact cargo to fit, including remainders',
       () async {
-        final lode = cellsOn(7);
-        final seam = cellsOn(4);
+        final lode = cellsOn(10);
+        final seam = cellsOn(6);
         final lodeRig = [MiningRigPlacement(tier: RigTier.t1, cell: lode[0])];
 
         // Seeded at the lode rig's 2,700 capacity; the move target holds 1,800.
@@ -4038,8 +4038,8 @@ void main() {
     );
 
     test('a larger mine preserves exact stored cargo', () async {
-      final seam = cellsOn(4);
-      final lode = cellsOn(7);
+      final seam = cellsOn(6);
+      final lode = cellsOn(10);
       final exact =
           MiningAmount.decimal(1799) + MiningAmount.readRemainder('23/27');
       final progress = site(
@@ -4241,8 +4241,8 @@ void main() {
     test(
       'view move outcomes agree with controller success and rejection',
       () async {
-        final lode = cellsOn(7);
-        final seam = cellsOn(4);
+        final lode = cellsOn(10);
+        final seam = cellsOn(6);
         final controller = await controllerOver(
           MiningSaveRepository(),
           seed: seededSave(

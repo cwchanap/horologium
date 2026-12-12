@@ -35,8 +35,11 @@ final _frozenBasinRigCell = firstPlayableCell(
 
 /// Refilled exhaustion history for the first two authored mines of every band
 /// shallower than [targetFootprint], so a fixture may legally place at that
-/// depth.
+/// depth. The Motherlode case is the shared open-Motherlode history.
 List<MineProgress> minesOpenedThrough(int targetFootprint) {
+  if (targetFootprint >= MiningBand.motherlode.footprint) {
+    return openMotherlodeHistory(_landingSite);
+  }
   final mines = [...MineProgress.pristineList];
   for (final band in MiningBand.values) {
     if (band.footprint >= targetFootprint) break;
@@ -180,7 +183,14 @@ void main() {
       (
         {
           'cargo': null,
-          'hp': {'9': '1/1000000000000000000'},
+          'hp': {'13': '1/1000000000000000000'},
+        },
+        true,
+      ),
+      (
+        {
+          'cargo': null,
+          'hp': {'14': '1/1000000000000000000'},
         },
         true,
       ),
@@ -758,7 +768,7 @@ void main() {
       landing['accrualRemainders'] = {
         'cargo': null,
         // Authored Motherlode mines are the only unlimited ones.
-        'hp': {'9': huge},
+        'hp': {'13': huge},
       };
       SharedPreferences.setMockInitialValues({
         MiningSaveRepository.saveKey: jsonEncode(raw),
@@ -779,7 +789,7 @@ void main() {
             sites[MiningSiteId.landingBasin.name]! as Map<String, Object?>;
         landing['accrualRemainders'] = {
           'cargo': huge,
-          'hp': {'9': huge},
+          'hp': {'13': huge},
         };
         SharedPreferences.setMockInitialValues({
           MiningSaveRepository.saveKey: jsonEncode(raw),
@@ -859,9 +869,9 @@ void main() {
 
   group('depth and commissioning invariants', () {
     final seamCell =
-        _landingSite.perimeterCellsByDeposit[_landingSite.deposits[4]]!.first;
+        _landingSite.perimeterCellsByDeposit[_landingSite.deposits[6]]!.first;
     final motherlodeCell =
-        _landingSite.perimeterCellsByDeposit[_landingSite.deposits[9]]!.first;
+        _landingSite.perimeterCellsByDeposit[_landingSite.deposits[13]]!.first;
 
     MiningSave stateWithLanding(SiteProgress landing) {
       final initial = MiningSave.initial(nowUtc: now);
@@ -926,6 +936,62 @@ void main() {
       },
     );
 
+    test(
+      'a legal Motherlode rig with deep finite HP and remainders round-trips',
+      () async {
+        final deadline = now.add(const Duration(hours: 2));
+        final mines = minesOpenedThrough(4);
+        // The first seam (index 6) is dry on a real refill deadline; the
+        // third lode (index 12) carries partial finite HP plus an exact HP
+        // remainder; the Motherlode (13) stays pristine.
+        mines[6] = MineProgress(
+          remainingHp: 0,
+          refillAtUtc: deadline,
+          everExhausted: true,
+        );
+        mines[12] = MineProgress(
+          remainingHp: 1234.5,
+          refillAtUtc: null,
+          everExhausted: true,
+          hpRemainder: MiningAmount.readRemainder('1/1000000000000000000'),
+        );
+        final progress =
+            landing(
+              commissioned: true,
+              storedAmount: 900,
+              rigs: [
+                MiningRigPlacement(tier: RigTier.t1, cell: motherlodeCell),
+              ],
+              mines: mines,
+            ).withAccruedCargo(
+              MiningAmount.decimal(900) + MiningAmount.readRemainder('1/3'),
+              3600,
+            );
+        final expected = stateWithLanding(progress);
+
+        final loaded = await load(expected);
+
+        expect(loaded.recoveredFromInvalidSave, isFalse);
+        final loadedLanding = loaded.state.sites[MiningSiteId.landingBasin]!;
+        expect(loadedLanding.mines, hasLength(14));
+        expect(loadedLanding.mines[13], const MineProgress());
+        expect(loadedLanding.mines[6].remainingHp, 0);
+        expect(loadedLanding.mines[6].refillAtUtc, deadline);
+        expect(loadedLanding.mines[6].everExhausted, isTrue);
+        expect(loadedLanding.mines[12].remainingHp, 1234.5);
+        expect(
+          loadedLanding.mines[12].hpRemainder,
+          MiningAmount.readRemainder('1/1000000000000000000'),
+        );
+        expect(loadedLanding.rigPlacements.single.cell, motherlodeCell);
+        expect(
+          loadedLanding.exactStoredAmount,
+          MiningAmount.decimal(900) + MiningAmount.readRemainder('1/3'),
+        );
+        expect(loadedLanding.cargoRemainder, isNotNull);
+      },
+    );
+
     test('capacity is weighted over the decoded placement targets', () async {
       final mixed = stateWithLanding(
         landing(
@@ -977,7 +1043,7 @@ void main() {
       ]) {
         final loaded = await load(
           stateWithLanding(
-            landing(mines: [...MineProgress.pristineList]..[4] = closedSeam),
+            landing(mines: [...MineProgress.pristineList]..[6] = closedSeam),
           ),
         );
 
@@ -988,12 +1054,12 @@ void main() {
     test(
       'rejects numeric HP in a closed band even at the authored max',
       () async {
-        for (final closedHp in [3600.0, 7200.0]) {
+        for (final closedHp in [2700.0, 5400.0]) {
           final loaded = await load(
             stateWithLanding(
               landing(
                 mines: [...MineProgress.pristineList]
-                  ..[4] = MineProgress(remainingHp: closedHp),
+                  ..[6] = MineProgress(remainingHp: closedHp),
               ),
             ),
           );
@@ -1774,13 +1840,29 @@ void main() {
       final shortMines = List<Object?>.from(
         (shortSites['landingBasin']! as Map<String, Object?>)['mines']!
             as List<Object?>,
-      )..removeLast();
+      )..length = 13;
       final shortLanding = Map<String, Object?>.from(
         shortSites['landingBasin']! as Map<String, Object?>,
       )..['mines'] = shortMines;
       shortSites['landingBasin'] = shortLanding;
       short['sites'] = shortSites;
       await expectRecovered(short);
+
+      // A genuine old ten-entry document is invalid for the same reason.
+      final legacy = _rawDocument(nowUtc: now);
+      final legacySites = Map<String, Object?>.from(
+        legacy['sites']! as Map<String, Object?>,
+      );
+      final legacyMines = List<Object?>.from(
+        (legacySites['landingBasin']! as Map<String, Object?>)['mines']!
+            as List<Object?>,
+      )..length = 10;
+      final legacyLanding = Map<String, Object?>.from(
+        legacySites['landingBasin']! as Map<String, Object?>,
+      )..['mines'] = legacyMines;
+      legacySites['landingBasin'] = legacyLanding;
+      legacy['sites'] = legacySites;
+      await expectRecovered(legacy);
 
       final notList = _rawDocument(nowUtc: now);
       final notListSites = Map<String, Object?>.from(
@@ -1875,7 +1957,7 @@ void main() {
       ];
       for (final mine in cases) {
         await expectRecovered(
-          _rawWithMine(_rawDocument(nowUtc: now), mine, index: 9),
+          _rawWithMine(_rawDocument(nowUtc: now), mine, index: 13),
           repository: MiningSaveRepository(),
         );
       }
@@ -2471,9 +2553,9 @@ void main() {
       );
     });
 
-    test('obsolete Landing Basin placement outside the 8x22 map '
+    test('obsolete Landing Basin placement outside the 12x22 map '
         'resets the whole document', () async {
-      // The pre-cutover valid placement (16,2) is now outside the 8-column
+      // The pre-compact-era placement (16,2) is outside the 12-column
       // compact map, so strict decoding clean-resets the whole document.
       final progressed = _progressedState(now);
       final obsolete = progressed.copyWith(
