@@ -9,12 +9,8 @@ import '../support/mining_grid_fixtures.dart';
 final _content = MiningContentRegistry.stellarMining();
 final _now = DateTime.utc(2026, 10, 15, 12);
 
-/// Refilled history for two distinct mines in every band below the
-/// Motherlode: the minimum legal state for an open Motherlode.
-List<MineProgress> _openMotherlodeHistory() => [
-  for (var index = 0; index < MiningContentRegistry.minesPerSite; index++)
-    MineProgress(everExhausted: const {0, 1, 4, 5, 7, 8}.contains(index)),
-];
+/// The content's Landing Basin definition, for the shared history helper.
+final _landingSite = _content.site(MiningSiteId.landingBasin);
 
 /// First row-major legal pocket cell of [siteId].
 MiningGridCell _pocketCell(MiningSiteId siteId) =>
@@ -82,7 +78,7 @@ SiteProgress _progress({
 SiteProgress _commissioned() => _progress(
   unlocked: true,
   commissioned: true,
-  mines: _openMotherlodeHistory(),
+  mines: openMotherlodeHistory(_landingSite),
 );
 
 Map<MiningSiteId, SiteProgress> _commissionedSites(
@@ -182,7 +178,7 @@ void main() {
             MiningSiteId.landingBasin: _progress(
               unlocked: true,
               mines: _exhausted({0, 1}),
-            ).copyWith(rigPlacements: [_rig(4)]),
+            ).copyWith(rigPlacements: [_rig(6)]),
           },
         ),
       );
@@ -271,7 +267,7 @@ void main() {
     test('a full site already digging keeps the exhaustion goal', () {
       // Four distinct perimeter cells, two per seam: the authored deposit
       // caps, not a duplicated cell, make this a reachable full size.
-      final seamCells = [..._mineCells(4).take(2), ..._mineCells(5).take(2)];
+      final seamCells = [..._mineCells(6).take(2), ..._mineCells(7).take(2)];
       expect(seamCells.toSet(), hasLength(4));
       expect(seamCells.length, MiningContentRegistry.maxDeployedRigsPerSite);
       final site = _content.site(MiningSiteId.landingBasin);
@@ -281,15 +277,15 @@ void main() {
       ];
       expect(targets, everyElement(isNotNull));
       expect(
-        targets.where((target) => target == site.deposits[4]),
+        targets.where((target) => target == site.deposits[6]),
         hasLength(2),
       );
       expect(
-        targets.where((target) => target == site.deposits[5]),
+        targets.where((target) => target == site.deposits[7]),
         hasLength(2),
       );
-      expect(site.deposits[4].capacity, 2);
-      expect(site.deposits[5].capacity, 2);
+      expect(site.deposits[6].capacity, 2);
+      expect(site.deposits[7].capacity, 2);
       final goal = _goal(
         _stateWith(
           docks: {MiningPlanetId.homeworld: _dock(RigTier.t1)},
@@ -432,8 +428,8 @@ void main() {
           sites: {
             MiningSiteId.landingBasin: _progress(
               unlocked: true,
-              mines: _openMotherlodeHistory(),
-            ).copyWith(rigPlacements: [_rig(4), _rig(5), _rig(7), _rig(8)]),
+              mines: openMotherlodeHistory(_landingSite),
+            ).copyWith(rigPlacements: [_rig(6), _rig(7), _rig(10), _rig(11)]),
           },
         ),
       );
@@ -449,8 +445,8 @@ void main() {
           sites: {
             MiningSiteId.landingBasin: _progress(
               unlocked: true,
-              mines: _openMotherlodeHistory(),
-            ).copyWith(rigPlacements: [_rig(4), _rig(5), _rig(7), _rig(8)]),
+              mines: openMotherlodeHistory(_landingSite),
+            ).copyWith(rigPlacements: [_rig(6), _rig(7), _rig(10), _rig(11)]),
           },
         ),
       );
@@ -472,7 +468,7 @@ void main() {
             MiningSiteId.landingBasin:
                 _progress(
                   unlocked: true,
-                  mines: _openMotherlodeHistory(),
+                  mines: openMotherlodeHistory(_landingSite),
                 ).copyWith(
                   storedAmount: 3000,
                   rigPlacements: [_rig(0), _rig(1), _rig(2), _rig(3)],
@@ -493,12 +489,12 @@ void main() {
         sites: {
           MiningSiteId.landingBasin: _progress(
             unlocked: true,
-            mines: _exhausted({0, 1, 4}),
+            mines: _exhausted({0, 1, 6}),
           ),
         },
       );
       // The counted seam is refilled (full HP) but cannot open depth again.
-      final countedSeam = state.sites[MiningSiteId.landingBasin]!.mines[4];
+      final countedSeam = state.sites[MiningSiteId.landingBasin]!.mines[6];
       expect(countedSeam.everExhausted, isTrue);
       expect(countedSeam.remainingHp, isNull);
 
@@ -564,7 +560,7 @@ void main() {
               unlocked: true,
               mines: _exhausted({0, 1}),
               storedAmount: 1800,
-            ).copyWith(rigPlacements: [_rig(4)]),
+            ).copyWith(rigPlacements: [_rig(6)]),
           },
         ),
       );
@@ -614,7 +610,7 @@ void main() {
             sites: {
               MiningSiteId.landingBasin: _commissioned().copyWith(
                 storedAmount: 0,
-                rigPlacements: [_rig(9)],
+                rigPlacements: [_rig(13)],
               ),
               MiningSiteId.carbonRidge: _progress(unlocked: true),
             },
@@ -651,7 +647,7 @@ void main() {
             MiningSiteId.cinnabarVents: _commissioned(),
             MiningSiteId.osmiumCaldera: _staffed(
               MiningSiteId.osmiumCaldera,
-              mines: _openMotherlodeHistory(),
+              mines: openMotherlodeHistory(_landingSite),
             ),
           },
         ),
@@ -798,7 +794,7 @@ void main() {
           ),
           MiningSiteId.carbonRidge: _progress(
             unlocked: true,
-            mines: _openMotherlodeHistory(),
+            mines: openMotherlodeHistory(_landingSite),
           ),
           // A higher-planet T5 must not raise the homeworld price.
           MiningSiteId.frozenBasin: _commissioned().copyWith(
@@ -856,7 +852,7 @@ void main() {
           ),
           MiningSiteId.carbonRidge: _progress(
             unlocked: true,
-            mines: _openMotherlodeHistory(),
+            mines: openMotherlodeHistory(_landingSite),
           ),
           MiningSiteId.frozenBasin: _commissioned().copyWith(
             storedAmount: 5,
@@ -1101,7 +1097,7 @@ void main() {
             MiningSiteId.silicaDunes: _commissioned(),
             MiningSiteId.cobaltChasm: _progress(
               unlocked: true,
-              mines: _openMotherlodeHistory(),
+              mines: openMotherlodeHistory(_landingSite),
             ),
           },
         ),
@@ -1253,7 +1249,7 @@ void main() {
             MiningSiteId.platinumRift: _commissioned(),
             MiningSiteId.iridiumSpire: _progress(
               unlocked: true,
-              mines: _openMotherlodeHistory(),
+              mines: openMotherlodeHistory(_landingSite),
             ),
           },
         ),
@@ -1281,7 +1277,7 @@ void main() {
             MiningSiteId.cinnabarVents: _commissioned(),
             MiningSiteId.osmiumCaldera: _progress(
               unlocked: true,
-              mines: _openMotherlodeHistory(),
+              mines: openMotherlodeHistory(_landingSite),
             ),
           },
         ),
@@ -1310,7 +1306,7 @@ void main() {
             MiningSiteId.cinnabarVents: _commissioned(),
             MiningSiteId.osmiumCaldera: _progress(
               unlocked: true,
-              mines: _openMotherlodeHistory(),
+              mines: openMotherlodeHistory(_landingSite),
             ),
           },
         ),

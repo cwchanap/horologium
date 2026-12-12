@@ -866,8 +866,8 @@ void main() {
   });
 
   group('rig move projection', () {
-    final seam = _landingSite.deposits[4];
-    final otherSeam = _landingSite.deposits[5];
+    final seam = _landingSite.deposits[6];
+    final otherSeam = _landingSite.deposits[7];
     final seamCells = _landingSite.perimeterCellsByDeposit[seam]!.toList();
     final otherSeamCells = _landingSite.perimeterCellsByDeposit[otherSeam]!
         .toList();
@@ -907,7 +907,7 @@ void main() {
         'This resource already has its maximum rigs.',
       );
       expect(
-        view.moveOutcome(seamCells[0], const MiningGridCell(8, 0)).message,
+        view.moveOutcome(seamCells[0], const MiningGridCell(12, 0)).message,
         'Choose a valid grid cell.',
       );
       expect(
@@ -989,13 +989,10 @@ void main() {
     });
 
     test('cargo shrink blocks only the cargo-only move', () {
-      final lode = _landingSite.deposits[7];
+      final lode = _landingSite.deposits[10];
       final lodeCell = _landingSite.perimeterCellsByDeposit[lode]!.first;
       final rigs = [MiningRigPlacement(tier: RigTier.t1, cell: lodeCell)];
-      final openMines = [
-        for (var index = 0; index < MiningContentRegistry.minesPerSite; index++)
-          MineProgress(everExhausted: const {0, 1, 4, 5, 7, 8}.contains(index)),
-      ];
+      final openMines = openMotherlodeHistory(_landingSite);
       final blocked = viewFor(
         stateWith(
           landing: progress(storedAmount: 2000, rigs: rigs, mines: openMines),
@@ -1072,7 +1069,7 @@ void main() {
         storedAmount: 450,
         rigs: rigs,
         mines: [
-          for (var i = 0; i < 10; i++)
+          for (var i = 0; i < MiningContentRegistry.minesPerSite; i++)
             i < 2
                 ? const MineProgress(everExhausted: true)
                 : const MineProgress(),
@@ -1091,14 +1088,14 @@ void main() {
       final site = content.site(MiningSiteId.landingBasin);
       final pocket = site.deposits.first;
       final pocketCells = site.perimeterCellsByDeposit[pocket]!.toList();
-      final lodeCell = site.perimeterCellsByDeposit[site.deposits[7]]!.first;
+      final lodeCell = site.perimeterCellsByDeposit[site.deposits[10]]!.first;
       final cargoMemo = <MiningDepositDefinition, bool>{};
       final blockedState = stateWith(
         landing: progress(
           storedAmount: 1350,
           rigs: [MiningRigPlacement(tier: RigTier.t1, cell: lodeCell)],
           mines: [
-            for (var i = 0; i < 10; i++)
+            for (var i = 0; i < MiningContentRegistry.minesPerSite; i++)
               const MineProgress(everExhausted: true),
           ],
         ),

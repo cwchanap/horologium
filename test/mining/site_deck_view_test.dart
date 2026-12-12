@@ -823,7 +823,7 @@ void main() {
   group('weighted placement metrics and depth', () {
     const history = MineProgress(everExhausted: true);
     final seamCell =
-        landingSite.perimeterCellsByDeposit[landingSite.deposits[4]]!.first;
+        landingSite.perimeterCellsByDeposit[landingSite.deposits[6]]!.first;
     final pocketRig = MiningRigPlacement(tier: RigTier.t1, cell: landingCell);
     final seamRig = MiningRigPlacement(tier: RigTier.t1, cell: seamCell);
     final anchor = DateTime.utc(2026, 8, 26, 12);
@@ -858,7 +858,7 @@ void main() {
         history,
         ...MineProgress.pristineList.skip(2),
       ];
-      drySeamMines[4] = MineProgress(
+      drySeamMines[6] = MineProgress(
         remainingHp: 0,
         refillAtUtc: anchor.add(const Duration(hours: 1)),
         everExhausted: true,

@@ -643,7 +643,7 @@ void main() {
     });
 
     test('rigs sharing one seam sum their drain', () async {
-      final cells = eventDepositCells(4);
+      final cells = eventDepositCells(6);
       expect(cells.length, greaterThanOrEqualTo(2));
       final state = eventState(
         now: start,
@@ -659,12 +659,12 @@ void main() {
 
       final dry = accrueEvent(state, const Duration(seconds: 10));
       expect(eventSite(dry.state).storedAmount, 5);
-      expect(eventMine(dry.state, 4).remainingHp, 0);
+      expect(eventMine(dry.state, 6).remainingHp, 0);
       expect(
-        eventMine(dry.state, 4).refillAtUtc,
+        eventMine(dry.state, 6).refillAtUtc,
         start.add(const Duration(seconds: 10, hours: 2)),
       );
-      expect(eventMine(dry.state, 4).everExhausted, isTrue);
+      expect(eventMine(dry.state, 6).everExhausted, isTrue);
       await expectRepositoryRoundTrip(dry.state);
     });
 
@@ -692,14 +692,14 @@ void main() {
       'a dry mine keeps capacity and stays a legal placement target',
       () async {
         final deadline = start.add(const Duration(hours: 1));
-        final cells = eventDepositCells(4);
+        final cells = eventDepositCells(6);
         final state = eventState(
           now: start,
           rigs: [MiningRigPlacement(tier: RigTier.t1, cell: cells[0])],
           mines: {
             0: const MineProgress(everExhausted: true),
             1: const MineProgress(everExhausted: true),
-            4: MineProgress(
+            6: MineProgress(
               remainingHp: 0,
               refillAtUtc: deadline,
               everExhausted: true,
@@ -714,8 +714,8 @@ void main() {
 
         final result = accrueEvent(state, const Duration(minutes: 30));
 
-        expect(eventMine(result.state, 4).remainingHp, 0);
-        expect(eventMine(result.state, 4).refillAtUtc, deadline);
+        expect(eventMine(result.state, 6).remainingHp, 0);
+        expect(eventMine(result.state, 6).refillAtUtc, deadline);
         expect(eventSite(result.state).storedAmount, 0);
         expect(result.summary.totalProduced, 0);
         expect(result.summary.produced[ResourceType.gold], 0);
@@ -750,7 +750,7 @@ void main() {
           maxRigCount: MiningContentRegistry.maxDeployedRigsPerSite,
         );
         expect(placement.isAllowed, isTrue);
-        expect(placement.target, _eventSite.deposits[4]);
+        expect(placement.target, _eventSite.deposits[6]);
       },
     );
 
@@ -918,7 +918,7 @@ void main() {
       final state = eventState(
         now: start,
         storedAmount: capacity - 5,
-        rigs: [eventRig(4, RigTier.t1)],
+        rigs: [eventRig(6, RigTier.t1)],
         mines: const {
           0: MineProgress(everExhausted: true),
           1: MineProgress(everExhausted: true),
@@ -927,17 +927,17 @@ void main() {
 
       final nearly = accrueEvent(state, const Duration(seconds: 19));
       expect(eventSite(nearly.state).storedAmount, capacity - 0.25);
-      expect(eventMine(nearly.state, 4).remainingHp, 10);
-      expect(eventMine(nearly.state, 4).everExhausted, isFalse);
+      expect(eventMine(nearly.state, 6).remainingHp, 10);
+      expect(eventMine(nearly.state, 6).everExhausted, isFalse);
 
       final both = accrueEvent(state, const Duration(seconds: 20));
       expect(eventSite(both.state).storedAmount, capacity);
-      expect(eventMine(both.state, 4).remainingHp, 0);
+      expect(eventMine(both.state, 6).remainingHp, 0);
       expect(
-        eventMine(both.state, 4).refillAtUtc,
+        eventMine(both.state, 6).refillAtUtc,
         start.add(const Duration(seconds: 20, hours: 2)),
       );
-      expect(eventMine(both.state, 4).everExhausted, isTrue);
+      expect(eventMine(both.state, 6).everExhausted, isTrue);
       expect(both.summary.produced[ResourceType.gold], 5);
       expect(both.summary.fullSites, contains(MiningSiteId.landingBasin));
       await expectRepositoryRoundTrip(both.state);
@@ -3038,90 +3038,90 @@ void main() {
     DateTime instant(Duration elapsed) => start.add(elapsed);
     const history = MineProgress(everExhausted: true);
 
-    test('a pocket T1 dries after exactly 90 s at Extraction 0', () {
+    test('a pocket T1 dries after exactly 60 s at Extraction 0', () {
       final state = eventState(now: start, rigs: [eventRig(0, RigTier.t1)]);
 
       final almost = productionSimulation.accrue(
         state,
-        instant(const Duration(seconds: 89)),
+        instant(const Duration(seconds: 59)),
       );
-      expect(productionSite(almost.state).storedAmount, closeTo(11.125, 1e-9));
+      expect(productionSite(almost.state).storedAmount, closeTo(7.375, 1e-9));
       expect(productionMine(almost.state, 0).remainingHp, 10);
       expect(productionMine(almost.state, 0).everExhausted, isFalse);
 
       final dry = productionSimulation.accrue(
         state,
-        instant(const Duration(seconds: 90)),
+        instant(const Duration(seconds: 60)),
       );
-      expect(productionSite(dry.state).storedAmount, closeTo(11.25, 1e-9));
+      expect(productionSite(dry.state).storedAmount, closeTo(7.5, 1e-9));
       expect(productionMine(dry.state, 0).remainingHp, 0);
       expect(productionMine(dry.state, 0).everExhausted, isTrue);
       expect(
         productionMine(dry.state, 0).refillAtUtc,
-        instant(const Duration(seconds: 90, hours: 2)),
+        instant(const Duration(seconds: 60, hours: 2)),
       );
 
       final later = productionSimulation.accrue(
         state,
-        instant(const Duration(seconds: 91)),
+        instant(const Duration(seconds: 61)),
       );
-      expect(productionSite(later.state).storedAmount, closeTo(11.25, 1e-9));
+      expect(productionSite(later.state).storedAmount, closeTo(7.5, 1e-9));
     });
 
-    test('authored seams and lodes drain x4 and x16 clear times', () {
-      expect(production.maxMineHp(MiningSiteId.landingBasin, 0), 900);
-      expect(production.maxMineHp(MiningSiteId.landingBasin, 4), 3600);
-      expect(production.maxMineHp(MiningSiteId.landingBasin, 7), 14400);
-      expect(production.maxMineHp(MiningSiteId.landingBasin, 9), isNull);
+    test('authored seams and lodes drain x4.5 and x16 clear times', () {
+      expect(production.maxMineHp(MiningSiteId.landingBasin, 0), 600);
+      expect(production.maxMineHp(MiningSiteId.landingBasin, 6), 2700);
+      expect(production.maxMineHp(MiningSiteId.landingBasin, 10), 9600);
+      expect(production.maxMineHp(MiningSiteId.landingBasin, 13), isNull);
 
       final seamState = eventState(
         now: start,
-        rigs: [eventRig(4, RigTier.t1)],
+        rigs: [eventRig(6, RigTier.t1)],
         mines: {0: history, 1: history},
       );
       final seamAlmost = productionSimulation.accrue(
         seamState,
-        instant(const Duration(seconds: 359)),
+        instant(const Duration(seconds: 269)),
       );
       expect(
         productionSite(seamAlmost.state).storedAmount,
-        closeTo(89.75, 1e-9),
+        closeTo(67.25, 1e-9),
       );
-      expect(productionMine(seamAlmost.state, 4).remainingHp, 10);
+      expect(productionMine(seamAlmost.state, 6).remainingHp, 10);
       final seamDry = productionSimulation.accrue(
         seamState,
-        instant(const Duration(seconds: 360)),
+        instant(const Duration(seconds: 270)),
       );
-      expect(productionSite(seamDry.state).storedAmount, closeTo(90, 1e-9));
-      expect(productionMine(seamDry.state, 4).remainingHp, 0);
+      expect(productionSite(seamDry.state).storedAmount, closeTo(67.5, 1e-9));
+      expect(productionMine(seamDry.state, 6).remainingHp, 0);
       expect(
-        productionMine(seamDry.state, 4).refillAtUtc,
-        instant(const Duration(seconds: 360, hours: 2)),
+        productionMine(seamDry.state, 6).refillAtUtc,
+        instant(const Duration(seconds: 270, hours: 2)),
       );
 
       final lodeState = eventState(
         now: start,
-        rigs: [eventRig(7, RigTier.t1)],
-        mines: {0: history, 1: history, 4: history, 5: history},
+        rigs: [eventRig(10, RigTier.t1)],
+        mines: {0: history, 1: history, 6: history, 7: history},
       );
       final lodeAlmost = productionSimulation.accrue(
         lodeState,
-        instant(const Duration(seconds: 1439)),
+        instant(const Duration(seconds: 959)),
       );
       expect(
         productionSite(lodeAlmost.state).storedAmount,
-        closeTo(539.625, 1e-9),
+        closeTo(359.625, 1e-9),
       );
-      expect(productionMine(lodeAlmost.state, 7).remainingHp, 10);
+      expect(productionMine(lodeAlmost.state, 10).remainingHp, 10);
       final lodeDry = productionSimulation.accrue(
         lodeState,
-        instant(const Duration(seconds: 1440)),
+        instant(const Duration(seconds: 960)),
       );
-      expect(productionSite(lodeDry.state).storedAmount, closeTo(540, 1e-9));
-      expect(productionMine(lodeDry.state, 7).remainingHp, 0);
+      expect(productionSite(lodeDry.state).storedAmount, closeTo(360, 1e-9));
+      expect(productionMine(lodeDry.state, 10).remainingHp, 0);
       expect(
-        productionMine(lodeDry.state, 7).refillAtUtc,
-        instant(const Duration(seconds: 1440, hours: 2)),
+        productionMine(lodeDry.state, 10).refillAtUtc,
+        instant(const Duration(seconds: 960, hours: 2)),
       );
     });
 
@@ -3163,7 +3163,7 @@ void main() {
 
       expect(productionSite(full.state).storedAmount, 900);
       expect(full.summary.produced[ResourceType.gold], 1);
-      expect(productionMine(full.state, 0).remainingHp, 820);
+      expect(productionMine(full.state, 0).remainingHp, 520);
       expect(productionMine(full.state, 0).everExhausted, isFalse);
 
       final held = productionSimulation.accrue(
@@ -3171,7 +3171,7 @@ void main() {
         instant(const Duration(seconds: 100)),
       );
       expect(productionSite(held.state).storedAmount, 900);
-      expect(productionMine(held.state, 0).remainingHp, 820);
+      expect(productionMine(held.state, 0).remainingHp, 520);
     });
 
     test('a dry pocket refills exactly two hours later and works again', () {
@@ -3205,7 +3205,7 @@ void main() {
         dryState,
         deadline.add(const Duration(seconds: 1)),
       );
-      expect(productionMine(working.state, 0).remainingHp, 890);
+      expect(productionMine(working.state, 0).remainingHp, 590);
       expect(productionSite(working.state).storedAmount, closeTo(0.125, 1e-9));
     });
 
@@ -3214,21 +3214,21 @@ void main() {
         now: start,
         rigs: [
           eventRig(0, RigTier.t1),
-          eventRig(4, RigTier.t1),
-          eventRig(7, RigTier.t1),
+          eventRig(6, RigTier.t1),
+          eventRig(10, RigTier.t1),
         ],
-        mines: {0: history, 1: history, 4: history, 5: history},
+        mines: {0: history, 1: history, 6: history, 7: history},
       );
       final end = const Duration(seconds: 600);
       final direct = productionSimulation.accrue(state, instant(end));
       final items = productionSite(direct.state);
 
-      expect(items.storedAmount, closeTo(326.25, 1e-9));
+      expect(items.storedAmount, closeTo(300, 1e-9));
       expect(productionMine(direct.state, 0).remainingHp, 0);
-      expect(productionMine(direct.state, 4).remainingHp, 0);
-      expect(productionMine(direct.state, 7).remainingHp, 8400);
-      expect(productionMine(direct.state, 7).everExhausted, isFalse);
-      expect(direct.summary.produced[ResourceType.gold], closeTo(326.25, 1e-9));
+      expect(productionMine(direct.state, 6).remainingHp, 0);
+      expect(productionMine(direct.state, 10).remainingHp, 3600);
+      expect(productionMine(direct.state, 10).everExhausted, isFalse);
+      expect(direct.summary.produced[ResourceType.gold], closeTo(300, 1e-9));
 
       var split = state;
       for (final step in const [
@@ -3249,13 +3249,13 @@ void main() {
     test('a fill and depletion land on the same production instant', () {
       final state = eventState(
         now: start,
-        storedAmount: 888.75,
+        storedAmount: 892.5,
         rigs: [eventRig(0, RigTier.t1)],
       );
 
       final both = productionSimulation.accrue(
         state,
-        instant(const Duration(seconds: 90)),
+        instant(const Duration(seconds: 60)),
       );
 
       expect(productionSite(both.state).storedAmount, 900);
@@ -3263,10 +3263,10 @@ void main() {
       expect(productionMine(both.state, 0).everExhausted, isTrue);
       expect(
         productionMine(both.state, 0).refillAtUtc,
-        instant(const Duration(seconds: 90, hours: 2)),
+        instant(const Duration(seconds: 60, hours: 2)),
       );
       expect(both.summary.fullSites, contains(MiningSiteId.landingBasin));
-      expect(both.summary.produced[ResourceType.gold], closeTo(11.25, 1e-9));
+      expect(both.summary.produced[ResourceType.gold], closeTo(7.5, 1e-9));
     });
 
     test('projection matches the first real fill and never extrapolates', () {
@@ -3284,7 +3284,7 @@ void main() {
 
       final nearFull = eventState(
         now: start,
-        storedAmount: 890,
+        storedAmount: 895,
         rigs: [eventRig(0, RigTier.t1)],
       );
       final projected = productionSimulation.projectTimeToFull(
@@ -3293,7 +3293,7 @@ void main() {
         technology: nearFull.technology,
         anchorUtc: start,
       );
-      expect(projected, const Duration(seconds: 80));
+      expect(projected, const Duration(seconds: 40));
       final filled = productionSimulation.accrue(nearFull, instant(projected!));
       expect(productionSite(filled.state).storedAmount, 900);
       final justBefore = productionSimulation.accrue(
@@ -3304,14 +3304,14 @@ void main() {
 
       final motherlode = eventState(
         now: start,
-        rigs: [eventRig(9, RigTier.t1)],
+        rigs: [eventRig(13, RigTier.t1)],
         mines: {
           0: history,
           1: history,
-          4: history,
-          5: history,
+          6: history,
           7: history,
-          8: history,
+          10: history,
+          11: history,
         },
         commissioned: true,
       );

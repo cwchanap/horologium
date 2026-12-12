@@ -111,6 +111,11 @@ class RecordingAudioManager extends AudioManager {
 
 final _start = miningShellTestStart;
 
+/// One authored site, for the shared open-Motherlode history helper.
+final _historySite = MiningContentRegistry.stellarMining().site(
+  MiningSiteId.landingBasin,
+);
+
 /// A legal Surveying-0 Landing Basin deploy cell.
 final landingRigCell = firstPlayableCell(
   MiningContentRegistry.stellarMining().site(MiningSiteId.landingBasin),
@@ -153,7 +158,7 @@ MiningSave deployedLandingBasin(DateTime now) {
   final sites = <MiningSiteId, SiteProgress>{...base.sites};
   sites[MiningSiteId.landingBasin] = landing.copyWith(
     commissioned: true,
-    mines: commissionedMineHistory(),
+    mines: openMotherlodeHistory(_historySite),
     rigPlacements: [MiningRigPlacement(tier: RigTier.t1, cell: landingRigCell)],
   );
   return base.copyWith(sites: sites);
@@ -190,7 +195,7 @@ MiningSave deployedLandingState(DateTime now, {double cargo = 0}) {
   final sites = <MiningSiteId, SiteProgress>{...base.sites};
   sites[MiningSiteId.landingBasin] = landing.copyWith(
     commissioned: true,
-    mines: commissionedMineHistory(),
+    mines: openMotherlodeHistory(_historySite),
     storedAmount: cargo,
     rigPlacements: [MiningRigPlacement(tier: RigTier.t1, cell: landingRigCell)],
   );
@@ -256,7 +261,7 @@ MiningSave idleBelowMotherlodeState(
   final site = MiningContentRegistry.stellarMining().site(
     MiningSiteId.landingBasin,
   );
-  final mines = commissionedMineHistory();
+  final mines = openMotherlodeHistory(_historySite);
   final rigs = <MiningRigPlacement>[];
   for (final index in dryDeposits) {
     final deposit = site.deposits[index];
@@ -323,7 +328,7 @@ MiningSave deployedFrozenBasinState(
       MiningSiteId.frozenBasin: base.sites[MiningSiteId.frozenBasin]!.copyWith(
         unlocked: true,
         commissioned: true,
-        mines: commissionedMineHistory(),
+        mines: openMotherlodeHistory(_historySite),
         storedAmount: cargo,
         rigPlacements: [
           if (withRig)
@@ -375,7 +380,7 @@ MiningSave deployedCarbonRidgeState(DateTime now) {
       MiningSiteId.carbonRidge: base.sites[MiningSiteId.carbonRidge]!.copyWith(
         unlocked: true,
         commissioned: true,
-        mines: commissionedMineHistory(),
+        mines: openMotherlodeHistory(_historySite),
         rigPlacements: [
           MiningRigPlacement(tier: RigTier.t1, cell: _carbonRidgeCell),
         ],
@@ -402,7 +407,7 @@ MiningSave multiProducerState(DateTime now) {
       MiningSiteId.frozenBasin: base.sites[MiningSiteId.frozenBasin]!.copyWith(
         unlocked: true,
         commissioned: true,
-        mines: commissionedMineHistory(),
+        mines: openMotherlodeHistory(_historySite),
         storedAmount: 600,
         rigPlacements: [
           MiningRigPlacement(tier: RigTier.t1, cell: frozenRigCell),
@@ -707,7 +712,7 @@ void main() {
               .copyWith(
                 unlocked: true,
                 commissioned: true,
-                mines: commissionedMineHistory(),
+                mines: openMotherlodeHistory(_historySite),
                 storedAmount: 600,
                 rigPlacements: [
                   MiningRigPlacement(tier: RigTier.t1, cell: frozenRigCell),
@@ -796,7 +801,7 @@ void main() {
         sites[site.id] = sites[site.id]!.copyWith(
           unlocked: true,
           commissioned: true,
-          mines: commissionedMineHistory(),
+          mines: openMotherlodeHistory(_historySite),
         );
       }
       final repository = CountingMiningSaveRepository();
@@ -1054,7 +1059,7 @@ void main() {
       sites[site.id] = sites[site.id]!.copyWith(
         unlocked: true,
         commissioned: true,
-        mines: commissionedMineHistory(),
+        mines: openMotherlodeHistory(_historySite),
       );
     }
     await repository.save(
@@ -1109,7 +1114,10 @@ void main() {
           sites: {
             ...initial.sites,
             MiningSiteId.landingBasin: initial.sites[MiningSiteId.landingBasin]!
-                .copyWith(unlocked: true, mines: commissionedMineHistory()),
+                .copyWith(
+                  unlocked: true,
+                  mines: openMotherlodeHistory(_historySite),
+                ),
           },
         ),
       );
@@ -1170,7 +1178,10 @@ void main() {
               ...initial.sites,
               MiningSiteId.landingBasin: initial
                   .sites[MiningSiteId.landingBasin]!
-                  .copyWith(unlocked: true, mines: commissionedMineHistory()),
+                  .copyWith(
+                    unlocked: true,
+                    mines: openMotherlodeHistory(_historySite),
+                  ),
             },
           ),
         );
@@ -1267,7 +1278,10 @@ void main() {
               ...initial.sites,
               MiningSiteId.landingBasin: initial
                   .sites[MiningSiteId.landingBasin]!
-                  .copyWith(unlocked: true, mines: commissionedMineHistory()),
+                  .copyWith(
+                    unlocked: true,
+                    mines: openMotherlodeHistory(_historySite),
+                  ),
             },
           ),
         );
@@ -1871,7 +1885,7 @@ void main() {
               .copyWith(
                 unlocked: true,
                 commissioned: true,
-                mines: commissionedMineHistory(),
+                mines: openMotherlodeHistory(_historySite),
                 rigPlacements: [
                   MiningRigPlacement(
                     tier: RigTier.t5,
@@ -4147,7 +4161,7 @@ void main() {
               .copyWith(
                 unlocked: true,
                 commissioned: true,
-                mines: commissionedMineHistory(),
+                mines: openMotherlodeHistory(_historySite),
               ),
         },
       ),
@@ -4178,7 +4192,10 @@ void main() {
         sites: {
           ...initial.sites,
           MiningSiteId.landingBasin: initial.sites[MiningSiteId.landingBasin]!
-              .copyWith(commissioned: true, mines: commissionedMineHistory()),
+              .copyWith(
+                commissioned: true,
+                mines: openMotherlodeHistory(_historySite),
+              ),
         },
       ),
     );
@@ -5572,7 +5589,7 @@ void main() {
                 .copyWith(
                   unlocked: true,
                   commissioned: true,
-                  mines: commissionedMineHistory(),
+                  mines: openMotherlodeHistory(_historySite),
                 ),
           },
         ),
@@ -6674,7 +6691,10 @@ void main() {
               ...initial.sites,
               MiningSiteId.landingBasin: initial
                   .sites[MiningSiteId.landingBasin]!
-                  .copyWith(unlocked: true, mines: commissionedMineHistory()),
+                  .copyWith(
+                    unlocked: true,
+                    mines: openMotherlodeHistory(_historySite),
+                  ),
             },
           ),
         );

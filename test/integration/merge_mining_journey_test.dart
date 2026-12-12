@@ -1264,10 +1264,9 @@ List<MiningGridCell> _motherlodeCells(MiningSiteDefinition site) {
   return site.perimeterCellsByDeposit[deposit]!.toList()..sort(_compareCells);
 }
 
-List<MineProgress> _openMotherlodeHistory() => [
-  for (var index = 0; index < MiningContentRegistry.minesPerSite; index++)
-    MineProgress(everExhausted: const {0, 1, 4, 5, 7, 8}.contains(index)),
-];
+final _journeyLandingSite = MiningContentRegistry.stellarMining().site(
+  MiningSiteId.landingBasin,
+);
 
 SiteProgress _staffedSite(
   MiningSiteDefinition site, {
@@ -1282,7 +1281,7 @@ SiteProgress _staffedSite(
     for (var index = 0; index < pockets; index++)
       MiningRigPlacement(tier: RigTier.t1, cell: _cellFor(site, 1, index)),
   ],
-  mines: openMotherlode ? _openMotherlodeHistory() : null,
+  mines: openMotherlode ? openMotherlodeHistory(_journeyLandingSite) : null,
 );
 
 Future<MiningController> _controllerOver(
@@ -2115,11 +2114,11 @@ void main() {
     final landing = content.site(MiningSiteId.landingBasin);
     final deadline = clock.now.add(const Duration(hours: 48));
     // Four equal-tier rigs, three on dry pockets and the last on a dry
-    // seam. Only one lode is live, so the first sweep must move three to
-    // the lode and park the seam rig.
+    // seam. Every finite mine is dry, so the first sweep moves the whole
+    // crew onto the unlimited Motherlode.
     final mines = [
       for (var index = 0; index < MiningContentRegistry.minesPerSite; index++)
-        if (index <= 6 || index == 8)
+        if (index < 13)
           MineProgress(
             remainingHp: 0,
             refillAtUtc: deadline,
@@ -2172,7 +2171,7 @@ void main() {
     );
     final expectedIncome = oneSweepPlayer._incomePerVisit();
     expect(expectedPlacements, hasLength(4));
-    expect(expectedMetrics.idleRigCount, 1);
+    expect(expectedMetrics.idleRigCount, 0);
     expect(sweepSaves, greaterThan(0));
 
     // Re-seed and run the real return path. Cash is zero, no rig produces
@@ -2518,7 +2517,7 @@ void main() {
           for (var index = 0; index < 4; index++)
             MiningRigPlacement(tier: reversed[index], cell: cells[index]),
         ],
-        mines: _openMotherlodeHistory(),
+        mines: openMotherlodeHistory(_journeyLandingSite),
       );
       final repository = _DockRecordingRepository(content: content);
       final controller = await _controllerOver(
@@ -2588,7 +2587,7 @@ void main() {
         commissioned: true,
         storedAmount: 0,
         rigPlacements: const [],
-        mines: _openMotherlodeHistory(),
+        mines: openMotherlodeHistory(_journeyLandingSite),
       );
       final controller = await _controllerOver(
         _homeworldSeed(
@@ -2668,7 +2667,7 @@ void main() {
     expect(progress.mines[1].remainingHp, 0);
     expect(progress.mines[0].everExhausted, isTrue);
     expect(progress.mines[1].everExhausted, isTrue);
-    expect(progress.storedAmount, closeTo(22.5, 1e-9));
+    expect(progress.storedAmount, closeTo(15, 1e-9));
     expect(
       SiteMiningLayout.of(
         content: content,
@@ -2681,7 +2680,7 @@ void main() {
     clock.now = clock.now.add(const Duration(minutes: 1));
     controller.refresh();
     progress = controller.state.sites[landingId]!;
-    expect(progress.storedAmount, closeTo(22.5, 1e-9), reason: 'dry idles');
+    expect(progress.storedAmount, closeTo(15, 1e-9), reason: 'dry idles');
     expect(progress.mines[0].remainingHp, 0);
 
     expect((await controller.sellAllCargo()).isSuccess, isTrue);
@@ -2707,7 +2706,7 @@ void main() {
     clock.now = clock.now.add(const Duration(seconds: 360));
     controller.refresh();
     progress = controller.state.sites[landingId]!;
-    expect(progress.mines[4].remainingHp, 0);
+    expect(progress.mines[6].remainingHp, 0);
     expect(
       SiteMiningLayout.of(
         content: content,
@@ -2735,7 +2734,7 @@ void main() {
     clock.now = clock.now.add(const Duration(seconds: 360));
     controller.refresh();
     progress = controller.state.sites[landingId]!;
-    expect(progress.mines[5].remainingHp, 0);
+    expect(progress.mines[7].remainingHp, 0);
     final openAfterGate = SiteMiningLayout.of(
       content: content,
       site: landing,
@@ -2780,7 +2779,7 @@ void main() {
     );
 
     final cargoBefore = reloadedProgress.storedAmount;
-    clock.now = reloadedProgress.mines[5].refillAtUtc!;
+    clock.now = reloadedProgress.mines[7].refillAtUtc!;
     clock.now = clock.now.add(const Duration(seconds: 1));
     reloaded.refresh();
     expect(
@@ -2838,8 +2837,9 @@ void main() {
     );
     expect(controller.state.sites[landingId]!.storedAmount, 0);
 
-    // The pocket runs dry exactly 90s after the anchor. A dry mine adds no
-    // cargo, so the same sell-then-recall sequence fits the zero capacity.
+    // The pocket ran dry at 60s and stays dry well past this anchor. A
+    // dry mine adds no cargo, so the same sell-then-recall sequence fits
+    // the zero capacity.
     clock.now = clock.now.add(const Duration(seconds: 59));
     controller.refresh();
     expect(controller.state.sites[landingId]!.mines[0].remainingHp, 0);

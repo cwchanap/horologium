@@ -13,6 +13,7 @@ import 'package:horologium/mining/presentation/mining_shell.dart';
 
 import '../../support/fake_background_music_player.dart';
 import '../../support/fake_storage_alert_platform.dart';
+import '../../support/mining_grid_fixtures.dart';
 
 class CountingMiningSaveRepository extends MiningSaveRepository {
   CountingMiningSaveRepository({super.content});
@@ -52,13 +53,6 @@ final MiningGridCell osmiumDeployCell = motherlodeDeployCell(
   MiningSiteId.osmiumCaldera,
 );
 
-/// Refilled history for the two authored mines in each band below the
-/// Motherlode: the minimum legal state for a commissioned site.
-List<MineProgress> commissionedMineHistory() => [
-  for (var index = 0; index < MiningContentRegistry.minesPerSite; index++)
-    MineProgress(everExhausted: const {0, 1, 4, 5, 7, 8}.contains(index)),
-];
-
 /// Every Homeworld site commissioned, as after Homeworld mastery.
 MiningSave homeworldMasteredState(
   DateTime now, {
@@ -78,7 +72,7 @@ MiningSave homeworldMasteredState(
         site.id: base.sites[site.id]!.copyWith(
           unlocked: true,
           commissioned: true,
-          mines: commissionedMineHistory(),
+          mines: openMotherlodeHistory(site),
         ),
     },
   );
@@ -100,7 +94,7 @@ MiningSave finalPlanetMasteredState(DateTime now) {
           site.id: base.sites[site.id]!.copyWith(
             unlocked: true,
             commissioned: true,
-            mines: commissionedMineHistory(),
+            mines: openMotherlodeHistory(site),
           ),
     },
   );

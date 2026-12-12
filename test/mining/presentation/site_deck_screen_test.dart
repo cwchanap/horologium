@@ -85,11 +85,6 @@ final _motherlodeCell = () {
   return site.perimeterCellsByDeposit[site.deposits.last]!.first;
 }();
 
-/// Refilled history opening every band, including the Motherlode.
-List<MineProgress> _openMotherlodeHistory() => [
-  for (var index = 0; index < MiningContentRegistry.minesPerSite; index++)
-    MineProgress(everExhausted: const {0, 1, 4, 5, 7, 8}.contains(index)),
-];
 final _landingPocketCell = _landingCells.firstWhere(
   (cell) =>
       uniqueAdjacentDeposit(
@@ -190,14 +185,14 @@ SiteProgress _fullLandingBasin() => _progress(
   unlocked: true,
   commissioned: true,
   storedAmount: 3600,
-  mines: _openMotherlodeHistory(),
+  mines: openMotherlodeHistory(_content.site(MiningSiteId.landingBasin)),
   rigs: [MiningRigPlacement(tier: RigTier.t1, cell: _motherlodeCell)],
 );
 
 SiteProgress _legalCommissioned() => _progress(
   unlocked: true,
   commissioned: true,
-  mines: _openMotherlodeHistory(),
+  mines: openMotherlodeHistory(_content.site(MiningSiteId.landingBasin)),
 );
 
 /// Every earlier planet and Io site commissioned, with io's last site fully
@@ -215,7 +210,12 @@ MiningSave _ioRewardState() {
           if (site.id != MiningSiteId.osmiumCaldera)
             site.id: _legalCommissioned(),
       MiningSiteId.osmiumCaldera:
-          _progress(unlocked: true, mines: _openMotherlodeHistory()).copyWith(
+          _progress(
+            unlocked: true,
+            mines: openMotherlodeHistory(
+              _content.site(MiningSiteId.landingBasin),
+            ),
+          ).copyWith(
             rigPlacements: [
               MiningRigPlacement(tier: RigTier.t1, cell: rigCell),
             ],
@@ -604,7 +604,7 @@ void main() {
         // still on a lower band and the site remains uncommissioned.
         MiningSiteId.landingBasin: _progress(
           unlocked: true,
-          mines: _history({0, 1, 4, 5, 7, 8}),
+          mines: _history(const {0, 1, 6, 7, 10, 11}),
           rigs: [
             MiningRigPlacement(
               tier: RigTier.t1,
@@ -630,7 +630,7 @@ void main() {
         MiningSiteId.graniteCrater: _progress(
           unlocked: true,
           commissioned: true,
-          mines: _history({0, 1, 4, 5, 7, 8}),
+          mines: _history(const {0, 1, 6, 7, 10, 11}),
         ),
       },
     );
@@ -760,12 +760,16 @@ void main() {
           MiningSiteId.frozenBasin: _progress(
             unlocked: true,
             commissioned: true,
-            mines: _openMotherlodeHistory(),
+            mines: openMotherlodeHistory(
+              _content.site(MiningSiteId.landingBasin),
+            ),
           ),
           MiningSiteId.titaniumHighlands: _progress(
             unlocked: true,
             commissioned: true,
-            mines: _openMotherlodeHistory(),
+            mines: openMotherlodeHistory(
+              _content.site(MiningSiteId.landingBasin),
+            ),
             rigs: [
               for (final cell in motherlode.take(2))
                 MiningRigPlacement(tier: RigTier.t1, cell: cell),
@@ -1301,7 +1305,9 @@ void main() {
           unlocked: true,
           commissioned: true,
           storedAmount: 1800,
-          mines: _openMotherlodeHistory(),
+          mines: openMotherlodeHistory(
+            _content.site(MiningSiteId.landingBasin),
+          ),
           rigs: [MiningRigPlacement(tier: RigTier.t1, cell: _motherlodeCell)],
         ),
       },
@@ -1337,7 +1343,9 @@ void main() {
           unlocked: true,
           commissioned: true,
           storedAmount: 1800,
-          mines: _openMotherlodeHistory(),
+          mines: openMotherlodeHistory(
+            _content.site(MiningSiteId.landingBasin),
+          ),
           rigs: [MiningRigPlacement(tier: RigTier.t1, cell: _motherlodeCell)],
         ),
       },
@@ -1361,7 +1369,9 @@ void main() {
             unlocked: true,
             commissioned: true,
             storedAmount: stored,
-            mines: _openMotherlodeHistory(),
+            mines: openMotherlodeHistory(
+              _content.site(MiningSiteId.landingBasin),
+            ),
             rigs: [MiningRigPlacement(tier: RigTier.t1, cell: _motherlodeCell)],
           ),
         },
@@ -1458,12 +1468,12 @@ void main() {
         MiningSiteId.carbonRidge: _progress(
           unlocked: true,
           commissioned: true,
-          mines: _history({0, 1, 4, 5, 7, 8}),
+          mines: _history(const {0, 1, 6, 7, 10, 11}),
         ),
         MiningSiteId.graniteCrater: _progress(
           unlocked: true,
           commissioned: true,
-          mines: _history({0, 1, 4, 5, 7, 8}),
+          mines: _history(const {0, 1, 6, 7, 10, 11}),
         ),
       },
     );

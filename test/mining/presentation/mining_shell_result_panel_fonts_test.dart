@@ -13,6 +13,11 @@ import '../../support/mining_grid_fixtures.dart';
 import '../../support/test_fonts.dart';
 import 'mining_shell_harness.dart';
 
+/// One authored site, for the shared open-Motherlode history helper.
+final _historySite = MiningContentRegistry.stellarMining().site(
+  MiningSiteId.landingBasin,
+);
+
 /// Narrow-landscape result-panel clearance that depends on production Orbitron
 /// metrics: the recovery notice is the longest authored message, and only the
 /// real font wraps it into the multiline geometry that can reach the landscape
@@ -168,7 +173,7 @@ void main() {
           MiningSiteId.landingBasin: base.sites[MiningSiteId.landingBasin]!
               .copyWith(
                 commissioned: true,
-                mines: commissionedMineHistory(),
+                mines: openMotherlodeHistory(_historySite),
                 storedAmount: 10,
                 rigPlacements: [
                   MiningRigPlacement(tier: RigTier.t1, cell: deployCell),
@@ -556,7 +561,7 @@ void main() {
           MiningSiteId.landingBasin: base.sites[MiningSiteId.landingBasin]!
               .copyWith(
                 commissioned: true,
-                mines: commissionedMineHistory(),
+                mines: openMotherlodeHistory(_historySite),
                 storedAmount: 10,
                 rigPlacements: [
                   MiningRigPlacement(tier: RigTier.t1, cell: deployCell),
@@ -784,7 +789,10 @@ void main() {
                 ...initial.sites,
                 MiningSiteId.landingBasin: initial
                     .sites[MiningSiteId.landingBasin]!
-                    .copyWith(unlocked: true, mines: commissionedMineHistory()),
+                    .copyWith(
+                      unlocked: true,
+                      mines: openMotherlodeHistory(_historySite),
+                    ),
               },
             ),
           );

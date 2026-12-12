@@ -754,12 +754,15 @@ void main() {
     expect(layoutFor(const {0, 1}).openBands, 2);
     expect(layoutFor(const {0, 1, 2}).openBands, 2);
     // A band cannot open before its preceding band.
-    expect(layoutFor(const {4, 5}).openBands, 1);
-    expect(layoutFor(const {0, 1, 4}).openBands, 2);
-    expect(layoutFor(const {0, 1, 4, 5}).openBands, 3);
-    expect(layoutFor(const {0, 1, 4, 5, 7}).openBands, 3);
-    expect(layoutFor(const {0, 1, 4, 5, 7, 8}).openBands, 4);
-    expect(layoutFor(const {0, 1, 2, 3, 4, 5, 6, 7, 8}).openBands, 4);
+    expect(layoutFor(const {6, 7}).openBands, 1);
+    expect(layoutFor(const {0, 1, 6}).openBands, 2);
+    expect(layoutFor(const {0, 1, 6, 7}).openBands, 3);
+    expect(layoutFor(const {0, 1, 6, 7, 10}).openBands, 3);
+    expect(layoutFor(const {0, 1, 6, 7, 10, 11}).openBands, 4);
+    expect(
+      layoutFor(const {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}).openBands,
+      4,
+    );
   });
 
   test('depth-only derivation matches the full layout without placements', () {
@@ -768,8 +771,8 @@ void main() {
     for (final exhausted in const [
       <int>{},
       {0, 1},
-      {0, 1, 4, 5},
-      {0, 1, 4, 5, 7, 8},
+      {0, 1, 6, 7},
+      {0, 1, 6, 7, 10, 11},
     ]) {
       final progress = SiteProgress(
         unlocked: true,
@@ -791,7 +794,7 @@ void main() {
   });
 
   test('layout counts actual exhaustion per band and never relocks', () {
-    final layout = layoutFor(const {0, 1, 2, 4});
+    final layout = layoutFor(const {0, 1, 2, 6});
     expect(layout.exhaustedCounts, {
       MiningBand.pockets: 3,
       MiningBand.seams: 1,
@@ -844,7 +847,7 @@ void main() {
       'Exhaust 2 pockets to dig deeper · 2/2',
     );
     expect(
-      layoutFor(const {0, 1, 4, 5}).bandLockMessage(MiningBand.lodes),
+      layoutFor(const {0, 1, 6, 7}).bandLockMessage(MiningBand.lodes),
       'Exhaust 2 seams to dig deeper · 2/2',
     );
     expect(
@@ -860,7 +863,7 @@ void main() {
       'Exhaust 2 seams to dig deeper · 0/2',
     );
     expect(
-      layoutFor(const {0, 1, 4, 5, 7}).bandLockMessage(MiningBand.motherlode),
+      layoutFor(const {0, 1, 6, 7, 10}).bandLockMessage(MiningBand.motherlode),
       'Exhaust 2 lodes to dig deeper · 1/2',
     );
   });
@@ -869,9 +872,9 @@ void main() {
     final content = MiningContentRegistry.stellarMining();
     final site = content.site(MiningSiteId.landingBasin);
     final pocket = site.deposits[0];
-    final seam = site.deposits[4];
-    final lode = site.deposits[7];
-    final motherlode = site.deposits[9];
+    final seam = site.deposits[6];
+    final lode = site.deposits[10];
+    final motherlode = site.deposits[13];
     final layout = SiteMiningLayout.of(
       content: content,
       site: site,
@@ -879,7 +882,7 @@ void main() {
         unlocked: true,
         commissioned: true,
         storedAmount: 0,
-        mines: minesWithHistory(const {0, 1, 4, 5, 7, 8}),
+        mines: minesWithHistory(const {0, 1, 6, 7, 10, 11}),
         rigPlacements: [
           MiningRigPlacement(
             tier: RigTier.t1,
@@ -954,15 +957,15 @@ void main() {
       commissioned: false,
       storedAmount: 0,
       rigPlacements: const [],
-      // Pockets open the seams; seam 4 is itself a dry target.
-      mines: minesExhausted(const {0, 1, 4}),
+      // Pockets open the seams; seam 6 is itself a dry target.
+      mines: minesExhausted(const {0, 1, 6}),
     );
     final layout = SiteMiningLayout.of(
       content: content,
       site: site,
       progress: progress,
     );
-    final drySeam = site.deposits[4];
+    final drySeam = site.deposits[6];
     final seamCell = site.perimeterCellsByDeposit[drySeam]!.first;
 
     expect(layout.openBands, 2);
