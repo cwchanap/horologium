@@ -283,23 +283,57 @@ void main() {
       MiningPlanetId.ioFrontier: (2400000000, 10800000000, 38400000000),
     };
 
-    for (final entry in oldPocketHp.entries) {
-      final (pocket, seam, lode) = newBandHp[entry.key]!;
-      expect(6 * pocket, 4 * entry.value, reason: '${entry.key} pockets');
-      expect(4 * seam, 12 * entry.value, reason: '${entry.key} seams');
-      expect(3 * lode, 32 * entry.value, reason: '${entry.key} lodes');
+    final content = MiningContentRegistry.stellarMining();
+    for (final planetEntry in content.planets.entries) {
+      final oldBase = oldPocketHp[planetEntry.key]!;
+      final (pocket, seam, lode) = newBandHp[planetEntry.key]!;
+      // Design-table literals keep their independent conservation identity.
+      expect(6 * pocket, 4 * oldBase, reason: '${planetEntry.key} pockets');
+      expect(4 * seam, 12 * oldBase, reason: '${planetEntry.key} seams');
+      expect(3 * lode, 32 * oldBase, reason: '${planetEntry.key} lodes');
+
+      // The registry itself must sum to the same old totals: actual
+      // per-band HP per site, for every site of every planet.
+      for (final site in planetEntry.value.sites) {
+        final totals = {for (final band in MiningBand.values) band: 0.0};
+        for (var index = 0; index < site.deposits.length; index++) {
+          final band = bandForDeposit(site.deposits[index]);
+          final hp = content.maxMineHp(site.id, index) ?? 0;
+          totals[band] = totals[band]! + hp;
+        }
+        expect(
+          totals[MiningBand.pockets],
+          4 * oldBase,
+          reason: '${site.name} pocket sum',
+        );
+        expect(
+          totals[MiningBand.seams],
+          12 * oldBase,
+          reason: '${site.name} seam sum',
+        );
+        expect(
+          totals[MiningBand.lodes],
+          32 * oldBase,
+          reason: '${site.name} lode sum',
+        );
+      }
     }
   });
 
   test('factory replaces the entire HP table when supplied', () {
     final finite = MiningContentRegistry.stellarMining(
       maxMineHp: const {
-        MiningSiteId.landingBasin: {0: 120.0},
+        // Index 12 is the third lode in the widened layout: a high finite
+        // entry must take the override too.
+        MiningSiteId.landingBasin: {0: 120.0, 12: 38400000000.0},
       },
     );
 
     expect(finite.maxMineHp(MiningSiteId.landingBasin, 0), 120.0);
+    expect(finite.maxMineHp(MiningSiteId.landingBasin, 12), 38400000000.0);
+    // Unspecified entries stay unlimited: the override replaces the table.
     expect(finite.maxMineHp(MiningSiteId.landingBasin, 1), isNull);
+    expect(finite.maxMineHp(MiningSiteId.landingBasin, 13), isNull);
     expect(finite.maxMineHp(MiningSiteId.carbonRidge, 0), isNull);
     expect(
       MiningContentRegistry.stellarMining().maxMineHp(
@@ -1132,6 +1166,16 @@ void main() {
           reason: '${site.name} ${entry.key}',
         );
         for (final cell in entry.value) {
+          expect(
+            cell.x,
+            inInclusiveRange(0, site.gridWidth - 1),
+            reason: '${site.name} $cell',
+          );
+          expect(
+            cell.y,
+            inInclusiveRange(0, site.gridHeight - 1),
+            reason: '${site.name} $cell',
+          );
           expect(
             uniqueAdjacentDeposit(deposits: site.deposits, cell: cell),
             entry.key,
