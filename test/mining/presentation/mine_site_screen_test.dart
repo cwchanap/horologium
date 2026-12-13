@@ -91,6 +91,23 @@ List<MineProgress> _mineStates(
 /// commissioned site.
 final _motherlodeHistory = openMotherlodeHistory(_landingDefinition);
 
+/// [openMotherlodeHistory] with the rightmost pocket (deposit 5, the
+/// rail-covered 1x1 at (11,20)) mined down to partial HP (working) or
+/// depleted onto its refill deadline (dry). Strictly valid with
+/// `commissioned: true`: every band keeps its two exhaustion marks, so all
+/// four bands stay open and all four rail markers active.
+List<MineProgress> _rightPocketMines({required bool dry}) {
+  final mines = openMotherlodeHistory(_landingDefinition);
+  mines[_rightPocketIndex] = dry
+      ? MineProgress(
+          remainingHp: 0,
+          refillAtUtc: _start.add(const Duration(hours: 1)),
+          everExhausted: true,
+        )
+      : const MineProgress(remainingHp: 20);
+  return mines;
+}
+
 /// Refilled history opening pockets and seams only.
 final _seamsHistory = _mineStates({}, exhausted: {0, 1});
 
@@ -588,17 +605,21 @@ Rect _sellControlRect(WidgetTester tester) => tester.getRect(
 /// rail-covered rightmost 1x1 pocket, and only at an intermediate scroll
 /// where production's whole fallback search has no marker-clear placement
 /// left — [_hpSafePlacementExists] rebuilds that candidate set from the
-/// measured rects, so the overlap fails wherever a safe placement exists,
-/// for every other deposit and at every clear framed offset.
+/// measured rects and the live [MiningGridMap] viewport insets and render
+/// bounds, so the overlap fails wherever a safe placement exists, for every
+/// other deposit and at every clear framed offset.
 void _expectSlotLabelsSafe(
   WidgetTester tester, {
   required MineSiteView view,
   required Size size,
   required MiningContentRegistry content,
   required bool allowHitOverlap,
-  EdgeInsets padding = EdgeInsets.zero,
 }) {
   final viewport = Offset.zero & size;
+  final mapRect = tester.getRect(find.byType(MiningGridMap));
+  final viewportInsets = tester
+      .widget<MiningGridMap>(find.byType(MiningGridMap))
+      .viewportInsets;
   final hitTargets = [
     for (final band in MiningBand.values)
       tester.getRect(find.byKey(Key('mining-depth-rail-${band.name}'))),
@@ -610,8 +631,9 @@ void _expectSlotLabelsSafe(
   const epsilon = .51;
 
   /// The four padded-corner candidate rects production scans, reconstructed
-  /// from the measured footprint. Blockers are deflated so float noise
-  /// through the measured rects cannot fake a clear corner.
+  /// from the measured footprint. Overlaps reproduce production's exact
+  /// corner rule — production counts a sub-pixel graze as blocked, so a
+  /// tolerance here would reject states production legitimately accepted.
   List<Rect> cornerCandidates(Rect label, Rect chrome) {
     final width = label.width;
     final height = label.height;
@@ -632,7 +654,7 @@ void _expectSlotLabelsSafe(
       cornerCandidates(
         label,
         chrome,
-      ).every((corner) => blockers.any((b) => corner.overlaps(b.deflate(.6))));
+      ).every((corner) => blockers.any(corner.overlaps));
 
   for (final deposit in content.site(MiningSiteId.landingBasin).deposits) {
     final suffix = '${deposit.x}-${deposit.y}-${deposit.size}';
@@ -699,8 +721,8 @@ void _expectSlotLabelsSafe(
         final safePlacement = _hpSafePlacementExists(
           tester,
           view: view,
-          size: size,
-          padding: padding,
+          mapRect: mapRect,
+          viewportInsets: viewportInsets,
           slotRect: label,
           discs: discs,
           deposit: view.deposits.firstWhere(
@@ -730,8 +752,8 @@ void _expectSlotLabelsSafe(
 bool _hpSafePlacementExists(
   WidgetTester tester, {
   required MineSiteView view,
-  required Size size,
-  required EdgeInsets padding,
+  required Rect mapRect,
+  required EdgeInsets viewportInsets,
   required Rect slotRect,
   required List<Rect> discs,
   required MineSiteDepositView deposit,
@@ -766,9 +788,14 @@ bool _hpSafePlacementExists(
   });
   bool clears(Rect rect) =>
       clearsSlot(rect) && clearsMarkers(rect) && clearsRigs(rect);
+  // Production's free-row `clearsFixedChrome` runs in map-local screen
+  // coordinates against the map's render-box height; these rects are global,
+  // so the live render-box bounds shift the same check.
   bool clearsFixedChrome(Rect rect) =>
-      (padding.top <= 0 || rect.top >= padding.top) &&
-      (padding.bottom <= 0 || rect.bottom <= size.height - padding.bottom);
+      (viewportInsets.top <= 0 ||
+          rect.top >= mapRect.top + viewportInsets.top) &&
+      (viewportInsets.bottom <= 0 ||
+          rect.bottom <= mapRect.bottom - viewportInsets.bottom);
   Rect blockAt(double top, {double left = 0, double? width}) => Rect.fromLTWH(
     innerLeft + left,
     top,
@@ -3432,16 +3459,15 @@ void main() {
         'at the framed pocket offset at 390x730 text $scale',
         (tester) async {
           // The one legal rig occupies a unique perimeter cell of the
-          // rightmost pocket: (11,21), the bottom row below (11,20).
+          // rightmost pocket: (11,21), the bottom row below (11,20). The
+          // mines keep the valid open-Motherlode history with only that
+          // pocket customized, so the commissioned save stays strictly
+          // valid with all four bands open.
           const rigCell = MiningGridCell(11, 21);
           final state = _stateWith(
             landing: _progress(
               commissioned: true,
-              mines: dry
-                  ? _mineStates({
-                      _rightPocketIndex: 0,
-                    }, refillAtUtc: _start.add(const Duration(hours: 1)))
-                  : _mineStates({_rightPocketIndex: 20}),
+              mines: _rightPocketMines(dry: dry),
               rigs: const [MiningRigPlacement(tier: RigTier.t1, cell: rigCell)],
             ),
           );
@@ -3558,28 +3584,49 @@ void main() {
           // Intermediate offsets sweep the crossing region under the rail
           // with the strict helper gate: any HP-vs-marker overlap there
           // fails unless it is the rightmost pocket's and the rebuilt
-          // fallback search has no marker-clear placement left, and any
-          // label hit overlap must have all four padded corners blocked.
-          // (Measured across every authored viewport: the pocket never
-          // reaches the fixed disc row within max scroll, so no overlap
-          // materializes today — the gate stays the regression guard for
-          // the brief's one allowed exception.)
-          for (
-            var offset = 0.0;
-            offset <= position.maxScrollExtent;
-            offset += 12
-          ) {
-            position.jumpTo(offset);
-            await tester.pump();
-            if (!tester.any(find.byKey(hpKey))) continue;
-            _expectSlotLabelsSafe(
-              tester,
-              view: view,
-              size: size,
-              content: _finiteContent,
-              allowHitOverlap: true,
-            );
+          // fallback search — fed the live viewport insets and render
+          // bounds — has no marker-clear placement left, and any label hit
+          // overlap must have all four padded corners blocked. Authored
+          // viewports are additionally held to the strict Case B verdict:
+          // zero HP-vs-marker overlaps at every reachable offset, so the
+          // brief's exception never fires on authored geometry.
+          Future<void> sweepCrossingRegion(
+            ScrollPosition sweepPosition,
+            Size sweepSize,
+          ) async {
+            for (
+              var offset = 0.0;
+              offset <= sweepPosition.maxScrollExtent;
+              offset += 12
+            ) {
+              sweepPosition.jumpTo(offset);
+              await tester.pump();
+              if (!tester.any(find.byKey(hpKey))) continue;
+              final hp = tester.getRect(find.byKey(hpKey));
+              for (final band in MiningBand.values) {
+                final disc = tester.getRect(
+                  find.byKey(Key('mining-depth-disc-${band.name}')),
+                );
+                expect(
+                  hp.overlaps(disc),
+                  isFalse,
+                  reason:
+                      'rightmost-pocket HP $hp overlaps painted marker $disc '
+                      'at offset $offset of $sweepSize — no authored '
+                      'viewport produces a blocked crossing',
+                );
+              }
+              _expectSlotLabelsSafe(
+                tester,
+                view: view,
+                size: sweepSize,
+                content: _finiteContent,
+                allowHitOverlap: true,
+              );
+            }
           }
+
+          await sweepCrossingRegion(position, size);
 
           // Same state at the zero-inset 360x640 viewport keeps the same
           // strictness across its whole scroll range.
@@ -3592,27 +3639,250 @@ void main() {
             dock: _dockView(state),
           );
           final narrowPosition = _scrollPosition(tester);
-          for (
-            var offset = 0.0;
-            offset <= narrowPosition.maxScrollExtent;
-            offset += 12
-          ) {
-            narrowPosition.jumpTo(offset);
-            await tester.pump();
-            if (!tester.any(find.byKey(hpKey))) continue;
-            _expectSlotLabelsSafe(
-              tester,
-              view: view,
-              size: const Size(360, 640),
-              content: _finiteContent,
-              allowHitOverlap: true,
-            );
-          }
+          await sweepCrossingRegion(narrowPosition, const Size(360, 640));
           expect(tester.takeException(), isNull);
         },
       );
     }
   }
+
+  testWidgets('no authored viewport leaves the rightmost pocket a blocked rail '
+      'crossing at any scroll offset', (tester) async {
+    // Case B verdict for the brief's one allowed exception: with the
+    // strictly valid commissioned open-Motherlode save, the working and
+    // dry rightmost pocket, and the legal unique neighbour occupied at
+    // (11,21) and at (11,19), production's fallbacks keep the
+    // HP/countdown block strictly clear of every painted disc at every
+    // reachable offset on every authored viewport — zero blocked
+    // crossings, so the exception never fires on authored geometry. The
+    // forced-crossing test below drives the exception's geometry itself.
+    const configs = [
+      (Size(390, 730), EdgeInsets.zero),
+      (Size(390, 680), EdgeInsets.zero),
+      (Size(360, 640), EdgeInsets.zero),
+      (Size(360, 640), EdgeInsets.only(top: 24, bottom: 48)),
+      (Size(390, 844), EdgeInsets.only(top: 47, bottom: 34)),
+    ];
+    for (final dry in const [false, true]) {
+      for (final rigCell in const [
+        MiningGridCell(11, 21),
+        MiningGridCell(11, 19),
+      ]) {
+        final state = _stateWith(
+          landing: _progress(
+            commissioned: true,
+            mines: _rightPocketMines(dry: dry),
+            rigs: [MiningRigPlacement(tier: RigTier.t1, cell: rigCell)],
+          ),
+        );
+        final view = _siteView(state, content: _finiteContent);
+        final hpKey = Key(
+          'mining-deposit-hp-'
+          '${_rightPocket.x}-${_rightPocket.y}-${_rightPocket.size}',
+        );
+        for (final (size, padding) in configs) {
+          await _pumpMineSite(
+            tester,
+            size: size,
+            padding: padding,
+            textScale: 1.0,
+            freshMount: true,
+            view: view,
+            dock: _dockView(state),
+          );
+          final position = _scrollPosition(tester);
+          for (
+            var offset = 0.0;
+            offset <= position.maxScrollExtent;
+            offset += 12
+          ) {
+            position.jumpTo(offset);
+            await tester.pump();
+            final hp = tester.getRect(find.byKey(hpKey));
+            for (final band in MiningBand.values) {
+              final disc = tester.getRect(
+                find.byKey(Key('mining-depth-disc-${band.name}')),
+              );
+              expect(
+                hp.overlaps(disc),
+                isFalse,
+                reason:
+                    'rightmost-pocket HP $hp overlaps painted marker $disc '
+                    'at offset $offset of $size (${dry ? 'dry' : 'working'}, '
+                    'rig $rigCell) — no authored viewport produces a '
+                    'blocked crossing',
+              );
+            }
+            _expectSlotLabelsSafe(
+              tester,
+              view: view,
+              size: size,
+              content: _finiteContent,
+              allowHitOverlap: true,
+            );
+          }
+          expect(tester.takeException(), isNull);
+        }
+      }
+    }
+  });
+
+  testWidgets(
+    'forces the rightmost-pocket blocked rail crossing when no fallback '
+    'placement is left and clears it one disc-row up',
+    (tester) async {
+      // The only geometry that fires the brief's exception: a compact rail
+      // row parks the pockets painted disc directly across (11,20)'s whole
+      // inside-footprint fallback zone (preferred corners, narrowed strip,
+      // one-cell gutter shift and every vertical-slide candidate), while
+      // rigs occupy both free rows (19 and 21), so production's entire
+      // search has no marker-clear placement left and the HP block must
+      // cross the disc. Raising the row one disc-height frees the vertical
+      // slide's below-the-disc candidate and the same state places the
+      // block clear — proving both branches of [_hpSafePlacementExists]
+      // against real production layout.
+      // (Two rigs on the one-slot pocket is a widget-fixture-only geometry:
+      // deploy caps a deposit at its width, so no real save reaches it.)
+      Future<void> pumpForced(
+        MineSiteView view, {
+        required double railTop,
+      }) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(390, 730);
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData(
+              brightness: Brightness.dark,
+              fontFamily: 'Orbitron',
+            ),
+            builder: (context, child) =>
+                Material(type: MaterialType.transparency, child: child!),
+            home: MediaQuery.withClampedTextScaling(
+              minScaleFactor: 1,
+              maxScaleFactor: 1,
+              child: MiningGridMap(
+                view: view,
+                onCellTap: (_) {},
+                impactSequence: 0,
+                reducedMotion: true,
+                railTop: railTop,
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+      }
+
+      MineSiteView viewWith(List<MiningRigPlacement> rigs) {
+        final state = _stateWith(
+          landing: _progress(
+            commissioned: true,
+            mines: _rightPocketMines(dry: false),
+            rigs: rigs,
+          ),
+        );
+        return _siteView(state, content: _finiteContent);
+      }
+
+      Rect pocketFootprint() {
+        final surface = tester.getRect(
+          find.byKey(const Key('mining-grid-surface')),
+        );
+        final cell = surface.width / MiningContentRegistry.mineGridWidth;
+        return Rect.fromLTWH(
+          surface.left + _rightPocket.x * cell,
+          surface.top + _rightPocket.y * cell,
+          cell,
+          cell,
+        );
+      }
+
+      bool safePlacement(MineSiteView view) => _hpSafePlacementExists(
+        tester,
+        view: view,
+        mapRect: tester.getRect(find.byType(MiningGridMap)),
+        viewportInsets: tester
+            .widget<MiningGridMap>(find.byType(MiningGridMap))
+            .viewportInsets,
+        slotRect: tester.getRect(
+          find.byKey(const Key('mining-deposit-slots-11-20-1')),
+        ),
+        discs: [
+          for (final band in MiningBand.values)
+            tester.getRect(find.byKey(Key('mining-depth-disc-${band.name}'))),
+        ],
+        deposit: view.deposits.firstWhere(
+          (candidate) => candidate.definition == _rightPocket,
+        ),
+      );
+
+      final blockedView = viewWith(const [
+        MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(11, 19)),
+        MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(11, 21)),
+      ]);
+      await pumpForced(blockedView, railTop: 642);
+      final disc = tester.getRect(
+        find.byKey(const Key('mining-depth-disc-pockets')),
+      );
+      expect(
+        disc.overlaps(pocketFootprint()),
+        isTrue,
+        reason:
+            'the compact rail row must put the pockets disc across the '
+            'rightmost pocket for this forced scenario',
+      );
+      final blockedHp = tester.getRect(
+        find.byKey(const Key('mining-deposit-hp-11-20-1')),
+      );
+      expect(
+        blockedHp.overlaps(disc),
+        isTrue,
+        reason:
+            'with both free rows occupied production must cross the '
+            'disc — the one brief-allowed blocked crossing',
+      );
+      expect(
+        safePlacement(blockedView),
+        isFalse,
+        reason:
+            'no safe marker-clear placement exists — the crossing is '
+            'unavoidable',
+      );
+
+      // One disc-row higher the vertical slide's below-the-disc candidate
+      // fits inside the footprint, and the identical state keeps the block
+      // strictly marker-clear instead.
+      await pumpForced(blockedView, railTop: 623);
+      final raisedDisc = tester.getRect(
+        find.byKey(const Key('mining-depth-disc-pockets')),
+      );
+      expect(
+        raisedDisc.overlaps(pocketFootprint()),
+        isTrue,
+        reason: 'the raised disc still crosses the pocket footprint',
+      );
+      final clearedHp = tester.getRect(
+        find.byKey(const Key('mining-deposit-hp-11-20-1')),
+      );
+      expect(
+        clearedHp.overlaps(raisedDisc),
+        isFalse,
+        reason:
+            'with a below-the-disc candidate inside the footprint '
+            'production places the HP block clear of the disc',
+      );
+      expect(
+        safePlacement(blockedView),
+        isTrue,
+        reason: 'the vertical slide finds a marker-clear placement',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets(
     'keeps the zero-inset 360x640 rail column off the bottom-right cell '
