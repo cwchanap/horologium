@@ -44,14 +44,14 @@ final _seamA = _deposits.firstWhere(
   (deposit) => deposit.size == 2 && deposit.x == 0,
 );
 final _seamB = _deposits.firstWhere(
-  (deposit) => deposit.size == 2 && deposit.x == 6,
+  (deposit) => deposit.size == 2 && deposit.x == 7,
 );
 
 final _landingPocketA = _deposits.firstWhere(
   (deposit) => deposit.size == 1 && deposit.x == 2,
 );
 final _landingPocketB = _deposits.firstWhere(
-  (deposit) => deposit.size == 1 && deposit.x == 5,
+  (deposit) => deposit.size == 1 && deposit.x == 4,
 );
 
 final _carbon = _content.site(MiningSiteId.carbonRidge);
@@ -60,7 +60,7 @@ final _pocketA = _carbonDeposits.firstWhere(
   (deposit) => deposit.size == 1 && deposit.x == 2,
 );
 final _pocketB = _carbonDeposits.firstWhere(
-  (deposit) => deposit.size == 1 && deposit.x == 5,
+  (deposit) => deposit.size == 1 && deposit.x == 4,
 );
 
 /// Finite authored HP for the visible deposits so each frame reports distinct
@@ -430,8 +430,8 @@ void main() {
     );
   }
 
-  // Frame A: fresh Landing Basin at entry on production content, so the four
-  // open pockets carry the real 900 HP and the deeper bands keep 0/2 locks.
+  // Frame A: fresh Landing Basin at entry on production content, so the six
+  // open pockets carry the real 600 HP and the deeper bands keep 0/2 locks.
   testWidgets('A: fresh Landing Basin pockets at production HP', (
     tester,
   ) async {
@@ -443,7 +443,7 @@ void main() {
     );
     await _frameSceneRow(tester, _landingPocketA.y);
     _expectReadoutsClearOfFixedChrome(tester, const Size(430, 932));
-    expect(find.text('900/900'), findsWidgets);
+    expect(find.text('600/600'), findsWidgets);
     expect(
       find.text('Exhaust 2 pockets to dig deeper · 0/2'),
       findsNWidgets(3),
@@ -459,7 +459,7 @@ void main() {
   });
 
   // HPA-1241 frames E/F/H use finite authored HP on the visible seam/pocket
-  // rows; the map geometry is the merged 8x22 field, not the mockup's pre-map
+  // rows; the map geometry is the merged 12x22 field, not the mockup's pre-map
   // layout. Rows are framed to the fixed chrome bottom so rigs and readouts
   // are not cropped or covered.
   testWidgets('E fixture keeps two legal finite pocket exhaustion histories', (
@@ -500,7 +500,7 @@ void main() {
       isBusy: false,
     );
     expect(view.openBands, 2, reason: 'the two pockets open the seam band');
-    expect(view.deposits.where((deposit) => deposit.isOpen).length, 7);
+    expect(view.deposits.where((deposit) => deposit.isOpen).length, 10);
   });
 
   testWidgets('E: two working finite mines, HP and occupied slots', (

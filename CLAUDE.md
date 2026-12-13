@@ -108,17 +108,18 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
   presentation state, never persisted.
 - Each planet authors pocket HP and baseline T1 HP drain per second in the
   same player-visible unit (no display multiplier or second HP unit); every
-  site inherits those values, adds ×4 seam / ×16 lode HP, and leaves the
-  Motherlode unlimited. Depth opens from distinct exhaustion history, not
+  site inherits those values, adds ×4.5 seam / ×16 lode HP over the actual
+  pocket, and leaves the Motherlode unlimited. Depth opens from distinct exhaustion history, not
   Surveying. Omit `stellarMining(maxMineHp: ...)` for production content; a
   supplied map replaces the whole table, and `const {}` is a pocket-only
   unlimited mechanics fixture. Do not add runtime flags or player settings for
   mine HP.
 - Add an animated site only with an approved frame family and a new `depositFramesFor` case; there is no visual registry.
 
-Mine Site is a native vertical scroll over a deterministic 8×22 grid.
-Every site shares the one authored banded layout: ten 1×1/2×2/3×3/4×4
-deposits in four depth-gated bands; geometry is not persisted. Rigs occupy one
+Mine Site is a native vertical scroll over a deterministic 12×22 grid.
+Every site shares the one authored banded layout: fourteen 1×1/2×2/3×3/4×4
+deposits in four depth-gated bands — six 1×1 pockets, four 2×2 seams, three
+3×3 lodes, one 4×4 Motherlode; geometry is not persisted. Rigs occupy one
 cell and mine their unique orthogonally adjacent deposit; each deposit's rigs
 work in parallel with every other deposit and all cargo shares one site pool.
 Placement needs a free unique perimeter cell, a free site slot (four per
@@ -192,7 +193,7 @@ one flat map containing all fifteen authored `MiningSiteId` values. `docks` is
 a separate map from each of the five authored `MiningPlanetId` values to four
 `DockBayId` slots. Each site has exactly `unlocked`, `commissioned`,
 `storedAmount`, `rigPlacements`, `mines`, and `accrualRemainders`. `mines` is
-exactly ten entries in authored deposit order, each with `remainingHp`,
+exactly fourteen entries in authored deposit order, each with `remainingHp`,
 `refillAtUtc`, and `everExhausted`. Null HP means full or unlimited against the
 authored max; zero HP requires a UTC deadline and `everExhausted` true;
 nonzero or null HP has no deadline. Each dock stores a `RigTier` or null.
@@ -279,20 +280,28 @@ Final values:
 
 | Planet | Pocket HP | T1 drain/s (Extraction 0) | T1 rig price |
 | --- | ---: | ---: | ---: |
-| Homeworld | 900 | 10 | 25 |
-| Lunar Frontier | 720,000 | 100 | 40,000 |
-| Mars Frontier | 6,750,000 | 1,000 | 1,000,000 |
-| Ceres Frontier | 144,000,000 | 10,000 | 3,000,000 |
-| Io Frontier | 3,600,000,000 | 100,000 | 4,000,000 |
+| Homeworld | 600 | 10 | 25 |
+| Lunar Frontier | 480,000 | 100 | 40,000 |
+| Mars Frontier | 4,500,000 | 1,000 | 1,000,000 |
+| Ceres Frontier | 96,000,000 | 10,000 | 3,000,000 |
+| Io Frontier | 2,400,000,000 | 100,000 | 4,000,000 |
 
 Mars unlock costs 10,000,000; Silica Dunes 6,000,000; Cobalt Chasm 15,000,000.
-The Mars pocket HP and Io T1 rig price are the measured tuning.
+The Io T1 rig price is the measured tuning. Pocket HP anchor: the previously
+measured Mars pocket base 6,750,000 became the authored pocket 4,500,000
+(×2/3); future retunes referring to the old base must preserve that
+conversion.
 The authored base rates and capacities are unchanged: each placement is
 weighted by its unique adjacent deposit's size / 4 (pocket ¼, seam ½, lode ¾,
 Motherlode 1) in both rate and capacity, with dry rigs still counting only
 toward capacity. `SiteMiningLayout.openBands` derives depth from distinct
 `everExhausted` mines per band; the next band opens at two, Surveying never
-gates depth, and refill never relocks a band.
+gates depth, and refill never relocks a band. Seam ×4.5 and lode ×16 keep
+each band's total conserved against the old ten-mine layout (4P/12P/32P over
+the old measured pocket base P; per deposit that is ×2/3 pocket, ×3 seam,
+×10⅔ lode), but the two-distinct-exhaustions threshold to open the
+Motherlode drops from 42P to 28⅔P (~31.7% less HP), so pacing there is
+reduced, not unchanged.
 
 Deploying a rig onto a site's Motherlode commissions that site on the first
 arrival and only then; recall, upgrade, refill, and later Motherlode work do
@@ -488,10 +497,11 @@ save and use only controller actions to merge, commission, sell, research,
 unlock, travel, reward, and reload through Io Frontier — the final authored
 planet — then relaunch and replay a complete, faster second run through Io
 again. Run both existing visit cadences (2h and 6h) with their timing bands
-unchanged. On the frozen policy, run1 masters Io at 110.22h with 2h visits and
-312.22h with 6h visits; second-run ratios are 0.728 and 0.750. The Mars
-6,750,000 pocket HP and Io 4,000,000 T1 rig price are the measured tuning; do
-not retune the policy or those values without an approved design change. The
+unchanged. On the frozen policy, run1 masters Io at 104.22h with 2h visits and
+312.22h with 6h visits; second-run ratios are 0.750 and 0.712. The Io
+4,000,000 T1 rig price and the pocket HP anchor above are the measured
+tuning; do not retune the policy or those values without an approved design
+change. The
 journey stays unchanged and never uses move; move's public-action coverage with
 a real repository and reload lives in the controller test suite.
 
