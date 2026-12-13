@@ -1,0 +1,5 @@
+dvc==3.67.1
+dvc-gdrive==3.0.1
+cryptography==43.0.3
+pyOpenSSL==24.2.1
+PyDrive2==1.21.3
