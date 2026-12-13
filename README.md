@@ -26,9 +26,11 @@ Audio sources and playback notes: [docs/audio-assets.md](docs/audio-assets.md).
 
 ## Run, test, and build
 
-From the repository root:
+From the repository root, hydrate the DVC-tracked runtime assets first
+(cache-first; see the "Runtime assets (DVC)" section of `CLAUDE.md`):
 
 ```sh
+tool/restore_assets.sh cache
 flutter pub get
 flutter run
 dart format --output=none --set-exit-if-changed .

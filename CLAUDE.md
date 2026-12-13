@@ -420,6 +420,42 @@ effect, and offline-return art all resolve. Lunar resource silhouettes are
 Material icons. Preserve a development fallback when an optional visual is
 unavailable and update the asset manifest before wiring a new visual.
 
+## Runtime assets (DVC)
+
+Runtime art under `assets/images/` and `assets/audio/` is tracked by DVC:
+Git holds only the `assets/images.dvc` / `assets/audio.dvc` pointers, and
+the bytes live in Google Drive (`gdrive://` remote in `.dvc/config`) behind
+the local cache. Hydration is shared: `tool/restore_assets.sh` is the only
+restore path (cache mode offline from the local cache; viewer mode with a
+temporary Viewer service account from `GDRIVE_CREDENTIALS_DATA`, disposable
+checkouts only). Never write a second hydration path and never handle a
+writer secret in agent code.
+
+- Shared cache: every checkout (main clone and each linked worktree) points
+  at one absolute cache directory outside the worktrees, e.g.
+  `$HOME/.cache/horologium/dvc`, set per checkout with the pinned invocation
+  (`uv run --no-project --python 3.12 --with-requirements
+  requirements-dvc.txt dvc cache dir --local "$HOME/.cache/horologium/dvc"`).
+  That writes only the gitignored `.dvc/config.local`; never commit an
+  absolute cache path. `cache.type copy` (committed `.dvc/config`) keeps
+  worktree edits from corrupting the shared cache.
+- Before `flutter pub get` (and before pre-commit hooks, which run
+  `flutter analyze --no-pub`): inspect with `dvc status` first, then hydrate
+  cache-first via `tool/restore_assets.sh cache`; viewer mode is the
+  fallback only in an explicitly disposable checkout. Cloud-agent setup
+  (`.cursor/install.sh`) provisions uv/Python/DVC and applies the same
+  rules; reruns skip silently when status is clean and the pointer set is
+  complete, and dirty or ambiguous workspaces stop without overwriting.
+- After switching branches run checkout THEN `dvc pull`: checking out a
+  pointer commit in a worktree that still tracks the assets deletes the
+  117 files until pull restores them.
+- Publishing asset changes: `dvc add` the changed paths, then `dvc push`,
+  and only then commit/push the updated `.dvc` pointers.
+- Never run `dvc gc -w` (or any workspace-scoped prune) against the shared
+  cache — it could delete objects sibling worktrees still need. CI's gc
+  runs only on its isolated per-job cache. No force checkout/pull, no
+  cloud GC, no shared-cache service.
+
 ## Verification workflow
 
 Use injected clocks, repositories, and `SharedPreferences.setMockInitialValues`
