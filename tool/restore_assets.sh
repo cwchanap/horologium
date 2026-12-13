@@ -17,6 +17,15 @@ cd "$ROOT"
 # Pinned invocation shared with CI/agents (see requirements-dvc.txt).
 DVC=(uv run --no-project --python 3.12 --with-requirements requirements-dvc.txt dvc)
 
+# Every DVC invocation runs non-interactively: without credentials PyDrive2
+# otherwise blocks forever on its interactive OAuth flow (local webserver /
+# console code prompt). GDRIVE_NON_INTERACTIVE makes PyDrive2 raise instead,
+# and stdin from /dev/null kills any console prompt. Service-account auth
+# (viewer mode) never takes those paths and is unaffected.
+dvc_run() {
+    env GDRIVE_NON_INTERACTIVE=1 "${DVC[@]}" "$@" </dev/null
+}
+
 LOCAL_CFG=".dvc/config.local"
 # Viewer-mode cleanup state (read by the EXIT trap).
 HAD_CONFIG=0
@@ -31,7 +40,7 @@ fail() {
 # Require `dvc status --json` to be exactly {} (whitespace-insensitive).
 require_clean_status() {
     local out compact
-    if ! out="$("${DVC[@]}" status --json)"; then
+    if ! out="$(dvc_run status --json)"; then
         fail "dvc status failed"
     fi
     compact="$(printf '%s' "$out" | tr -d '[:space:]')"
@@ -45,7 +54,7 @@ cache_mode() {
     if [ -n "${GDRIVE_CREDENTIALS_DATA:-}" ]; then
         fail "GDRIVE_CREDENTIALS_DATA is set; cache mode must run without Drive credentials (unset it or use viewer mode)"
     fi
-    "${DVC[@]}" checkout
+    dvc_run checkout
     require_clean_status
 }
 
@@ -99,10 +108,10 @@ viewer_mode() {
     (umask 077; printf '%s' "$GDRIVE_CREDENTIALS_DATA" > "$creds_file")
 
     # Local service-account auth (remote name matches committed .dvc/config).
-    "${DVC[@]}" config --local remote.gdrive_storage.gdrive_use_service_account true
-    "${DVC[@]}" config --local remote.gdrive_storage.gdrive_service_account_json_file_path "$creds_file"
+    dvc_run config --local remote.gdrive_storage.gdrive_use_service_account true
+    dvc_run config --local remote.gdrive_storage.gdrive_service_account_json_file_path "$creds_file"
 
-    "${DVC[@]}" pull -j 4
+    dvc_run pull -j 4
     require_clean_status
 }
 
