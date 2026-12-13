@@ -89,7 +89,7 @@ runs:
     - name: Prune DVC cache to workspace
       if: steps.dvc-cache.outputs.cache-hit != 'true' && (steps.cache-attempt.outcome == 'success' || steps.viewer-attempt.outcome == 'success')
       shell: bash
-      run: uv run --no-project --python 3.12 --with-requirements requirements-dvc.txt dvc gc -w -f
+      run: GDRIVE_NON_INTERACTIVE=1 uv run --no-project --python 3.12 --with-requirements requirements-dvc.txt dvc gc -w -f </dev/null
 
     - name: Save DVC cache
       if: steps.dvc-cache.outputs.cache-hit != 'true' && (steps.cache-attempt.outcome == 'success' || steps.viewer-attempt.outcome == 'success')

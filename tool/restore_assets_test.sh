@@ -2,7 +2,8 @@
 # restore_assets_test.sh — stubbed failure-injection test for restore_assets.sh.
 # No network, no real credentials: `uv`/`dvc` on PATH are replaced by a stub
 # that simulates `dvc config --local` mutating .dvc/config.local and a pull
-# that fails (or succeeds) on demand. The secret value is fake.
+# that fails (or succeeds) on demand. The secret value is fake. Case (f)
+# simulates the interactive-OAuth hang shape (checkout blocking on stdin).
 # SC2317 disabled file-wide: predicate functions below are only invoked
 # indirectly via check()'s "$@" call, which shellcheck cannot trace.
 # shellcheck disable=SC2317
@@ -18,6 +19,7 @@ trap 'rm -rf "$TMPROOT"' EXIT
 FAILURES=0
 SB=""
 RUN_RC=0
+ELAPSED=0
 
 pass() { printf 'PASS %s\n' "$1"; }
 
@@ -58,6 +60,12 @@ case "$cmd" in
         exit "${STUB_PULL_RC:-0}"
         ;;
     checkout)
+        if [ -n "${STUB_BLOCK_ON_READ:-}" ]; then
+            # Simulate an interactive prompt: block until stdin delivers
+            # data or EOF, then fail like a refused prompt.
+            IFS= read -r _line || exit 3
+            exit 3
+        fi
         exit "${STUB_CHECKOUT_RC:-0}"
         ;;
     status)
@@ -111,6 +119,10 @@ config_before_pull() {
 stderr_names_secret() { grep -q 'GDRIVE_CREDENTIALS_DATA' "$SB/stderr"; }
 stderr_names_dirty() { grep -q 'not clean' "$SB/stderr"; }
 stub_never_invoked() { [ ! -s "$SB/stub.log" ]; }
+# Nonzero, not the `timeout` kill code (124 = hang), and quick.
+fast_failure() {
+    [ "$RUN_RC" -ne 0 ] && [ "$RUN_RC" -ne 124 ] && [ "$ELAPSED" -lt 10 ]
+}
 
 stub_log_text() { cat "$SB/stub.log" 2>/dev/null; }
 tmp_leftovers() { find "$SB/tmp" -mindepth 1; }
@@ -161,6 +173,22 @@ RUN_RC=$?
 check "e: nonzero exit on dirty cache status" "rc=$RUN_RC" rc_nonzero
 check "e: checkout attempted before status" "stub.log: $(stub_log_text)" stub_saw checkout
 check "e: stderr names dirty status" "stderr: $(cat "$SB/stderr")" stderr_names_dirty
+
+# (f) Prompt-simulating stub: cache-mode checkout must fail fast, not hang.
+# The stub's checkout blocks reading stdin (the interactive-OAuth shape);
+# the script's non-interactive guard feeds it /dev/null, so it exits
+# immediately. A hang would be killed by `timeout` (rc 124) at 15s.
+setup_sandbox case-f
+ELAPSED=0
+F_START=$SECONDS
+(cd "$SB" && timeout 15 env -u GDRIVE_CREDENTIALS_DATA "PATH=$SB/stubbin:$PATH" \
+    "STUB_LOG=$SB/stub.log" STUB_BLOCK_ON_READ=1 \
+    bash tool/restore_assets.sh cache) < <(sleep 30) \
+    >"$SB/stdout" 2>"$SB/stderr"
+RUN_RC=$?
+ELAPSED=$((SECONDS - F_START))
+check "f: prompt-stubbed checkout fails fast" "rc=$RUN_RC elapsed=${ELAPSED}s" fast_failure
+check "f: checkout was attempted" "stub.log: $(stub_log_text)" stub_saw checkout
 
 if [ "$FAILURES" -eq 0 ]; then
     printf 'OK: all restore_assets cases passed\n'
