@@ -18,20 +18,28 @@ log() { printf '[install] %s\n' "$*"; }
 
 install_uv() {
   export PATH="${UV_BIN_DIR}:${PATH}"
+  local installed=""
   if command -v uv >/dev/null 2>&1; then
-    log "uv already present: $(uv --version)"
-    return
+    installed="$(uv --version | awk '{print $2}')"
+    if [ "${installed}" = "${UV_VERSION}" ]; then
+      log "uv already present: $(uv --version)"
+      return
+    fi
+    log "uv ${installed} already present but pinned is ${UV_VERSION}; installing pinned version..."
+  else
+    log "Installing uv via the official installer..."
+    curl -LsSf https://astral.sh/uv/install.sh | UV_NO_MODIFY_PATH=1 sh >/dev/null
+    command -v uv >/dev/null 2>&1 || {
+      log "uv install failed: uv is not on PATH"
+      exit 1
+    }
+    installed="$(uv --version | awk '{print $2}')"
+    if [ "${installed}" != "${UV_VERSION}" ]; then
+      log "Installer provided uv ${installed}; installing pinned ${UV_VERSION}..."
+    fi
   fi
-  log "Installing uv via the official installer..."
-  curl -LsSf https://astral.sh/uv/install.sh | UV_NO_MODIFY_PATH=1 sh >/dev/null
-  command -v uv >/dev/null 2>&1 || {
-    log "uv install failed: uv is not on PATH"
-    exit 1
-  }
   # The astral.sh installer always installs its latest release, so pin down
   # to UV_VERSION with the same official release tarball it downloads from.
-  local installed
-  installed="$(uv --version | awk '{print $2}')"
   if [ "${installed}" != "${UV_VERSION}" ]; then
     local arch tmp
     case "$(uname -m)" in
@@ -42,7 +50,6 @@ install_uv() {
         exit 1
         ;;
     esac
-    log "Installer provided uv ${installed}; installing pinned ${UV_VERSION}..."
     tmp="$(mktemp -d)"
     curl -fsSL -o "${tmp}/uv.tar.gz" \
       "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-${arch}-unknown-linux-gnu.tar.gz"
@@ -103,10 +110,17 @@ bootstrap_assets() {
     return
   fi
   if [ "${HOROLOGIUM_DISPOSABLE_WORKSPACE:-}" != "1" ]; then
-    log "ERROR: assets missing/incomplete or dvc status not clean: ${status_out}"
-    log "Refusing to overwrite local state in a non-disposable workspace. Inspect first:"
-    log "  ${DVC_CMD[*]} status"
-    log "Then hydrate manually, cache first: bash tool/restore_assets.sh cache"
+    if assets_complete; then
+      log "ERROR: dvc status not clean: ${status_out}"
+      log "Refusing to overwrite local state in a non-disposable workspace. Inspect first:"
+      log "  ${DVC_CMD[*]} status"
+      log "Then hydrate manually, cache first: bash tool/restore_assets.sh cache"
+    else
+      log "ERROR: assets missing/incomplete or dvc status not clean: ${status_out}"
+      log "This looks like a fresh workspace. To hydrate it, set HOROLOGIUM_DISPOSABLE_WORKSPACE=1 and rerun this script:"
+      log "  HOROLOGIUM_DISPOSABLE_WORKSPACE=1 bash .cursor/install.sh"
+      log "Inject GDRIVE_CREDENTIALS_DATA (Viewer secret) if the local DVC cache cannot complete the restore; cache mode alone is a dead end with an empty cache."
+    fi
     exit 1
   fi
   log "Disposable workspace: hydrating assets (cache mode, no Drive secret)..."
