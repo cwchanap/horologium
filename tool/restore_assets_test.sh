@@ -109,6 +109,7 @@ config_before_pull() {
         [ "$(head -n 1 "$SB/stub.log")" = config ]
 }
 stderr_names_secret() { grep -q 'GDRIVE_CREDENTIALS_DATA' "$SB/stderr"; }
+stderr_names_dirty() { grep -q 'not clean' "$SB/stderr"; }
 stub_never_invoked() { [ ! -s "$SB/stub.log" ]; }
 
 stub_log_text() { cat "$SB/stub.log" 2>/dev/null; }
@@ -150,6 +151,16 @@ check "d: nonzero exit without secret" "rc=$RUN_RC" rc_nonzero
 check "d: stderr names the missing secret" "stderr: $(cat "$SB/stderr")" stderr_names_secret
 check "d: no config.local mutation" "config.local exists" config_absent
 check "d: stubbed dvc never invoked" "stub.log: $(stub_log_text)" stub_never_invoked
+
+# (e) Cache mode with dirty status: hard failure, never silently accepted.
+setup_sandbox case-e
+(cd "$SB" && env -u GDRIVE_CREDENTIALS_DATA "PATH=$SB/stubbin:$PATH" \
+    "STUB_LOG=$SB/stub.log" 'STUB_STATUS={"x":["modified"]}' \
+    bash tool/restore_assets.sh cache) >"$SB/stdout" 2>"$SB/stderr"
+RUN_RC=$?
+check "e: nonzero exit on dirty cache status" "rc=$RUN_RC" rc_nonzero
+check "e: checkout attempted before status" "stub.log: $(stub_log_text)" stub_saw checkout
+check "e: stderr names dirty status" "stderr: $(cat "$SB/stderr")" stderr_names_dirty
 
 if [ "$FAILURES" -eq 0 ]; then
     printf 'OK: all restore_assets cases passed\n'

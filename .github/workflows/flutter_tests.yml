@@ -23,6 +23,11 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      - name: Restore DVC assets
+        uses: ./.github/actions/restore-dvc-assets
+        with:
+          viewer-secret: ${{ secrets.GDRIVE_CREDENTIALS_DATA }}
+
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
@@ -50,6 +55,11 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+
+      - name: Restore DVC assets
+        uses: ./.github/actions/restore-dvc-assets
+        with:
+          viewer-secret: ${{ secrets.GDRIVE_CREDENTIALS_DATA }}
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2

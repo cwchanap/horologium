@@ -1,0 +1,99 @@
+name: Restore DVC assets
+description: >-
+  Hydrate DVC-tracked runtime assets in CI: restore the .dvc/cache from the
+  Actions cache, hydrate cache-first via tool/restore_assets.sh, fall back to
+  Viewer mode on Drive only when the cache cannot produce a clean checkout,
+  and save a pruned cache on non-exact hits. All DVC restore/auth logic lives
+  in tool/restore_assets.sh; this action only orchestrates cache + setup-uv.
+
+inputs:
+  viewer-secret:
+    description: >-
+      Viewer service-account JSON (GDRIVE_CREDENTIALS_DATA), used only by the
+      viewer fallback step. Pass secrets.GDRIVE_CREDENTIALS_DATA from the
+      calling workflow; empty on forks, where an incomplete cache then fails
+      loudly instead of falling back.
+    required: false
+    default: ''
+
+outputs:
+  restored:
+    description: >-
+      'true' only when a DVC checkout succeeded and `dvc status --json` was
+      exactly {}. A failed restore fails the job before this can be 'true'.
+    value: ${{ steps.result.outputs.restored }}
+  cache-hit:
+    description: "'true' on an exact Actions cache hit for the primary key."
+    value: ${{ steps.result.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    - name: Setup uv
+      uses: astral-sh/setup-uv@v5
+      with:
+        # Matches UV_VERSION in .cursor/install.sh (dev-host tested).
+        version: '0.13.8'
+
+    - name: Restore DVC cache
+      id: dvc-cache
+      uses: actions/cache/restore@v4
+      with:
+        path: .dvc/cache
+        key: dvc-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/*.dvc', '.dvc/config', 'requirements-dvc.txt', '.dvcignore') }}
+        restore-keys: |
+          dvc-cache-v1-${{ runner.os }}-${{ runner.arch }}-
+
+    # Cache bootstrap: pinned uv invocation inside restore_assets.sh, with no
+    # Drive credentials in env (the script also rejects a set secret here).
+    # continue-on-error lets the viewer fallback run; failure is never
+    # suppressed overall because the fallback (or the job) must still pass it.
+    - name: Restore DVC assets from cache
+      id: cache-attempt
+      continue-on-error: true
+      shell: bash
+      run: |
+        unset GDRIVE_CREDENTIALS_DATA
+        bash tool/restore_assets.sh cache
+
+    # Fallback only on an unsuccessful cache checkout/status. The secret is
+    # mapped to GDRIVE_CREDENTIALS_DATA in this step's env only.
+    - name: Restore DVC assets from Google Drive (viewer fallback)
+      id: viewer-attempt
+      if: steps.cache-attempt.outcome == 'failure'
+      env:
+        GDRIVE_CREDENTIALS_DATA: ${{ inputs.viewer-secret }}
+      shell: bash
+      run: |
+        if [ -z "${GDRIVE_CREDENTIALS_DATA:-}" ]; then
+          echo "::error::DVC cache incomplete and Viewer secret unavailable (forks do not receive repository secrets). Re-run from a branch in this repository with GDRIVE_CREDENTIALS_DATA configured, or seed the Actions cache for this key."
+          exit 1
+        fi
+        bash tool/restore_assets.sh viewer
+
+    - name: Record restore result
+      id: result
+      if: steps.cache-attempt.outcome == 'success' || steps.viewer-attempt.outcome == 'success'
+      shell: bash
+      run: |
+        echo "restored=true" >> "$GITHUB_OUTPUT"
+        if [ "${{ steps.dvc-cache.outputs.cache-hit }}" = "true" ]; then
+          echo "cache-hit=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "cache-hit=false" >> "$GITHUB_OUTPUT"
+        fi
+
+    # Non-exact hit only: prune the isolated per-job cache to what this
+    # workspace references, then save it under the restore primary key,
+    # immediately, before any downstream Flutter gate runs.
+    - name: Prune DVC cache to workspace
+      if: steps.dvc-cache.outputs.cache-hit != 'true' && (steps.cache-attempt.outcome == 'success' || steps.viewer-attempt.outcome == 'success')
+      shell: bash
+      run: uv run --no-project --python 3.12 --with-requirements requirements-dvc.txt dvc gc -w -f
+
+    - name: Save DVC cache
+      if: steps.dvc-cache.outputs.cache-hit != 'true' && (steps.cache-attempt.outcome == 'success' || steps.viewer-attempt.outcome == 'success')
+      uses: actions/cache/save@v4
+      with:
+        path: .dvc/cache
+        key: ${{ steps.dvc-cache.outputs.cache-primary-key }}
