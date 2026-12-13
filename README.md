@@ -31,6 +31,7 @@ From the repository root, hydrate the DVC-tracked runtime assets first
 
 ```sh
 tool/restore_assets.sh cache
+# Empty cache on a fresh clone? Inspect `dvc status` first, then `dvc pull` with your own OAuth via the pinned uv invocation (see CLAUDE.md).
 flutter pub get
 flutter run
 dart format --output=none --set-exit-if-changed .

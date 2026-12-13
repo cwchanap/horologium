@@ -54,6 +54,20 @@ cache_mode() {
     if [ -n "${GDRIVE_CREDENTIALS_DATA:-}" ]; then
         fail "GDRIVE_CREDENTIALS_DATA is set; cache mode must run without Drive credentials (unset it or use viewer mode)"
     fi
+    # Refuse before any remote-capable operation when required objects are
+    # missing from the local cache: `dvc checkout` would otherwise reach the
+    # remote (with any ambient OAuth credentials on this host). `dvc status`
+    # is local-only and never authenticates, so it is the safe pre-flight.
+    # The configured local cache.dir (if any) is preserved untouched.
+    local out
+    if ! out="$(dvc_run status --json)"; then
+        fail "cache mode: 'dvc status --json' failed; refusing checkout"
+    fi
+    case "$out" in
+        *"not in cache"*)
+            fail "cache mode: required objects are missing from the local cache (dvc status reports 'not in cache'); refusing remote access — populate the cache or use viewer mode in a disposable checkout"
+            ;;
+    esac
     dvc_run checkout
     require_clean_status
 }

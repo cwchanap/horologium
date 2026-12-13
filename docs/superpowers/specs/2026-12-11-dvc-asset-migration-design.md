@@ -1,7 +1,7 @@
 # Horologium — DVC asset migration design
 
 - Date: 2026-12-11; revised 2026-12-12 after [first review](https://github.com/cwchanap/horologium/pull/63#pullrequestreview-6315169685) and [second review](https://github.com/cwchanap/horologium/pull/63#pullrequestreview-6315282040)
-- Status: Draft; conditional go/no-go, implementation not started
+- Status: Implemented on PR #63 (Phases 0–3); fresh Cursor/Devin cloud bootstrap and median-of-3 timing evidence remain open human/provider checks (waiver text in final-fix-report)
 - Reviewed baseline: `main` at `ecbdb182455fd1de2ecd63ea68a094ba4ce0ac6f`
 - Source: Game Repo Slimming & DVC Migration Plan v2 (Agent Handoff), revised 2026-12-09; CI uses uv instead of pip.
 - Companion: [implementation plan](../plans/2026-12-11-dvc-asset-migration.md)
