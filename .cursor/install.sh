@@ -3,6 +3,13 @@
 # Installs the CI-pinned Flutter SDK (if missing) and resolves dependencies.
 set -euo pipefail
 
+# Scope the Viewer secret to the restore_assets.sh viewer invocation only:
+# capture the injected value in a non-exported variable and unset the
+# exported name before any child process (installer download, Flutter
+# setup, provisioning, status check, pub get) can inherit it.
+GDRIVE_VIEWER_SECRET="${GDRIVE_CREDENTIALS_DATA:-}"
+unset GDRIVE_CREDENTIALS_DATA
+
 FLUTTER_VERSION="3.47.4"
 FLUTTER_HOME="/opt/flutter"
 FLUTTER_TARBALL="flutter_linux_${FLUTTER_VERSION}-stable.tar.xz"
@@ -54,6 +61,7 @@ install_uv() {
     curl -fsSL -o "${tmp}/uv.tar.gz" \
       "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-${arch}-unknown-linux-gnu.tar.gz"
     tar xf "${tmp}/uv.tar.gz" -C "${tmp}"
+    mkdir -p "${UV_BIN_DIR}"
     install -m 0755 "${tmp}/uv-${arch}-unknown-linux-gnu/uv" "${UV_BIN_DIR}/uv"
     rm -rf "${tmp}"
   fi
@@ -124,13 +132,13 @@ bootstrap_assets() {
     exit 1
   fi
   log "Disposable workspace: hydrating assets (cache mode, no Drive secret)..."
-  if env -u GDRIVE_CREDENTIALS_DATA bash tool/restore_assets.sh cache; then
+  if bash tool/restore_assets.sh cache; then
     log "Assets hydrated from cache."
     return
   fi
-  if [ -n "${GDRIVE_CREDENTIALS_DATA:-}" ]; then
+  if [ -n "${GDRIVE_VIEWER_SECRET:-}" ]; then
     log "Cache hydration incomplete; falling back to viewer mode..."
-    bash tool/restore_assets.sh viewer || {
+    GDRIVE_CREDENTIALS_DATA="${GDRIVE_VIEWER_SECRET}" bash tool/restore_assets.sh viewer || {
       log "ERROR: viewer-mode hydration failed; see tool/restore_assets.sh output above."
       exit 1
     }

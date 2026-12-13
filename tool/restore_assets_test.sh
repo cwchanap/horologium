@@ -3,7 +3,8 @@
 # No network, no real credentials: `uv`/`dvc` on PATH are replaced by a stub
 # that simulates `dvc config --local` mutating .dvc/config.local and a pull
 # that fails (or succeeds) on demand. The secret value is fake. Case (f)
-# simulates the interactive-OAuth hang shape (checkout blocking on stdin).
+# simulates the interactive-OAuth hang shape (checkout blocking on stdin);
+# cases (g)/(h) cover cache mode with an ambient OAuth config present.
 # SC2317 disabled file-wide: predicate functions below are only invoked
 # indirectly via check()'s "$@" call, which shellcheck cannot trace.
 # shellcheck disable=SC2317
@@ -119,6 +120,10 @@ config_before_pull() {
 stderr_names_secret() { grep -q 'GDRIVE_CREDENTIALS_DATA' "$SB/stderr"; }
 stderr_names_dirty() { grep -q 'not clean' "$SB/stderr"; }
 stub_never_invoked() { [ ! -s "$SB/stub.log" ]; }
+stub_no_checkout_pull() {
+    ! grep -Eq '^(checkout|pull)$' "$SB/stub.log" 2>/dev/null
+}
+stderr_names_cache_gap() { grep -q 'missing from the local cache' "$SB/stderr"; }
 # Nonzero, not the `timeout` kill code (124 = hang), and quick.
 fast_failure() {
     [ "$RUN_RC" -ne 0 ] && [ "$RUN_RC" -ne 124 ] && [ "$ELAPSED" -lt 10 ]
@@ -189,6 +194,35 @@ RUN_RC=$?
 ELAPSED=$((SECONDS - F_START))
 check "f: prompt-stubbed checkout fails fast" "rc=$RUN_RC elapsed=${ELAPSED}s" fast_failure
 check "f: checkout was attempted" "stub.log: $(stub_log_text)" stub_saw checkout
+
+# (g) Cache mode with an INCOMPLETE cache and ambient OAuth config present:
+# refuse before any remote-capable operation (stub log must show no
+# checkout/pull), fail fast, config.local (cache.dir + ambient auth) kept.
+setup_sandbox case-g
+printf '[cache]\n    dir = /tmp/fake-shared-cache\n[remote "gdrive_storage"]\n    gdrive_user_credentials_file = /tmp/fake-oauth.json\n' > "$SB/.dvc/config.local"
+cp "$SB/.dvc/config.local" "$SB/expected-config.local"
+(cd "$SB" && env -u GDRIVE_CREDENTIALS_DATA "PATH=$SB/stubbin:$PATH" \
+    "STUB_LOG=$SB/stub.log" \
+    'STUB_STATUS={"assets/images.dvc":[{"changed outs":{"assets/images":"not in cache"}}]}' \
+    bash tool/restore_assets.sh cache) >"$SB/stdout" 2>"$SB/stderr"
+RUN_RC=$?
+check "g: nonzero exit on incomplete cache" "rc=$RUN_RC" rc_nonzero
+check "g: no checkout/pull attempted (no Drive access)" "stub.log: $(stub_log_text)" stub_no_checkout_pull
+check "g: stderr names the incomplete cache refusal" "stderr: $(cat "$SB/stderr")" stderr_names_cache_gap
+check "g: config.local preserved (cache.dir kept)" "diff: $(diff "$SB/expected-config.local" "$SB/.dvc/config.local" 2>&1)" config_restored
+
+# (h) Warm cache with the same ambient OAuth config: unaffected — checkout
+# proceeds locally and succeeds, config.local untouched.
+setup_sandbox case-h
+printf '[cache]\n    dir = /tmp/fake-shared-cache\n[remote "gdrive_storage"]\n    gdrive_user_credentials_file = /tmp/fake-oauth.json\n' > "$SB/.dvc/config.local"
+cp "$SB/.dvc/config.local" "$SB/expected-config.local"
+(cd "$SB" && env -u GDRIVE_CREDENTIALS_DATA "PATH=$SB/stubbin:$PATH" \
+    "STUB_LOG=$SB/stub.log" \
+    bash tool/restore_assets.sh cache) >"$SB/stdout" 2>"$SB/stderr"
+RUN_RC=$?
+check "h: zero exit on warm cache with ambient OAuth" "rc=$RUN_RC stderr: $(cat "$SB/stderr")" rc_zero
+check "h: checkout attempted" "stub.log: $(stub_log_text)" stub_saw checkout
+check "h: config.local preserved" "diff: $(diff "$SB/expected-config.local" "$SB/.dvc/config.local" 2>&1)" config_restored
 
 if [ "$FAILURES" -eq 0 ]; then
     printf 'OK: all restore_assets cases passed\n'
