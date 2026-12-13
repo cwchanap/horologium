@@ -3612,17 +3612,32 @@ void main() {
             await tester.pump();
           }
           final panel = tester.getRect(_resultPanel);
-          // Strict sweep: no visible heading may sit under the panel, with
-          // one measured exception at the opening framing. That frame sits
-          // at max scroll (the deepest-band clamp), which parks exactly one
-          // band heading inside the fixed resting strip (below Back):
+          // Controller ruling: the pass-through panel keeps its fixed
+          // resting placement ("other messages keep their fixed
+          // placement"), so the test pins the placement exactly. The
+          // opening max-scroll frame (the deepest-band clamp) parks exactly
+          // one band heading inside the fixed resting strip below Back:
           // 360x640 pockets 217–247 inside panel 202–258, 390x844 seams
-          // 248.5–281 inside the same strip. The overlap is confined to
-          // that clamped frame: scrolling to top clears it, the topmost
-          // visible heading never hides, and a second heading may never
-          // join — production drift in panel size, resting place or framing
-          // all fail those pins.
-          var covered = 0;
+          // 248.5–281 inside the same strip. Every other visible heading
+          // must clear at every frame, the pinned heading itself must
+          // clear again at scroll-top, and pockets must clear at the
+          // 390x844 opening where seams is the pinned band. Production
+          // drift in panel size, resting place, framing or which band the
+          // 12-column row scaling parks in the strip all fail these pins.
+          final MiningBand? pinnedBand;
+          if (size.height > size.width && !toTop) {
+            pinnedBand = switch (size) {
+              const Size(360, 640) => MiningBand.pockets,
+              const Size(390, 844) => MiningBand.seams,
+              _ => throw ArgumentError(
+                'no pinned opening-frame band measured for portrait $size',
+              ),
+            };
+          } else {
+            pinnedBand = null;
+          }
+          MiningBand? coveredBand;
+          var strayCovered = 0;
           Rect? topHeading;
           for (final band in MiningBand.values) {
             final label = find.byKey(Key('mining-band-label-${band.name}'));
@@ -3634,31 +3649,53 @@ void main() {
               topHeading = rect;
             }
             if (rect.overlaps(panel)) {
-              covered++;
+              if (band == pinnedBand) {
+                coveredBand = band;
+              } else {
+                strayCovered++;
+              }
               continue;
             }
             expectPanelClearOf(tester, label);
           }
-          if (toTop) {
-            // The scrolled-to-top frame puts every visible heading clear of
-            // the strip, so the sweep above stays strict there.
+          if (pinnedBand == null) {
+            // Scrolled-to-top in portrait and both landscape frames put
+            // every visible heading clear of the strip.
             expect(
-              covered,
+              strayCovered,
               0,
-              reason: 'a heading hides under the panel at top',
+              reason:
+                  'a heading hides under the panel without being the '
+                  'pinned opening band',
             );
+            expect(coveredBand, isNull);
           } else {
+            expect(
+              strayCovered,
+              0,
+              reason:
+                  'the opening clamp may hide only the one pinned heading '
+                  'inside the fixed resting strip',
+            );
+            expect(
+              coveredBand,
+              pinnedBand,
+              reason:
+                  'exactly the pinned band must sit in the resting '
+                  'strip at the opening frame',
+            );
+          }
+          if (!toTop) {
             expect(
               scrollable.position.pixels,
               closeTo(scrollable.position.maxScrollExtent, .5),
               reason: 'the opening framing sits at the max-scroll clamp',
             );
-            expect(
-              covered,
-              lessThanOrEqualTo(1),
-              reason:
-                  'the opening clamp may hide at most the one heading '
-                  'inside the fixed resting strip',
+          }
+          if (size == const Size(390, 844) && !toTop) {
+            expectPanelClearOf(
+              tester,
+              find.byKey(const Key('mining-band-label-pockets')),
             );
           }
           // The test's headline contract: Back and the top band heading
