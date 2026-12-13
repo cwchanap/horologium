@@ -18,6 +18,11 @@ jobs:
     - name: Checkout code
       uses: actions/checkout@v4
 
+    - name: Restore DVC assets
+      uses: ./.github/actions/restore-dvc-assets
+      with:
+        viewer-secret: ${{ secrets.GDRIVE_CREDENTIALS_DATA }}
+
     - name: Setup Java
       uses: actions/setup-java@v4
       with:
