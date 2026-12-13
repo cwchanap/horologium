@@ -1,0 +1,159 @@
+#!/usr/bin/env bash
+# restore_assets_test.sh — stubbed failure-injection test for restore_assets.sh.
+# No network, no real credentials: `uv`/`dvc` on PATH are replaced by a stub
+# that simulates `dvc config --local` mutating .dvc/config.local and a pull
+# that fails (or succeeds) on demand. The secret value is fake.
+# SC2317 disabled file-wide: predicate functions below are only invoked
+# indirectly via check()'s "$@" call, which shellcheck cannot trace.
+# shellcheck disable=SC2317
+set -uo pipefail
+
+SRC_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+RESTORE="$SRC_DIR/restore_assets.sh"
+FAKE_SECRET='{"type":"service_account","client_email":"fake@stub.invalid"}'
+
+TMPROOT="$(mktemp -d)"
+trap 'rm -rf "$TMPROOT"' EXIT
+
+FAILURES=0
+SB=""
+RUN_RC=0
+
+pass() { printf 'PASS %s\n' "$1"; }
+
+# check <name> <detail-on-failure> <predicate...>
+check() {
+    local name="$1" detail="$2"
+    shift 2
+    if "$@"; then
+        pass "$name"
+    else
+        printf 'FAIL %s: %s\n' "$name" "$detail"
+        FAILURES=$((FAILURES + 1))
+    fi
+}
+
+write_stub() {
+    cat > "$1" <<'STUB'
+#!/usr/bin/env bash
+# Stub uv/dvc: dispatch on the subcommand after the `dvc` token
+# (or $1 for direct dvc calls). Logs each subcommand to $STUB_LOG.
+args=("$@")
+cmd=""
+for i in "${!args[@]}"; do
+    if [ "${args[$i]}" = dvc ] && [ $((i + 1)) -lt "${#args[@]}" ]; then
+        cmd="${args[$((i + 1))]}"
+        break
+    fi
+done
+[ -n "$cmd" ] || cmd="${args[0]:-}"
+printf '%s\n' "$cmd" >> "${STUB_LOG:-/dev/null}"
+case "$cmd" in
+    config)
+        # Simulate `dvc config --local ...` mutating .dvc/config.local.
+        mkdir -p .dvc
+        printf '    stub_mutated = true\n' >> .dvc/config.local
+        ;;
+    pull)
+        exit "${STUB_PULL_RC:-0}"
+        ;;
+    checkout)
+        exit "${STUB_CHECKOUT_RC:-0}"
+        ;;
+    status)
+        status_out="${STUB_STATUS:-}"
+        [ -n "$status_out" ] || status_out='{}'
+        printf '%s\n' "$status_out"
+        ;;
+esac
+exit 0
+STUB
+    chmod +x "$1"
+}
+
+setup_sandbox() {
+    SB="$TMPROOT/$1"
+    mkdir -p "$SB/tool" "$SB/.dvc" "$SB/stubbin" "$SB/tmp"
+    cp "$RESTORE" "$SB/tool/restore_assets.sh"
+    chmod +x "$SB/tool/restore_assets.sh"
+    : > "$SB/requirements-dvc.txt"
+    write_stub "$SB/stubbin/uv"
+    write_stub "$SB/stubbin/dvc"
+}
+
+# run_viewer — env knobs: STUB_PULL_RC (default 0), USE_SECRET (1/0).
+run_viewer() {
+    local envs=(
+        "PATH=$SB/stubbin:$PATH"
+        "TMPDIR=$SB/tmp"
+        "STUB_LOG=$SB/stub.log"
+        "STUB_PULL_RC=${STUB_PULL_RC:-0}"
+    )
+    if [ "${USE_SECRET:-1}" = 1 ]; then
+        envs+=("GDRIVE_CREDENTIALS_DATA=$FAKE_SECRET")
+    fi
+    (cd "$SB" && env "${envs[@]}" bash tool/restore_assets.sh viewer) \
+        >"$SB/stdout" 2>"$SB/stderr"
+    RUN_RC=$?
+}
+
+# Predicates (return 0 when the assertion holds).
+rc_nonzero() { [ "$RUN_RC" -ne 0 ]; }
+rc_zero() { [ "$RUN_RC" -eq 0 ]; }
+config_absent() { [ ! -e "$SB/.dvc/config.local" ]; }
+config_restored() { cmp -s "$SB/expected-config.local" "$SB/.dvc/config.local"; }
+tmp_is_empty() { [ -z "$(find "$SB/tmp" -mindepth 1 -print -quit)" ]; }
+stub_saw() { [ -f "$SB/stub.log" ] && grep -qx "$1" "$SB/stub.log"; }
+config_before_pull() {
+    stub_saw config && stub_saw pull &&
+        [ "$(head -n 1 "$SB/stub.log")" = config ]
+}
+stderr_names_secret() { grep -q 'GDRIVE_CREDENTIALS_DATA' "$SB/stderr"; }
+stub_never_invoked() { [ ! -s "$SB/stub.log" ]; }
+
+stub_log_text() { cat "$SB/stub.log" 2>/dev/null; }
+tmp_leftovers() { find "$SB/tmp" -mindepth 1; }
+
+# (a) Pull failure AFTER config mutation, no pre-existing config.local:
+# nonzero exit, config.local removed, temp state cleaned.
+setup_sandbox case-a
+STUB_PULL_RC=1 USE_SECRET=1 run_viewer
+check "a: nonzero exit on pull failure" "rc=$RUN_RC" rc_nonzero
+check "a: config mutated before pull" "stub.log: $(stub_log_text)" config_before_pull
+check "a: config.local removed" "config.local still exists" config_absent
+check "a: temp state cleaned" "leftovers: $(tmp_leftovers)" tmp_is_empty
+
+# (b) Same failure with a pre-existing cache-dir-only config.local:
+# original restored byte-for-byte (including cache.dir).
+setup_sandbox case-b
+printf '[cache]\n    dir = /tmp/fake-shared-cache\n' > "$SB/.dvc/config.local"
+cp "$SB/.dvc/config.local" "$SB/expected-config.local"
+STUB_PULL_RC=1 USE_SECRET=1 run_viewer
+check "b: nonzero exit on pull failure" "rc=$RUN_RC" rc_nonzero
+check "b: config mutated before pull" "stub.log: $(stub_log_text)" config_before_pull
+check "b: config.local restored byte-for-byte" "diff: $(diff "$SB/expected-config.local" "$SB/.dvc/config.local" 2>&1)" config_restored
+check "b: temp state cleaned" "leftovers: $(tmp_leftovers)" tmp_is_empty
+
+# (c) Success path: clean status accepted, config.local cleaned up.
+setup_sandbox case-c
+STUB_PULL_RC=0 USE_SECRET=1 run_viewer
+check "c: zero exit on success" "rc=$RUN_RC stderr: $(cat "$SB/stderr")" rc_zero
+check "c: status checked" "stub.log: $(stub_log_text)" stub_saw status
+check "c: config.local removed after success" "config.local still exists" config_absent
+check "c: temp state cleaned" "leftovers: $(tmp_leftovers)" tmp_is_empty
+
+# (d) Viewer mode with missing secret: concise failure, no mutation,
+# stubbed dvc never invoked.
+setup_sandbox case-d
+STUB_PULL_RC=0 USE_SECRET=0 run_viewer
+check "d: nonzero exit without secret" "rc=$RUN_RC" rc_nonzero
+check "d: stderr names the missing secret" "stderr: $(cat "$SB/stderr")" stderr_names_secret
+check "d: no config.local mutation" "config.local exists" config_absent
+check "d: stubbed dvc never invoked" "stub.log: $(stub_log_text)" stub_never_invoked
+
+if [ "$FAILURES" -eq 0 ]; then
+    printf 'OK: all restore_assets cases passed\n'
+else
+    printf 'FAILED: %d assertion(s) failed\n' "$FAILURES" >&2
+fi
+exit "$FAILURES"
