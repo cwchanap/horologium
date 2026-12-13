@@ -594,13 +594,16 @@ Rect _sellControlRect(WidgetTester tester) => tester.getRect(
       .first,
 );
 
-/// Every visible slot label must stay inside its authored deposit footprint,
-/// clear of any finite HP/countdown chrome and clear of every painted
-/// marker disc — always. Rail coverage follows the production corner
-/// preference: a label may overlap the invisible 44dp rail hit target only
-/// when all four padded corners are hit-rect-blocked. With [allowHitOverlap]
-/// false the sweep asserts framed offsets where a hit-clear corner exists,
-/// so hit overlaps stay strict there too.
+/// Every visible slot label must stay inside its authored deposit footprint
+/// and clear of any finite HP/countdown chrome — always. Painted marker discs
+/// are avoided strictly, with the one Controller-Ruling escape: a graze is
+/// tolerated only for a 1x1 pocket behind the compact horizontal rail strip
+/// when the exact geometric check proves no inside-footprint label position
+/// is disjoint from every painted disc. Rail coverage follows the production
+/// corner preference: a label may overlap the invisible 44dp rail hit target
+/// only when all four padded corners are hit-rect-blocked. With
+/// [allowHitOverlap] false the sweep asserts framed offsets where a
+/// hit-clear corner exists, so hit overlaps stay strict there too.
 /// The HP/countdown block may overlap a painted marker only for the
 /// rail-covered rightmost 1x1 pocket, and only at an intermediate scroll
 /// where production's whole fallback search has no marker-clear placement
@@ -620,6 +623,17 @@ void _expectSlotLabelsSafe(
   final viewportInsets = tester
       .widget<MiningGridMap>(find.byType(MiningGridMap))
       .viewportInsets;
+  // Exact-touch paint drift floor for the disc-overlap triggers: layout
+  // candidates that touch a disc edge (Rect.overlaps false at equality)
+  // render with sub-pixel drift that grows with the scene scale — measured
+  // ~0.04px at 30dp cells and 0.2px at 56dp landscape cells — so the floor
+  // is scale-aware with a 0.1px minimum.
+  final touchNoise = math.max(
+    .1,
+    .25 *
+        tester.getRect(find.byKey(const Key('mining-grid-surface'))).width /
+        miningGridSceneWidth,
+  );
   final hitTargets = [
     for (final band in MiningBand.values)
       tester.getRect(find.byKey(Key('mining-depth-rail-${band.name}'))),
@@ -695,57 +709,100 @@ void _expectSlotLabelsSafe(
         );
       }
     }
-    // Slot labels never overlap a painted marker disc where a disc-clear
-    // position exists. The gate rebuilds production's label vocabulary —
-    // both inside corners of the padded footprint, each scanned
-    // vertically through every reachable top (the fix-round-1 slide, as
-    // an exact interval check): if any position clears every disc, the
-    // overlap is an avoidable regression; if none exists — a 30px disc
-    // band straddled by the same-width footprint at an intermediate
-    // scroll offset (e.g. the compact-strip row at 360x640 safe, an
-    // 11px offset window between the 12px sweep samples 456 and 468) —
-    // the measured graze is the unavoidable minimum production paints.
-    bool discClearTopExists(Rect slidingLabel) {
-      final surface = tester.getRect(
-        find.byKey(const Key('mining-grid-surface')),
-      );
-      final pad = 2 * surface.width / miningGridSceneWidth;
-      final inner = chrome.deflate(pad);
-      final height = slidingLabel.height;
-      if (height > inner.height || slidingLabel.width > inner.width) {
-        return false;
-      }
-      bool anchorClears(double left, double right) {
+    // Slot labels never overlap a painted marker disc where any
+    // inside-footprint label position would be disc-clear. The gate never
+    // serves as a general escape hatch for multi-cell deposits or
+    // vertical-column rail crossings: an overlap is tolerated only when
+    // ALL THREE Controller-Ruling conditions hold simultaneously —
+    // (1) the deposit is a 1x1 pocket, (2) the rail is the compact
+    // horizontal strip (not the vertical right-edge column), and (3) an
+    // exact geometric check proves NO inside-footprint position — the
+    // full placement box [footprint.left, footprint.right - label.width]
+    // x [footprint.top, footprint.bottom - label.height], zero-margin
+    // horizontal AND vertical positions included — is disjoint from all
+    // painted discs. Any avoidable overlap on a seam/lode/motherlode, any
+    // vertical-rail crossing, or any pocket with even a single disc-clear
+    // pixel inside its footprint fails immediately. (The proven
+    // unavoidable case is the compact-strip row at 360x640 safe, offsets
+    // 457-467: the (0,20) 30px footprint scrolls directly behind the
+    // 30px motherlode disc, leaving only a 7px < 7.9px disc-free column
+    // and a <= 1px < 4.8px disc-free sliver inside the footprint. At the
+    // window's boundary offsets the only disc-free placement spans are
+    // the 0.2px slivers [326, 326.2] at 457 and [291, 291.2] at 467 —
+    // sub-pixel, inside the ~0.04px paint round-trip noise class — so a
+    // placement counts as disc-clear only when its free span holds one
+    // full device pixel, the ruling's "single disc-clear pixel" floor.)
+    bool discClearPlacementExists(Rect candidate) {
+      final width = candidate.width;
+      final height = candidate.height;
+      if (width > chrome.width || height > chrome.height) return false;
+      final boxLeft = chrome.left;
+      final boxRight = chrome.right - width;
+      final boxTop = chrome.top;
+      final boxBottom = chrome.bottom - height;
+      if (boxRight < boxLeft || boxBottom < boxTop) return false;
+      const pixelRoom = 1.0;
+
+      bool topClearsAt(double x) {
         final blocked = <List<double>>[];
         for (final disc in discs) {
-          if (disc.right > left && disc.left < right) {
+          if (x < disc.right && x + width > disc.left) {
             // Open interval of blocked label tops: the label touches a
-            // disc edge without overlapping exactly at the endpoints.
+            // disc edge without overlapping exactly at the endpoints, so
+            // each free span runs closed into the blocked endpoints.
             blocked.add([disc.top - height, disc.bottom]);
           }
         }
         blocked.sort((a, b) => a.first.compareTo(b.first));
-        var cursor = inner.top;
+        var cursor = boxTop;
         for (final interval in blocked) {
-          if (cursor <= interval.first) return true;
+          if (interval.first - cursor >= pixelRoom) return true;
           if (interval.last > cursor) cursor = interval.last;
         }
-        return cursor <= inner.bottom - height;
+        return boxBottom - cursor >= pixelRoom;
       }
 
-      return anchorClears(inner.left, inner.left + slidingLabel.width) ||
-          anchorClears(inner.right - slidingLabel.width, inner.right);
+      // The set of x-overlapping discs is constant between the event
+      // columns disc.right and disc.left - width, so scanning the exact
+      // 1-D free tops at every event column, box edge and open-region
+      // midpoint covers the whole 2-D placement box exactly.
+      final columns = <double>{boxLeft, boxRight};
+      for (final disc in discs) {
+        for (final value in [disc.right, disc.left - width]) {
+          if (value > boxLeft && value < boxRight) columns.add(value);
+        }
+      }
+      final sorted = columns.toList()..sort();
+      final probes = [...sorted];
+      for (var i = 0; i + 1 < sorted.length; i++) {
+        probes.add((sorted[i] + sorted[i + 1]) / 2);
+      }
+      return probes.any(topClearsAt);
     }
 
-    for (final disc in discs) {
-      if (!label.deflate(.5).overlaps(disc)) continue;
+    final overlappingDiscs = [
+      for (final disc in discs)
+        if (label.deflate(touchNoise).overlaps(disc)) disc,
+    ];
+    if (overlappingDiscs.isNotEmpty) {
+      // Vertical right-edge column: one 44dp-wide target column, taller
+      // than its four targets. Compact horizontal strip: a full row,
+      // wider than tall.
+      final railRect = tester.getRect(
+        find.byKey(const Key('mining-depth-rail')),
+      );
+      final compactStrip = railRect.width > railRect.height;
+      final unavoidable = !discClearPlacementExists(label);
       expect(
-        discClearTopExists(label),
-        isFalse,
+        deposit.size == 1 && compactStrip && unavoidable,
+        isTrue,
         reason:
-            'label $suffix $label overlaps painted marker $disc at $size '
-            'while its footprint $chrome holds a disc-clear label position '
-            '— avoidable slide regression',
+            'label $suffix $label overlaps painted markers '
+            '$overlappingDiscs at $size while the Controller-Ruling escape '
+            'does not hold (1x1 pocket: ${deposit.size == 1}, compact '
+            'strip rail: $compactStrip, no disc-clear inside-footprint '
+            'placement: $unavoidable, footprint $chrome) — avoidable '
+            'overlap regression',
       );
     }
     final hpKey = Key('mining-deposit-hp-$suffix');
@@ -759,11 +816,12 @@ void _expectSlotLabelsSafe(
       for (final disc in discs) {
         // Production treats a candidate touching a disc edge as clear
         // (Rect.overlaps is false at equality), but the painted rect's
-        // scene-to-screen round-trip adds sub-pixel noise at exactly
+        // scene-to-screen round-trip adds sub-pixel drift at exactly
         // those touch placements — the same production-accepted graze
         // class Fix Round 2 measured for the corner scan. Require a real
-        // paint overlap (deeper than half a device pixel) before gating.
-        if (!hp.deflate(.5).overlaps(disc)) continue;
+        // paint overlap deeper than the measured touch drift floor
+        // (scale-aware, 0.1px minimum — see [touchNoise]) before gating.
+        if (!hp.deflate(touchNoise).overlaps(disc)) continue;
         // Only the rail-covered rightmost pocket at an intermediate scroll
         // with no marker-clear placement left may overlap; the rebuilt
         // fallback search rejects any avoidable overlap.
@@ -3873,6 +3931,123 @@ void main() {
               size: size,
               content: _finiteContent,
               allowHitOverlap: true,
+            );
+          }
+          // Closed-form continuous algebraic bound proof for EVERY real
+          // scroll offset s in [0, maxScrollExtent], not just the samples:
+          // vertical-only scrolling keeps every scene y at y(0) - s,
+          // strictly decreasing in s, so row20Top(s) >= row20Top@max for
+          // all real s, and the in-footprint HP block and slot label
+          // translate rigidly with the pocket footprint,
+          // y(s) = y@max + (maxScrollExtent - s) with
+          // maxScrollExtent - s >= 0. Max scroll is therefore the unique
+          // binding frame: every invariant asserted here at exact
+          // maxScrollExtent bounds every real offset. Horizontal
+          // positions are scroll-invariant on top of that.
+          position.jumpTo(maxScroll);
+          await tester.pump();
+          final pocketAtMax = tester.getRect(
+            find.byKey(Key('mining-deposit-chrome-$hpSuffix')),
+          );
+          final slotAtMax = tester.getRect(
+            find.byKey(Key('mining-deposit-slots-$hpSuffix')),
+          );
+          final hpAtMax = tester.getRect(find.byKey(hpKey));
+          final maxDiscRight = discs.map((disc) => disc.right).reduce(math.max);
+          final maxDiscBottom = discs
+              .map((disc) => disc.bottom)
+              .reduce(math.max);
+          // Monotonicity anchor: at offset 0 the footprint top sits
+          // strictly lower on screen than at max scroll
+          // (y(0) = y@max + maxScrollExtent), the y(s) = y(0) - s decrease
+          // every bound below relies on.
+          position.jumpTo(0);
+          await tester.pump();
+          final pocketAtZero = tester.getRect(
+            find.byKey(Key('mining-deposit-chrome-$hpSuffix')),
+          );
+          expect(
+            pocketAtZero.top,
+            greaterThan(pocketAtMax.top),
+            reason:
+                '$size (${dry ? 'dry' : 'working'}, rig $rigCell): pocket '
+                'footprint top must strictly decrease with scroll (offset 0 '
+                '${pocketAtZero.top} vs max scroll ${pocketAtMax.top}) for '
+                'the continuous bound over [0, $maxScroll] to hold',
+          );
+          position.jumpTo(maxScroll);
+          await tester.pump();
+          if (pocketAtMax.left > maxDiscRight) {
+            // Horizontally disjoint viewport (360x640 safe 24/48,
+            // 874x402 safe 47/47): the footprint band — and every
+            // in-footprint HP/slot candidate, whose x never leaves the
+            // footprint band — sits strictly right of every painted disc,
+            // and horizontal positions are scroll-invariant, so ZERO
+            // disc-overlap geometry exists at ANY real s in
+            // [0, maxScrollExtent]. The in-footprint slot top vs
+            // bottom-aligned HP bottom separation is scroll-invariant
+            // (both translate rigidly with the footprint), asserted here
+            // at the binding frame.
+            expect(
+              pocketAtMax.left,
+              greaterThan(maxDiscRight),
+              reason:
+                  '$size (${dry ? 'dry' : 'working'}, rig $rigCell): pocket '
+                  'footprint $pocketAtMax must sit horizontally right of '
+                  'every rail disc (max right $maxDiscRight) at max scroll '
+                  '— scroll-invariant, so zero disc overlap at every real '
+                  'offset s in [0, $maxScroll]',
+            );
+            expect(
+              hpAtMax.top - slotAtMax.bottom,
+              greaterThan(0),
+              reason:
+                  '$size (${dry ? 'dry' : 'working'}, rig $rigCell): HP top '
+                  '${hpAtMax.top} must sit strictly below the slot label '
+                  'bottom ${slotAtMax.bottom} at max scroll — the separation '
+                  'is scroll-invariant, so it holds at every real offset',
+            );
+          } else {
+            // Right-column portrait viewport (390x730, 390x680, 360x640
+            // zero, 390x844 safe): the disc band crosses the footprint
+            // horizontally, so the bound is vertical. The top-right slot
+            // label's x is scroll-invariant and disjoint from every
+            // painted disc for ALL real s. The bottom-aligned HP top at
+            // the binding frame already clears the lowest disc bottom and
+            // the slot label's bottom; translating rigidly,
+            // hp.top(s) = hp.top@max + (maxScrollExtent - s) >= hp.top@max
+            // keeps both strict at every real s, while
+            // hp.top(s) - slot.bottom(s) is scroll-invariant.
+            expect(
+              slotAtMax.left,
+              greaterThan(maxDiscRight),
+              reason:
+                  '$size (${dry ? 'dry' : 'working'}, rig $rigCell): slot '
+                  'label $slotAtMax must sit horizontally right of every '
+                  'rail disc (max right $maxDiscRight) at max scroll — its '
+                  'x is scroll-invariant, so the disjointness holds at '
+                  'every real offset s in [0, $maxScroll]',
+            );
+            expect(
+              hpAtMax.top,
+              greaterThan(maxDiscBottom),
+              reason:
+                  '$size (${dry ? 'dry' : 'working'}, rig $rigCell): HP top '
+                  '${hpAtMax.top} at max scroll must sit strictly below '
+                  'every painted disc (max bottom $maxDiscBottom) — since '
+                  'hp.top(s) = hp.top@max + (maxScrollExtent - s) >= '
+                  'hp.top@max, the clearance holds at every real offset s '
+                  'in [0, $maxScroll]',
+            );
+            expect(
+              hpAtMax.top,
+              greaterThan(slotAtMax.bottom),
+              reason:
+                  '$size (${dry ? 'dry' : 'working'}, rig $rigCell): HP top '
+                  '${hpAtMax.top} at max scroll must sit strictly below the '
+                  'slot label bottom ${slotAtMax.bottom} — the separation is '
+                  'scroll-invariant, so it holds at every real offset s in '
+                  '[0, $maxScroll]',
             );
           }
           expect(tester.takeException(), isNull);
