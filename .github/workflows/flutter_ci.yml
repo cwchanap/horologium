@@ -18,6 +18,11 @@ jobs:
     - name: Checkout code
       uses: actions/checkout@v4
 
+    - name: Run DVC shell regression suites
+      run: |
+        bash tool/restore_assets_test.sh
+        bash tool/install_bootstrap_test.sh
+
     - name: Restore DVC assets
       uses: ./.github/actions/restore-dvc-assets
       with:
