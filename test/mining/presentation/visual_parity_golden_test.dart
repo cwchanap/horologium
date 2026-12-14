@@ -39,7 +39,8 @@ final _openMotherlodeIndices = () {
 }();
 
 /// E uses the landing seam pair; F/H use Carbon Ridge, whose seams are still
-/// locked at Surveying 0 so only the featured pockets render deposit readouts.
+/// locked by exhaustion history (no exhausted seam mines yet) so only the
+/// featured pockets render deposit readouts.
 final _seamA = _deposits.firstWhere(
   (deposit) => deposit.size == 2 && deposit.x == 0,
 );
