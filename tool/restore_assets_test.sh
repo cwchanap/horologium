@@ -45,10 +45,17 @@ args=("$@")
 cmd=""
 for i in "${!args[@]}"; do
     if [ "${args[$i]}" = dvc ] && [ $((i + 1)) -lt "${#args[@]}" ]; then
-        cmd="${args[$((i + 1))]}"
+        if [ "${args[$((i + 1))]}" = data ] && [ "${args[$((i + 2))]:-}" = status ]; then
+            cmd="data status"
+        else
+            cmd="${args[$((i + 1))]}"
+        fi
         break
     fi
 done
+if [ -z "$cmd" ] && [ "${args[0]:-}" = data ] && [ "${args[1]:-}" = status ]; then
+    cmd="data status"
+fi
 [ -n "$cmd" ] || cmd="${args[0]:-}"
 printf '%s\n' "$cmd" >> "${STUB_LOG:-/dev/null}"
 case "$cmd" in
@@ -68,6 +75,11 @@ case "$cmd" in
             exit 3
         fi
         exit "${STUB_CHECKOUT_RC:-0}"
+        ;;
+    'data status')
+        status_out="${STUB_DATA_STATUS:-}"
+        [ -n "$status_out" ] || status_out='{}'
+        printf '%s\n' "$status_out"
         ;;
     status)
         status_out="${STUB_STATUS:-}"
@@ -198,12 +210,15 @@ check "f: checkout was attempted" "stub.log: $(stub_log_text)" stub_saw checkout
 # (g) Cache mode with an INCOMPLETE cache and ambient OAuth config present:
 # refuse before any remote-capable operation (stub log must show no
 # checkout/pull), fail fast, config.local (cache.dir + ambient auth) kept.
+# Plain `dvc status` can report only `deleted` for a fresh workspace, so the
+# pre-flight must use the explicit `dvc data status` not_in_cache list.
 setup_sandbox case-g
 printf '[cache]\n    dir = /tmp/fake-shared-cache\n[remote "gdrive_storage"]\n    gdrive_user_credentials_file = /tmp/fake-oauth.json\n' > "$SB/.dvc/config.local"
 cp "$SB/.dvc/config.local" "$SB/expected-config.local"
 (cd "$SB" && env -u GDRIVE_CREDENTIALS_DATA "PATH=$SB/stubbin:$PATH" \
     "STUB_LOG=$SB/stub.log" \
-    'STUB_STATUS={"assets/images.dvc":[{"changed outs":{"assets/images":"not in cache"}}]}' \
+    'STUB_STATUS={"assets/images.dvc":[{"changed outs":{"assets/images":"deleted"}}]}' \
+    'STUB_DATA_STATUS={"not_in_cache":["assets/images/"],"uncommitted":{"deleted":["assets/images/"]}}' \
     bash tool/restore_assets.sh cache) >"$SB/stdout" 2>"$SB/stderr"
 RUN_RC=$?
 check "g: nonzero exit on incomplete cache" "rc=$RUN_RC" rc_nonzero
