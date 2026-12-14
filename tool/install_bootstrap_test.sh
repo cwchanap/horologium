@@ -29,7 +29,7 @@ chmod +x "$SB/repo/tool/restore_assets.sh"
 
 # install.sh copy with FLUTTER_HOME redirected into the sandbox.
 sed "s|^FLUTTER_HOME=.*|FLUTTER_HOME=\"${SB}/opt/flutter\"|" \
-    "$REPO/.cursor/install.sh" > "$SB/repo/install.sh"
+    "$REPO/.cursor/install.sh" > "$SB/repo/.cursor/install.sh"
 
 cat > "$SB/opt/flutter/bin/flutter" <<'EOF'
 #!/usr/bin/env bash
@@ -60,7 +60,9 @@ cat > "$SB/stubbin/uv" <<'EOF'
 #!/usr/bin/env bash
 args=("$@")
 parent="$(tr '\0' ' ' < "/proc/$PPID/cmdline" 2>/dev/null)"
-printf 'uv|secret=%s|parent=%s|argv=%s\n' "${GDRIVE_CREDENTIALS_DATA:+SET}" "$parent" "$*" >> "${STUB_LOG:-/dev/null}"
+stdin_target="$(readlink /proc/self/fd/0 2>/dev/null)"
+printf 'uv|secret=%s|gni=%s|stdin=%s|parent=%s|argv=%s\n' \
+    "${GDRIVE_CREDENTIALS_DATA:+SET}" "${GDRIVE_NON_INTERACTIVE:+SET}" "$stdin_target" "$parent" "$*" >> "${STUB_LOG:-/dev/null}"
 if [ "${args[0]:-}" = "--version" ]; then
     echo "uv ${STUB_UV_VERSION:-0.13.8} (stub)"
     exit 0
@@ -79,8 +81,19 @@ done
 case "$cmd" in
     --version) echo "dvc 3.67.1 (stub)" ;;
     config)
+        if [ "${args[$((${#args[@]} - 1))]:-}" = cache.dir ]; then
+            sed -n 's/^[[:space:]]*dir[[:space:]]*=[[:space:]]*//p' .dvc/config.local 2>/dev/null | head -n 1
+            exit 0
+        fi
         mkdir -p .dvc
         printf '    stub_mutated = true\n' >> .dvc/config.local
+        ;;
+    cache)
+        last=$((${#args[@]} - 1))
+        if [ "${args[$((last - 1))]:-}" = --local ]; then
+            mkdir -p .dvc
+            printf '[cache]\n    dir = %s\n' "${args[$last]}" >> .dvc/config.local
+        fi
         ;;
     pull)
         if [ "${STUB_PULL_RC:-0}" = 0 ]; then : > "${STUB_STATE:-/nonexistent-stub-state}"; fi
@@ -91,7 +104,10 @@ case "$cmd" in
         exit "${STUB_CHECKOUT_RC:-0}"
         ;;
     status)
-        if [ "${STUB_STATUS_RC:-0}" != 0 ]; then exit "$STUB_STATUS_RC"; fi
+        if [ "${STUB_STATUS_RC:-0}" != 0 ]; then
+            [ -z "${STUB_STATUS_STDERR:-}" ] || printf '%s\n' "$STUB_STATUS_STDERR" >&2
+            exit "$STUB_STATUS_RC"
+        fi
         if [ -n "${STUB_STATE:-}" ] && [ -f "$STUB_STATE" ]; then
             printf '%s\n' '{}'
         else
@@ -103,22 +119,23 @@ exit 0
 EOF
 chmod +x "$SB/stubbin/uv"
 
-# run_install <name> — env knobs read from the current shell environment.
+# run_install <name> [cwd] — env knobs read from the current shell environment.
 run_install() {
-    local name="$1"
+    local name="$1" cwd="${2:-$SB/repo}"
     : > "$SB/$name.log"
-    (cd "$SB/repo" && env -i \
+    (cd "$cwd" && env -i \
         PATH="$SB/stubbin:/usr/bin:/bin" \
         HOME="$SB/home" \
         STUB_LOG="$SB/$name.log" \
         STUB_STATUS="${STUB_STATUS:-{\}}" \
         STUB_STATUS_RC="${STUB_STATUS_RC:-0}" \
+        STUB_STATUS_STDERR="${STUB_STATUS_STDERR:-}" \
         STUB_CHECKOUT_RC="${STUB_CHECKOUT_RC:-0}" \
         STUB_PULL_RC="${STUB_PULL_RC:-0}" \
         STUB_STATE="$SB/$name.state" \
         HOROLOGIUM_DISPOSABLE_WORKSPACE="${HOROLOGIUM_DISPOSABLE_WORKSPACE:-}" \
         ${GDRIVE_CREDENTIALS_DATA:+GDRIVE_CREDENTIALS_DATA="$GDRIVE_CREDENTIALS_DATA"} \
-        bash install.sh) > "$SB/$name.out" 2> "$SB/$name.err"
+        bash "$SB/repo/.cursor/install.sh") > "$SB/$name.out" 2> "$SB/$name.err"
     RUN_RC=$?
 }
 RUN_RC=0
@@ -126,8 +143,10 @@ reset_knobs() {
     unset HOROLOGIUM_DISPOSABLE_WORKSPACE GDRIVE_CREDENTIALS_DATA
     STUB_STATUS='{}'
     STUB_STATUS_RC=0
+    STUB_STATUS_STDERR=''
     STUB_CHECKOUT_RC=0
     STUB_PULL_RC=0
+    rm -f "$SB/repo/.dvc/config.local"
 }
 saw() { grep -q "$2" "$SB/$1.log" 2>/dev/null; }
 out_has() { grep -q "$2" "$SB/$1.out" "$SB/$1.err" 2>/dev/null; }
@@ -138,6 +157,25 @@ no_secret_env() { ! grep -q 'secret=SET' "$SB/$1.log"; }
 secret_only_for_viewer() {
     grep -q 'secret=SET' "$SB/$1.log" 2>/dev/null &&
         ! grep 'secret=SET' "$SB/$1.log" | grep -vq 'restore_assets.sh viewer'
+}
+shared_cache_configured() {
+    grep -qF "dir = $SB/home/.cache/horologium/dvc" "$SB/repo/.dvc/config.local" 2>/dev/null
+}
+cache_config_before_status() {
+    local cfg_line status_line
+    cfg_line="$(grep -n 'dvc cache dir --local' "$SB/$1.log" 2>/dev/null | head -n 1 | cut -d: -f1)"
+    status_line="$(grep -n 'dvc status --json' "$SB/$1.log" 2>/dev/null | head -n 1 | cut -d: -f1)"
+    [ -n "$cfg_line" ] && [ -n "$status_line" ] && [ "$cfg_line" -lt "$status_line" ]
+}
+custom_cache_preserved() {
+    cmp -s "$SB/expected-config.local" "$SB/repo/.dvc/config.local"
+}
+no_cache_dir_write() {
+    ! grep -q 'dvc cache dir --local' "$SB/$1.log" 2>/dev/null
+}
+status_noninteractive() {
+    grep 'dvc status --json' "$SB/$1.log" 2>/dev/null |
+        grep -q 'gni=SET|stdin=/dev/null'
 }
 
 # S1: clean + complete, non-disposable -> skip restore, pub get runs.
@@ -216,6 +254,62 @@ run_install s8
 [ "$RUN_RC" = 0 ] && pass "s8 rc=0 clean+complete with secret at entry" || fail "s8 rc" "rc=$RUN_RC out=$(cat "$SB/s8.out" "$SB/s8.err")"
 no_secret_env s8 && pass "s8 secret absent from every subprocess env" || fail "s8 secret env" "$(grep 'secret=SET' "$SB/s8.log")"
 secret_nowhere_in_argv s8 && pass "s8 secret absent from every argv" || fail "s8 secret argv" "$(log_text s8)"
+
+# S9: fresh bootstrap configures the shared cache before the first status.
+reset_knobs
+run_install s9
+[ "$RUN_RC" = 0 ] && pass "s9 rc=0 clean+complete" || fail "s9 rc" "rc=$RUN_RC out=$(cat "$SB/s9.out" "$SB/s9.err")"
+shared_cache_configured && pass "s9 shared cache configured" || fail "s9 shared cache" "$(cat "$SB/repo/.dvc/config.local" 2>/dev/null)"
+cache_config_before_status s9 && pass "s9 cache configured before status" || fail "s9 cache order" "$(log_text s9)"
+
+# S10: an existing explicit cache.dir is preserved and not overwritten.
+reset_knobs
+printf '[cache]\n    dir = /tmp/custom-cache\n' > "$SB/repo/.dvc/config.local"
+cp "$SB/repo/.dvc/config.local" "$SB/expected-config.local"
+run_install s10
+[ "$RUN_RC" = 0 ] && pass "s10 rc=0 existing cache config" || fail "s10 rc" "rc=$RUN_RC out=$(cat "$SB/s10.out" "$SB/s10.err")"
+custom_cache_preserved && pass "s10 existing cache.dir preserved" || fail "s10 cache preserved" "$(cat "$SB/repo/.dvc/config.local" 2>/dev/null)"
+saw s10 "dvc config cache.dir" && pass "s10 existing cache.dir inspected" || fail "s10 cache read" "$(log_text s10)"
+no_cache_dir_write s10 && pass "s10 cache dir write skipped" || fail "s10 cache write" "$(log_text s10)"
+
+# S11: disposable + locally modified assets -> refuse overwrite, no restore.
+reset_knobs
+HOROLOGIUM_DISPOSABLE_WORKSPACE=1
+STUB_STATUS='{"images":{"modified":["assets/images/dummy.png"]}}'
+run_install s11
+[ "$RUN_RC" != 0 ] && pass "s11 rc!=0 disposable modified" || fail "s11 rc" "rc=0"
+out_has s11 "Refusing to overwrite" && pass "s11 overwrite refusal logged" || fail "s11 refusal" "$(cat "$SB/s11.out" "$SB/s11.err")"
+saw s11 "dvc checkout" && fail "s11 checkout" "ran despite local modifications" || pass "s11 checkout not run"
+saw s11 "dvc pull" && fail "s11 pull" "ran despite local modifications" || pass "s11 pull not run"
+saw s11 "argv=pub get" && fail "s11 pubget" "ran despite failure" || pass "s11 pub get not run"
+
+# S12: invocation outside the repository root still bootstraps the repo.
+reset_knobs
+run_install s12 "$SB"
+[ "$RUN_RC" = 0 ] && pass "s12 rc=0 outside root" || fail "s12 rc" "rc=$RUN_RC out=$(cat "$SB/s12.out" "$SB/s12.err")"
+out_has s12 "Assets already hydrated" && pass "s12 asset check ran" || fail "s12 asset check" "$(cat "$SB/s12.out" "$SB/s12.err")"
+saw s12 "dvc status --json" && pass "s12 dvc status ran" || fail "s12 status" "$(log_text s12)"
+
+# S13: no assets/*.dvc pointers is an error, not a vacuously complete set.
+reset_knobs
+mv "$SB/repo/assets/images.dvc" "$SB/images.dvc.backup"
+mv "$SB/repo/assets/audio.dvc" "$SB/audio.dvc.backup"
+run_install s13
+mv "$SB/images.dvc.backup" "$SB/repo/assets/images.dvc"
+mv "$SB/audio.dvc.backup" "$SB/repo/assets/audio.dvc"
+[ "$RUN_RC" != 0 ] && pass "s13 rc!=0 no dvc pointers" || fail "s13 rc" "rc=0"
+out_has s13 "no DVC pointer files" && pass "s13 missing pointers logged" || fail "s13 missing pointers" "$(cat "$SB/s13.out" "$SB/s13.err")"
+saw s13 "argv=pub get" && fail "s13 pubget" "ran despite missing pointers" || pass "s13 pub get not run"
+
+# S14: status failure keeps stderr diagnostics and DVC runs non-interactively.
+reset_knobs
+STUB_STATUS_RC=7
+STUB_STATUS_STDERR='stubbed uv resolution diagnostic'
+run_install s14 < <(printf 'stdin-probe\n')
+[ "$RUN_RC" != 0 ] && pass "s14 rc!=0 status failure" || fail "s14 rc" "rc=0"
+out_has s14 "stubbed uv resolution diagnostic" && pass "s14 stderr diagnostic preserved" || fail "s14 diagnostic" "$(cat "$SB/s14.out" "$SB/s14.err")"
+status_noninteractive s14 && pass "s14 status noninteractive" || fail "s14 noninteractive" "$(log_text s14)"
+saw s14 "argv=pub get" && fail "s14 pubget" "ran despite status failure" || pass "s14 pub get not run"
 
 if [ "$FAIL" = 0 ]; then
     echo "OK: all install bootstrap cases passed"

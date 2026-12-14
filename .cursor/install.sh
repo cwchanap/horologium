@@ -3,6 +3,9 @@
 # Installs the CI-pinned Flutter SDK (if missing) and resolves dependencies.
 set -euo pipefail
 
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
 # Scope the Viewer secret to the restore_assets.sh viewer invocation only:
 # capture the injected value in a non-exported variable and unset the
 # exported name before any child process (installer download, Flutter
@@ -23,6 +26,10 @@ UV_BIN_DIR="${HOME}/.local/bin"
 DVC_CMD=(uv run --no-project --python 3.12 --with-requirements requirements-dvc.txt dvc)
 
 log() { printf '[install] %s\n' "$*"; }
+
+dvc_run() {
+  env GDRIVE_NON_INTERACTIVE=1 "${DVC_CMD[@]}" "$@" </dev/null
+}
 
 install_uv() {
   export PATH="${UV_BIN_DIR}:${PATH}"
@@ -60,24 +67,32 @@ provision_dvc() {
   fi
   log "Provisioning Python 3.12 + pinned DVC requirements..."
   uv python install 3.12 >/dev/null
-  local dvc_version
-  dvc_version="$("${DVC_CMD[@]}" --version)"
+  local dvc_version cache_dir
+  dvc_version="$(dvc_run --version)"
   log "DVC warm-up done: ${dvc_version}"
+  cache_dir="$(dvc_run config cache.dir)"
+  if [ -z "${cache_dir}" ]; then
+    dvc_run cache dir --local "${HOME}/.cache/horologium/dvc"
+    log "Configured shared DVC cache: ${HOME}/.cache/horologium/dvc"
+  else
+    log "Using configured DVC cache: ${cache_dir}"
+  fi
 }
 
 # Pointer set complete = every committed assets/*.dvc out directory exists
 # and is non-empty.
 assets_complete() {
-  local ptr out
+  local ptr out found=0
   for ptr in assets/*.dvc; do
     [ -e "${ptr}" ] || continue
+    found=1
     out="$(sed -n 's/^[[:space:]]*path:[[:space:]]*//p' "${ptr}" | head -n 1)"
     if [ -z "${out}" ] || [ ! -d "assets/${out}" ] ||
       [ -z "$(find "assets/${out}" -type f -print -quit 2>/dev/null)" ]; then
       return 1
     fi
   done
-  return 0
+  [ "${found}" -eq 1 ]
 }
 
 # Hydrate DVC-tracked assets before `flutter pub get`, delegating to the
@@ -92,16 +107,34 @@ bootstrap_assets() {
     log "tool/restore_assets.sh not present; skipping asset hydration"
     return
   fi
-  local status_out compact
-  if ! status_out="$("${DVC_CMD[@]}" status --json 2>/dev/null)"; then
-    log "ERROR: dvc status failed; refusing to guess workspace state. Inspect manually."
+  if ! compgen -G 'assets/*.dvc' >/dev/null; then
+    log "ERROR: no DVC pointer files under assets/; refusing to guess workspace state."
     exit 1
   fi
+  local status_out compact status_err
+  status_err="$(mktemp)"
+  if ! status_out="$(dvc_run status --json 2>"${status_err}")"; then
+    log "ERROR: dvc status failed; refusing to guess workspace state. Inspect manually."
+    if [ -s "${status_err}" ]; then
+      log "dvc status stderr: $(cat "${status_err}")"
+    fi
+    rm -f "${status_err}"
+    exit 1
+  fi
+  rm -f "${status_err}"
   compact="$(printf '%s' "${status_out}" | tr -d '[:space:]')"
   if [ "${compact}" = '{}' ] && assets_complete; then
     log "Assets already hydrated (dvc status clean); skipping restore."
     return
   fi
+  case "${status_out}" in
+    *'"modified"'*)
+      log "ERROR: dvc status reports locally modified assets: ${status_out}"
+      log "Refusing to overwrite local state. Inspect first:"
+      log "  ${DVC_CMD[*]} status"
+      exit 1
+      ;;
+  esac
   if [ "${HOROLOGIUM_DISPOSABLE_WORKSPACE:-}" != "1" ]; then
     if assets_complete; then
       log "ERROR: dvc status not clean: ${status_out}"
