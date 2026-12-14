@@ -8,6 +8,7 @@ set -euo pipefail
 # exported name before any child process (installer download, Flutter
 # setup, provisioning, status check, pub get) can inherit it.
 GDRIVE_VIEWER_SECRET="${GDRIVE_CREDENTIALS_DATA:-}"
+export -n GDRIVE_VIEWER_SECRET
 unset GDRIVE_CREDENTIALS_DATA
 
 FLUTTER_VERSION="3.47.4"
@@ -33,37 +34,21 @@ install_uv() {
       return
     fi
     log "uv ${installed} already present but pinned is ${UV_VERSION}; installing pinned version..."
-  else
-    log "Installing uv via the official installer..."
-    curl -LsSf https://astral.sh/uv/install.sh | UV_NO_MODIFY_PATH=1 sh >/dev/null
-    command -v uv >/dev/null 2>&1 || {
-      log "uv install failed: uv is not on PATH"
-      exit 1
-    }
-    installed="$(uv --version | awk '{print $2}')"
-    if [ "${installed}" != "${UV_VERSION}" ]; then
-      log "Installer provided uv ${installed}; installing pinned ${UV_VERSION}..."
-    fi
   fi
-  # The astral.sh installer always installs its latest release, so pin down
-  # to UV_VERSION with the same official release tarball it downloads from.
+  # Versioned installer + pinned dir: no latest-installer churn, no manual
+  # tarball, and XDG_BIN_HOME cannot divert the install off PATH.
+  log "Installing uv ${UV_VERSION} via the versioned official installer..."
+  curl -LsSf "https://astral.sh/uv/${UV_VERSION}/install.sh" |
+    UV_INSTALL_DIR="${UV_BIN_DIR}" UV_NO_MODIFY_PATH=1 sh >/dev/null
+  hash -r 2>/dev/null || true
+  command -v uv >/dev/null 2>&1 || {
+    log "uv install failed: uv is not on PATH"
+    exit 1
+  }
+  installed="$(uv --version | awk '{print $2}')"
   if [ "${installed}" != "${UV_VERSION}" ]; then
-    local arch tmp
-    case "$(uname -m)" in
-      x86_64) arch="x86_64" ;;
-      aarch64 | arm64) arch="aarch64" ;;
-      *)
-        log "unsupported architecture $(uname -m) for pinned uv ${UV_VERSION}"
-        exit 1
-        ;;
-    esac
-    tmp="$(mktemp -d)"
-    curl -fsSL -o "${tmp}/uv.tar.gz" \
-      "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-${arch}-unknown-linux-gnu.tar.gz"
-    tar xf "${tmp}/uv.tar.gz" -C "${tmp}"
-    mkdir -p "${UV_BIN_DIR}"
-    install -m 0755 "${tmp}/uv-${arch}-unknown-linux-gnu/uv" "${UV_BIN_DIR}/uv"
-    rm -rf "${tmp}"
+    log "uv install failed: got ${installed}, want ${UV_VERSION}"
+    exit 1
   fi
   log "uv ready: $(uv --version)"
 }
@@ -177,12 +162,12 @@ git config --global --add safe.directory "$(pwd)" || true
 # `flutter test --platform chrome`.
 PROFILE_SNIPPET="/etc/profile.d/flutter.sh"
 {
-  echo 'export PATH="/opt/flutter/bin:$PATH"'
+  echo "export PATH=\"${UV_BIN_DIR}:/opt/flutter/bin:\$PATH\""
   if [ -x /usr/local/bin/google-chrome ]; then
     echo 'export CHROME_EXECUTABLE=/usr/local/bin/google-chrome'
   fi
 } | sudo tee "${PROFILE_SNIPPET}" >/dev/null || {
-  grep -q '/opt/flutter/bin' "${HOME}/.bashrc" || echo 'export PATH="/opt/flutter/bin:$PATH"' >>"${HOME}/.bashrc"
+  grep -qF "${UV_BIN_DIR}" "${HOME}/.bashrc" || echo "export PATH=\"${UV_BIN_DIR}:/opt/flutter/bin:\$PATH\"" >>"${HOME}/.bashrc"
 }
 
 flutter config --no-analytics >/dev/null 2>&1 || true

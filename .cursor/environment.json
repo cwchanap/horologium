@@ -1,6 +1,6 @@
 {
   "name": "Horologium (Flutter)",
-  "install": "bash .cursor/install.sh",
+  "install": "HOROLOGIUM_DISPOSABLE_WORKSPACE=1 bash .cursor/install.sh",
   "terminals": [
     {
       "name": "flutter-web",
