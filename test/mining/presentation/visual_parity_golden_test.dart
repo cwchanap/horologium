@@ -278,9 +278,10 @@ Future<void> _pumpMineSite(
   ),
 );
 
-/// Scrolls scene [row] to the bottom edge of the fixed top chrome, so the
-/// deposit and its below-rig row stay clear of cash/cargo/Back/rail.
-Future<void> _frameSceneRow(WidgetTester tester, int row) async {
+/// Scrolls scene [row] — fractional rows frame partway into a cell — to the
+/// bottom edge of the fixed top chrome, so the deposit and its below-rig row
+/// stay clear of cash/cargo/Back/rail.
+Future<void> _frameSceneRow(WidgetTester tester, num row) async {
   final scrollable = find
       .descendant(
         of: find.byKey(const Key('mining-grid-scroll')),
@@ -517,7 +518,11 @@ void main() {
       }),
       content: _finiteContent,
     );
-    await _frameSceneRow(tester, _seamA.y);
+    // Framed 0.65 cells below the plain seam row so the rig row lands
+    // between the compact rail's painted disc row (bottom 273) and the
+    // navigation toolbar (top 332): the working rig and its damage labels
+    // stay fully visible and clear of both.
+    await _frameSceneRow(tester, _seamA.y - 0.65);
     _expectReadoutsClearOfFixedChrome(tester, const Size(874, 402));
     await _pumpMineSite(
       tester,
@@ -544,6 +549,10 @@ void main() {
     );
     expect(find.text('-10'), findsWidgets);
     expect(find.text('-20'), findsWidgets);
+    final railMarkers = [
+      for (final band in MiningBand.values)
+        tester.getRect(find.byKey(Key('mining-depth-disc-${band.name}'))),
+    ];
     for (final (deposit, cells) in [
       (_seamA, [_cellBelow(_landing, _seamA, 0)]),
       (
@@ -565,6 +574,13 @@ void main() {
           isFalse,
           reason: 'damage $label must not cross HP $hp',
         );
+        for (final marker in railMarkers) {
+          expect(
+            label.overlaps(marker),
+            isFalse,
+            reason: 'damage $label must not cross rail marker $marker',
+          );
+        }
       }
     }
     await expectLater(
