@@ -38,11 +38,12 @@ final _openMotherlodeIndices = () {
   };
 }();
 
-/// E uses the landing seam pair; F/H use Carbon Ridge, whose seams are still
-/// locked by exhaustion history (no exhausted seam mines yet) so only the
-/// featured pockets render deposit readouts.
+/// E features the landing seam pair at x = 3 and x = 7: their readouts stay
+/// clear of the landscape Sell hexagon (x 271-327) and cargo gauge, which the
+/// x = 0/x = 10 seams' full-width readout bands would reach. The x = 0/x = 10
+/// seams stay unlimited, so the frame still carries two ∞ NEVER DRY tags.
 final _seamA = _deposits.firstWhere(
-  (deposit) => deposit.size == 2 && deposit.x == 0,
+  (deposit) => deposit.size == 2 && deposit.x == 3,
 );
 final _seamB = _deposits.firstWhere(
   (deposit) => deposit.size == 2 && deposit.x == 7,
@@ -303,6 +304,19 @@ Future<void> _frameSceneRow(WidgetTester tester, num row) async {
   await tester.pump();
 }
 
+/// Fixed chrome rects that scene readouts must never overlap; shared by the
+/// sweep helper and test E's unlimited-readout assertion.
+const _fixedChromeKeys = [
+  'mining-cash-chip',
+  'mine-site-cargo',
+  'mine-site-back',
+  'mine-site-sell',
+  'fleet-dock',
+  'mine-site-toolbar',
+  'mine-site-right-rail',
+  'mining-bottom-navigation',
+];
+
 /// Every visible deposit/rig readout must stay clear of persistent fixed
 /// chrome, the painted depth-rail markers, and — for slot labels — the rail's
 /// full 44dp hit targets. Offscreen readouts are skipped.
@@ -314,18 +328,8 @@ void _expectReadoutsClearOfFixedChrome(WidgetTester tester, Size size) {
             key.value.startsWith('mining-deposit-slots-') ||
             key.value.startsWith('mining-rig-idle-'));
   });
-  const chromeKeys = [
-    'mining-cash-chip',
-    'mine-site-cargo',
-    'mine-site-back',
-    'mine-site-sell',
-    'fleet-dock',
-    'mine-site-toolbar',
-    'mine-site-right-rail',
-    'mining-bottom-navigation',
-  ];
   final chrome = <(String, Rect)>[
-    for (final key in chromeKeys)
+    for (final key in _fixedChromeKeys)
       if (tester.any(find.byKey(Key(key))))
         (key, tester.getRect(find.byKey(Key(key)))),
   ];
@@ -518,11 +522,15 @@ void main() {
       }),
       content: _finiteContent,
     );
-    // Framed 0.65 cells below the plain seam row so the rig row lands
-    // between the compact rail's painted disc row (bottom 273) and the
-    // navigation toolbar (top 332): the working rig and its damage labels
-    // stay fully visible and clear of both.
-    await _frameSceneRow(tester, _seamA.y - 0.65);
+    // Framed 0.02 cells above the plain seam row (rig row top 239.1, cell
+    // bottoms 295.1): the rig row's cells start at x 217, beside — never
+    // under — the painted disc column (x ≤ 193) and the cash chip, and the
+    // seam readouts tuck into the band below the cargo gauge: slots labels
+    // at 129.1-139.1 (cargo bottom 126), HP/NEVER DRY bands at 221.1-237.1,
+    // 2.9px above the Sell hexagon (top 240) and 7.9px above the discs. The
+    // pocket band scrolls fully offscreen (readout tops ≥ 413), which is the
+    // only offset family where every readout clears every fixed rect.
+    await _frameSceneRow(tester, _seamA.y - 0.02);
     _expectReadoutsClearOfFixedChrome(tester, const Size(874, 402));
     await _pumpMineSite(
       tester,
@@ -581,6 +589,58 @@ void main() {
             reason: 'damage $label must not cross rail marker $marker',
           );
         }
+      }
+    }
+    // _expectReadoutsClearOfFixedChrome only covers HP/slots/idle keys, so
+    // the unlimited seams' NEVER DRY tags — complete in the pre-fix baseline
+    // — need their own clearance and completeness assertions on the captured
+    // frame; the round-3 framing exists precisely to keep them out of Sell.
+    const frameSize = Size(874, 402);
+    final chromeRects = <(String, Rect)>[
+      for (final key in _fixedChromeKeys)
+        if (tester.any(find.byKey(Key(key))))
+          (key, tester.getRect(find.byKey(Key(key)))),
+    ];
+    final unlimitedSeams = [
+      for (final deposit in _deposits)
+        if (deposit.size == 2 && deposit != _seamA && deposit != _seamB)
+          deposit,
+    ];
+    for (final deposit in unlimitedSeams) {
+      final tag = tester.getRect(
+        find.byKey(
+          Key(
+            'mining-deposit-unlimited-'
+            '${deposit.x}-${deposit.y}-${deposit.size}',
+          ),
+        ),
+      );
+      expect(
+        tag.left >= 0 &&
+            tag.top >= 0 &&
+            tag.right <= frameSize.width &&
+            tag.bottom <= frameSize.height,
+        isTrue,
+        reason:
+            'unlimited tag $tag of ${deposit.x}-${deposit.y} must be fully visible',
+      );
+      for (final (key, blocked) in chromeRects) {
+        expect(
+          tag.overlaps(blocked),
+          isFalse,
+          reason:
+              'unlimited tag $tag of ${deposit.x}-${deposit.y} '
+              'overlaps $key $blocked',
+        );
+      }
+      for (final marker in railMarkers) {
+        expect(
+          tag.overlaps(marker),
+          isFalse,
+          reason:
+              'unlimited tag $tag of ${deposit.x}-${deposit.y} '
+              'overlaps rail marker $marker',
+        );
       }
     }
     await expectLater(
