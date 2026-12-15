@@ -561,6 +561,45 @@ void main() {
       for (final band in MiningBand.values)
         tester.getRect(find.byKey(Key('mining-depth-disc-${band.name}'))),
     ];
+    const frameSize = Size(874, 402);
+    final chromeRects = <(String, Rect)>[
+      for (final key in _fixedChromeKeys)
+        if (tester.any(find.byKey(Key(key))))
+          (key, tester.getRect(find.byKey(Key(key)))),
+    ];
+    // Featured-seam readouts, damage labels and painted rig chips must be
+    // completely inside the frame and clear of every fixed chrome rect and
+    // painted marker — stricter than _expectReadoutsClearOfFixedChrome, which
+    // skips fully offscreen readouts and never sees chips or damage labels.
+    void expectFrameClear(Rect rect, String name) {
+      expect(
+        rect.left >= 0 &&
+            rect.top >= 0 &&
+            rect.right <= frameSize.width &&
+            rect.bottom <= frameSize.height,
+        isTrue,
+        reason: '$name $rect must be fully inside $frameSize',
+      );
+      for (final (key, blocked) in chromeRects) {
+        expect(
+          rect.overlaps(blocked),
+          isFalse,
+          reason: '$name $rect overlaps $key $blocked',
+        );
+      }
+      for (final marker in railMarkers) {
+        expect(
+          rect.overlaps(marker),
+          isFalse,
+          reason: '$name $rect overlaps rail marker $marker',
+        );
+      }
+    }
+
+    final surface = tester.getRect(
+      find.byKey(const Key('mining-grid-surface')),
+    );
+    final rigCellSize = surface.height / MiningContentRegistry.mineGridHeight;
     for (final (deposit, cells) in [
       (_seamA, [_cellBelow(_landing, _seamA, 0)]),
       (
@@ -568,15 +607,26 @@ void main() {
         [_cellBelow(_landing, _seamB, 0), _cellBelow(_landing, _seamB, 1)],
       ),
     ]) {
+      final slots = tester.getRect(
+        find.byKey(
+          Key('mining-deposit-slots-${deposit.x}-${deposit.y}-${deposit.size}'),
+        ),
+      );
+      expectFrameClear(
+        slots,
+        'slots readout of seam ${deposit.x}-${deposit.y}',
+      );
       final hp = tester.getRect(
         find.byKey(
           Key('mining-deposit-hp-${deposit.x}-${deposit.y}-${deposit.size}'),
         ),
       );
+      expectFrameClear(hp, 'HP readout of seam ${deposit.x}-${deposit.y}');
       for (final cell in cells) {
         final label = tester.getRect(
           find.byKey(Key('landing-basin-damage-${cell.x}-${cell.y}')),
         );
+        expectFrameClear(label, 'damage label ${cell.x}-${cell.y}');
         expect(
           label.overlaps(hp),
           isFalse,
@@ -589,18 +639,34 @@ void main() {
             reason: 'damage $label must not cross rail marker $marker',
           );
         }
+        final wrapper = tester.getRect(
+          find.byKey(Key('mining-rig-chip-${cell.x}-${cell.y}')),
+        );
+        // Measure the painted tier chip, not the transparent full-cell
+        // wrapper the FittedBox centers it in.
+        final chip = tester.getRect(
+          find.descendant(
+            of: find.byKey(Key('mining-rig-chip-${cell.x}-${cell.y}')),
+            matching: find.byWidgetPredicate(
+              (widget) => widget is Container && widget.decoration != null,
+            ),
+          ),
+        );
+        expectFrameClear(chip, 'tier chip of rig cell ${cell.x}-${cell.y}');
+        final cellRect = wrapper.topLeft & Size(rigCellSize, rigCellSize);
+        for (final marker in railMarkers) {
+          expect(
+            cellRect.overlaps(marker),
+            isFalse,
+            reason: 'rig cell $cellRect must not cross rail marker $marker',
+          );
+        }
       }
     }
     // _expectReadoutsClearOfFixedChrome only covers HP/slots/idle keys, so
     // the unlimited seams' NEVER DRY tags — complete in the pre-fix baseline
     // — need their own clearance and completeness assertions on the captured
     // frame; the round-3 framing exists precisely to keep them out of Sell.
-    const frameSize = Size(874, 402);
-    final chromeRects = <(String, Rect)>[
-      for (final key in _fixedChromeKeys)
-        if (tester.any(find.byKey(Key(key))))
-          (key, tester.getRect(find.byKey(Key(key)))),
-    ];
     final unlimitedSeams = [
       for (final deposit in _deposits)
         if (deposit.size == 2 && deposit != _seamA && deposit != _seamB)
