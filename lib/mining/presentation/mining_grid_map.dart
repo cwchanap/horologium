@@ -564,8 +564,12 @@ class _MiningGridMapState extends State<MiningGridMap> {
   /// the nearest clamped scroll offset whose placement centres clear the upper
   /// chrome and the actual depth-rail target rectangles. Bottom clearance and
   /// rows visible in that frame are hard constraints: when no rail-clear
-  /// offset satisfies them, the jump keeps the bottom-safe frame instead of
-  /// hiding a placement row or putting a placement tap on Sell.
+  /// offset satisfies them, the jump prefers the bottom-safe offset whose
+  /// framed centres still clear the actionable upper chrome (Back, HUD,
+  /// drop-blockers) — a rail-covered centre is acceptable at that one offset
+  /// because the cell stays reachable at another — and only when even that is
+  /// impossible keeps the bottom-safe frame instead of hiding a placement row
+  /// or putting a placement tap on Sell.
   void _scrollToBand(MiningBand band, {required bool animate}) {
     if (!_scrollController.hasClients) return;
     final position = _scrollController.position;
@@ -592,13 +596,12 @@ class _MiningGridMapState extends State<MiningGridMap> {
     final railRects = mapBox is RenderBox && mapBox.hasSize
         ? _measuredHitRects(_railHitKeys.values, mapBox).toList()
         : const <Rect>[];
-    final hitRects = [
+    final chromeRects = [
       if (widget.upperHudHitRect != null) widget.upperHudHitRect!,
-      if (mapBox is RenderBox && mapBox.hasSize) ...[
+      if (mapBox is RenderBox && mapBox.hasSize)
         ..._measuredHitRects(widget.hudHitKeys, mapBox),
-        ...railRects,
-      ],
     ];
+    final hitRects = [...chromeRects, ...railRects];
     if (open && hitRects.isNotEmpty) {
       final centers = <Offset>[];
       for (final deposit in _depositsIn(band)) {
@@ -614,18 +617,29 @@ class _MiningGridMapState extends State<MiningGridMap> {
         }
       }
       final collisions = <({double start, double end})>[];
+      final chromeCollisions = <({double start, double end})>[];
       for (final center in centers) {
-        for (final hitRect in hitRects) {
-          if (center.dx < hitRect.left || center.dx >= hitRect.right) {
-            continue;
+        void addCollisions(Iterable<Rect> rects, {required bool chrome}) {
+          for (final hitRect in rects) {
+            if (center.dx < hitRect.left || center.dx >= hitRect.right) {
+              continue;
+            }
+            final collision = (
+              start: center.dy - hitRect.bottom,
+              end: center.dy - hitRect.top + 1,
+            );
+            collisions.add(collision);
+            if (chrome) chromeCollisions.add(collision);
           }
-          collisions.add((
-            start: center.dy - hitRect.bottom,
-            end: center.dy - hitRect.top + 1,
-          ));
         }
+
+        addCollisions(chromeRects, chrome: true);
+        addCollisions(railRects, chrome: false);
       }
       bool clearsCollisions(double value) => collisions.every(
+        (collision) => value <= collision.start || value >= collision.end,
+      );
+      bool clearsChromeCollisions(double value) => chromeCollisions.every(
         (collision) => value <= collision.start || value >= collision.end,
       );
       final preferredTarget = target;
@@ -674,10 +688,41 @@ class _MiningGridMapState extends State<MiningGridMap> {
               : best,
         );
       } else {
-        // No collision-free offset can keep the bottom-safe rows visible;
-        // preserve that usable frame and let the player scroll manually
-        // around any remaining chrome overlap.
-        target = preferredFrameTarget;
+        // No collision-free offset can keep the bottom-safe rows visible.
+        // The rail is reachable at another offset, so prefer the candidate
+        // that still keeps every framed cell centre clear of the actionable
+        // upper chrome (Back, HUD, drop-blockers) over restoring a frame
+        // that parks a placement tap on Back; only when even that is
+        // impossible does the jump preserve the bottom-safe frame and let
+        // the player scroll manually around any remaining chrome overlap.
+        final chromeClearCandidates =
+            <double>{
+              0,
+              maxTarget,
+              preferredTarget,
+              for (final collision in collisions) ...[
+                collision.start,
+                collision.end,
+              ],
+            }
+                .map((value) => value.clamp(0.0, maxTarget).toDouble())
+                .where(
+                  (value) =>
+                      clearsChromeCollisions(value) &&
+                      keepsPlacementFrame(value),
+                )
+                .toList();
+        if (chromeClearCandidates.isNotEmpty) {
+          target = chromeClearCandidates.reduce(
+            (best, value) =>
+                (value - preferredFrameTarget).abs() <=
+                    (best - preferredFrameTarget).abs()
+                ? value
+                : best,
+          );
+        } else {
+          target = preferredFrameTarget;
+        }
       }
     }
     final clampedTarget = target.clamp(0.0, maxTarget).toDouble();
@@ -2060,11 +2105,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
     ({double left, double top})? slide;
     if (chosen == null) {
       bool clearsMarkersAt(double left, double top) =>
-          railGeometry.targets.every(
-            (target) => !target.marker.overlaps(
-              Rect.fromLTWH(left, top, labelWidth, labelHeight),
-            ),
-          );
+          !overlapsMarkerAt(left, top);
       final slideCandidates = <({double left, double top})>[
         for (final left in [labelLeft, labelRight])
           for (final top in {
@@ -2088,7 +2129,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
                 (b.top - labelTop).abs(),
               );
               if (byDistance != 0) return byDistance;
-              return a.left == labelLeft ? -1 : 1;
+              return a.left.compareTo(b.left);
             });
       slide = clearSlides.firstOrNull;
       if (slide != null) {
@@ -2150,10 +2191,9 @@ class _MiningGridMapState extends State<MiningGridMap> {
       );
       return !rigRect.overlaps(rect);
     });
-    bool blockClears(double topScreen) {
-      final rect = blockRect(topScreen);
-      return clearsSlot(rect) && clearsMarkers(rect) && clearsRigs(rect);
-    }
+    bool blockClearsRect(Rect rect) =>
+        clearsSlot(rect) && clearsMarkers(rect) && clearsRigs(rect);
+    bool blockClears(double topScreen) => blockClearsRect(blockRect(topScreen));
 
     final currentTopScreen = blockAtTop
         ? innerTopScreen
@@ -2220,21 +2260,21 @@ class _MiningGridMapState extends State<MiningGridMap> {
           } else {
             // Very short deposits (1x1) cannot fit the block between the slot
             // and a horizontal marker row. Use the free row just above or
-            // below the deposit, but only when no rig occupies any cell under
-            // the block; this keeps the tier/IDLE chips clear. The block may
-            // slide within that row, so a disc just past the deposit edge
-            // cannot clip it.
-            bool rowHasRig(int row) => widget.view.rigs.any(
-              (rig) =>
-                  rig.placement.cell.y == row &&
-                  rig.placement.cell.x >= definition.x &&
-                  rig.placement.cell.x < definition.x + definition.size,
-            );
+            // below the deposit: the block may slide within that row and
+            // narrow to the free span beside an obstruction, staying inside
+            // the padded footprint plus the capped one-cell gutter on either
+            // screen side. The block still never covers a rig cell (so the
+            // tier/IDLE chips stay clear), a neighbouring deposit, the slot
+            // label or a painted marker, and a rig or disc at one edge can
+            // no longer force the blocked fall-through.
             final rowSpan = miningGridCellSize * scale;
-            double? clearTopInRow(int row, double rowTop, double fallbackTop) {
-              if (row < 0 ||
-                  row >= widget.view.definition.gridHeight ||
-                  rowHasRig(row)) {
+            final viewportWidth = _sceneLeft + miningGridSceneWidth * scale;
+            ({double left, double top, double width})? clearPlacementInRow(
+              int row,
+              double rowTop,
+              double fallbackTop,
+            ) {
+              if (row < 0 || row >= widget.view.definition.gridHeight) {
                 return null;
               }
               final rowMin = rowTop + _depositChromePadding.top * scale;
@@ -2244,18 +2284,78 @@ class _MiningGridMapState extends State<MiningGridMap> {
                   _depositChromePadding.bottom * scale -
                   blockHeight * scale;
               if (rowMax < rowMin) return null;
-              final candidates = <double>{
+              final spanLeft = math.max(0.0, innerLeft - rowSpan);
+              final spanRight = math.min(
+                viewportWidth,
+                innerLeft + innerWidthScreen + rowSpan,
+              );
+              // Rigs and neighbouring deposits crossing this row bound the
+              // horizontal candidates: each edge yields a placement flush
+              // against its free side, narrowed to the free span when the
+              // side leaves less room than the full block.
+              final obstructions =
+                  [
+                    for (final rig in widget.view.rigs)
+                      if (rig.placement.cell.y == row)
+                        Rect.fromLTWH(
+                          _sceneLeft + rig.placement.cell.x * rowSpan,
+                          rowTop,
+                          rowSpan,
+                          rowSpan,
+                        ),
+                    for (final other in widget.view.deposits)
+                      if (other.definition != definition)
+                        Rect.fromLTWH(
+                          _sceneLeft +
+                              other.definition.x * miningGridCellSize * scale,
+                          widget.viewportInsets.top -
+                              scroll +
+                              other.definition.y * miningGridCellSize * scale,
+                          other.definition.size * miningGridCellSize * scale,
+                          other.definition.size * miningGridCellSize * scale,
+                        ),
+                  ]
+                      .where(
+                        (rect) =>
+                            rect.bottom > rowMin &&
+                            rect.top < rowTop + rowSpan &&
+                            rect.right > spanLeft &&
+                            rect.left < spanRight,
+                      )
+                      .toList();
+              final placements = <({double left, double width})>[
+                (left: innerLeft, width: innerWidthScreen),
+                for (final rect in obstructions) ...[
+                  if (rect.right < spanRight)
+                    (
+                      left: rect.right,
+                      width: math.min(
+                        innerWidthScreen,
+                        spanRight - rect.right,
+                      ),
+                    ),
+                  if (rect.left > spanLeft)
+                    (
+                      left: math.max(spanLeft, rect.left - innerWidthScreen),
+                      width: math.min(
+                        innerWidthScreen,
+                        rect.left - spanLeft,
+                      ),
+                    ),
+                ],
+              ];
+              final tops = <double>{
                 fallbackTop.clamp(rowMin, rowMax).toDouble(),
                 rowMin,
                 rowMax,
               };
-              void add(double value) {
-                candidates.add(value.clamp(rowMin, rowMax).toDouble());
+              void addTop(double value) {
+                tops.add(value.clamp(rowMin, rowMax).toDouble());
               }
 
               for (final target in railGeometry.targets) {
-                add(target.marker.bottom + scale);
-                add(target.marker.top - scale - blockHeight * scale);
+                addTop(target.marker.bottom + scale);
+                addTop(target.marker.top - scale - blockHeight * scale);
               }
               bool clearsFixedChrome(double topScreen) {
                 final bottomScreen = topScreen + blockHeight * scale;
@@ -2266,41 +2366,71 @@ class _MiningGridMapState extends State<MiningGridMap> {
                             viewportHeight - widget.viewportInsets.bottom);
               }
 
-              final clearTops =
-                  candidates
-                      .where(
-                        (topScreen) =>
-                            clearsFixedChrome(topScreen) &&
-                            blockClears(topScreen),
-                      )
-                      .toList()
-                    ..sort(
-                      (a, b) => (a - preferredTop).abs().compareTo(
-                        (b - preferredTop).abs(),
-                      ),
+              ({double left, double top, double width})? best;
+              var bestDistance = double.infinity;
+              for (final placement in placements) {
+                if (placement.width <= 0) continue;
+                // The placement must not overlap any obstruction in this
+                // row; blockClearsRect re-checks rigs and markers at the
+                // exact candidate rect below.
+                final band = Rect.fromLTWH(
+                  placement.left,
+                  rowMin,
+                  placement.width,
+                  rowTop + rowSpan - rowMin,
+                );
+                if (obstructions.any((rect) => rect.overlaps(band))) continue;
+                for (final topScreen in tops) {
+                  if (!clearsFixedChrome(topScreen)) continue;
+                  final candidate = Rect.fromLTWH(
+                    placement.left,
+                    topScreen,
+                    placement.width,
+                    blockHeight * scale,
+                  );
+                  if (!blockClearsRect(candidate)) continue;
+                  final distance = (topScreen - preferredTop).abs();
+                  final better =
+                      distance < bestDistance ||
+                      (distance == bestDistance &&
+                          best != null &&
+                          placement.left < best.left);
+                  if (better) {
+                    best = (
+                      left: placement.left,
+                      top: topScreen,
+                      width: placement.width,
                     );
-              return clearTops.firstOrNull;
+                    bestDistance = distance;
+                  }
+                }
+              }
+              return best;
             }
 
             final outside =
-                <double>[
-                  ?clearTopInRow(
+                [
+                  ?clearPlacementInRow(
                     definition.y - 1,
                     cellScreenTop - rowSpan,
                     innerTopScreen - blockHeight * scale,
                   ),
-                  ?clearTopInRow(
+                  ?clearPlacementInRow(
                     definition.y + definition.size,
                     cellScreenTop + cellScreenHeight,
                     innerBottomScreen,
                   ),
-                ]..sort(
-                  (a, b) => (a - preferredTop).abs().compareTo(
-                    (b - preferredTop).abs(),
-                  ),
-                );
+                ]..sort((a, b) {
+                  final byDistance = (a.top - preferredTop)
+                      .abs()
+                      .compareTo((b.top - preferredTop).abs());
+                  if (byDistance != 0) return byDistance;
+                  return a.left.compareTo(b.left);
+                });
             if (outside.isNotEmpty) {
-              blockTop = (outside.first - innerTopScreen) / scale;
+              blockTop = (outside.first.top - innerTopScreen) / scale;
+              blockLeft = (outside.first.left - innerLeft) / scale;
+              blockWidth = outside.first.width / scale;
             }
           }
         }
