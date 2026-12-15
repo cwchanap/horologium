@@ -93,9 +93,10 @@ final _motherlodeHistory = openMotherlodeHistory(_landingDefinition);
 
 /// [openMotherlodeHistory] with the rightmost pocket (deposit 5, the
 /// rail-covered 1x1 at (11,20)) mined down to partial HP (working) or
-/// depleted onto its refill deadline (dry). Strictly valid with
-/// `commissioned: true`: every band keeps its two exhaustion marks, so all
-/// four bands stay open and all four rail markers active.
+/// depleted onto its refill deadline (dry) against the authored pocket max
+/// (600 on Homeworld). Strictly valid with `commissioned: true` on
+/// production content: every band keeps its two exhaustion marks on finite
+/// mines, so all four bands stay open and all four rail markers active.
 List<MineProgress> _rightPocketMines({required bool dry}) {
   final mines = openMotherlodeHistory(_landingDefinition);
   mines[_rightPocketIndex] = dry
@@ -104,7 +105,7 @@ List<MineProgress> _rightPocketMines({required bool dry}) {
           refillAtUtc: _start.add(const Duration(hours: 1)),
           everExhausted: true,
         )
-      : const MineProgress(remainingHp: 20);
+      : const MineProgress(remainingHp: 300);
   return mines;
 }
 
@@ -1015,6 +1016,23 @@ bool _hpSafePlacementExists(
           (
             left: math.max(spanLeft, rect.left - innerWidthScreen),
             width: math.min(innerWidthScreen, rect.left - spanLeft),
+          ),
+      ],
+      // The strip between a span edge and the painted marker row, narrowed
+      // like the in-footprint strip (same 30px floor).
+      for (final disc in discs) ...[
+        if (disc.left - 2 * scale - spanLeft >= 30)
+          (
+            left: spanLeft,
+            width: math.min(
+              innerWidthScreen,
+              disc.left - 2 * scale - spanLeft,
+            ),
+          ),
+        if (spanRight - disc.right >= 30)
+          (
+            left: disc.right,
+            width: math.min(innerWidthScreen, spanRight - disc.right),
           ),
       ],
     ];
@@ -3644,7 +3662,7 @@ void main() {
               rigs: const [MiningRigPlacement(tier: RigTier.t1, cell: rigCell)],
             ),
           );
-          final view = _siteView(state, content: _finiteContent);
+          final view = _siteView(state);
           expect(
             uniqueAdjacentDeposit(
               deposits: _landingDefinition.deposits,
@@ -3793,7 +3811,7 @@ void main() {
                 tester,
                 view: view,
                 size: sweepSize,
-                content: _finiteContent,
+                content: _content,
                 allowHitOverlap: true,
               );
             }
@@ -4050,7 +4068,7 @@ void main() {
             rigs: [MiningRigPlacement(tier: RigTier.t1, cell: rigCell)],
           ),
         );
-        final view = _siteView(state, content: _finiteContent);
+        final view = _siteView(state);
         final hpSuffix =
             '${_rightPocket.x}-${_rightPocket.y}-${_rightPocket.size}';
         final hpKey = Key('mining-deposit-hp-$hpSuffix');
@@ -4189,7 +4207,7 @@ void main() {
               tester,
               view: view,
               size: size,
-              content: _finiteContent,
+              content: _content,
               allowHitOverlap: true,
             );
           }
@@ -4384,7 +4402,7 @@ void main() {
             rigs: rigs,
           ),
         );
-        return _siteView(state, content: _finiteContent);
+        return _siteView(state);
       }
 
       Rect depositFootprint(MiningDepositDefinition deposit) {

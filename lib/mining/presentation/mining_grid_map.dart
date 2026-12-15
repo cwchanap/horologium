@@ -2269,6 +2269,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
             // no longer force the blocked fall-through.
             final rowSpan = miningGridCellSize * scale;
             final viewportWidth = _sceneLeft + miningGridSceneWidth * scale;
+            final footprintCenter = innerLeft + innerWidthScreen / 2;
             ({double left, double top, double width})? clearPlacementInRow(
               int row,
               double rowTop,
@@ -2343,6 +2344,26 @@ class _MiningGridMapState extends State<MiningGridMap> {
                       ),
                     ),
                 ],
+                // The strip between a span edge and the painted marker row,
+                // narrowed like the in-footprint strip (same 30px floor).
+                for (final target in railGeometry.targets) ...[
+                  if (target.marker.left - 2 * scale - spanLeft >= 30)
+                    (
+                      left: spanLeft,
+                      width: math.min(
+                        innerWidthScreen,
+                        target.marker.left - 2 * scale - spanLeft,
+                      ),
+                    ),
+                  if (spanRight - target.marker.right >= 30)
+                    (
+                      left: target.marker.right,
+                      width: math.min(
+                        innerWidthScreen,
+                        spanRight - target.marker.right,
+                      ),
+                    ),
+                ],
               ];
               final tops = <double>{
                 fallbackTop.clamp(rowMin, rowMax).toDouble(),
@@ -2390,11 +2411,14 @@ class _MiningGridMapState extends State<MiningGridMap> {
                   );
                   if (!blockClearsRect(candidate)) continue;
                   final distance = (topScreen - preferredTop).abs();
+                  final center = placement.left + placement.width / 2;
                   final better =
                       distance < bestDistance ||
                       (distance == bestDistance &&
                           best != null &&
-                          placement.left < best.left);
+                          (center - footprintCenter).abs() <
+                              (best.left + best.width / 2 - footprintCenter)
+                                  .abs());
                   if (better) {
                     best = (
                       left: placement.left,
@@ -2425,7 +2449,11 @@ class _MiningGridMapState extends State<MiningGridMap> {
                       .abs()
                       .compareTo((b.top - preferredTop).abs());
                   if (byDistance != 0) return byDistance;
-                  return a.left.compareTo(b.left);
+                  final centerA = a.left + a.width / 2;
+                  final centerB = b.left + b.width / 2;
+                  return (centerA - footprintCenter)
+                      .abs()
+                      .compareTo((centerB - footprintCenter).abs());
                 });
             if (outside.isNotEmpty) {
               blockTop = (outside.first.top - innerTopScreen) / scale;
