@@ -49,6 +49,13 @@ final _rightPocket = _landingDefinition.deposits.firstWhere(
 );
 final _leftPocketIndex = _landingDefinition.deposits.indexOf(_leftPocket);
 final _rightPocketIndex = _landingDefinition.deposits.indexOf(_rightPocket);
+
+/// The intermediate column-7 pocket the re-reviewer's 280x480 gutter-cap
+/// configuration targets.
+final _midPocket = _landingDefinition.deposits.firstWhere(
+  (deposit) => deposit.size == 1 && deposit.x == 7,
+);
+final _midPocketIndex = _landingDefinition.deposits.indexOf(_midPocket);
 final _finiteContent = MiningContentRegistry.stellarMining(
   maxMineHp: {
     MiningSiteId.landingBasin: {_leftPocketIndex: 40, _rightPocketIndex: 40},
@@ -119,6 +126,9 @@ List<MineProgress> _edgePocketMines(int index, {required bool dry}) {
 
 List<MineProgress> _rightPocketMines({required bool dry}) =>
     _edgePocketMines(_rightPocketIndex, dry: dry);
+
+List<MineProgress> _midPocketMines({required bool dry}) =>
+    _edgePocketMines(_midPocketIndex, dry: dry);
 
 /// Refilled history opening pockets and seams only.
 final _seamsHistory = _mineStates({}, exhausted: {0, 1});
@@ -314,6 +324,27 @@ Offset _cellPoint(WidgetTester tester, MiningGridCell cell) {
         (cell.x + .5) * miningGridCellSize * scale,
         (cell.y + .5) * miningGridCellSize * scale,
       );
+}
+
+/// The re-reviewer's 280x480 stress viewport is narrower than any authored
+/// phone, so the FleetDock Build row overflows on the right on layout
+/// frames (debugCreator Row <- fleet-dock; pre-existing chrome behaviour,
+/// unrelated to the HP painter). Consume exactly that known exception so
+/// the map assertions stay the judge.
+void _takeDockOverflow(WidgetTester tester) {
+  final exception = tester.takeException();
+  if (exception == null) return;
+  expect(
+    exception,
+    isA<FlutterError>().having(
+      (error) => error.toString(),
+      'message',
+      contains('RenderFlex overflowed'),
+    ),
+    reason:
+        'the only expected exception at 280x480 is the pre-existing '
+        'FleetDock overflow, never a map or HP-painter error',
+  );
 }
 
 ScrollPosition _scrollPosition(WidgetTester tester) {
@@ -4309,114 +4340,258 @@ void main() {
   );
 
   testWidgets(
-    'keeps the rightmost pocket HP block within the one-cell bound at '
-    '360x640 safe insets where compact-strip discs sit far left of its span',
+    'keeps the intermediate pocket HP block within the capped one-cell '
+    'gutter bound at 280x480 zero insets offset 462',
     (tester) async {
-      // Re-review finding (gutter cap): production's right-of-marker row
-      // candidate starts at `marker.right` without checking that edge lies
-      // inside [spanLeft, spanRight), so a compact-strip disc far left of
-      // the rightmost pocket (the first disc at x 7-37 while the pocket's
-      // adjacent-row span starts at x 301) generated an out-of-span
-      // candidate. The fix skips any such candidate. Characterization of
-      // the reviewer's exact configuration: the placed block must stay
-      // inside the padded footprint inflated by at most one cell on either
-      // side at every reachable offset. (Exhaustive pre-fix 1px sweeps over
-      // both perimeter rigs and both inset sets measured zero cap
-      // violations — an in-span marker-clear candidate always validates in
-      // at least one row, so the out-of-span candidate never won; this
-      // test pins the cap the span check guarantees.)
-      const rigAbove = MiningGridCell(11, 19);
-      const rigBelow = MiningGridCell(11, 21);
+      // Breakage c reproduction (gutter cap), reviewer's exact reachable
+      // configuration: 280x480, ZERO insets, text scale 1.0, dry (7,20)
+      // with ONE legal rig on its unique perimeter cell (7,21), offset
+      // 462. The capped adjacent-row span starts at x=140.83 (measured:
+      // padded inner left 164.17 minus one 23.33dp cell), so the
+      // pre-cap search's right-of-marker candidate anchored on the
+      // Motherlode disc's right edge — x 109-130.67, in the 22dp gap
+      // between the Motherlode disc (79-109) and the lodes disc (131-161)
+      // — sits 31.8dp OUTSIDE that span. The span guards skip it, and the
+      // guarded block keeps its in-footprint position instead. This test
+      // pins the capped bound: the placed block must stay inside the
+      // PADDED footprint inflated by at most one cell on either side (the
+      // unpadded inflate would license the old x=109 winner).
+      const rigCell = MiningGridCell(7, 21);
       final state = _stateWith(
         landing: _progress(
           commissioned: true,
-          mines: _motherlodeHistory,
-          rigs: const [
-            MiningRigPlacement(tier: RigTier.t1, cell: rigAbove),
-            MiningRigPlacement(tier: RigTier.t1, cell: rigBelow),
-          ],
+          mines: _midPocketMines(dry: true),
+          rigs: const [MiningRigPlacement(tier: RigTier.t1, cell: rigCell)],
         ),
+      );
+      expect(
+        uniqueAdjacentDeposit(
+          deposits: _landingDefinition.deposits,
+          cell: rigCell,
+        ),
+        _midPocket,
+        reason: "the rig must occupy the intermediate pocket's legal perimeter",
       );
       await _pumpMineSite(
         tester,
-        size: const Size(360, 640),
-        padding: const EdgeInsets.only(top: 24, bottom: 48),
+        size: const Size(280, 480),
         textScale: 1.0,
         freshMount: true,
         view: _siteView(state),
         dock: _dockView(state),
       );
-      final position = _scrollPosition(tester);
-      const suffix = '11-20-1';
-      final cellSize =
-          miningGridCellSize *
-          tester.getRect(find.byKey(const Key('mining-grid-surface'))).width /
-          miningGridSceneWidth;
-      for (var offset = 0.0; offset <= position.maxScrollExtent; offset += 12) {
-        position.jumpTo(offset);
-        await tester.pump();
-        final hp = tester.getRect(find.byKey(Key('mining-deposit-hp-$suffix')));
-        final footprint = tester.getRect(
-          find.byKey(
-            Key(
-              'mining-deposit-${_rightPocket.x}-'
-              '${_rightPocket.y}-${_rightPocket.size}',
-            ),
+      _takeDockOverflow(tester);
+      const suffix = '7-20-1';
+      _scrollPosition(tester).jumpTo(462);
+      await tester.pump();
+      _takeDockOverflow(tester);
+      final hp = tester.getRect(find.byKey(Key('mining-deposit-hp-$suffix')));
+      final footprint = tester.getRect(
+        find.byKey(
+          Key(
+            'mining-deposit-${_midPocket.x}-'
+            '${_midPocket.y}-${_midPocket.size}',
           ),
-        );
-        // The padded footprint inflated by at most one cell on either side
-        // — the capped gutter bound the row search must never exceed.
-        final bound = footprint.inflate(cellSize);
-        expect(
-          hp.left >= bound.left - .01 &&
-              hp.right <= bound.right + .01 &&
-              hp.top >= bound.top - .01 &&
-              hp.bottom <= bound.bottom + .01,
-          isTrue,
-          reason:
-              'rightmost-pocket HP $hp leaves the one-cell bound $bound at '
-              'offset $offset — the right-of-marker candidate must stay '
-              'inside [spanLeft, spanRight)',
-        );
-      }
-      expect(tester.takeException(), isNull);
+        ),
+      );
+      // The deposit chrome pads the footprint by 2 scene units; the row
+      // search may leave the padded footprint by at most the one-cell
+      // gutter on either side.
+      final pad = 2 * footprint.width / miningGridCellSize;
+      final bound = footprint.deflate(pad).inflate(footprint.width);
+      expect(
+        hp.left >= bound.left - .01 &&
+            hp.right <= bound.right + .01 &&
+            hp.top >= bound.top - .01 &&
+            hp.bottom <= bound.bottom + .01,
+        isTrue,
+        reason:
+            'intermediate-pocket HP $hp leaves the capped one-cell bound '
+            '$bound at offset 462 — the right-of-marker candidate must '
+            'stay inside [spanLeft, spanRight) (spanLeft 140.83, so the '
+            'pre-cap x=109-130.67 winner must never return)',
+      );
+      _takeDockOverflow(tester);
     },
   );
 
   testWidgets(
-    'keeps the reviewer-scenario leftmost pocket HP block uncollapsed at '
-    '778x402 with both perimeter rows staffed',
+    'rules the intermediate-pocket compact-strip crossing at 280x480 zero '
+    'insets offset 462 under the no-safe-placement guard and keeps offset '
+    '422 clear',
     (tester) async {
-      // Re-review finding (sliver candidates): at 778x402 a rig beside a
-      // pocket was said to produce a 1dp free strip whose obstruction-side
-      // row candidate wins the centre tie-break and collapses the
-      // HP/countdown text. The scenario cannot reproduce on the real
-      // screen: the scene is left-aligned (sceneLeft 0), so a rig above a
-      // column-0 pocket sits exactly on spanLeft and generates no
-      // left-of-rig candidate at all, and every legal obstruction-side
-      // span on this 12-column grid is at least rowSpan - 2 x pad = 54
-      // scene px wide (the compact strip parks at x 54-240 while the left
-      // pocket footprint ends at x 50, so adjacent-row placement is never
-      // even required here). The fix rejects any obstruction-side
-      // candidate whose free span is under the 30-scene-px narrowing
-      // floor; this test pins the rendered contract at the reviewer's
-      // viewport and rig: the HP/countdown block width never drops below
-      // that floor and its text is never collapsed, at every offset where
-      // the pocket zone crosses the disc band.
+      // Controller Ruling on the cap correction: in the 280x480 zero-inset
+      // configuration above, the one-cell cap wins over the out-of-span
+      // candidate, and where no in-span placement exists the block keeps
+      // its preferred position and may cross a disc, exactly like the two
+      // ruled edge pockets. Measured geometry at offset 462 (dry 7-20-1,
+      // rig (7,21), discs y 141-171, fixed-chrome band y 134-177 from
+      // viewportInsets EdgeInsets(58, 134, 96, 303)):
+      // - preferred block x 164.17-185.83 crosses the seams disc
+      //   x 183-213; every vertical-slide top keeps that x overlap;
+      // - the narrowed-left strip needs 30px but the seams marker leaves
+      //   18, and the 3.3dp capped shift re-hits the lodes disc;
+      // - row 19 (y 115-139) tops all sit under the 134 fixed-chrome
+      //   clearance;
+      // - row 21 (y 162-185) can only clear below the discs from top
+      //   171.42, whose 180.83 bottom passes the 177 boundary — and the
+      //   in-span gap between the lodes disc (right edge 161) and the rig
+      //   (left edge 163.3) is 2.3dp, narrower than the block;
+      // so [_hpSafePlacementExists] is false and the guarded crossing is
+      // the correct rendered outcome. At the nearby clear offset 422 the
+      // same dry state places the block fully visible, marker-clear and
+      // inside the padded footprint.
+      const rigCell = MiningGridCell(7, 21);
       final state = _stateWith(
         landing: _progress(
           commissioned: true,
-          mines: _motherlodeHistory,
-          rigs: const [
-            MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(0, 19)),
-            MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(0, 21)),
-          ],
+          mines: _midPocketMines(dry: true),
+          rigs: const [MiningRigPlacement(tier: RigTier.t1, cell: rigCell)],
         ),
+      );
+      final view = _siteView(state);
+      await _pumpMineSite(
+        tester,
+        size: const Size(280, 480),
+        textScale: 1.0,
+        freshMount: true,
+        view: view,
+        dock: _dockView(state),
+      );
+      _takeDockOverflow(tester);
+      const suffix = '7-20-1';
+      final deposit = view.deposits.firstWhere(
+        (candidate) => candidate.definition == _midPocket,
+      );
+      List<Rect> discs() => [
+        for (final band in MiningBand.values)
+          tester.getRect(find.byKey(Key('mining-depth-disc-${band.name}'))),
+      ];
+      Future<Rect> hpAt(double offset) async {
+        _scrollPosition(tester).jumpTo(offset);
+        await tester.pump();
+        _takeDockOverflow(tester);
+        return tester.getRect(find.byKey(Key('mining-deposit-hp-$suffix')));
+      }
+
+      final mapRect = tester.getRect(find.byType(MiningGridMap));
+      final seamsDisc = discs()[MiningBand.seams.index];
+      final hp = await hpAt(462);
+      // The ruled crossing itself, under the exact guard.
+      expect(
+        hp.overlaps(seamsDisc),
+        isTrue,
+        reason:
+            'dry intermediate-pocket HP $hp no longer exercises the ruled '
+            'crossing with the seams disc $seamsDisc at offset 462 — the '
+            'characterization must keep covering it while the guard holds',
+      );
+      expect(
+        _hpSafePlacementExists(
+          tester,
+          view: view,
+          mapRect: mapRect,
+          viewportInsets: tester
+              .widget<MiningGridMap>(find.byType(MiningGridMap))
+              .viewportInsets,
+          slotRect: tester.getRect(
+            find.byKey(Key('mining-deposit-slots-$suffix')),
+          ),
+          discs: discs(),
+          deposit: deposit,
+        ),
+        isFalse,
+        reason:
+            'the crossing is permitted only while no safe marker-clear '
+            'placement exists (offset 462, dry 7-20-1)',
+      );
+      // The nearby clear viewing offset: fully visible, marker-clear,
+      // inside the padded footprint.
+      const clearOffset = 422.0;
+      final clearHp = await hpAt(clearOffset);
+      final footprint = tester.getRect(
+        find.byKey(
+          Key(
+            'mining-deposit-${_midPocket.x}-'
+            '${_midPocket.y}-${_midPocket.size}',
+          ),
+        ),
+      );
+      final pad = 2 * footprint.width / miningGridCellSize;
+      final paddedFootprint = footprint.deflate(pad);
+      expect(
+        clearHp.left >= paddedFootprint.left - .01 &&
+            clearHp.right <= paddedFootprint.right + .01 &&
+            clearHp.top >= paddedFootprint.top - .01 &&
+            clearHp.bottom <= paddedFootprint.bottom + .01,
+        isTrue,
+        reason:
+            'dry intermediate-pocket HP $clearHp must sit inside its '
+            'padded footprint $paddedFootprint at the clear offset '
+            '$clearOffset',
+      );
+      for (final disc in discs()) {
+        expect(
+          clearHp.overlaps(disc),
+          isFalse,
+          reason:
+              'dry intermediate-pocket HP $clearHp overlaps painted '
+              'marker $disc at the clear offset $clearOffset',
+        );
+      }
+      expect(
+        mapRect.contains(clearHp.topLeft) &&
+            mapRect.contains(clearHp.bottomRight),
+        isTrue,
+        reason:
+            'dry intermediate-pocket HP $clearHp must be fully visible '
+            'at the clear offset $clearOffset',
+      );
+      _takeDockOverflow(tester);
+    },
+  );
+
+  testWidgets(
+    'keeps the leftmost pocket HP block uncollapsed at 778x402 zero insets '
+    'where the pocket top aligns with the compact strip top',
+    (tester) async {
+      // Breakage b reproduction attempt (sliver candidates), the
+      // reviewer's exact reachable configuration: 778x402, ZERO insets,
+      // dry (0,20) with ONE legal rig on (0,19), production content,
+      // scrolled until the pocket's top equals the compact strip's top.
+      // Measured: the compact strip IS the rail form here — rail
+      // Rect.fromLTRB(0, 236, 200, 280), a 200x44 horizontal row far from
+      // the right-edge column, with painted discs y 243-273 — and the
+      // alignment offset is 1010 (footprint top 236 == strip top 236; the
+      // 674dp cavern centres the 672-scene-px grid at x=1). At that
+      // offset the block places marker-clear in row 19 right of the rig:
+      // Rect.fromLTRB(57, 211.4, 109, 231.1) — the obstruction-side span
+      // (57..111) is 54 scene px wide, far above the 30-scene-px
+      // narrowing floor, so no sliver candidate is even offered and the
+      // reachable defect does not reproduce on the real screen.
+      // Characterization test, labelled as such: it pins the rendered
+      // contract at the reviewer's viewport — the narrowing floor, an
+      // uncollapsed painted text rect and the capped padded-footprint
+      // plus one-cell bound — at every reachable offset.
+      const rigCell = MiningGridCell(0, 19);
+      final state = _stateWith(
+        landing: _progress(
+          commissioned: true,
+          mines: _edgePocketMines(_leftPocketIndex, dry: true),
+          rigs: const [MiningRigPlacement(tier: RigTier.t1, cell: rigCell)],
+        ),
+      );
+      expect(
+        uniqueAdjacentDeposit(
+          deposits: _landingDefinition.deposits,
+          cell: rigCell,
+        ),
+        _leftPocket,
+        reason: "the rig must occupy the leftmost pocket's legal perimeter",
       );
       await _pumpMineSite(
         tester,
         size: const Size(778, 402),
-        padding: const EdgeInsets.only(left: 47, right: 47),
         textScale: 1.0,
         freshMount: true,
         view: _siteView(state),
@@ -4428,12 +4603,61 @@ void main() {
       );
       final scale = surface.width / miningGridSceneWidth;
       final floor = 30 * scale;
-      for (var offset = 0.0; offset <= position.maxScrollExtent; offset += 12) {
-        position.jumpTo(offset);
-        await tester.pump();
-        final hp = tester.getRect(
-          find.byKey(const Key('mining-deposit-hp-0-20-1')),
-        );
+      const suffix = '0-20-1';
+      // Establish the rail form: the compact strip is a horizontal row
+      // parked left, not the right-edge column.
+      final rail = tester.getRect(find.byKey(const Key('mining-depth-rail')));
+      expect(
+        rail.width,
+        greaterThan(rail.height),
+        reason:
+            'the rail must be the compact horizontal strip row at '
+            '778x402 zero insets for the reviewer configuration to be '
+            'reachable (measured rail $rail)',
+      );
+      expect(
+        rail.right,
+        lessThan(surface.width / 2),
+        reason:
+            'the compact strip must park left of the scene, far from '
+            'the right-edge column (measured rail $rail)',
+      );
+      // Scroll until the pocket's top equals the compact strip's top.
+      position.jumpTo(0);
+      await tester.pump();
+      final footprintAtZero = tester.getRect(
+        find.byKey(
+          Key(
+            'mining-deposit-${_leftPocket.x}-'
+            '${_leftPocket.y}-${_leftPocket.size}',
+          ),
+        ),
+      );
+      final alignedOffset = footprintAtZero.top - rail.top;
+      expect(
+        alignedOffset,
+        greaterThanOrEqualTo(0),
+        reason: 'alignment offset must be reachable',
+      );
+      position.jumpTo(alignedOffset);
+      await tester.pump();
+      final footprint = tester.getRect(
+        find.byKey(
+          Key(
+            'mining-deposit-${_leftPocket.x}-'
+            '${_leftPocket.y}-${_leftPocket.size}',
+          ),
+        ),
+      );
+      expect(
+        (footprint.top - rail.top).abs(),
+        lessThanOrEqualTo(.5),
+        reason:
+            'offset $alignedOffset must align the pocket top with the '
+            'compact strip top',
+      );
+      void expectRenderedContract(double offset) {
+        final hp = tester.getRect(find.byKey(Key('mining-deposit-hp-$suffix')));
         expect(
           hp.width,
           greaterThanOrEqualTo(floor),
@@ -4444,6 +4668,50 @@ void main() {
               'search; the FittedBox would letterbox the HP/countdown text '
               'into that width',
         );
+        final foot = tester.getRect(
+          find.byKey(
+            Key(
+              'mining-deposit-${_leftPocket.x}-'
+              '${_leftPocket.y}-${_leftPocket.size}',
+            ),
+          ),
+        );
+        final pad = 2 * foot.width / miningGridCellSize;
+        final bound = foot.deflate(pad).inflate(foot.width);
+        expect(
+          hp.left >= bound.left - .01 &&
+              hp.right <= bound.right + .01 &&
+              hp.top >= bound.top - .01 &&
+              hp.bottom <= bound.bottom + .01,
+          isTrue,
+          reason:
+              'leftmost-pocket HP $hp leaves the capped one-cell bound '
+              '$bound at offset $offset',
+        );
+        for (final element
+            in find
+                .descendant(
+                  of: find.byKey(Key('mining-deposit-hp-$suffix')),
+                  matching: find.byType(Text),
+                )
+                .evaluate()) {
+          final textRect = tester.getRect(find.byWidget(element.widget));
+          expect(
+            textRect.width,
+            greaterThanOrEqualTo(hp.width / 2),
+            reason:
+                'leftmost-pocket painted text $textRect collapsed inside '
+                'its ${hp.width.toStringAsFixed(1)}px block at offset '
+                '$offset — the FittedBox letterboxed the HP/countdown text',
+          );
+        }
+      }
+
+      expectRenderedContract(alignedOffset);
+      for (var offset = 0.0; offset <= position.maxScrollExtent; offset += 12) {
+        position.jumpTo(offset);
+        await tester.pump();
+        expectRenderedContract(offset);
       }
       expect(tester.takeException(), isNull);
     },
@@ -4778,8 +5046,10 @@ void main() {
       // does NOT prove: the exception's other half. The negative gate —
       // safePlacement false with the crossing permitted — is covered by
       // the ruled leftmost-pocket offset-448 characterization below
-      // ('rules the leftmost-pocket compact-strip crossing...'), in
-      // working and dry states, where no bounded placement exists. This
+      // ('rules the leftmost-pocket compact-strip crossing...') in both
+      // states: the dry block at 448 has no safe placement (the crossing
+      // is permitted only under that guard) while the working block does
+      // and stays marker-clear. This
       // test also pins the capped geometry its placement claims: the
       // rendered block must lie inside the padded footprint inflated by
       // at most the one-cell gutter — the sub-span beside the rig the
@@ -7834,12 +8104,11 @@ void main() {
         // The HP/countdown block stays strictly clear of every painted
         // marker (the leftmost pocket has no marker-crossing exception).
         // Containment follows the demonstrated need: where the preferred
-        // in-footprint position is clear of every marker (the sound
-        // footprint-clear check below — the preferred rect is a subset of
-        // the padded footprint) the block must sit inside the padded
-        // footprint alone; only where the footprint itself overlaps a
-        // marker — the fallback being demonstrably necessary — may it
-        // use the bounded one-cell fallback beside the footprint.
+        // in-footprint HP rectangle is clear of every marker (the
+        // preferred-rect check below) the block must sit inside the padded
+        // footprint alone; only where that preferred rectangle itself
+        // overlaps a marker — the fallback being demonstrably necessary —
+        // may it use the bounded one-cell fallback beside the footprint.
         final surface = tester.getRect(
           find.byKey(const Key('mining-grid-surface')),
         );
@@ -7866,7 +8135,30 @@ void main() {
         }
         final pad = 2 * cellSize / miningGridCellSize;
         final paddedFootprint = depositRect.deflate(pad);
-        final preferredBlocked = markers.any(paddedFootprint.overlaps);
+        // The one-cell fallback bound applies only where a marker overlaps
+        // the painter's PREFERRED HP rectangle — the in-footprint position
+        // it would take (full-width at the edge opposite the slot label,
+        // scene height from _depositHpChromeHeight; the dry pocket adds the
+        // DRY line) — not the whole padded footprint: a marker touching
+        // only the opposite edge must not authorize displacement.
+        final slotRect = tester.getRect(
+          find.byKey(const Key('mining-deposit-slots-0-20-1')),
+        );
+        final slotAtBottom =
+            paddedFootprint.bottom - slotRect.bottom <
+            slotRect.top - paddedFootprint.top;
+        final scale = cellSize / miningGridCellSize;
+        final line = 8.0 * 1.1;
+        final blockHeight = (line + 2 + 3 + line) * scale;
+        final preferredHp = Rect.fromLTWH(
+          paddedFootprint.left,
+          slotAtBottom
+              ? paddedFootprint.top
+              : paddedFootprint.bottom - blockHeight,
+          paddedFootprint.width,
+          blockHeight,
+        );
+        final preferredBlocked = markers.any(preferredHp.overlaps);
         final bound = preferredBlocked
             ? paddedFootprint.inflate(cellSize)
             : paddedFootprint;

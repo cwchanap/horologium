@@ -2338,9 +2338,11 @@ class _MiningGridMapState extends State<MiningGridMap> {
                 // floor as the in-footprint and marker strips: a narrower
                 // sliver beside a rig would collapse the HP/countdown text
                 // where a wider candidate fits. The floor is 30 scene units
-                // (the strip floors' literal 30px at the scale they were
-                // authored for), so a candidate still wins when its free
-                // span holds the block's full authored width.
+                // scaled — deliberately smaller than those strips'
+                // literal 30 screen px, because a full pocket is only
+                // 27.86dp at 360dp and a 30dp floor would reject the
+                // working offset-448 escape — so a candidate still wins
+                // when its free span holds the block's full authored width.
                 for (final rect in obstructions) ...[
                   if (spanRight - rect.right >= 30 * scale)
                     (
