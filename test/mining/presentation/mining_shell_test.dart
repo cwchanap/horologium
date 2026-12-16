@@ -2678,7 +2678,16 @@ void main() {
     expect(scrollPixels(), isNot(beforeResearch));
     // The raw label-row target would park right-column lode centres under
     // the portrait rail. These destination assertions are the clearance
-    // check; the deployment below is the behavioral check.
+    // check; the deployment below is the behavioral check. Both asserted
+    // cells are legal perimeter cells of the rightmost lode.
+    expect(
+      deployableMiningCells(
+        MiningContentRegistry.stellarMining().site(MiningSiteId.landingBasin),
+        openBands: 3,
+      ),
+      containsAll(const [MiningGridCell(11, 8), MiningGridCell(11, 12)]),
+      reason: 'both right-column lode perimeter cells must be legal',
+    );
     final surface = tester.getRect(
       find.byKey(const Key('mining-grid-surface')),
     );
@@ -2688,7 +2697,7 @@ void main() {
         tester.getRect(find.byKey(Key('mining-depth-rail-${band.name}'))),
     ];
     final mapRect = tester.getRect(find.byKey(const Key('mining-grid-map')));
-    for (final cell in const [MiningGridCell(7, 8), MiningGridCell(7, 12)]) {
+    for (final cell in const [MiningGridCell(11, 8), MiningGridCell(11, 12)]) {
       final center =
           surface.topLeft +
           Offset((cell.x + .5) * cellSize, (cell.y + .5) * cellSize);
