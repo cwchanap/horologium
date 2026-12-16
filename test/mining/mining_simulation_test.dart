@@ -3305,14 +3305,7 @@ void main() {
       final motherlode = eventState(
         now: start,
         rigs: [eventRig(13, RigTier.t1)],
-        mines: {
-          0: history,
-          1: history,
-          6: history,
-          7: history,
-          10: history,
-          11: history,
-        },
+        mines: openMotherlodeHistory(landing).asMap(),
         commissioned: true,
       );
       expect(
@@ -3329,7 +3322,8 @@ void main() {
         instant(const Duration(seconds: 7200)),
       );
       expect(productionSite(full.state).storedAmount, 3600);
-      expect(productionMine(full.state, 9), const MineProgress());
+      // Unlimited Motherlode production leaves mine 13 pristine.
+      expect(productionMine(full.state, 13), const MineProgress());
     });
   });
 }

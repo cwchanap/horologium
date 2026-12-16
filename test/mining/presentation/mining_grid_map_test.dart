@@ -1043,6 +1043,15 @@ void main() {
   testWidgets('physical taps still place at the exact cell with a rig '
       'selected', (tester) async {
     final taps = <MiningGridCell>[];
+    const cells = [MiningGridCell(0, 21), MiningGridCell(11, 21)];
+    expect(
+      deployableMiningCells(
+        _content.site(MiningSiteId.landingBasin),
+        openBands: 1,
+      ),
+      containsAll(cells),
+      reason: 'both edge pocket perimeter cells must be legal targets',
+    );
     await _pumpMap(
       tester,
       _view(
@@ -1053,7 +1062,7 @@ void main() {
       taps.add,
     );
 
-    for (final cell in const [MiningGridCell(3, 10), MiningGridCell(7, 21)]) {
+    for (final cell in cells) {
       final point = await _revealCell(tester, cell);
       await tester.tapAt(point);
       await tester.pump();
@@ -2903,11 +2912,11 @@ void main() {
     final view = _view(
       MiningSiteId.landingBasin,
       content: _finiteContent,
-      mines: minesAt({0: 0, 3: 0}, refillAtUtc: refillAt),
+      mines: minesAt({0: 0, 5: 0}, refillAtUtc: refillAt),
     );
     await _pumpMap(tester, view, (_) {}, textScale: 1.3);
 
-    for (final (x, y) in [(0, 20), (7, 20)]) {
+    for (final (x, y) in [(0, 20), (11, 20)]) {
       final suffix = '$x-$y-1';
       final footprint = Rect.fromLTWH(
         _surfaceRect(tester).left +
