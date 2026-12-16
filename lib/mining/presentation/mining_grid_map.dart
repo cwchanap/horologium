@@ -697,14 +697,14 @@ class _MiningGridMapState extends State<MiningGridMap> {
         // the player scroll manually around any remaining chrome overlap.
         final chromeClearCandidates =
             <double>{
-              0,
-              maxTarget,
-              preferredTarget,
-              for (final collision in collisions) ...[
-                collision.start,
-                collision.end,
-              ],
-            }
+                  0,
+                  maxTarget,
+                  preferredTarget,
+                  for (final collision in collisions) ...[
+                    collision.start,
+                    collision.end,
+                  ],
+                }
                 .map((value) => value.clamp(0.0, maxTarget).toDouble())
                 .where(
                   (value) =>
@@ -2296,26 +2296,34 @@ class _MiningGridMapState extends State<MiningGridMap> {
               // side leaves less room than the full block.
               final obstructions =
                   [
-                    for (final rig in widget.view.rigs)
-                      if (rig.placement.cell.y == row)
-                        Rect.fromLTWH(
-                          _sceneLeft + rig.placement.cell.x * rowSpan,
-                          rowTop,
-                          rowSpan,
-                          rowSpan,
-                        ),
-                    for (final other in widget.view.deposits)
-                      if (other.definition != definition)
-                        Rect.fromLTWH(
-                          _sceneLeft +
-                              other.definition.x * miningGridCellSize * scale,
-                          widget.viewportInsets.top -
-                              scroll +
-                              other.definition.y * miningGridCellSize * scale,
-                          other.definition.size * miningGridCellSize * scale,
-                          other.definition.size * miningGridCellSize * scale,
-                        ),
-                  ]
+                        for (final rig in widget.view.rigs)
+                          if (rig.placement.cell.y == row)
+                            Rect.fromLTWH(
+                              _sceneLeft + rig.placement.cell.x * rowSpan,
+                              rowTop,
+                              rowSpan,
+                              rowSpan,
+                            ),
+                        for (final other in widget.view.deposits)
+                          if (other.definition != definition)
+                            Rect.fromLTWH(
+                              _sceneLeft +
+                                  other.definition.x *
+                                      miningGridCellSize *
+                                      scale,
+                              widget.viewportInsets.top -
+                                  scroll +
+                                  other.definition.y *
+                                      miningGridCellSize *
+                                      scale,
+                              other.definition.size *
+                                  miningGridCellSize *
+                                  scale,
+                              other.definition.size *
+                                  miningGridCellSize *
+                                  scale,
+                            ),
+                      ]
                       .where(
                         (rect) =>
                             rect.bottom > rowMin &&
@@ -2330,18 +2338,12 @@ class _MiningGridMapState extends State<MiningGridMap> {
                   if (rect.right < spanRight)
                     (
                       left: rect.right,
-                      width: math.min(
-                        innerWidthScreen,
-                        spanRight - rect.right,
-                      ),
+                      width: math.min(innerWidthScreen, spanRight - rect.right),
                     ),
                   if (rect.left > spanLeft)
                     (
                       left: math.max(spanLeft, rect.left - innerWidthScreen),
-                      width: math.min(
-                        innerWidthScreen,
-                        rect.left - spanLeft,
-                      ),
+                      width: math.min(innerWidthScreen, rect.left - spanLeft),
                     ),
                 ],
                 // The strip between a span edge and the painted marker row,
@@ -2445,15 +2447,15 @@ class _MiningGridMapState extends State<MiningGridMap> {
                     innerBottomScreen,
                   ),
                 ]..sort((a, b) {
-                  final byDistance = (a.top - preferredTop)
-                      .abs()
-                      .compareTo((b.top - preferredTop).abs());
+                  final byDistance = (a.top - preferredTop).abs().compareTo(
+                    (b.top - preferredTop).abs(),
+                  );
                   if (byDistance != 0) return byDistance;
                   final centerA = a.left + a.width / 2;
                   final centerB = b.left + b.width / 2;
-                  return (centerA - footprintCenter)
-                      .abs()
-                      .compareTo((centerB - footprintCenter).abs());
+                  return (centerA - footprintCenter).abs().compareTo(
+                    (centerB - footprintCenter).abs(),
+                  );
                 });
             if (outside.isNotEmpty) {
               blockTop = (outside.first.top - innerTopScreen) / scale;
