@@ -1024,13 +1024,16 @@ bool _hpSafePlacementExists(
             .toList();
     final placements = <({double left, double width})>[
       (left: innerLeft, width: innerWidthScreen),
+      // Obstruction-side candidates honour the same narrowing floor as
+      // the in-footprint and marker strips (mirrors production: 30 scene
+      // units, so a full-width free span is never rejected).
       for (final rect in obstructions) ...[
-        if (rect.right < spanRight)
+        if (spanRight - rect.right >= 30 * scale)
           (
             left: rect.right,
             width: math.min(innerWidthScreen, spanRight - rect.right),
           ),
-        if (rect.left > spanLeft)
+        if (rect.left - spanLeft >= 30 * scale)
           (
             left: math.max(spanLeft, rect.left - innerWidthScreen),
             width: math.min(innerWidthScreen, rect.left - spanLeft),
@@ -1044,7 +1047,9 @@ bool _hpSafePlacementExists(
             left: spanLeft,
             width: math.min(innerWidthScreen, disc.left - 2 * scale - spanLeft),
           ),
-        if (spanRight - disc.right >= 30)
+        // The placement starts at the marker's right edge, so that edge
+        // must lie inside the capped span (mirrors production).
+        if (disc.right >= spanLeft && spanRight - disc.right >= 30)
           (
             left: disc.right,
             width: math.min(innerWidthScreen, spanRight - disc.right),
@@ -4064,6 +4069,147 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'keeps the rightmost pocket HP block within the one-cell bound at '
+    '360x640 safe insets where compact-strip discs sit far left of its span',
+    (tester) async {
+      // Re-review finding (gutter cap): production's right-of-marker row
+      // candidate starts at `marker.right` without checking that edge lies
+      // inside [spanLeft, spanRight), so a compact-strip disc far left of
+      // the rightmost pocket (the first disc at x 7-37 while the pocket's
+      // adjacent-row span starts at x 301) generated an out-of-span
+      // candidate. The fix skips any such candidate. Characterization of
+      // the reviewer's exact configuration: the placed block must stay
+      // inside the padded footprint inflated by at most one cell on either
+      // side at every reachable offset. (Exhaustive pre-fix 1px sweeps over
+      // both perimeter rigs and both inset sets measured zero cap
+      // violations — an in-span marker-clear candidate always validates in
+      // at least one row, so the out-of-span candidate never won; this
+      // test pins the cap the span check guarantees.)
+      const rigAbove = MiningGridCell(11, 19);
+      const rigBelow = MiningGridCell(11, 21);
+      final state = _stateWith(
+        landing: _progress(
+          commissioned: true,
+          mines: _motherlodeHistory,
+          rigs: const [
+            MiningRigPlacement(tier: RigTier.t1, cell: rigAbove),
+            MiningRigPlacement(tier: RigTier.t1, cell: rigBelow),
+          ],
+        ),
+      );
+      await _pumpMineSite(
+        tester,
+        size: const Size(360, 640),
+        padding: const EdgeInsets.only(top: 24, bottom: 48),
+        textScale: 1.0,
+        freshMount: true,
+        view: _siteView(state),
+        dock: _dockView(state),
+      );
+      final position = _scrollPosition(tester);
+      const suffix = '11-20-1';
+      final cellSize =
+          miningGridCellSize *
+          tester.getRect(find.byKey(const Key('mining-grid-surface'))).width /
+          miningGridSceneWidth;
+      for (var offset = 0.0; offset <= position.maxScrollExtent; offset += 12) {
+        position.jumpTo(offset);
+        await tester.pump();
+        final hp = tester.getRect(find.byKey(Key('mining-deposit-hp-$suffix')));
+        final footprint = tester.getRect(
+          find.byKey(
+            Key(
+              'mining-deposit-${_rightPocket.x}-'
+              '${_rightPocket.y}-${_rightPocket.size}',
+            ),
+          ),
+        );
+        // The padded footprint inflated by at most one cell on either side
+        // — the capped gutter bound the row search must never exceed.
+        final bound = footprint.inflate(cellSize);
+        expect(
+          hp.left >= bound.left - .01 &&
+              hp.right <= bound.right + .01 &&
+              hp.top >= bound.top - .01 &&
+              hp.bottom <= bound.bottom + .01,
+          isTrue,
+          reason:
+              'rightmost-pocket HP $hp leaves the one-cell bound $bound at '
+              'offset $offset — the right-of-marker candidate must stay '
+              'inside [spanLeft, spanRight)',
+        );
+      }
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'keeps the reviewer-scenario leftmost pocket HP block uncollapsed at '
+    '778x402 with both perimeter rows staffed',
+    (tester) async {
+      // Re-review finding (sliver candidates): at 778x402 a rig beside a
+      // pocket was said to produce a 1dp free strip whose obstruction-side
+      // row candidate wins the centre tie-break and collapses the
+      // HP/countdown text. The scenario cannot reproduce on the real
+      // screen: the scene is left-aligned (sceneLeft 0), so a rig above a
+      // column-0 pocket sits exactly on spanLeft and generates no
+      // left-of-rig candidate at all, and every legal obstruction-side
+      // span on this 12-column grid is at least rowSpan - 2 x pad = 54
+      // scene px wide (the compact strip parks at x 54-240 while the left
+      // pocket footprint ends at x 50, so adjacent-row placement is never
+      // even required here). The fix rejects any obstruction-side
+      // candidate whose free span is under the 30-scene-px narrowing
+      // floor; this test pins the rendered contract at the reviewer's
+      // viewport and rig: the HP/countdown block width never drops below
+      // that floor and its text is never collapsed, at every offset where
+      // the pocket zone crosses the disc band.
+      final state = _stateWith(
+        landing: _progress(
+          commissioned: true,
+          mines: _motherlodeHistory,
+          rigs: const [
+            MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(0, 19)),
+            MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(0, 21)),
+          ],
+        ),
+      );
+      await _pumpMineSite(
+        tester,
+        size: const Size(778, 402),
+        padding: const EdgeInsets.only(left: 47, right: 47),
+        textScale: 1.0,
+        freshMount: true,
+        view: _siteView(state),
+        dock: _dockView(state),
+      );
+      final position = _scrollPosition(tester);
+      final surface = tester.getRect(
+        find.byKey(const Key('mining-grid-surface')),
+      );
+      final scale = surface.width / miningGridSceneWidth;
+      final floor = 30 * scale;
+      for (var offset = 0.0; offset <= position.maxScrollExtent; offset += 12) {
+        position.jumpTo(offset);
+        await tester.pump();
+        final hp = tester.getRect(
+          find.byKey(const Key('mining-deposit-hp-0-20-1')),
+        );
+        expect(
+          hp.width,
+          greaterThanOrEqualTo(floor),
+          reason:
+              'leftmost-pocket HP block $hp collapsed below the '
+              '${floor.toStringAsFixed(1)}px narrowing floor at offset '
+              '$offset — a sliver obstruction-side candidate won the row '
+              'search; the FittedBox would letterbox the HP/countdown text '
+              'into that width',
+        );
+      }
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('no authored viewport leaves the rightmost pocket a blocked rail '
       'crossing at any scroll offset', (tester) async {
