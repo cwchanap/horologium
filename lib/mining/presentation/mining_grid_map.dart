@@ -2334,13 +2334,20 @@ class _MiningGridMapState extends State<MiningGridMap> {
                       .toList();
               final placements = <({double left, double width})>[
                 (left: innerLeft, width: innerWidthScreen),
+                // Obstruction-side candidates honour the same narrowing
+                // floor as the in-footprint and marker strips: a narrower
+                // sliver beside a rig would collapse the HP/countdown text
+                // where a wider candidate fits. The floor is 30 scene units
+                // (the strip floors' literal 30px at the scale they were
+                // authored for), so a candidate still wins when its free
+                // span holds the block's full authored width.
                 for (final rect in obstructions) ...[
-                  if (rect.right < spanRight)
+                  if (spanRight - rect.right >= 30 * scale)
                     (
                       left: rect.right,
                       width: math.min(innerWidthScreen, spanRight - rect.right),
                     ),
-                  if (rect.left > spanLeft)
+                  if (rect.left - spanLeft >= 30 * scale)
                     (
                       left: math.max(spanLeft, rect.left - innerWidthScreen),
                       width: math.min(innerWidthScreen, rect.left - spanLeft),
@@ -2357,7 +2364,11 @@ class _MiningGridMapState extends State<MiningGridMap> {
                         target.marker.left - 2 * scale - spanLeft,
                       ),
                     ),
-                  if (spanRight - target.marker.right >= 30)
+                  // The placement starts at the marker's right edge, so that
+                  // edge must lie inside the capped span for the block to
+                  // stay within the one-cell gutter bound.
+                  if (target.marker.right >= spanLeft &&
+                      spanRight - target.marker.right >= 30)
                     (
                       left: target.marker.right,
                       width: math.min(
