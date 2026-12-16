@@ -2427,13 +2427,24 @@ class _MiningGridMapState extends State<MiningGridMap> {
                   if (!blockClearsRect(candidate)) continue;
                   final distance = (topScreen - preferredTop).abs();
                   final center = placement.left + placement.width / 2;
-                  final better =
-                      distance < bestDistance ||
-                      (distance == bestDistance &&
-                          best != null &&
-                          (center - footprintCenter).abs() <
-                              (best.left + best.width / 2 - footprintCenter)
-                                  .abs());
+                  // A full-width safe candidate (the padded footprint width)
+                  // ranks ahead of every narrowed one: the pre-wave rows only
+                  // ever produced full-width placements, so "full-width first"
+                  // keeps every accepted placement and narrows only when no
+                  // full-width candidate is safe here.
+                  final bestIsFullWidth =
+                      best != null && best.width >= innerWidthScreen;
+                  final isFullWidth = placement.width >= innerWidthScreen;
+                  final better = isFullWidth != bestIsFullWidth
+                      ? isFullWidth
+                      : distance < bestDistance ||
+                            (distance == bestDistance &&
+                                best != null &&
+                                (center - footprintCenter).abs() <
+                                    (best.left +
+                                            best.width / 2 -
+                                            footprintCenter)
+                                        .abs());
                   if (better) {
                     best = (
                       left: placement.left,
@@ -2460,6 +2471,11 @@ class _MiningGridMapState extends State<MiningGridMap> {
                     innerBottomScreen,
                   ),
                 ]..sort((a, b) {
+                  // Full-width placements outrank narrowed ones across both
+                  // adjacent rows before the distance and centre comparisons.
+                  final byWidth = (b.width >= innerWidthScreen ? 1 : 0)
+                      .compareTo(a.width >= innerWidthScreen ? 1 : 0);
+                  if (byWidth != 0) return byWidth;
                   final byDistance = (a.top - preferredTop).abs().compareTo(
                     (b.top - preferredTop).abs(),
                   );

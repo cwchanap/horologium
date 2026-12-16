@@ -4019,6 +4019,99 @@ void main() {
     },
   );
 
+  testWidgets(
+    'keeps the working rightmost seam HP block full-width in the row above '
+    'at 360x640 scene top -255',
+    (tester) async {
+      // Fix wave 1d reference frame (controller evidence B3): 360x640 with
+      // zero insets, scrolled so the scene top sits at -255 CSS and row 15's
+      // top at y = 195. The working rightmost seam (10,15) is full HP with
+      // no rig on it. The accepted build placed its HP block full-width in
+      // the row above (row 14), between the sparkle and L discs; a narrowed
+      // placement beside the rail discs is the wave regression.
+      final state = _stateWith(
+        landing: _progress(
+          commissioned: true,
+          mines: openMotherlodeHistory(_landingDefinition),
+        ),
+      );
+      await _pumpMineSite(
+        tester,
+        size: const Size(360, 640),
+        textScale: 1.0,
+        freshMount: true,
+        view: _siteView(state),
+        dock: _dockView(state),
+      );
+      const suffix = '10-15-2';
+      final hpKey = Key('mining-deposit-hp-$suffix');
+      final position = _scrollPosition(tester);
+      position.jumpTo(
+        position.pixels +
+            tester.getRect(find.byKey(const Key('mining-grid-surface'))).top +
+            255,
+      );
+      await tester.pump();
+      final surface = tester.getRect(
+        find.byKey(const Key('mining-grid-surface')),
+      );
+      expect(
+        surface.top,
+        closeTo(-255, 0.75),
+        reason: 'the reference frame scrolls the scene top to -255 CSS',
+      );
+      final scale = surface.width / miningGridSceneWidth;
+      final cellScreen = miningGridCellSize * scale;
+      expect(find.byKey(hpKey), findsOneWidget);
+      final hp = tester.getRect(find.byKey(hpKey));
+      expect(
+        hp.left >= 0 && hp.right <= 360 && hp.top >= 0 && hp.bottom <= 640,
+        isTrue,
+        reason: 'seam HP $hp must sit fully inside the viewport',
+      );
+      // Full-width: the padded footprint width, never a narrowed candidate.
+      final fullWidth = 2 * cellScreen - 4 * scale;
+      expect(
+        hp.width,
+        closeTo(fullWidth, 0.25),
+        reason:
+            'working rightmost-seam HP $hp must be full-width '
+            '($fullWidth) at scene top -255 — a narrowed candidate must '
+            'rank behind the full-width row placement',
+      );
+      // The block lies in the row above the footprint (row 14).
+      final rowAboveTop = surface.top + 14 * cellScreen;
+      expect(
+        hp.top >= rowAboveTop - 0.5 &&
+            hp.bottom <= rowAboveTop + cellScreen + 0.5,
+        isTrue,
+        reason:
+            'seam HP $hp must sit inside the row above the footprint '
+            '(${rowAboveTop.toStringAsFixed(1)}..${(rowAboveTop + cellScreen).toStringAsFixed(1)})',
+      );
+      for (final band in MiningBand.values) {
+        final disc = tester.getRect(
+          find.byKey(Key('mining-depth-disc-${band.name}')),
+        );
+        expect(
+          hp.overlaps(disc),
+          isFalse,
+          reason:
+              'full-width rightmost-seam HP $hp overlaps painted marker '
+              '$disc at scene top -255',
+        );
+      }
+      expect(
+        hp.overlaps(
+          tester.getRect(find.byKey(Key('mining-deposit-slots-$suffix'))),
+        ),
+        isFalse,
+        reason: 'seam HP $hp must still clear its own slot label',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   for (final dry in const [false, true]) {
     testWidgets(
       'keeps the ${dry ? 'dry' : 'working'} staffed leftmost pocket HP chrome '
