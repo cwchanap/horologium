@@ -91,23 +91,34 @@ List<MineProgress> _mineStates(
 /// commissioned site.
 final _motherlodeHistory = openMotherlodeHistory(_landingDefinition);
 
-/// [openMotherlodeHistory] with the rightmost pocket (deposit 5, the
-/// rail-covered 1x1 at (11,20)) mined down to partial HP (working) or
-/// depleted onto its refill deadline (dry) against the authored pocket max
-/// (600 on Homeworld). Strictly valid with `commissioned: true` on
-/// production content: every band keeps its two exhaustion marks on finite
-/// mines, so all four bands stay open and all four rail markers active.
-List<MineProgress> _rightPocketMines({required bool dry}) {
+/// [openMotherlodeHistory] with one edge pocket mined down to partial HP
+/// (working) or depleted onto its refill deadline (dry) against the authored
+/// pocket max (600 on Homeworld). A refilled pocket keeps `everExhausted`
+/// so the band derivation still sees two distinct pocket exhaustions — the
+/// repository rejects the deeper exhaustion history otherwise. Strictly
+/// valid with `commissioned: true` on production content: every band keeps
+/// its two exhaustion marks on finite mines, so all four bands stay open
+/// and all four rail markers active.
+List<MineProgress> _edgePocketMines(int index, {required bool dry}) {
   final mines = openMotherlodeHistory(_landingDefinition);
-  mines[_rightPocketIndex] = dry
+  mines[index] = dry
       ? MineProgress(
           remainingHp: 0,
           refillAtUtc: _start.add(const Duration(hours: 1)),
           everExhausted: true,
         )
-      : const MineProgress(remainingHp: 300);
+      : MineProgress(
+          remainingHp: 300,
+          // A refilled pocket keeps its exhaustion mark so the band
+          // derivation still sees two distinct pocket exhaustions; the
+          // repository rejects the deeper history otherwise.
+          everExhausted: mines[index].everExhausted,
+        );
   return mines;
 }
+
+List<MineProgress> _rightPocketMines({required bool dry}) =>
+    _edgePocketMines(_rightPocketIndex, dry: dry);
 
 /// Refilled history opening pockets and seams only.
 final _seamsHistory = _mineStates({}, exhausted: {0, 1});
@@ -624,7 +635,8 @@ Rect _sellControlRect(WidgetTester tester) => tester.getRect(
 /// [allowHitOverlap] false the sweep asserts framed offsets where a
 /// hit-clear corner exists, so hit overlaps stay strict there too.
 /// The HP/countdown block may overlap a painted marker only for the
-/// rail-covered rightmost 1x1 pocket, and only at an intermediate scroll
+/// rail-covered edge 1x1 pockets (rightmost and, under the identical
+/// Controller Ruling, leftmost), and only at an intermediate scroll
 /// where production's whole fallback search has no marker-clear placement
 /// left — [_hpSafePlacementExists] rebuilds that candidate set from the
 /// measured rects and the live [MiningGridMap] viewport insets and render
@@ -841,9 +853,12 @@ void _expectSlotLabelsSafe(
         // paint overlap deeper than the measured touch drift floor
         // (scale-aware, 0.1px minimum — see [touchNoise]) before gating.
         if (!hp.deflate(touchNoise).overlaps(disc)) continue;
-        // Only the rail-covered rightmost pocket at an intermediate scroll
-        // with no marker-clear placement left may overlap; the rebuilt
-        // fallback search rejects any avoidable overlap.
+        // Only the rail-covered edge pockets at an intermediate scroll
+        // with no marker-clear placement left may overlap: the rightmost
+        // pocket per the plan, and the leftmost pocket under the identical
+        // Controller Ruling (offset 448 at 360x640 safe insets leaves no
+        // bounded placement for its dry block). The rebuilt fallback
+        // search rejects any avoidable overlap for both.
         final safePlacement = _hpSafePlacementExists(
           tester,
           view: view,
@@ -856,7 +871,7 @@ void _expectSlotLabelsSafe(
           ),
         );
         expect(
-          suffix == '11-20-1' && !safePlacement,
+          (suffix == '11-20-1' || suffix == '0-20-1') && !safePlacement,
           isTrue,
           reason:
               'HP $suffix $hp overlaps painted marker $disc at $size while '
@@ -3987,14 +4002,12 @@ void main() {
         // compact-strip graze covers the 1x1 slot label only — the HP
         // block must still find a marker-clear placement.
         const rigCell = MiningGridCell(0, 19);
-        final mines = openMotherlodeHistory(_landingDefinition);
-        mines[_leftPocketIndex] = dry
-            ? MineProgress(
-                remainingHp: 0,
-                refillAtUtc: _start.add(const Duration(hours: 1)),
-                everExhausted: true,
-              )
-            : const MineProgress(remainingHp: 300);
+        // Built through the shared valid-history helper: the refilled
+        // working pocket keeps its exhaustion mark, so the band derivation
+        // stays valid (repository rule) — a hand-edited `MineProgress(300)`
+        // would erase the mark and close the seams under the deeper
+        // exhaustion history.
+        final mines = _edgePocketMines(_leftPocketIndex, dry: dry);
         final state = _stateWith(
           landing: _progress(
             commissioned: true,
@@ -4069,6 +4082,231 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'keeps the leftmost pocket HP/countdown fully visible, marker-clear and '
+    'inside the padded footprint at the nearby clear offset 430',
+    (tester) async {
+      // The Controller-Ruled exception for (0,20) at the compact strip is
+      // bounded: offset 448 leaves no safe placement (see the crossing
+      // characterization below), while the nearby offset 430 — where the
+      // footprint sits clear of the disc band — must show the block the
+      // plan's rightmost-pocket exception wording demands at a reachable
+      // clear viewing offset: fully visible, marker-clear, inside the
+      // padded footprint, in the working and dry/refilling states.
+      const rigCell = MiningGridCell(0, 19);
+      for (final dry in const [false, true]) {
+        final state = _stateWith(
+          landing: _progress(
+            commissioned: true,
+            mines: _edgePocketMines(_leftPocketIndex, dry: dry),
+            rigs: const [MiningRigPlacement(tier: RigTier.t1, cell: rigCell)],
+          ),
+        );
+        await _pumpMineSite(
+          tester,
+          size: const Size(360, 640),
+          padding: const EdgeInsets.only(top: 24, bottom: 48),
+          textScale: 1.0,
+          freshMount: true,
+          view: _siteView(state),
+          dock: _dockView(state),
+        );
+        const suffix = '0-20-1';
+        _scrollPosition(tester).jumpTo(430);
+        await tester.pump();
+        final hp = tester.getRect(find.byKey(Key('mining-deposit-hp-$suffix')));
+        final footprint = tester.getRect(
+          find.byKey(
+            Key(
+              'mining-deposit-${_leftPocket.x}-'
+              '${_leftPocket.y}-${_leftPocket.size}',
+            ),
+          ),
+        );
+        // The deposit chrome pads the footprint by 2 scene units.
+        final pad = 2 * footprint.width / miningGridCellSize;
+        final paddedFootprint = footprint.deflate(pad);
+        expect(
+          hp.left >= paddedFootprint.left - .01 &&
+              hp.right <= paddedFootprint.right + .01 &&
+              hp.top >= paddedFootprint.top - .01 &&
+              hp.bottom <= paddedFootprint.bottom + .01,
+          isTrue,
+          reason:
+              '${dry ? 'dry' : 'working'} leftmost-pocket HP $hp must sit '
+              'inside its padded footprint $paddedFootprint at the clear '
+              'offset 430',
+        );
+        for (final band in MiningBand.values) {
+          final disc = tester.getRect(
+            find.byKey(Key('mining-depth-disc-${band.name}')),
+          );
+          expect(
+            hp.overlaps(disc),
+            isFalse,
+            reason:
+                '${dry ? 'dry' : 'working'} leftmost-pocket HP $hp overlaps '
+                'painted marker $disc at the clear offset 430',
+          );
+        }
+        final mapRect = tester.getRect(find.byType(MiningGridMap));
+        expect(
+          mapRect.contains(hp.topLeft) && mapRect.contains(hp.bottomRight),
+          isTrue,
+          reason:
+              '${dry ? 'dry' : 'working'} leftmost-pocket HP $hp must be '
+              'fully visible at the clear offset 430',
+        );
+      }
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'rules the leftmost-pocket compact-strip crossing at 360x640 safe insets '
+    'offset 448 and keeps the working state marker-clear',
+    (tester) async {
+      // Controller Ruling on re-review finding 2: at offset 448 the dry
+      // leftmost pocket has no bounded placement left — every row-19
+      // candidate top sits above the fixed-chrome bound (viewportInsets
+      // compose the cargo chrome; the mirror's clearsFixedChrome rejects
+      // them all), the row below fails the bottom bound, and the
+      // in-footprint slide candidates all overlap the parked Motherlode
+      // disc — so the block keeps its preferred position and crosses the
+      // disc exactly like the plan's rightmost 1x1 pocket exception. The
+      // crossing is permitted ONLY under the guard: the rebuilt search
+      // ([_hpSafePlacementExists], measured below) must find no safe
+      // placement at this offset, and the sweep gate tolerates the overlap
+      // for 0-20-1 no more than for 11-20-1. Measured: the dry preferred
+      // block Rect.fromLTRB(1.1, 311.1, 28.9, 322.9) intersects the
+      // Motherlode disc Rect.fromLTRB(7.0, 296.0, 37.0, 326.0); the working
+      // block finds the marker-clear row placement Rect.fromLTRB(
+      // 30.0, 281.1, 57.9, 288.6) beside the (0,19) rig.
+      const rigCell = MiningGridCell(0, 19);
+      for (final dry in const [false, true]) {
+        final state = _stateWith(
+          landing: _progress(
+            commissioned: true,
+            mines: _edgePocketMines(_leftPocketIndex, dry: dry),
+            rigs: const [MiningRigPlacement(tier: RigTier.t1, cell: rigCell)],
+          ),
+        );
+        await _pumpMineSite(
+          tester,
+          size: const Size(360, 640),
+          padding: const EdgeInsets.only(top: 24, bottom: 48),
+          textScale: 1.0,
+          freshMount: true,
+          view: _siteView(state),
+          dock: _dockView(state),
+        );
+        const suffix = '0-20-1';
+        _scrollPosition(tester).jumpTo(448);
+        await tester.pump();
+        final view = _siteView(state);
+        final hp = tester.getRect(find.byKey(Key('mining-deposit-hp-$suffix')));
+        final slot = tester.getRect(
+          find.byKey(Key('mining-deposit-slots-$suffix')),
+        );
+        final discs = [
+          for (final band in MiningBand.values)
+            tester.getRect(find.byKey(Key('mining-depth-disc-${band.name}'))),
+        ];
+        final motherlode = discs[MiningBand.motherlode.index];
+        final footprint = tester.getRect(
+          find.byKey(
+            Key(
+              'mining-deposit-${_leftPocket.x}-'
+              '${_leftPocket.y}-${_leftPocket.size}',
+            ),
+          ),
+        );
+        // The deposit chrome pads the footprint by 2 scene units; the row
+        // search may leave it by at most the one-cell gutter.
+        final pad = 2 * footprint.width / miningGridCellSize;
+        final paddedFootprint = footprint.deflate(pad);
+        // The capped bound still holds even where the crossing is ruled:
+        // the block may cross the disc but never leaves the padded
+        // footprint inflated by the one-cell gutter.
+        final cappedBound = paddedFootprint.inflate(footprint.width);
+        expect(
+          cappedBound.contains(hp.topLeft) &&
+              cappedBound.contains(hp.bottomRight),
+          isTrue,
+          reason:
+              '${dry ? 'dry' : 'working'} leftmost-pocket HP $hp leaves the '
+              'capped one-cell bound $cappedBound at offset 448',
+        );
+        expect(
+          hp.overlaps(slot),
+          isFalse,
+          reason:
+              '${dry ? 'dry' : 'working'} leftmost-pocket HP $hp overlaps '
+              'its slot label $slot at offset 448',
+        );
+        final safePlacement = _hpSafePlacementExists(
+          tester,
+          view: view,
+          mapRect: tester.getRect(find.byType(MiningGridMap)),
+          viewportInsets: tester
+              .widget<MiningGridMap>(find.byType(MiningGridMap))
+              .viewportInsets,
+          slotRect: slot,
+          discs: discs,
+          deposit: view.deposits.firstWhere(
+            (candidate) => candidate.definition == _leftPocket,
+          ),
+        );
+        if (dry) {
+          // The ruled crossing itself, under the exact guard.
+          expect(
+            hp.overlaps(motherlode),
+            isTrue,
+            reason:
+                'dry leftmost-pocket HP $hp no longer exercises the ruled '
+                'crossing with the Motherlode disc $motherlode at offset '
+                '448 — the characterization must keep covering it while '
+                'the guard holds',
+          );
+          expect(
+            safePlacement,
+            isFalse,
+            reason:
+                'the crossing is permitted only while no safe marker-clear '
+                'placement exists (offset 448, dry)',
+          );
+          // The sweep gate must tolerate exactly this guarded overlap;
+          // before the ruling was encoded this call failed on 0-20-1.
+          _expectSlotLabelsSafe(
+            tester,
+            view: view,
+            size: const Size(360, 640),
+            content: _content,
+            allowHitOverlap: true,
+          );
+        } else {
+          for (final disc in discs) {
+            expect(
+              hp.overlaps(disc),
+              isFalse,
+              reason:
+                  'working leftmost-pocket HP $hp overlaps painted marker '
+                  '$disc at offset 448 while a safe placement exists',
+            );
+          }
+          expect(
+            safePlacement,
+            isTrue,
+            reason:
+                'the working block places marker-clear at offset 448, so '
+                'the gate must find the safe placement',
+          );
+        }
+        expect(tester.takeException(), isNull);
+      }
+    },
+  );
 
   testWidgets(
     'keeps the rightmost pocket HP block within the one-cell bound at '
@@ -4535,8 +4773,17 @@ void main() {
       // geometries where genuinely no safe placement exists. Raising the
       // rail (railTop 420) shifts every disc clear of the pocket zone and
       // the identical state places the block marker-clear inside the
-      // footprint — proving both branches of [_hpSafePlacementExists]
-      // against real production layout, working and dry.
+      // footprint — proving the safe branch of [_hpSafePlacementExists]
+      // against real production layout, working and dry. What this test
+      // does NOT prove: the exception's other half. The negative gate —
+      // safePlacement false with the crossing permitted — is covered by
+      // the ruled leftmost-pocket offset-448 characterization below
+      // ('rules the leftmost-pocket compact-strip crossing...'), in
+      // working and dry states, where no bounded placement exists. This
+      // test also pins the capped geometry its placement claims: the
+      // rendered block must lie inside the padded footprint inflated by
+      // at most the one-cell gutter — the sub-span beside the rig the
+      // free-row fallback selects — asserted below for both states.
       Future<void> pumpForced(
         MineSiteView view, {
         required double railTop,
@@ -4709,6 +4956,23 @@ void main() {
           reason:
               'the row-slide placement is a safe marker-clear placement '
               'the gate must find ($phase)',
+        );
+        // The rendered block occupies exactly the capped sub-span the
+        // fallback claims: inside the padded footprint inflated by at
+        // most the one-cell gutter on either side.
+        final pocketRect = pocketFootprint();
+        final cappedBound = pocketRect
+            .deflate(2 * pocketRect.width / miningGridCellSize)
+            .inflate(pocketRect.width);
+        expect(
+          blockedHp.left >= cappedBound.left - .01 &&
+              blockedHp.right <= cappedBound.right + .01 &&
+              blockedHp.top >= cappedBound.top - .01 &&
+              blockedHp.bottom <= cappedBound.bottom + .01,
+          isTrue,
+          reason:
+              'the gutter placement $blockedHp must sit inside the capped '
+              'one-cell bound $cappedBound ($phase)',
         );
         expect(
           blockedHp.overlaps(slotRect()),
@@ -7493,9 +7757,13 @@ void main() {
       (tester) async {
         final leftCell = _cellForDeposit(_leftPocket);
         final rightCell = _cellForDeposit(_rightPocket);
+        // Strict-valid fixture: under [_finiteContent] the seam/lode mines
+        // are unlimited, so the open-Motherlode exhaustion history cannot
+        // mark them and a commissioned site is unreachable — the site runs
+        // uncommissioned with its pockets open, which is all this test
+        // exercises (idle rigs on both edge pockets).
         final state = _stateWith(
           landing: _progress(
-            commissioned: true,
             storedAmount: 10,
             mines: _mineStates({
               _leftPocketIndex: 0,
@@ -7563,11 +7831,15 @@ void main() {
         expect(taps, orderedEquals(<MiningGridCell>[leftCell]));
         semantics.dispose();
 
-        // The HP/countdown block stays inside the left pocket's footprint,
-        // or — where the compact-strip disc row crosses that footprint, as
-        // at this landscape offset — within the bounded one-cell fallback
-        // beside it, and in both cases strictly clear of every painted
+        // The HP/countdown block stays strictly clear of every painted
         // marker (the leftmost pocket has no marker-crossing exception).
+        // Containment follows the demonstrated need: where the preferred
+        // in-footprint position is clear of every marker (the sound
+        // footprint-clear check below — the preferred rect is a subset of
+        // the padded footprint) the block must sit inside the padded
+        // footprint alone; only where the footprint itself overlaps a
+        // marker — the fallback being demonstrably necessary — may it
+        // use the bounded one-cell fallback beside the footprint.
         final surface = tester.getRect(
           find.byKey(const Key('mining-grid-surface')),
         );
@@ -7592,16 +7864,21 @@ void main() {
             reason: '$size HP $hp overlaps painted marker $marker',
           );
         }
-        final boundedRect = depositRect.inflate(cellSize);
+        final pad = 2 * cellSize / miningGridCellSize;
+        final paddedFootprint = depositRect.deflate(pad);
+        final preferredBlocked = markers.any(paddedFootprint.overlaps);
+        final bound = preferredBlocked
+            ? paddedFootprint.inflate(cellSize)
+            : paddedFootprint;
         expect(
-          boundedRect.contains(hp.topLeft),
+          hp.left >= bound.left - .01 &&
+              hp.right <= bound.right + .01 &&
+              hp.top >= bound.top - .01 &&
+              hp.bottom <= bound.bottom + .01,
           isTrue,
-          reason: '$size HP $hp outside one-cell fallback bound $boundedRect',
-        );
-        expect(
-          boundedRect.contains(hp.bottomRight),
-          isTrue,
-          reason: '$size HP $hp outside one-cell fallback bound $boundedRect',
+          reason:
+              '$size HP $hp outside its ${preferredBlocked ? 'one-cell '
+                        'fallback' : 'padded footprint'} bound $bound',
         );
         expect(tester.takeException(), isNull);
       },
@@ -8593,19 +8870,23 @@ void main() {
       });
 
       testWidgets('is not pushed by a rail grazing a centre-clear rig at '
-          '430x932', (tester) async {
+          '430x730', (tester) async {
         // Twelve columns do leave a cell that overlaps the rail's hit rect
         // while keeping its centre clear: at 430dp column 10 spans
         // x=358.3-394.2, its centre is x=376.25, and the rail begins at
         // x=378. The framing's centre-only rail rule must leave the scroll
-        // alone for that rig.
+        // alone for that rig. 430x730 (not the taller 430x932) is short
+        // enough that row 17 scrolls into the rail's vertical range: at
+        // 932 the clamp parks row 17 below the rail band (its top ~440
+        // against a rail ending ~358), so the two rects stay disjoint and
+        // the graze would be horizontal-only.
         final state = _idleRailGrazeState();
         final view = _siteView(state);
         final edge = _idleCellsInOrder(view).single;
         expect(edge, const MiningGridCell(10, 17));
         await _pumpMineSite(
           tester,
-          size: const Size(430, 932),
+          size: const Size(430, 730),
           view: view,
           dock: _dockView(state),
         );
@@ -8623,9 +8904,11 @@ void main() {
         await tester.pump();
         final rect = _cellRectOnScreen(tester, edge);
         expect(
-          rect.right,
-          greaterThan(rail.left),
-          reason: 'the rig $rect must graze the rail hit rect $rail',
+          rect.overlaps(rail),
+          isTrue,
+          reason:
+              'the rig $rect must really overlap the rail hit rect $rail '
+              '(measured Rect.overlaps, not a horizontal-only graze)',
         );
         expect(
           rect.center.dx,
