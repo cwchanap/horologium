@@ -1673,19 +1673,26 @@ class _MiningGridMapState extends State<MiningGridMap> {
                                       Positioned.fill(
                                         child: AnimatedBuilder(
                                           animation: _scrollController,
-                                          builder: (context, _) => Stack(
-                                            clipBehavior: Clip.none,
-                                            children: [
-                                              for (final deposit
-                                                  in view.deposits)
-                                                if (deposit.isOpen)
-                                                  _depositChrome(
-                                                    deposit,
-                                                    railGeometry,
-                                                    constraints.maxHeight,
-                                                  ),
-                                            ],
-                                          ),
+                                          builder: (context, _) {
+                                            // Deposit order is stable, so a
+                                            // later block can avoid blocks
+                                            // already placed in this pass.
+                                            final chromeClaims = <Rect>[];
+                                            return Stack(
+                                              clipBehavior: Clip.none,
+                                              children: [
+                                                for (final deposit
+                                                    in view.deposits)
+                                                  if (deposit.isOpen)
+                                                    _depositChrome(
+                                                      deposit,
+                                                      railGeometry,
+                                                      constraints.maxHeight,
+                                                      chromeClaims,
+                                                    ),
+                                              ],
+                                            );
+                                          },
                                         ),
                                       ),
                                       // Only visuals live inside the scaled scroll
@@ -1977,6 +1984,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
     MineSiteDepositView deposit,
     _RailGeometry railGeometry,
     double viewportHeight,
+    List<Rect> chromeClaims,
   ) {
     final definition = deposit.definition;
     if (!deposit.isOpen) return const SizedBox.shrink();
@@ -2103,6 +2111,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
     // accepted; a painted marker never is.
     double? slotSlideTop;
     ({double left, double top})? slide;
+    final clearSlides = <({double left, double top})>[];
     if (chosen == null) {
       bool clearsMarkersAt(double left, double top) =>
           !overlapsMarkerAt(left, top);
@@ -2118,19 +2127,18 @@ class _MiningGridMapState extends State<MiningGridMap> {
           })
             (left: left, top: top.clamp(labelTop, labelBottom).toDouble()),
       ];
-      final clearSlides =
-          slideCandidates
-              .where(
-                (candidate) => clearsMarkersAt(candidate.left, candidate.top),
-              )
-              .toList()
-            ..sort((a, b) {
-              final byDistance = (a.top - labelTop).abs().compareTo(
-                (b.top - labelTop).abs(),
-              );
-              if (byDistance != 0) return byDistance;
-              return a.left.compareTo(b.left);
-            });
+      clearSlides.addAll(
+        slideCandidates.where(
+          (candidate) => clearsMarkersAt(candidate.left, candidate.top),
+        ),
+      );
+      clearSlides.sort((a, b) {
+        final byDistance = (a.top - labelTop).abs().compareTo(
+          (b.top - labelTop).abs(),
+        );
+        if (byDistance != 0) return byDistance;
+        return a.left.compareTo(b.left);
+      });
       slide = clearSlides.firstOrNull;
       if (slide != null) {
         slotSlideTop =
@@ -2138,11 +2146,11 @@ class _MiningGridMapState extends State<MiningGridMap> {
             scale;
       }
     }
-    final slotAtLeft = chosen?.atLeft ?? (slide?.left != labelRight);
+    var slotAtLeft = chosen?.atLeft ?? (slide?.left != labelRight);
     final slotAtBottom = chosen?.atBottom ?? false;
     final slotLeft = slotAtLeft ? labelLeft : labelRight;
     final slotTop = slotAtBottom ? labelBottom : labelTop;
-    final slotRect = slide != null
+    var slotRect = slide != null
         ? Rect.fromLTWH(slide.left, slide.top, labelWidth, labelHeight)
         : Rect.fromLTWH(slotLeft, slotTop, labelWidth, labelHeight);
     // The slot label already clears the rail at its corner. The opposite
@@ -2178,7 +2186,8 @@ class _MiningGridMapState extends State<MiningGridMap> {
     // Keep a full screen pixel of real clearance over the slot label: the
     // candidate arithmetic can leave a sub-pixel gap that rendered text
     // boxes and transform rounding turn into a visible graze.
-    bool clearsSlot(Rect rect) => !rect.overlaps(slotRect.inflate(1));
+    bool clearsSlot(Rect rect, Rect probeSlotRect) =>
+        !rect.overlaps(probeSlotRect.inflate(1));
     bool clearsRigs(Rect rect) => widget.view.rigs.every((rig) {
       final cell = rig.placement.cell;
       final rigRect = Rect.fromLTWH(
@@ -2191,8 +2200,12 @@ class _MiningGridMapState extends State<MiningGridMap> {
       );
       return !rigRect.overlaps(rect);
     });
-    bool blockClearsRect(Rect rect) =>
-        clearsSlot(rect) && clearsMarkers(rect) && clearsRigs(rect);
+    bool blockClearsRectForSlot(Rect rect, Rect probeSlotRect) =>
+        clearsSlot(rect, probeSlotRect) &&
+        clearsMarkers(rect) &&
+        clearsRigs(rect) &&
+        chromeClaims.every((claim) => !claim.overlaps(rect));
+    bool blockClearsRect(Rect rect) => blockClearsRectForSlot(rect, slotRect);
     bool blockClears(double topScreen) => blockClearsRect(blockRect(topScreen));
 
     final currentTopScreen = blockAtTop
@@ -2244,17 +2257,59 @@ class _MiningGridMapState extends State<MiningGridMap> {
             candidates.add(value.clamp(minTop, maxTop).toDouble());
           }
 
-          add(slotRect.bottom + 2 * scale);
-          add(slotRect.top - 2 * scale - blockHeight * scale);
           for (final target in railGeometry.targets) {
             add(target.marker.bottom + scale);
             add(target.marker.top - scale - blockHeight * scale);
           }
-          final clearTops = candidates.where(blockClears).toList()
-            ..sort(
-              (a, b) =>
-                  (a - preferredTop).abs().compareTo((b - preferredTop).abs()),
-            );
+          List<double> clearTopsFor(Rect probeSlotRect) {
+            final slotClearance = math.max(2 * scale, 1.0);
+            final probeCandidates = <double>{...candidates};
+            void addProbe(double value) {
+              probeCandidates.add(value.clamp(minTop, maxTop).toDouble());
+            }
+
+            addProbe(probeSlotRect.bottom + slotClearance);
+            addProbe(probeSlotRect.top - slotClearance - blockHeight * scale);
+            return probeCandidates
+                .where(
+                  (top) =>
+                      blockClearsRectForSlot(blockRect(top), probeSlotRect),
+                )
+                .toList()
+              ..sort(
+                (a, b) => (a - preferredTop).abs().compareTo(
+                  (b - preferredTop).abs(),
+                ),
+              );
+          }
+
+          var clearTops = clearTopsFor(slotRect);
+          if (clearTops.isEmpty && slide != null) {
+            // Reject the nearest slide only when another painted-marker-clear
+            // slide leaves the readout a clear in-footprint position. If no
+            // joint arrangement exists, the slot contract wins and the
+            // readout keeps its bounded row fallback.
+            for (final candidate in clearSlides) {
+              final candidateRect = Rect.fromLTWH(
+                candidate.left,
+                candidate.top,
+                labelWidth,
+                labelHeight,
+              );
+              final candidateTops = clearTopsFor(candidateRect);
+              if (candidateTops.isEmpty) continue;
+              slide = candidate;
+              slotSlideTop =
+                  (candidate.top -
+                      cellScreenTop -
+                      _depositChromePadding.top * scale) /
+                  scale;
+              slotAtLeft = candidate.left != labelRight;
+              slotRect = candidateRect;
+              clearTops = candidateTops;
+              break;
+            }
+          }
           if (clearTops.isNotEmpty) {
             blockTop = (clearTops.first - innerTopScreen) / scale;
           } else {
@@ -2334,15 +2389,10 @@ class _MiningGridMapState extends State<MiningGridMap> {
                       .toList();
               final placements = <({double left, double width})>[
                 (left: innerLeft, width: innerWidthScreen),
-                // Obstruction-side candidates honour the same narrowing
-                // floor as the in-footprint and marker strips: a narrower
-                // sliver beside a rig would collapse the HP/countdown text
-                // where a wider candidate fits. The floor is 30 scene units
-                // scaled — deliberately smaller than those strips'
-                // literal 30 screen px, because a full pocket is only
-                // 27.86dp at 360dp and a 30dp floor would reject the
-                // working offset-448 escape — so a candidate still wins
-                // when its free span holds the block's full authored width.
+                // One scale-aware narrowing floor for every strip: a
+                // narrower sliver would collapse the HP/countdown text, but
+                // a full pocket is only 27.86 screen px wide at 360dp, so a
+                // literal 30px floor rejects even full-width placements.
                 for (final rect in obstructions) ...[
                   if (spanRight - rect.right >= 30 * scale)
                     (
@@ -2356,9 +2406,9 @@ class _MiningGridMapState extends State<MiningGridMap> {
                     ),
                 ],
                 // The strip between a span edge and the painted marker row,
-                // narrowed like the in-footprint strip (same 30px floor).
+                // narrowed to the same scale-aware floor.
                 for (final target in railGeometry.targets) ...[
-                  if (target.marker.left - 2 * scale - spanLeft >= 30)
+                  if (target.marker.left - 2 * scale - spanLeft >= 30 * scale)
                     (
                       left: spanLeft,
                       width: math.min(
@@ -2370,7 +2420,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
                   // edge must lie inside the capped span for the block to
                   // stay within the one-cell gutter bound.
                   if (target.marker.right >= spanLeft &&
-                      spanRight - target.marker.right >= 30)
+                      spanRight - target.marker.right >= 30 * scale)
                     (
                       left: target.marker.right,
                       width: math.min(
@@ -2495,6 +2545,14 @@ class _MiningGridMapState extends State<MiningGridMap> {
         }
       }
     }
+    chromeClaims.add(
+      Rect.fromLTWH(
+        innerLeft + blockLeft * scale,
+        innerTopScreen + blockTop * scale,
+        blockWidth * scale,
+        blockHeight * scale,
+      ),
+    );
     return Positioned(
       key: Key('mining-deposit-chrome-$keySuffix'),
       left: definition.x * miningGridCellSize,
@@ -2528,10 +2586,10 @@ class _MiningGridMapState extends State<MiningGridMap> {
                     width: blockWidth,
                     top: blockTop,
                     child: FittedBox(
+                      key: Key('mining-deposit-unlimited-$keySuffix'),
                       fit: BoxFit.scaleDown,
                       alignment: Alignment.center,
                       child: Row(
-                        key: Key('mining-deposit-unlimited-$keySuffix'),
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(
