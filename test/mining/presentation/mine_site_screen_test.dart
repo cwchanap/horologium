@@ -316,6 +316,68 @@ Future<void> _pumpMineSite(
   await tester.pump();
 }
 
+Future<void> _pumpChromeMap(
+  WidgetTester tester, {
+  required MineSiteView view,
+  Size size = const Size(390, 730),
+  EdgeInsets viewportInsets = EdgeInsets.zero,
+  double railTop = 0,
+  double railBottom = double.infinity,
+  double railRight = 8,
+  double? railClearRight,
+  double? railBelowBottom,
+}) async {
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = size;
+  addTearDown(() {
+    tester.view.resetPhysicalSize();
+    tester.view.resetDevicePixelRatio();
+  });
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: ThemeData(brightness: Brightness.dark, fontFamily: 'Orbitron'),
+      home: MediaQuery.withClampedTextScaling(
+        minScaleFactor: 1,
+        maxScaleFactor: 1,
+        child: MiningGridMap(
+          view: view,
+          onCellTap: (_) {},
+          impactSequence: 0,
+          reducedMotion: true,
+          viewportInsets: viewportInsets,
+          railTop: railTop,
+          railBottom: railBottom,
+          railRight: railRight,
+          railClearRight: railClearRight,
+          railBelowBottom: railBelowBottom,
+        ),
+      ),
+    ),
+  );
+  await tester.pump();
+}
+
+Rect _paddedDepositRect(
+  WidgetTester tester,
+  MiningDepositDefinition definition,
+) {
+  final surface = tester.getRect(find.byKey(const Key('mining-grid-surface')));
+  final scale = surface.width / miningGridSceneWidth;
+  return Rect.fromLTRB(
+    surface.left + (definition.x * miningGridCellSize + 2) * scale,
+    surface.top + (definition.y * miningGridCellSize + 2) * scale,
+    surface.left +
+        ((definition.x + definition.size) * miningGridCellSize - 2) * scale,
+    surface.top +
+        ((definition.y + definition.size) * miningGridCellSize - 2) * scale,
+  );
+}
+
+List<Rect> _depthDiscRects(WidgetTester tester) => [
+  for (final band in MiningBand.values)
+    tester.getRect(find.byKey(Key('mining-depth-disc-${band.name}'))),
+];
+
 Offset _cellPoint(WidgetTester tester, MiningGridCell cell) {
   final surface = tester.getRect(find.byKey(const Key('mining-grid-surface')));
   final scale = surface.width / miningGridSceneWidth;
@@ -898,8 +960,9 @@ void _expectSlotLabelsSafe(
 /// slot label, the strip narrowed left of the overlapping marker, the capped
 /// one-cell gutter shift, the vertical slide inside the footprint and the
 /// free row above/below. Returns whether any candidate is clear of the slot
-/// label, the painted markers and the placed rigs — i.e. whether production
-/// had a safe marker-clear placement it failed to use.
+/// label, the painted markers, the placed rigs and earlier deposits' chrome
+/// claims — i.e. whether production had a safe marker-clear placement it
+/// failed to use.
 bool _hpSafePlacementExists(
   WidgetTester tester, {
   required MineSiteView view,
@@ -925,6 +988,25 @@ bool _hpSafePlacementExists(
   final innerBottom =
       surface.top + (definition.y + definition.size) * cellScreen - pad * scale;
 
+  // Chrome placement is ordered: each deposit reserves its finished block
+  // only for later deposits. Rebuild the same prior-claim list from the
+  // measured finite-HP and unlimited blocks.
+  final depositIndex = view.deposits.indexWhere(
+    (candidate) => candidate.definition == definition,
+  );
+  final priorChromeClaims = <Rect>[];
+  for (final prior in view.deposits.take(math.max(0, depositIndex))) {
+    final suffix =
+        '${prior.definition.x}-${prior.definition.y}-${prior.definition.size}';
+    for (final key in [
+      Key('mining-deposit-hp-$suffix'),
+      Key('mining-deposit-unlimited-$suffix'),
+    ]) {
+      final finder = find.byKey(key);
+      if (tester.any(finder)) priorChromeClaims.add(tester.getRect(finder));
+    }
+  }
+
   bool clearsMarkers(Rect rect) => discs.every((disc) => !disc.overlaps(rect));
   bool clearsSlot(Rect rect) => !rect.overlaps(slotRect.inflate(1));
   bool clearsRigs(Rect rect) => view.rigs.every((rig) {
@@ -938,7 +1020,10 @@ bool _hpSafePlacementExists(
     return !rigRect.overlaps(rect);
   });
   bool clears(Rect rect) =>
-      clearsSlot(rect) && clearsMarkers(rect) && clearsRigs(rect);
+      clearsSlot(rect) &&
+      clearsMarkers(rect) &&
+      clearsRigs(rect) &&
+      priorChromeClaims.every((claim) => !claim.overlaps(rect));
   // Production's free-row `clearsFixedChrome` runs in map-local screen
   // coordinates against the map's render-box height; these rects are global,
   // so the live render-box bounds shift the same check.
@@ -990,8 +1075,9 @@ bool _hpSafePlacementExists(
     final candidates = <double>{currentTop, minTop, maxTop};
     void add(double value) =>
         candidates.add(value.clamp(minTop, maxTop).toDouble());
-    add(slotRect.bottom + 2 * scale);
-    add(slotRect.top - 2 * scale - blockHeight);
+    final slotClearance = math.max(2 * scale, 1.0);
+    add(slotRect.bottom + slotClearance);
+    add(slotRect.top - slotClearance - blockHeight);
     for (final disc in discs) {
       add(disc.bottom + scale);
       add(disc.top - scale - blockHeight);
@@ -1049,9 +1135,8 @@ bool _hpSafePlacementExists(
             .toList();
     final placements = <({double left, double width})>[
       (left: innerLeft, width: innerWidthScreen),
-      // Obstruction-side candidates honour the same narrowing floor as
-      // the in-footprint and marker strips (mirrors production: 30 scene
-      // units, so a full-width free span is never rejected).
+      // Obstruction-side candidates honour production's scale-aware
+      // narrowing floor, so a full-width free span is never rejected.
       for (final rect in obstructions) ...[
         if (spanRight - rect.right >= 30 * scale)
           (
@@ -1065,16 +1150,16 @@ bool _hpSafePlacementExists(
           ),
       ],
       // The strip between a span edge and the painted marker row, narrowed
-      // like the in-footprint strip (same 30px floor).
+      // to the same scale-aware floor (mirrors production).
       for (final disc in discs) ...[
-        if (disc.left - 2 * scale - spanLeft >= 30)
+        if (disc.left - 2 * scale - spanLeft >= 30 * scale)
           (
             left: spanLeft,
             width: math.min(innerWidthScreen, disc.left - 2 * scale - spanLeft),
           ),
         // The placement starts at the marker's right edge, so that edge
         // must lie inside the capped span (mirrors production).
-        if (disc.right >= spanLeft && spanRight - disc.right >= 30)
+        if (disc.right >= spanLeft && spanRight - disc.right >= 30 * scale)
           (
             left: disc.right,
             width: math.min(innerWidthScreen, spanRight - disc.right),
@@ -10636,6 +10721,238 @@ void main() {
       findsNothing,
     );
   });
+  testWidgets(
+    'uses the one-pixel slot clearance for a sub-pixel-scale HP slide',
+    (tester) async {
+      // At 280dp the scene scale is below 1/2, so the old 2 * scale gap was
+      // narrower than the one screen pixel of clearance the slot check
+      // demands. The rail is parked so the only in-footprint HP position is
+      // immediately below the top slot label and immediately above the
+      // pockets disc; rejecting it for that sub-pixel mismatch pushes HP
+      // into row 19 even though a valid placement exists.
+      final state = _stateWith(landing: _progress(commissioned: true));
+      await _pumpChromeMap(
+        tester,
+        view: _siteView(state),
+        size: const Size(280, 480),
+        railTop: 437.8,
+        railBottom: 480,
+      );
+      final position = _scrollPosition(tester);
+      position.jumpTo(position.maxScrollExtent);
+      await tester.pump();
+
+      final hp = tester.getRect(
+        find.byKey(const Key('mining-deposit-hp-11-20-1')),
+      );
+      final slot = tester.getRect(
+        find.byKey(const Key('mining-deposit-slots-11-20-1')),
+      );
+      final pocketDisc = tester.getRect(
+        find.byKey(const Key('mining-depth-disc-pockets')),
+      );
+      final padded = _paddedDepositRect(tester, _rightPocket);
+      expect(
+        pocketDisc.overlaps(padded),
+        isTrue,
+        reason:
+            'the rail must obstruct the pocket for this regression to '
+            'exercise the vertical slide: disc $pocketDisc padded $padded',
+      );
+      expect(
+        hp.left >= padded.left - .01 &&
+            hp.right <= padded.right + .01 &&
+            hp.top >= padded.top - .01 &&
+            hp.bottom <= padded.bottom + .01,
+        isTrue,
+        reason:
+            'HP $hp leaves the padded footprint $padded even though the '
+            'slot-adjacent position is clear',
+      );
+      expect(
+        hp.overlaps(slot.inflate(1)),
+        isFalse,
+        reason: 'HP $hp grazes slot label $slot',
+      );
+      expect(
+        hp.overlaps(pocketDisc),
+        isFalse,
+        reason: 'HP $hp overlaps painted disc $pocketDisc',
+      );
+    },
+  );
+
+  testWidgets(
+    'scales the marker-strip narrowing floor in the free-row fallback',
+    (tester) async {
+      // At 260dp the padded pocket width is only about 20 screen px. The
+      // strip between the pockets disc and the right viewport edge holds
+      // that full width, but the old literal 30px floor rejected it and the
+      // block moved to the farther row above the deposit instead.
+      final state = _stateWith(landing: _progress(commissioned: true));
+      await _pumpChromeMap(
+        tester,
+        view: _siteView(state),
+        size: const Size(260, 480),
+        railTop: 435.2,
+        railBottom: 480,
+        railClearRight: 246.8,
+        railBelowBottom: 480,
+      );
+
+      final hp = tester.getRect(
+        find.byKey(const Key('mining-deposit-hp-11-20-1')),
+      );
+      final pocketDisc = tester.getRect(
+        find.byKey(const Key('mining-depth-disc-pockets')),
+      );
+      final padded = _paddedDepositRect(tester, _rightPocket);
+      final surface = tester.getRect(
+        find.byKey(const Key('mining-grid-surface')),
+      );
+      expect(
+        hp.width,
+        closeTo(padded.width, .5),
+        reason:
+            'the free span should hold the full padded pocket width: '
+            'hp $hp padded $padded',
+      );
+      expect(
+        hp.left,
+        closeTo(pocketDisc.right, .5),
+        reason:
+            'the nearest full-width placement starts flush with the '
+            'painted marker edge: hp $hp disc $pocketDisc',
+      );
+      expect(
+        hp.top,
+        greaterThan(padded.bottom),
+        reason:
+            'the row below is nearer than the row above for bottom-edge HP: '
+            'hp $hp padded $padded',
+      );
+      expect(
+        hp.right,
+        lessThanOrEqualTo(surface.right + .01),
+        reason: 'HP $hp leaves the viewport surface $surface',
+      );
+      expect(
+        hp.overlaps(pocketDisc),
+        isFalse,
+        reason: 'HP $hp overlaps painted disc $pocketDisc',
+      );
+    },
+  );
+
+  testWidgets(
+    'keeps neighbouring pocket HP blocks out of the same gutter cell',
+    (tester) async {
+      // Three legal perimeter rigs force the row-21 fallback for the x9 and
+      // x11 pockets. Both independent searches used to choose the shared
+      // column-10 gutter, placing the two full-width blocks on top of each
+      // other.
+      final state = _stateWith(
+        landing: _progress(
+          commissioned: true,
+          rigs: const [
+            MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(7, 21)),
+            MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(9, 21)),
+            MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(11, 21)),
+          ],
+        ),
+      );
+      await _pumpChromeMap(
+        tester,
+        view: _siteView(state),
+        size: const Size(280, 480),
+        railTop: 430,
+        railBottom: 480,
+      );
+      final position = _scrollPosition(tester);
+      position.jumpTo(position.maxScrollExtent);
+      await tester.pump();
+
+      final x9 = tester.getRect(
+        find.byKey(const Key('mining-deposit-hp-9-20-1')),
+      );
+      final x11 = tester.getRect(
+        find.byKey(const Key('mining-deposit-hp-11-20-1')),
+      );
+      expect(
+        x9.overlaps(x11),
+        isFalse,
+        reason: 'neighbouring HP blocks overlap: x9 $x9, x11 $x11',
+      );
+    },
+  );
+
+  testWidgets(
+    'keeps the marker-clear slot slide when seam HP cannot share the gap',
+    (tester) async {
+      // The lower alternative slide leaves the HP block overlapping the
+      // seams disc by about .05 screen px, so no painted-marker-clear joint
+      // placement exists here. The slot contract therefore wins and the HP
+      // block uses its bounded adjacent-row fallback instead.
+      final seam = _landingDefinition.deposits.firstWhere(
+        (deposit) => deposit.size == 2 && deposit.x == 10 && deposit.y == 15,
+      );
+      final state = _stateWith(landing: _progress(commissioned: true));
+      await _pumpChromeMap(
+        tester,
+        view: _siteView(state),
+        size: const Size(390, 500),
+        railTop: 283.5,
+      );
+      _scrollPosition(tester).jumpTo(85.5);
+      await tester.pump();
+
+      const suffix = '10-15-2';
+      final hp = tester.getRect(
+        find.byKey(const Key('mining-deposit-hp-$suffix')),
+      );
+      final slot = tester.getRect(
+        find.byKey(const Key('mining-deposit-slots-$suffix')),
+      );
+      final padded = _paddedDepositRect(tester, seam);
+      expect(
+        slot.left >= padded.left - .01 &&
+            slot.right <= padded.right + .01 &&
+            slot.top >= padded.top - .01 &&
+            slot.bottom <= padded.bottom + .01,
+        isTrue,
+        reason: 'slot $slot leaves the padded seam footprint $padded',
+      );
+      expect(
+        hp.left >= padded.left - .01 && hp.right <= padded.right + .01,
+        isTrue,
+        reason: 'HP $hp escapes the seam footprint horizontally',
+      );
+      final surface = tester.getRect(
+        find.byKey(const Key('mining-grid-surface')),
+      );
+      final cell = miningGridCellSize * surface.width / miningGridSceneWidth;
+      expect(
+        hp.top >= padded.bottom - .01 &&
+            hp.bottom <= padded.bottom + cell + .01,
+        isTrue,
+        reason: 'HP $hp is not confined to the adjacent row below $padded',
+      );
+      for (final (label, rect) in [('HP', hp), ('slot', slot)]) {
+        for (final disc in _depthDiscRects(tester)) {
+          expect(
+            rect.overlaps(disc),
+            isFalse,
+            reason: '$label $rect overlaps painted disc $disc',
+          );
+        }
+      }
+      expect(
+        hp.overlaps(slot.inflate(1)),
+        isFalse,
+        reason: 'HP $hp grazes slot label $slot',
+      );
+    },
+  );
 }
 
 MiningRigDragSource _screenDockSource(
