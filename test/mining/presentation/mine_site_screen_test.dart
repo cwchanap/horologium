@@ -326,27 +326,6 @@ Offset _cellPoint(WidgetTester tester, MiningGridCell cell) {
       );
 }
 
-/// The re-reviewer's 280x480 stress viewport is narrower than any authored
-/// phone, so the FleetDock Build row overflows on the right on layout
-/// frames (debugCreator Row <- fleet-dock; pre-existing chrome behaviour,
-/// unrelated to the HP painter). Consume exactly that known exception so
-/// the map assertions stay the judge.
-void _takeDockOverflow(WidgetTester tester) {
-  final exception = tester.takeException();
-  if (exception == null) return;
-  expect(
-    exception,
-    isA<FlutterError>().having(
-      (error) => error.toString(),
-      'message',
-      contains('RenderFlex overflowed'),
-    ),
-    reason:
-        'the only expected exception at 280x480 is the pre-existing '
-        'FleetDock overflow, never a map or HP-painter error',
-  );
-}
-
 ScrollPosition _scrollPosition(WidgetTester tester) {
   final scrollable = find.descendant(
     of: find.byKey(const Key('mining-grid-map')),
@@ -1238,23 +1217,11 @@ Future<void> _expectEdgeCellsTappable(
 }
 
 void main() {
-  /// Drains only RenderFlex overflows sourced inside the fixed chrome known
-  /// to overflow at extreme text scale. Map/band-heading failures are outside
-  /// those keyed subtrees, so they are forwarded and still fail the test.
-  /// Returns a restore callback for callers that only scope the drain to one
-  /// pump inside a loop.
-  VoidCallback swallowOnlyFixedChromeOverflows() {
-    const chromeKeys = {
-      'mine-site-toolbar',
-      'mine-site-right-rail',
-      'mine-site-back',
-      'mine-site-cargo',
-      'mine-site-sell',
-      'mine-site-idle-hint',
-      'fleet-dock',
-      'fleet-dock-spawn',
-      'mining-cash-chip',
-    };
+  /// Drains only RenderFlex overflows sourced inside one of [chromeKeys].
+  /// Map/band-heading failures are outside those keyed subtrees, so they are
+  /// forwarded and still fail the test. Returns a restore callback for
+  /// callers that only scope the drain to one pump inside a loop.
+  VoidCallback swallowOnlyKeyedChromeOverflows(Set<String> chromeKeys) {
     final previous = FlutterError.onError;
     var active = true;
     void restore() {
@@ -1292,6 +1259,22 @@ void main() {
     };
     return restore;
   }
+
+  VoidCallback swallowOnlyFixedChromeOverflows() =>
+      swallowOnlyKeyedChromeOverflows(const {
+        'mine-site-toolbar',
+        'mine-site-right-rail',
+        'mine-site-back',
+        'mine-site-cargo',
+        'mine-site-sell',
+        'mine-site-idle-hint',
+        'fleet-dock',
+        'fleet-dock-spawn',
+        'mining-cash-chip',
+      });
+
+  VoidCallback swallowOnlyFleetDockOverflows() =>
+      swallowOnlyKeyedChromeOverflows(const {'fleet-dock'});
 
   setUpAll(() async {
     await loadProductionTestFonts();
@@ -4465,6 +4448,7 @@ void main() {
         _midPocket,
         reason: "the rig must occupy the intermediate pocket's legal perimeter",
       );
+      swallowOnlyFleetDockOverflows();
       await _pumpMineSite(
         tester,
         size: const Size(280, 480),
@@ -4473,11 +4457,9 @@ void main() {
         view: _siteView(state),
         dock: _dockView(state),
       );
-      _takeDockOverflow(tester);
       const suffix = '7-20-1';
       _scrollPosition(tester).jumpTo(462);
       await tester.pump();
-      _takeDockOverflow(tester);
       final hp = tester.getRect(find.byKey(Key('mining-deposit-hp-$suffix')));
       final footprint = tester.getRect(
         find.byKey(
@@ -4504,7 +4486,6 @@ void main() {
             'stay inside [spanLeft, spanRight) (spanLeft 140.83, so the '
             'pre-cap x=109-130.67 winner must never return)',
       );
-      _takeDockOverflow(tester);
     },
   );
 
@@ -4543,6 +4524,7 @@ void main() {
         ),
       );
       final view = _siteView(state);
+      swallowOnlyFleetDockOverflows();
       await _pumpMineSite(
         tester,
         size: const Size(280, 480),
@@ -4551,7 +4533,6 @@ void main() {
         view: view,
         dock: _dockView(state),
       );
-      _takeDockOverflow(tester);
       const suffix = '7-20-1';
       final deposit = view.deposits.firstWhere(
         (candidate) => candidate.definition == _midPocket,
@@ -4563,7 +4544,6 @@ void main() {
       Future<Rect> hpAt(double offset) async {
         _scrollPosition(tester).jumpTo(offset);
         await tester.pump();
-        _takeDockOverflow(tester);
         return tester.getRect(find.byKey(Key('mining-deposit-hp-$suffix')));
       }
 
@@ -4640,7 +4620,6 @@ void main() {
             'dry intermediate-pocket HP $clearHp must be fully visible '
             'at the clear offset $clearOffset',
       );
-      _takeDockOverflow(tester);
     },
   );
 
@@ -7402,15 +7381,12 @@ void main() {
       (deposit) => deposit.size == 1 && deposit.x == 7,
     );
     final pocketIndex = site.deposits.indexOf(pocket);
+    const rigCell = MiningGridCell(6, 20);
     expect(
-      uniqueAdjacentDeposit(
-        deposits: site.deposits,
-        cell: const MiningGridCell(6, 20),
-      ),
+      uniqueAdjacentDeposit(deposits: site.deposits, cell: rigCell),
       pocket,
       reason: 'the side cell must be a legal unique-adjacent rig site',
     );
-    const rigCell = MiningGridCell(6, 20);
     final state = _stateWith(
       landing: _progress(
         mines: _mineStates({
@@ -7419,44 +7395,95 @@ void main() {
         rigs: const [MiningRigPlacement(tier: RigTier.t1, cell: rigCell)],
       ),
     );
+    // At 280x480 the compact rail's seams disc crosses pocket (7,20), and
+    // the capped sideways escape reaches the legal rig cell (6,20).
+    swallowOnlyFleetDockOverflows();
     await _pumpMineSite(
       tester,
-      size: const Size(590, 390),
+      size: const Size(280, 480),
+      textScale: 1.0,
       freshMount: true,
       view: _siteView(state),
       dock: _dockView(state),
     );
     final position = _scrollPosition(tester);
-    final surface = tester.getRect(
+    final initialSurface = tester.getRect(
       find.byKey(const Key('mining-grid-surface')),
     );
-    final cell = surface.width / MiningContentRegistry.mineGridWidth;
-    final disc = tester.getRect(
-      find.byKey(const Key('mining-depth-disc-motherlode')),
+    final initialCell =
+        initialSurface.width / MiningContentRegistry.mineGridWidth;
+    final initialDisc = tester.getRect(
+      find.byKey(const Key('mining-depth-disc-seams')),
     );
-    final pocketTop = surface.top + pocket.y * cell;
+    final initialPocketTop = initialSurface.top + pocket.y * initialCell;
     position.jumpTo(
-      (position.pixels + pocketTop - (disc.top + 2))
+      (position.pixels + initialPocketTop - (initialDisc.top + 2))
           .clamp(position.minScrollExtent, position.maxScrollExtent)
           .toDouble(),
     );
     await tester.pump();
 
+    final surface = tester.getRect(
+      find.byKey(const Key('mining-grid-surface')),
+    );
+    final cell = surface.width / MiningContentRegistry.mineGridWidth;
+    final scale = cell / miningGridCellSize;
+    final disc = tester.getRect(
+      find.byKey(const Key('mining-depth-disc-seams')),
+    );
+    final footprint = tester.getRect(
+      find.byKey(Key('mining-deposit-${pocket.x}-${pocket.y}-${pocket.size}')),
+    );
+    final inner = footprint.deflate(2 * scale);
+    // Dry compact HP chrome is two 8pt lines plus its 5 scene units of
+    // padding: 22.6 scene units. The pocket is aligned inside the 30dp
+    // disc, so either opposite-edge preferred position crosses the disc.
+    final blockHeight = 22.6 * scale;
+    final preferred = Rect.fromLTWH(
+      inner.left,
+      inner.bottom - blockHeight,
+      inner.width,
+      blockHeight,
+    );
+    expect(
+      preferred.overlaps(disc),
+      isTrue,
+      reason:
+          'the test fixture no longer blocks the preferred HP rect '
+          '$preferred with the seams disc $disc',
+    );
+    final insideClear = disc.left - 2 * scale - inner.left;
+    expect(
+      insideClear,
+      lessThan(30),
+      reason:
+          'the inside strip must be too narrow, so production tries the '
+          'sideways shift instead (measured ${insideClear}px)',
+    );
+    final shift = math.max(disc.left - 2 * scale - inner.right, -cell);
+    final shifted = preferred.shift(Offset(shift, 0));
+    final rigRect = Rect.fromLTWH(
+      surface.left + rigCell.x * cell,
+      surface.top + rigCell.y * cell,
+      cell,
+      cell,
+    );
+    expect(
+      shifted.overlaps(rigRect),
+      isTrue,
+      reason:
+          'the sideways fallback rect $shifted must intersect occupied '
+          'legal rig cell $rigCell at $rigRect',
+    );
+
     final hp = tester.getRect(
       find.byKey(Key('mining-deposit-hp-${pocket.x}-${pocket.y}-1')),
     );
-    for (final key in [
-      Key('mining-rig-chip-${rigCell.x}-${rigCell.y}'),
-      Key('mining-rig-idle-${rigCell.x}-${rigCell.y}'),
-    ]) {
-      if (!tester.any(find.byKey(key))) continue;
-      final chrome = tester.getRect(find.byKey(key));
-      expect(
-        hp.overlaps(chrome),
-        isFalse,
-        reason: 'sideways dry HP $hp overlaps $key $chrome',
-      );
-    }
+    expect(
+      hp.overlaps(rigRect),
+      isFalse,
+      reason: 'sideways dry HP $hp overlaps rig cell $rigCell at $rigRect',
+    );
     expect(tester.takeException(), isNull);
   });
 

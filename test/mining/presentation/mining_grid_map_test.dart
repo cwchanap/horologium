@@ -683,7 +683,17 @@ void main() {
     tester.semantics.performAction(revealed, SemanticsAction.tap);
     expect(taps, const [MiningGridCell(0, 8), MiningGridCell(7, 21)]);
 
-    // A legal but band-locked Motherlode cell has no deploy action.
+    // A legal but band-locked Motherlode cell has no deploy action. Scroll
+    // it back into view first: the overlay omits offscreen cells whether or
+    // not their band is locked.
+    const locked = MiningGridCell(4, 1);
+    final lockedPoint = await _revealCell(tester, locked);
+    await tester.pump();
+    expect(
+      _mapRect(tester).contains(lockedPoint),
+      isTrue,
+      reason: 'band-locked cell $locked must be visible at $lockedPoint',
+    );
     expect(find.bySemanticsLabel('Place T1 rig at (4,1).'), findsNothing);
     handle.dispose();
   });
