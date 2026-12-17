@@ -936,9 +936,10 @@ void main() {
     });
 
     test('a dry destination stays legal and legal-only cells project', () {
+      final seamIndex = _landingSite.deposits.indexOf(seam);
       final mines = [
         for (var index = 0; index < MiningContentRegistry.minesPerSite; index++)
-          index == 4
+          index == seamIndex
               ? MineProgress(
                   remainingHp: 0,
                   refillAtUtc: DateTime.utc(2026, 8, 26, 1),
@@ -957,7 +958,7 @@ void main() {
         ),
       );
 
-      // Seam 4 is dry but remains a legal, idle move target.
+      // The selected seam is dry but remains a legal, idle move target.
       expect(view.moveOutcome(pocketCells.first, seamCells[0]).isLegal, isTrue);
       final destinations = view.movableCellsByRig[pocketCells.first]!;
       expect(destinations, contains(seamCells[0]));

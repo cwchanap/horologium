@@ -583,18 +583,25 @@ void main() {
     await tester.pump();
     await tester.tap(enter);
     await tester.pump();
+    final scrollable = find.descendant(
+      of: find.byKey(const Key('mining-grid-map')),
+      matching: find.byType(Scrollable),
+    );
+    tester.state<ScrollableState>(scrollable.first).position.jumpTo(0);
+    await tester.pump();
     await tester.tap(find.byKey(const Key('mine-site-sell')));
     await tester.pump(const Duration(milliseconds: 300));
 
     expect(find.textContaining('Sold'), findsOneWidget);
-    // Mine Site starts the panel below the first band heading row: cargo
-    // bottom plus one cell at the cavern's scene scale, plus 8. Sell's top
-    // is only 198 at this height, so the panel steps into the free region
-    // right of the Sell column.
-    final cavernWidth = 640 - 44 - landscapeRightRailWidth;
+    // Mine Site starts the panel 8dp below the rendered first band heading
+    // row. Sell's top is only 198 at this height, so the panel steps into
+    // the free region right of the Sell column.
+    final heading = tester.getRect(
+      find.byKey(const Key('mining-band-label-motherlode')),
+    );
     final panel = tester.getRect(find.byKey(const Key('mining-result-panel')));
     final sell = tester.getRect(find.byKey(const Key('mine-site-sell')));
-    expect(panel.top, closeTo(landscapeMineHeaderBottom(cavernWidth) + 8, .5));
+    expect(panel.top, closeTo(heading.bottom + 8, .5));
     expect(panel.left, greaterThanOrEqualTo(sell.right + 12 - .5));
     expectPanelClearOf(tester, find.byKey(const Key('mine-site-sell')));
   });
