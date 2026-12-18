@@ -1053,7 +1053,7 @@ bool _hpSafePlacementExists(
         .map((disc) => disc.left)
         .reduce(math.min);
     final insideClearScreen = markerLeft - 2 * scale - innerLeft;
-    if (insideClearScreen >= 30) {
+    if (insideClearScreen >= 30 * scale) {
       if (clears(blockAt(currentTop, width: insideClearScreen))) return true;
     } else {
       final shiftScreen = math.max(
@@ -4575,31 +4575,24 @@ void main() {
   );
 
   testWidgets(
-    'rules the intermediate-pocket compact-strip crossing at 280x480 zero '
-    'insets offset 462 under the no-safe-placement guard and keeps offset '
-    '422 clear',
+    'keeps the intermediate-pocket HP marker-clear at 280x480 zero insets '
+    'offset 462 and keeps offset 422 clear',
     (tester) async {
-      // Controller Ruling on the cap correction: in the 280x480 zero-inset
-      // configuration above, the one-cell cap wins over the out-of-span
-      // candidate, and where no in-span placement exists the block keeps
-      // its preferred position and may cross a disc, exactly like the two
-      // ruled edge pockets. Measured geometry at offset 462 (dry 7-20-1,
-      // rig (7,21), discs y 141-171, fixed-chrome band y 134-177 from
-      // viewportInsets EdgeInsets(58, 134, 96, 303)):
-      // - preferred block x 164.17-185.83 crosses the seams disc
-      //   x 183-213; every vertical-slide top keeps that x overlap;
-      // - the narrowed-left strip needs 30px but the seams marker leaves
-      //   18, and the 3.3dp capped shift re-hits the lodes disc;
+      // Measured geometry at offset 462 (dry 7-20-1, rig (7,21), discs
+      // y 141-171, fixed-chrome band y 134-177 from viewportInsets
+      // EdgeInsets(58, 134, 96, 303)):
+      // - preferred full-width block x 164.17-185.83 crosses the seams
+      //   disc x 183-213; every vertical-slide top keeps that x overlap;
+      // - the inside strip left of the seams marker is 18px wide, above
+      //   the scaled 30 * (280/672) = 12.5px narrowing floor, so the
+      //   last-fallback strip keeps the preferred Y, narrows to
+      //   x 164.17-182.17 and clears both discs and the row-21 rig;
       // - row 19 (y 115-139) tops all sit under the 134 fixed-chrome
-      //   clearance;
-      // - row 21 (y 162-185) can only clear below the discs from top
-      //   171.42, whose 180.83 bottom passes the 177 boundary — and the
-      //   in-span gap between the lodes disc (right edge 161) and the rig
-      //   (left edge 163.3) is 2.3dp, narrower than the block;
-      // so [_hpSafePlacementExists] is false and the guarded crossing is
-      // the correct rendered outcome. At the nearby clear offset 422 the
-      // same dry state places the block fully visible, marker-clear and
-      // inside the padded footprint.
+      //   clearance and row 21 (y 162-185) cannot clear both the discs
+      //   and the 177 boundary, so the strip is the only marker-clear
+      //   placement.
+      // At the nearby clear offset 422 the same dry state places the block
+      // fully visible, marker-clear and inside the padded footprint.
       const rigCell = MiningGridCell(7, 21);
       final state = _stateWith(
         landing: _progress(
@@ -4633,16 +4626,75 @@ void main() {
       }
 
       final mapRect = tester.getRect(find.byType(MiningGridMap));
-      final seamsDisc = discs()[MiningBand.seams.index];
       final hp = await hpAt(462);
-      // The ruled crossing itself, under the exact guard.
+      final seamsDisc = discs()[MiningBand.seams.index];
+      final surface = tester.getRect(
+        find.byKey(const Key('mining-grid-surface')),
+      );
+      final scale = surface.width / miningGridSceneWidth;
+      final footprint = tester.getRect(
+        find.byKey(
+          Key(
+            'mining-deposit-${_midPocket.x}-'
+            '${_midPocket.y}-${_midPocket.size}',
+          ),
+        ),
+      );
+      final pad = 2 * footprint.width / miningGridCellSize;
+      final paddedFootprint = footprint.deflate(pad);
       expect(
         hp.overlaps(seamsDisc),
+        isFalse,
+        reason:
+            'dry intermediate-pocket HP $hp must clear the seams disc '
+            '$seamsDisc at offset 462 by using the scaled-width inside '
+            'strip',
+      );
+      for (final disc in discs()) {
+        expect(
+          hp.overlaps(disc),
+          isFalse,
+          reason:
+              'dry intermediate-pocket HP $hp overlaps painted marker '
+              '$disc at offset 462',
+        );
+      }
+      expect(
+        hp.right,
+        lessThanOrEqualTo(seamsDisc.left - 2 * scale + .01),
+        reason:
+            'the inside strip must keep the 2 * scale gap left of the '
+            'seams disc: HP $hp, disc $seamsDisc',
+      );
+      final rigRect = Rect.fromLTWH(
+        surface.left + rigCell.x * miningGridCellSize * scale,
+        surface.top + rigCell.y * miningGridCellSize * scale,
+        miningGridCellSize * scale,
+        miningGridCellSize * scale,
+      );
+      expect(
+        hp.overlaps(rigRect),
+        isFalse,
+        reason:
+            'dry intermediate-pocket HP $hp overlaps the row-21 rig '
+            '$rigRect at offset 462',
+      );
+      expect(
+        hp.left >= paddedFootprint.left - .01 &&
+            hp.right <= paddedFootprint.right + .01 &&
+            hp.top >= paddedFootprint.top - .01 &&
+            hp.bottom <= paddedFootprint.bottom + .01,
         isTrue,
         reason:
-            'dry intermediate-pocket HP $hp no longer exercises the ruled '
-            'crossing with the seams disc $seamsDisc at offset 462 — the '
-            'characterization must keep covering it while the guard holds',
+            'dry intermediate-pocket HP $hp must stay inside its padded '
+            'footprint $paddedFootprint at offset 462',
+      );
+      expect(
+        hp.width,
+        greaterThanOrEqualTo(30 * scale - .01),
+        reason:
+            'the inside strip must honour the scaled 30px floor '
+            '(${30 * scale}px): HP width ${hp.width}',
       );
       expect(
         _hpSafePlacementExists(
@@ -4658,16 +4710,16 @@ void main() {
           discs: discs(),
           deposit: deposit,
         ),
-        isFalse,
+        isTrue,
         reason:
-            'the crossing is permitted only while no safe marker-clear '
-            'placement exists (offset 462, dry 7-20-1)',
+            'the scaled-width inside strip is a safe marker-clear '
+            'placement at offset 462 (dry 7-20-1)',
       );
       // The nearby clear viewing offset: fully visible, marker-clear,
       // inside the padded footprint.
       const clearOffset = 422.0;
       final clearHp = await hpAt(clearOffset);
-      final footprint = tester.getRect(
+      final clearFootprint = tester.getRect(
         find.byKey(
           Key(
             'mining-deposit-${_midPocket.x}-'
@@ -4675,17 +4727,18 @@ void main() {
           ),
         ),
       );
-      final pad = 2 * footprint.width / miningGridCellSize;
-      final paddedFootprint = footprint.deflate(pad);
+      final clearPadded = clearFootprint.deflate(
+        2 * clearFootprint.width / miningGridCellSize,
+      );
       expect(
-        clearHp.left >= paddedFootprint.left - .01 &&
-            clearHp.right <= paddedFootprint.right + .01 &&
-            clearHp.top >= paddedFootprint.top - .01 &&
-            clearHp.bottom <= paddedFootprint.bottom + .01,
+        clearHp.left >= clearPadded.left - .01 &&
+            clearHp.right <= clearPadded.right + .01 &&
+            clearHp.top >= clearPadded.top - .01 &&
+            clearHp.bottom <= clearPadded.bottom + .01,
         isTrue,
         reason:
             'dry intermediate-pocket HP $clearHp must sit inside its '
-            'padded footprint $paddedFootprint at the clear offset '
+            'padded footprint $clearPadded at the clear offset '
             '$clearOffset',
       );
       for (final disc in discs()) {
