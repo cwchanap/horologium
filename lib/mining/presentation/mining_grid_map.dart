@@ -2501,6 +2501,28 @@ class _MiningGridMapState extends State<MiningGridMap> {
           }
         }
       }
+      final placedTopScreen = innerTopScreen + blockTop * scale;
+      final placedRect = blockRect(placedTopScreen);
+      if (!blockClearsRect(placedRect)) {
+        // Last fallback before accepting a marker overlap: narrow the block
+        // to the scaled-width strip left of the painted marker, keeping the
+        // preferred edge so every full-width placement above is unchanged.
+        final overlappingMarkers = railGeometry.targets
+            .where((target) => target.marker.overlaps(placedRect))
+            .toList();
+        if (overlappingMarkers.isNotEmpty) {
+          final markerLeft = overlappingMarkers
+              .map((target) => target.marker.left)
+              .reduce(math.min);
+          final insideClearScreen = markerLeft - 2 * scale - innerLeft;
+          if (insideClearScreen >= 30 * scale) {
+            blockWidth = insideClearScreen / scale;
+            if (!blockClears(placedTopScreen)) {
+              blockWidth = innerWidth;
+            }
+          }
+        }
+      }
     }
     chromeClaims.add(
       Rect.fromLTWH(

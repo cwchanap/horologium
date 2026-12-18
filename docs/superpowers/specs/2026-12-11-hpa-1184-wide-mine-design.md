@@ -50,12 +50,11 @@ Keep the existing scene-space font sizes and compact formatting for HP/slot/dry/
 
 ### Measured HP/marker exceptions
 
-Implementation measurement added two narrow exceptions to the rightmost-pocket rule. They apply only at the stated configurations:
+Implementation measurement added one narrow exception to the rightmost-pocket rule. It applies only at the stated configuration:
 
 - Dry/refilling leftmost pocket (0,20) with a rig at (0,19), at 360×640 with 24dp top and 48dp bottom safe-area insets, in the narrow intermediate scroll window around offset 448: no bounded slot/rig/fixed-chrome-safe placement exists clear of the Motherlode disc, so temporary overlap is accepted. At nearby offset 430 the block must be fully visible, marker-clear and inside the padded footprint in working and dry states.
-- Dry/refilling intermediate pocket (7,20) with a rig at (7,21), at 280×480 with zero insets around offset 462: the one-cell gutter cap rules out the out-of-span candidate and no in-span placement exists clear of the seams disc, so temporary overlap is accepted. At nearby offset 422 the block must be fully visible, marker-clear and inside the padded footprint.
 
-These exceptions do not relax the ordering of constraints: deposit, rig, slot and fixed-chrome clearance plus the one-cell gutter cap outrank painted-marker avoidance. Every other deposit, viewport and clear framed offset keeps strict marker avoidance whenever any existing safe placement succeeds.
+This exception does not relax the ordering of constraints: deposit, rig, slot and fixed-chrome clearance plus the one-cell gutter cap outrank painted-marker avoidance. Every other deposit, viewport and clear framed offset keeps strict marker avoidance whenever any existing safe placement succeeds.
 
 ## Verification
 
