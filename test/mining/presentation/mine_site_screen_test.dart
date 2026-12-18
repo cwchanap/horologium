@@ -1060,7 +1060,7 @@ bool _hpSafePlacementExists(
         markerLeft - 2 * scale - (innerLeft + innerWidthScreen),
         -cellScreen,
       );
-      if (innerLeft + shiftScreen >= 0 &&
+      if (innerLeft + shiftScreen >= surface.left &&
           clears(blockAt(currentTop, left: shiftScreen))) {
         return true;
       }
@@ -1090,7 +1090,7 @@ bool _hpSafePlacementExists(
   // or a neighbouring deposit), inside the padded footprint plus the capped
   // one-cell gutter on either screen side — the same candidate set
   // production's row fallback tries.
-  final spanLeft = math.max(0.0, innerLeft - cellScreen);
+  final spanLeft = math.max(surface.left, innerLeft - cellScreen);
   final spanRight = math.min(
     surface.left + miningGridSceneWidth * scale,
     innerLeft + innerWidthScreen + cellScreen,
@@ -8456,7 +8456,7 @@ void main() {
           for (final button in buttons) {
             expect(button.overlaps(sell), isFalse);
             for (final chrome in _hudRects(tester)) {
-              expect(button.overlaps(chrome), isFalse, reason: '\$chrome');
+              expect(button.overlaps(chrome), isFalse, reason: '$chrome');
             }
           }
         });
@@ -10851,13 +10851,17 @@ void main() {
       // x11 pockets. Both independent searches used to choose the shared
       // column-10 gutter, placing the two full-width blocks on top of each
       // other.
+      const rigCells = [
+        MiningGridCell(7, 21),
+        MiningGridCell(9, 21),
+        MiningGridCell(11, 21),
+      ];
       final state = _stateWith(
         landing: _progress(
           commissioned: true,
-          rigs: const [
-            MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(7, 21)),
-            MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(9, 21)),
-            MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(11, 21)),
+          rigs: [
+            for (final cell in rigCells)
+              MiningRigPlacement(tier: RigTier.t1, cell: cell),
           ],
         ),
       );
@@ -10883,6 +10887,36 @@ void main() {
         isFalse,
         reason: 'neighbouring HP blocks overlap: x9 $x9, x11 $x11',
       );
+      final surface = tester.getRect(
+        find.byKey(const Key('mining-grid-surface')),
+      );
+      final scale = surface.width / miningGridSceneWidth;
+      final cellSize = miningGridCellSize * scale;
+      final rigRects = [
+        for (final cell in rigCells)
+          Rect.fromLTWH(
+            surface.left + cell.x * cellSize,
+            surface.top + cell.y * cellSize,
+            cellSize,
+            cellSize,
+          ),
+      ];
+      for (final (label, hp) in [('x9', x9), ('x11', x11)]) {
+        for (final disc in _depthDiscRects(tester)) {
+          expect(
+            hp.overlaps(disc),
+            isFalse,
+            reason: '$label HP $hp overlaps painted disc $disc',
+          );
+        }
+        for (final rig in rigRects) {
+          expect(
+            hp.overlaps(rig),
+            isFalse,
+            reason: '$label HP $hp overlaps rig cell $rig',
+          );
+        }
+      }
     },
   );
 

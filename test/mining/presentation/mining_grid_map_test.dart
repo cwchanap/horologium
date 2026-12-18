@@ -2613,6 +2613,62 @@ void main() {
     );
   });
 
+  testWidgets('keeps a horizontal-rail HP shift inside the centered scene', (
+    tester,
+  ) async {
+    final view = _view(
+      MiningSiteId.landingBasin,
+      rigs: const [
+        MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(0, 21)),
+      ],
+    );
+    await _pumpMap(
+      tester,
+      view,
+      (_) {},
+      size: const Size(770, 402),
+      railTop: 390,
+      railBottom: 402,
+      railClearRight: 247,
+    );
+    final position = _position(tester);
+    position.jumpTo(770);
+    await tester.pump();
+
+    final surface = _surfaceRect(tester);
+    final scale = _sceneScale(tester);
+    final cellWidth = miningGridCellSize * scale;
+    final deposit = Rect.fromLTWH(
+      surface.left,
+      surface.top + 20 * cellWidth,
+      cellWidth,
+      cellWidth,
+    );
+    final motherlodeDisc = tester.getRect(
+      find.byKey(const Key('mining-depth-disc-motherlode')),
+    );
+    expect(
+      motherlodeDisc.overlaps(deposit),
+      isTrue,
+      reason:
+          'test must exercise the horizontal-rail collision: '
+          'disc $motherlodeDisc deposit $deposit',
+    );
+    final hp = tester.getRect(
+      find.byKey(const Key('mining-deposit-hp-0-20-1')),
+    );
+    expect(
+      hp.left,
+      greaterThanOrEqualTo(surface.left - .01),
+      reason: 'HP $hp leaves the centered scene $surface',
+    );
+    expect(
+      hp.overlaps(motherlodeDisc),
+      isFalse,
+      reason: 'HP $hp overlaps painted disc $motherlodeDisc',
+    );
+  });
+
   testWidgets('keeps a horizontal-rail HP fallback out of bottom chrome', (
     tester,
   ) async {
