@@ -2111,7 +2111,6 @@ class _MiningGridMapState extends State<MiningGridMap> {
     // accepted; a painted marker never is.
     double? slotSlideTop;
     ({double left, double top})? slide;
-    final clearSlides = <({double left, double top})>[];
     if (chosen == null) {
       bool clearsMarkersAt(double left, double top) =>
           !overlapsMarkerAt(left, top);
@@ -2127,18 +2126,19 @@ class _MiningGridMapState extends State<MiningGridMap> {
           })
             (left: left, top: top.clamp(labelTop, labelBottom).toDouble()),
       ];
-      clearSlides.addAll(
-        slideCandidates.where(
-          (candidate) => clearsMarkersAt(candidate.left, candidate.top),
-        ),
-      );
-      clearSlides.sort((a, b) {
-        final byDistance = (a.top - labelTop).abs().compareTo(
-          (b.top - labelTop).abs(),
-        );
-        if (byDistance != 0) return byDistance;
-        return a.left.compareTo(b.left);
-      });
+      final clearSlides =
+          slideCandidates
+              .where(
+                (candidate) => clearsMarkersAt(candidate.left, candidate.top),
+              )
+              .toList()
+            ..sort((a, b) {
+              final byDistance = (a.top - labelTop).abs().compareTo(
+                (b.top - labelTop).abs(),
+              );
+              if (byDistance != 0) return byDistance;
+              return a.left.compareTo(b.left);
+            });
       slide = clearSlides.firstOrNull;
       if (slide != null) {
         slotSlideTop =
@@ -2146,11 +2146,11 @@ class _MiningGridMapState extends State<MiningGridMap> {
             scale;
       }
     }
-    var slotAtLeft = chosen?.atLeft ?? (slide?.left != labelRight);
+    final slotAtLeft = chosen?.atLeft ?? (slide?.left != labelRight);
     final slotAtBottom = chosen?.atBottom ?? false;
     final slotLeft = slotAtLeft ? labelLeft : labelRight;
     final slotTop = slotAtBottom ? labelBottom : labelTop;
-    var slotRect = slide != null
+    final slotRect = slide != null
         ? Rect.fromLTWH(slide.left, slide.top, labelWidth, labelHeight)
         : Rect.fromLTWH(slotLeft, slotTop, labelWidth, labelHeight);
     // The slot label already clears the rail at its corner. The opposite
@@ -2186,8 +2186,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
     // Keep a full screen pixel of real clearance over the slot label: the
     // candidate arithmetic can leave a sub-pixel gap that rendered text
     // boxes and transform rounding turn into a visible graze.
-    bool clearsSlot(Rect rect, Rect probeSlotRect) =>
-        !rect.overlaps(probeSlotRect.inflate(1));
+    bool clearsSlot(Rect rect) => !rect.overlaps(slotRect.inflate(1));
     bool clearsRigs(Rect rect) => widget.view.rigs.every((rig) {
       final cell = rig.placement.cell;
       final rigRect = Rect.fromLTWH(
@@ -2200,12 +2199,11 @@ class _MiningGridMapState extends State<MiningGridMap> {
       );
       return !rigRect.overlaps(rect);
     });
-    bool blockClearsRectForSlot(Rect rect, Rect probeSlotRect) =>
-        clearsSlot(rect, probeSlotRect) &&
+    bool blockClearsRect(Rect rect) =>
+        clearsSlot(rect) &&
         clearsMarkers(rect) &&
         clearsRigs(rect) &&
         chromeClaims.every((claim) => !claim.overlaps(rect));
-    bool blockClearsRect(Rect rect) => blockClearsRectForSlot(rect, slotRect);
     bool blockClears(double topScreen) => blockClearsRect(blockRect(topScreen));
 
     final currentTopScreen = blockAtTop
@@ -2234,7 +2232,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
             markerLeft - 2 * scale - (innerLeft + innerWidthScreen),
             -miningGridCellSize * scale,
           );
-          if (innerLeft + shiftScreen >= 0) {
+          if (innerLeft + shiftScreen >= _sceneLeft) {
             blockLeft = shiftScreen / scale;
           }
         }
@@ -2257,59 +2255,18 @@ class _MiningGridMapState extends State<MiningGridMap> {
             candidates.add(value.clamp(minTop, maxTop).toDouble());
           }
 
+          final slotClearance = math.max(2 * scale, 1.0);
+          add(slotRect.bottom + slotClearance);
+          add(slotRect.top - slotClearance - blockHeight * scale);
           for (final target in railGeometry.targets) {
             add(target.marker.bottom + scale);
             add(target.marker.top - scale - blockHeight * scale);
           }
-          List<double> clearTopsFor(Rect probeSlotRect) {
-            final slotClearance = math.max(2 * scale, 1.0);
-            final probeCandidates = <double>{...candidates};
-            void addProbe(double value) {
-              probeCandidates.add(value.clamp(minTop, maxTop).toDouble());
-            }
-
-            addProbe(probeSlotRect.bottom + slotClearance);
-            addProbe(probeSlotRect.top - slotClearance - blockHeight * scale);
-            return probeCandidates
-                .where(
-                  (top) =>
-                      blockClearsRectForSlot(blockRect(top), probeSlotRect),
-                )
-                .toList()
-              ..sort(
-                (a, b) => (a - preferredTop).abs().compareTo(
-                  (b - preferredTop).abs(),
-                ),
-              );
-          }
-
-          var clearTops = clearTopsFor(slotRect);
-          if (clearTops.isEmpty && slide != null) {
-            // Reject the nearest slide only when another painted-marker-clear
-            // slide leaves the readout a clear in-footprint position. If no
-            // joint arrangement exists, the slot contract wins and the
-            // readout keeps its bounded row fallback.
-            for (final candidate in clearSlides) {
-              final candidateRect = Rect.fromLTWH(
-                candidate.left,
-                candidate.top,
-                labelWidth,
-                labelHeight,
-              );
-              final candidateTops = clearTopsFor(candidateRect);
-              if (candidateTops.isEmpty) continue;
-              slide = candidate;
-              slotSlideTop =
-                  (candidate.top -
-                      cellScreenTop -
-                      _depositChromePadding.top * scale) /
-                  scale;
-              slotAtLeft = candidate.left != labelRight;
-              slotRect = candidateRect;
-              clearTops = candidateTops;
-              break;
-            }
-          }
+          final clearTops = candidates.where(blockClears).toList()
+            ..sort(
+              (a, b) =>
+                  (a - preferredTop).abs().compareTo((b - preferredTop).abs()),
+            );
           if (clearTops.isNotEmpty) {
             blockTop = (clearTops.first - innerTopScreen) / scale;
           } else {
@@ -2340,7 +2297,7 @@ class _MiningGridMapState extends State<MiningGridMap> {
                   _depositChromePadding.bottom * scale -
                   blockHeight * scale;
               if (rowMax < rowMin) return null;
-              final spanLeft = math.max(0.0, innerLeft - rowSpan);
+              final spanLeft = math.max(_sceneLeft, innerLeft - rowSpan);
               final spanRight = math.min(
                 viewportWidth,
                 innerLeft + innerWidthScreen + rowSpan,
