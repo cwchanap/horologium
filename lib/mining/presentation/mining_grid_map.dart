@@ -2505,8 +2505,8 @@ class _MiningGridMapState extends State<MiningGridMap> {
       final placedRect = blockRect(placedTopScreen);
       if (!blockClearsRect(placedRect)) {
         // Last fallback before accepting a marker overlap: narrow the block
-        // to the scaled-width strip left of the painted marker, keeping the
-        // preferred edge so every full-width placement above is unchanged.
+        // to a scaled-width strip beside the painted marker, trying left
+        // first so every existing strip placement is unchanged.
         final overlappingMarkers = railGeometry.targets
             .where((target) => target.marker.overlaps(placedRect))
             .toList();
@@ -2515,10 +2515,27 @@ class _MiningGridMapState extends State<MiningGridMap> {
               .map((target) => target.marker.left)
               .reduce(math.min);
           final insideClearScreen = markerLeft - 2 * scale - innerLeft;
+          var stripAccepted = false;
           if (insideClearScreen >= 30 * scale) {
             blockWidth = insideClearScreen / scale;
-            if (!blockClears(placedTopScreen)) {
+            stripAccepted = blockClears(placedTopScreen);
+            if (!stripAccepted) {
               blockWidth = innerWidth;
+            }
+          }
+          if (!stripAccepted) {
+            final markerRight = overlappingMarkers
+                .map((target) => target.marker.right)
+                .reduce(math.max);
+            final rightClearScreen =
+                innerLeft + innerWidthScreen - markerRight - 2 * scale;
+            if (rightClearScreen >= 30 * scale) {
+              blockLeft = (markerRight + 2 * scale - innerLeft) / scale;
+              blockWidth = rightClearScreen / scale;
+              if (!blockClears(placedTopScreen)) {
+                blockLeft = 0;
+                blockWidth = innerWidth;
+              }
             }
           }
         }
