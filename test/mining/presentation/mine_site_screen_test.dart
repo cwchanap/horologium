@@ -957,7 +957,7 @@ void _expectSlotLabelsSafe(
 
 /// Rebuilds production `_depositChrome`'s HP-block fallback search from
 /// measured rects: the preferred full-width block at the edge opposite the
-/// slot label, the strip narrowed left of the overlapping marker, the capped
+/// slot label, the strips narrowed beside the overlapping marker, the capped
 /// one-cell gutter shift, the vertical slide inside the footprint and the
 /// free row above/below. Returns whether any candidate is clear of the slot
 /// label, the painted markers, the placed rigs and earlier deposits' chrome
@@ -1044,7 +1044,7 @@ bool _hpSafePlacementExists(
   final currentTop = slotAtBottom ? innerTop : innerBottom - blockHeight;
   if (clears(blockAt(currentTop))) return true;
 
-  // The strip narrowed left of the overlapping markers, else the capped
+  // The strips narrowed beside the overlapping markers, else the capped
   // one-cell gutter shift into the authored gutter.
   final current = blockAt(currentTop);
   final overlappingMarkers = discs.where((disc) => disc.overlaps(current));
@@ -1064,6 +1064,21 @@ bool _hpSafePlacementExists(
           clears(blockAt(currentTop, left: shiftScreen))) {
         return true;
       }
+    }
+    final markerRight = overlappingMarkers
+        .map((disc) => disc.right)
+        .reduce(math.max);
+    final rightClearScreen =
+        innerLeft + innerWidthScreen - markerRight - 2 * scale;
+    if (rightClearScreen >= 30 * scale &&
+        clears(
+          blockAt(
+            currentTop,
+            left: markerRight + 2 * scale - innerLeft,
+            width: rightClearScreen,
+          ),
+        )) {
+      return true;
     }
   }
 
@@ -4757,6 +4772,150 @@ void main() {
         reason:
             'dry intermediate-pocket HP $clearHp must be fully visible '
             'at the clear offset $clearOffset',
+      );
+    },
+  );
+
+  testWidgets(
+    'uses the scaled-width strip right of the marker for pocket 9-20 at '
+    '280x480 zero insets offset 462',
+    (tester) async {
+      // Measured geometry at offset 462 (dry 9-20-1, rig (9,21)): the
+      // padded pocket spans x 210.83-232.50 and the seams disc spans
+      // x 183-213, so no left strip exists; x 213.83-232.50 is a
+      // marker-clear 18.67px strip above the scaled 12.5px floor. Rows 19
+      // and 21 are blocked by the fixed chrome boundary, discs and rig, so
+      // this strip is the only marker-clear placement.
+      final pocket = _landingDefinition.deposits.firstWhere(
+        (deposit) => deposit.size == 1 && deposit.x == 9,
+      );
+      final pocketIndex = _landingDefinition.deposits.indexOf(pocket);
+      const rigCell = MiningGridCell(9, 21);
+      expect(
+        uniqueAdjacentDeposit(
+          deposits: _landingDefinition.deposits,
+          cell: rigCell,
+        ),
+        pocket,
+        reason: 'the rig must sit beside pocket 9-20 itself',
+      );
+      final state = _stateWith(
+        landing: _progress(
+          commissioned: true,
+          mines: _edgePocketMines(pocketIndex, dry: true),
+          rigs: const [MiningRigPlacement(tier: RigTier.t1, cell: rigCell)],
+        ),
+      );
+      final view = _siteView(state);
+      swallowOnlyFleetDockOverflows();
+      await _pumpMineSite(
+        tester,
+        size: const Size(280, 480),
+        textScale: 1.0,
+        freshMount: true,
+        view: view,
+        dock: _dockView(state),
+      );
+      _scrollPosition(tester).jumpTo(462);
+      await tester.pump();
+
+      const suffix = '9-20-1';
+      final hp = tester.getRect(find.byKey(Key('mining-deposit-hp-$suffix')));
+      final discs = [
+        for (final band in MiningBand.values)
+          tester.getRect(find.byKey(Key('mining-depth-disc-${band.name}'))),
+      ];
+      final seamsDisc = discs[MiningBand.seams.index];
+      final surface = tester.getRect(
+        find.byKey(const Key('mining-grid-surface')),
+      );
+      final scale = surface.width / miningGridSceneWidth;
+      final footprint = tester.getRect(
+        find.byKey(Key('mining-deposit-${pocket.x}-${pocket.y}-1')),
+      );
+      final paddedFootprint = footprint.deflate(
+        2 * footprint.width / miningGridCellSize,
+      );
+      final rightStripLeft = seamsDisc.right + 2 * scale;
+      expect(
+        seamsDisc.left - 2 * scale - paddedFootprint.left,
+        lessThan(30 * scale),
+        reason:
+            'the fixture must leave no usable left strip: padded footprint '
+            '$paddedFootprint, seams disc $seamsDisc',
+      );
+      expect(
+        paddedFootprint.right - rightStripLeft,
+        greaterThanOrEqualTo(30 * scale),
+        reason:
+            'the fixture must leave a usable right strip above the scaled '
+            'floor (${30 * scale}px): padded footprint $paddedFootprint, '
+            'seams disc $seamsDisc',
+      );
+      for (final disc in discs) {
+        expect(
+          hp.overlaps(disc),
+          isFalse,
+          reason:
+              'dry pocket 9-20 HP $hp overlaps painted marker $disc at '
+              'offset 462',
+        );
+      }
+      expect(
+        hp.left,
+        greaterThanOrEqualTo(rightStripLeft - .01),
+        reason:
+            'the right strip must keep the 2 * scale gap right of the '
+            'seams disc: HP $hp, disc $seamsDisc',
+      );
+      final rigRect = Rect.fromLTWH(
+        surface.left + rigCell.x * miningGridCellSize * scale,
+        surface.top + rigCell.y * miningGridCellSize * scale,
+        miningGridCellSize * scale,
+        miningGridCellSize * scale,
+      );
+      expect(
+        hp.overlaps(rigRect),
+        isFalse,
+        reason: 'dry pocket 9-20 HP $hp overlaps the row-21 rig $rigRect',
+      );
+      expect(
+        hp.left >= paddedFootprint.left - .01 &&
+            hp.right <= paddedFootprint.right + .01 &&
+            hp.top >= paddedFootprint.top - .01 &&
+            hp.bottom <= paddedFootprint.bottom + .01,
+        isTrue,
+        reason:
+            'dry pocket 9-20 HP $hp must stay inside its padded footprint '
+            '$paddedFootprint at offset 462',
+      );
+      expect(
+        hp.width,
+        greaterThanOrEqualTo(30 * scale - .01),
+        reason:
+            'the right strip must honour the scaled 30px floor '
+            '(${30 * scale}px): HP width ${hp.width}',
+      );
+      expect(
+        _hpSafePlacementExists(
+          tester,
+          view: view,
+          mapRect: tester.getRect(find.byType(MiningGridMap)),
+          viewportInsets: tester
+              .widget<MiningGridMap>(find.byType(MiningGridMap))
+              .viewportInsets,
+          slotRect: tester.getRect(
+            find.byKey(Key('mining-deposit-slots-$suffix')),
+          ),
+          discs: discs,
+          deposit: view.deposits.firstWhere(
+            (candidate) => candidate.definition == pocket,
+          ),
+        ),
+        isTrue,
+        reason:
+            'the scaled-width strip right of the marker is a safe '
+            'marker-clear placement at offset 462 (dry 9-20-1)',
       );
     },
   );
