@@ -4330,65 +4330,73 @@ void main() {
       ],
     );
 
-    test(
-      'a source before the target merges into the target position',
-      () async {
-        final repository = CountingMiningSaveRepository();
-        final controller = await controllerOver(
-          repository,
-          seed: seededSave(
-            clock.now,
-            docks: docksFor(homeworld: dock(b1: RigTier.t2)),
-            sites: sitesFor(
-              landing: site(
-                unlocked: true,
-                commissioned: true,
-                rigs: [
-                  MiningRigPlacement(tier: RigTier.t2, cell: pocket),
-                  MiningRigPlacement(tier: RigTier.t1, cell: secondPocket),
-                  MiningRigPlacement(tier: RigTier.t2, cell: thirdPocket),
-                  MiningRigPlacement(tier: RigTier.t1, cell: fourthPocket),
-                ],
-              ),
+    test('a source before the target merges into the target position without '
+        'commissioning', () async {
+      final repository = CountingMiningSaveRepository();
+      final controller = await controllerOver(
+        repository,
+        seed: seededSave(
+          clock.now,
+          docks: docksFor(homeworld: dock(b1: RigTier.t2)),
+          sites: sitesFor(
+            landing: site(
+              unlocked: true,
+              commissioned: false,
+              rigs: [
+                MiningRigPlacement(tier: RigTier.t2, cell: pocket),
+                MiningRigPlacement(tier: RigTier.t1, cell: secondPocket),
+                MiningRigPlacement(tier: RigTier.t2, cell: thirdPocket),
+                MiningRigPlacement(tier: RigTier.t1, cell: fourthPocket),
+              ],
             ),
           ),
-        );
+        ),
+      );
 
-        final result = await controller.mergePlacedRigs(
-          MiningSiteId.landingBasin,
-          pocket,
-          thirdPocket,
-        );
+      expect(
+        controller.state.sites[MiningSiteId.landingBasin]!.commissioned,
+        isFalse,
+      );
 
-        expect(result.isSuccess, isTrue, reason: result.message);
-        expect(result.message, isNull);
-        expect(result.dockBayId, isNull);
-        expect(result.masteredPlanetId, isNull);
-        expect(repository.saveCount, 1, reason: 'a merge saves exactly once');
-        expect(controller.state.cash, 100);
-        expect(
-          controller.state.docks[MiningPlanetId.homeworld],
-          dock(b1: RigTier.t2),
-        );
-        expect(
-          controller.state.sites[MiningSiteId.landingBasin]!.rigPlacements,
-          [
-            MiningRigPlacement(tier: RigTier.t1, cell: secondPocket),
-            MiningRigPlacement(tier: RigTier.t3, cell: thirdPocket),
-            MiningRigPlacement(tier: RigTier.t1, cell: fourthPocket),
-          ],
-        );
+      final result = await controller.mergePlacedRigs(
+        MiningSiteId.landingBasin,
+        pocket,
+        thirdPocket,
+      );
 
-        final reloaded = MiningController(
-          content: _content,
-          repository: MiningSaveRepository(),
-          nowUtc: clock.call,
-        );
-        await reloaded.initialize();
-        expect(reloaded.recoveredFromInvalidSave, isFalse);
-        expect(reloaded.state, controller.state);
-      },
-    );
+      expect(result.isSuccess, isTrue, reason: result.message);
+      expect(result.message, isNull);
+      expect(result.dockBayId, isNull);
+      expect(result.masteredPlanetId, isNull);
+      expect(repository.saveCount, 1, reason: 'a merge saves exactly once');
+      expect(controller.state.cash, 100);
+      expect(
+        controller.state.docks[MiningPlanetId.homeworld],
+        dock(b1: RigTier.t2),
+      );
+      expect(controller.state.sites[MiningSiteId.landingBasin]!.rigPlacements, [
+        MiningRigPlacement(tier: RigTier.t1, cell: secondPocket),
+        MiningRigPlacement(tier: RigTier.t3, cell: thirdPocket),
+        MiningRigPlacement(tier: RigTier.t1, cell: fourthPocket),
+      ]);
+      expect(
+        controller.state.sites[MiningSiteId.landingBasin]!.commissioned,
+        isFalse,
+      );
+
+      final reloaded = MiningController(
+        content: _content,
+        repository: MiningSaveRepository(),
+        nowUtc: clock.call,
+      );
+      await reloaded.initialize();
+      expect(reloaded.recoveredFromInvalidSave, isFalse);
+      expect(reloaded.state, controller.state);
+      expect(
+        reloaded.state.sites[MiningSiteId.landingBasin]!.commissioned,
+        isFalse,
+      );
+    });
 
     test(
       'a source after the target keeps order, cash, docks, commission and mines',
