@@ -49,13 +49,18 @@ A legal merge:
 - Never touches cash, dock bays, `commissioned`, mastery, mine HP, refill deadlines or `everExhausted`. A merge is not an arrival, so it never calls `_persistRigArrival`.
 - Saves once.
 
-The cargo refusal is common near full storage, because a merge always lowers capacity and rate until the freed slot is filled (two T2 weigh 1.5 + 1.5; one T3 weighs 2.0 capacity and 2.25 rate). The ticket accepts this: the copy tells the player what to do.
+Each placement is weighted by its deposit's size / 4, so the merge direction matters. The ticket's note that a merge "always lowers" capacity holds only between deposits of the same size: two T2 on pockets have 2 × 1.5 × ¼ = 0.75 base capacity, and one T3 on a pocket has 0.5. Across deposit sizes the result depends on the target. On a commissioned Landing Basin (base capacity 3,600, base tech) with one T2 on a pocket and one T2 on the Motherlode, capacity is 6,750:
+
+- Merging onto the Motherlode gives one T3 there: capacity 7,200, and rate rises from 1.875× to 2.25× base.
+- Merging onto the pocket gives one T3 there: capacity 1,800.
+
+The refusal is therefore common when merging onto the smaller deposit near full storage. The ticket accepts this: the copy tells the player what to do, and the other direction may still be legal.
 
 ## Architecture
 
 ```text
-drag / semantics action
-  -> MiningShell._handleSiteGridCellTap(to, moveFrom: from)   (existing single entry)
+drag (no intent) / semantics action (announced intent)
+  -> MiningShell._handleSiteGridCellTap(to, moveFrom: from, intent: …)   (existing single entry)
      -> MineSiteView.moveOutcome(from, to)                     (move | merge | blocked)
         -> evaluateRigMerge(...)  when `to` holds another rig  (new, beside evaluateRigMove)
         -> evaluateRigMove(...)   otherwise                     (unchanged)
@@ -75,9 +80,10 @@ drag / semantics action
 | new `MineSiteView.mergeCellsFor(rigCell)` | The rigs where `moveOutcome(rigCell, rig.cell).isMerge`, in placement order. There are at most four rigs per site, so no cache is needed. |
 | `MineSiteScreenState.dragReleaseHint` / `dragHoverHint` | The hover hint already reads `moveOutcome(...).message`, so it needs no change. For a placed source over a cell, the release hint reads the same `moveOutcome(source.cell!, cell)`: merge copy when `isMerge`, else `RELEASE TO MOVE HERE`. It does not read `upgradeableCells`, because the shell can resolve a live drag source before the painted view carries `movingFrom`. The steady-state placed hint `RELEASE TO MOVE OR RECALL` and `FleetDock._landscapeHint` stay unchanged. |
 | `MiningGridMap` `legalHovered` | For a placed source, a cell is legal if it is a move cell **or** in `upgradeableCells`. The painter already draws a gold hover on upgradeable cells. |
-| `MiningGridMap._rigActionNode` (`firstMoveCellsFor` move actions) | Under the same `canAddMoves` gate, add one action per distinct label over the `mergeCellsFor` targets: `Merge with T2 rig on Pockets 3`. The labels are built first-wins with `putIfAbsent` in placement order, so a collision is explicit and never left to map-literal overwrite. It dispatches through the existing `onRigMove(from, to)`. `enabled` also counts merges. |
+| `MiningGridMap._rigActionNode` (`firstMoveCellsFor` move actions) | Under the same `canAddMoves` gate, add one action per `mergeCellsFor` target: `Merge with T2 rig on Pockets 3`. When two targets would share a label (same tier, same deposit), both labels add the target cell in the rig label's wording: `Merge with T2 rig at (1,14) on Seams 1`. Every legal target keeps its own action. Actions dispatch through `onRigMove(from, to, intent)`: move actions pass `MineSiteMoveAction.move`, merge actions pass `.merge`. `enabled` keeps the selected-bay branch: `selectedRig != null ? rig.canUpgradeWithSelection : rig.canRecall \|\| moves.isNotEmpty \|\| merges.isNotEmpty`. |
+| `onRigMove` callback type (`MiningGridMap`, `MineSiteScreen` and its two inner widgets) | Gains a third positional `MineSiteMoveAction intent`, so the shell knows what the screen reader announced. Physical drops do not use this callback, so they still resolve by occupancy. |
 | `_moveActionLabel` | Pull out `_depositName(deposit)` (`Pockets 3`, `Motherlode`), shared by the move and merge labels. |
-| `MiningShell._handleSiteGridCellTap` `moveFrom` branch | Add a `case MineSiteMoveAction.merge:` that calls `_runSheetAction(() => _controller.mergePlacedRigs(siteId, moveFrom, cell), successMessage: 'Rigs merged.', sound: GameSound.merge, onReward: () => _showMergeReward(cell: cell))`. It passes no `placedCell`, because there is no commissioning message. |
+| `MiningShell._handleSiteGridCellTap` `moveFrom` branch | Take an optional `MineSiteMoveAction? intent`. If it is set and the fresh outcome is legal but a different action, reject before any controller call: `Grid cell is already occupied.` for an announced move, `Grid cell is empty.` for an announced merge. A blocked outcome keeps its own copy, as today. Add a `case MineSiteMoveAction.merge:` that calls `_runSheetAction(() => _controller.mergePlacedRigs(siteId, moveFrom, cell), successMessage: 'Rigs merged.', sound: GameSound.merge, onReward: () => _showMergeReward(cell: cell))`. It passes no `placedCell`, because there is no commissioning message. |
 | `MiningMergeReward` / `_showMergeReward(cell:)` | Reused unchanged. It reads the committed tier after save, does nothing for a stale or failed result, and keeps the reduced-motion static label. |
 
 ### Save contract
@@ -89,7 +95,8 @@ There is no new key, field or shape. A merge rewrites the existing `rigPlacement
 - **Gold rings show legal merges only.** A same-tier target whose merge is cargo-blocked shows no ring, like a cargo-blocked move cell, which is not teal. Hovering it shows `Sell cargo before merging these rigs.` and releasing it rejects with that copy. This meets the ticket's "only same-tier placed rigs show the gold ring" and keeps one legality source.
 - **Merge goes through `moveOutcome`, not a second outcome type.** The hover hint, the dispatcher and the semantics path already call it with `(from, to)`. Adding a branch there is the smallest change and keeps one entry point. A rename to "placed drop outcome" would touch many tests for no behaviour change, so the name stays.
 - **A record, not a class, for the merge evaluation.** It has two fields and two callers. `RigMoveEvaluation` is a class because it also has a deposit memo, which merge does not need.
-- **Duplicate semantics labels.** If two same-tier targets sit on the same deposit, both would get the same label. The node keeps the first in placement order, and a test pins that. The result differs only in which of the two cells keeps the rig. Both cells still get a gold ring for drag. This is accepted rather than adding cell coordinates to the label.
+- **Every legal target keeps its own semantics action.** Ticket decision 7 asks for one merge action per legal target. Two cells, such as (0,14) and (1,14), can both mine Seams 1. So when two targets share a tier and a deposit, both labels add the target cell, using the coordinates of the existing rig label. Otherwise the label stays the ticket's short form.
+- **A semantics action does only what it announced.** A captured action carries only two cells. If occupancy changes before it is invoked, a stale "Move to …" could otherwise merge the source away, or a stale "Merge with …" could become a move. The callback passes its intent, and the shell rejects a changed legal action before any controller call. This extends the existing rule that a stale captured action revalidates against fresh state. A drag is live input, so it still resolves by what is under the pointer at release.
 - **Steady-state placed hint stays.** While a placed rig is lifted but not over a target, the copy stays `RELEASE TO MOVE OR RECALL`. The merge copy appears over a legal target, which is what the mockup shows. Changing the steady copy would also need a new `FleetDock._landscapeHint` mapping, which is not worth it here.
 - **HPA-1183 interaction.** A map merge can create a planet's first T5. `MiningSave.spawnTier` already reads placed rigs, so the next default Spawn becomes T2 with no extra code. One controller assertion pins it.
 - **HPA-1184 interaction.** The 12-column grid has merged. Drops hit-test by cell, so the rule does not change. The existing 360×640 long-press reach tests stay the guard for the smaller cells.
