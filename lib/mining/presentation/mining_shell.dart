@@ -1149,16 +1149,6 @@ class _MiningShellState extends State<MiningShell>
         movingFrom: moveFrom,
       );
       final outcome = moveView.moveOutcome(moveFrom, cell, intent: intent);
-      if (intent != null &&
-          outcome.action != MineSiteMoveAction.blocked &&
-          outcome.action != intent) {
-        _rejectRigDrop(
-          intent == MineSiteMoveAction.move
-              ? 'Grid cell is already occupied.'
-              : 'Grid cell is empty.',
-        );
-        return;
-      }
       switch (outcome.action) {
         case MineSiteMoveAction.move:
           _runSheetAction(
