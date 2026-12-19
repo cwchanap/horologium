@@ -94,11 +94,14 @@ class MineSiteGridTapOutcome {
   final String? message;
 }
 
-enum MineSiteMoveAction { move, blocked }
+enum MineSiteMoveAction { move, merge, blocked }
 
 class MineSiteMoveOutcome {
   const MineSiteMoveOutcome.move(this.target)
     : action = MineSiteMoveAction.move,
+      message = null;
+  const MineSiteMoveOutcome.merge(this.target)
+    : action = MineSiteMoveAction.merge,
       message = null;
   const MineSiteMoveOutcome.blocked(this.message)
     : action = MineSiteMoveAction.blocked,
@@ -109,6 +112,7 @@ class MineSiteMoveOutcome {
   final String? message;
 
   bool get isLegal => action == MineSiteMoveAction.move;
+  bool get isMerge => action == MineSiteMoveAction.merge;
 }
 
 /// The legal same-site destinations of one placed rig, from the shared exact
@@ -152,11 +156,17 @@ class MineSiteView {
     moveTargets,
     required RigMoveEvaluation Function(MiningGridCell from, MiningGridCell to)
     evaluateMove,
+    required ({String? failure, List<MiningRigPlacement>? placements}) Function(
+      MiningGridCell from,
+      MiningGridCell to,
+    )
+    evaluateMerge,
   }) : deployableCells = Set.unmodifiable(deployableCells),
-       upgradeableCells = Set.unmodifiable(upgradeableCells),
+       _selectionUpgradeableCells = Set.unmodifiable(upgradeableCells),
        _movesAvailable = movesAvailable,
        _moveTargets = moveTargets,
-       _evaluateMove = evaluateMove;
+       _evaluateMove = evaluateMove,
+       _evaluateMerge = evaluateMerge;
 
   final MiningSiteId siteId;
   final MiningPlanetId planetId;
@@ -166,7 +176,7 @@ class MineSiteView {
   final List<MineSiteDepositView> deposits;
   final List<MineSiteRigView> rigs;
   final Set<MiningGridCell> deployableCells;
-  final Set<MiningGridCell> upgradeableCells;
+  final Set<MiningGridCell> _selectionUpgradeableCells;
 
   /// Legal move destinations per placed rig cell from the shared exact
   /// evaluator; empty while busy, locked, or off the active planet. Built on
@@ -243,12 +253,25 @@ class MineSiteView {
   final RigTier? selectedRig;
   final bool isBusy;
 
+  /// Gold upgrade/merge rings. While [movingFrom] is set this projects the
+  /// dragged rig's legal merge cells; otherwise it is the dock-selection
+  /// upgrade set. Built on first read.
+  late final Set<MiningGridCell> upgradeableCells = movingFrom == null
+      ? _selectionUpgradeableCells
+      : mergeCellsFor(movingFrom!);
+
   /// The placed rig cell currently being dragged, or null. Presentation-only:
-  /// it marks/dims the source without changing tap or move legality.
+  /// it marks/dims the source and projects its merge rings without changing
+  /// tap or move legality.
   final MiningGridCell? movingFrom;
 
   final RigMoveEvaluation Function(MiningGridCell from, MiningGridCell to)
   _evaluateMove;
+  final ({String? failure, List<MiningRigPlacement>? placements}) Function(
+    MiningGridCell from,
+    MiningGridCell to,
+  )
+  _evaluateMerge;
 
   String get name => definition.name;
 
@@ -285,8 +308,9 @@ class MineSiteView {
         : miningPlacementRejectionMessage(placement);
   }
 
-  /// Exact same-site move legality, delegated to the one shared evaluator over
-  /// the saved progress and Logistics; never derived from display cargo.
+  /// Exact same-site move or merge legality, delegated to the one shared
+  /// evaluator over the saved progress and Logistics; never derived from
+  /// display cargo. An occupied non-source destination runs the merge rule.
   MineSiteMoveOutcome moveOutcome(MiningGridCell from, MiningGridCell to) {
     if (isBusy) {
       return const MineSiteMoveOutcome.blocked('Finishing previous action…');
@@ -296,6 +320,12 @@ class MineSiteView {
     }
     if (!isActivePlanet) {
       return const MineSiteMoveOutcome.blocked('Travel to this planet first.');
+    }
+    final occupied = to != from ? rigAt(to) : null;
+    if (occupied != null) {
+      final failure = _evaluateMerge(from, to).failure;
+      if (failure != null) return MineSiteMoveOutcome.blocked(failure);
+      return MineSiteMoveOutcome.merge(occupied.target);
     }
     final evaluation = _evaluateMove(from, to);
     switch (evaluation.rejection) {
@@ -317,6 +347,16 @@ class MineSiteView {
         );
     }
   }
+
+  /// Legal same-tier merge targets of the rig at [rigCell], in placement
+  /// order; never the source cell.
+  Set<MiningGridCell> mergeCellsFor(MiningGridCell rigCell) =>
+      Set.unmodifiable({
+        for (final rig in rigs)
+          if (rig.placement.cell != rigCell &&
+              moveOutcome(rigCell, rig.placement.cell).isMerge)
+            rig.placement.cell,
+      });
 
   MineSiteGridTapOutcome gridTapOutcome(MiningGridCell cell) {
     if (isBusy) {
@@ -551,6 +591,18 @@ class MineSiteView {
           to: to,
         );
 
+    ({String? failure, List<MiningRigPlacement>? placements}) evaluateMerge(
+      MiningGridCell from,
+      MiningGridCell to,
+    ) => evaluateRigMerge(
+      content: content,
+      site: definition,
+      progress: progress,
+      technology: state.technology,
+      from: from,
+      to: to,
+    );
+
     // Built per rig on first request (a drag highlight or a move action), not
     // on every rebuild. The exact cargo verdict depends only on the rig and the
     // destination deposit, so it is compared once per pair, not per cell.
@@ -613,6 +665,7 @@ class MineSiteView {
       movesAvailable: !isBusy && progress.unlocked && active,
       moveTargets: moveTargets,
       evaluateMove: evaluateMove,
+      evaluateMerge: evaluateMerge,
       deployedRigs: List<RigTier>.unmodifiable(metrics.deployedRigs),
       rate: metrics.rate,
       capacity: metrics.capacity,
