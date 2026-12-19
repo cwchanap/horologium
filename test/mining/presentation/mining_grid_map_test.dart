@@ -291,7 +291,8 @@ class _DragMapHarness extends StatefulWidget {
 
   final MineSiteView view;
   final ValueChanged<MiningGridCell>? onCellTap;
-  final void Function(MiningGridCell, MiningGridCell)? onRigMove;
+  final void Function(MiningGridCell, MiningGridCell, MineSiteMoveAction)?
+  onRigMove;
   final ValueChanged<Offset>? onDragPointer;
   final MiningRigDragSource? initialSource;
   final MiningGridCell? hoveredCell;
@@ -3441,12 +3442,12 @@ void main() {
     expect(painter.moveCells, legal);
     expect(painter.hoveredCell, legal.first);
 
-    // An occupied (illegal) hover never paints an outline.
+    // An occupied cell blocked by a different tier never paints an outline.
     final occupied = _view(
       MiningSiteId.landingBasin,
       rigs: const [
         MiningRigPlacement(tier: RigTier.t1, cell: cell),
-        MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(1, 14)),
+        MiningRigPlacement(tier: RigTier.t2, cell: MiningGridCell(1, 14)),
       ],
       mines: minesAt({}, exhausted: {0, 1, 6, 7}),
       movingFrom: cell,
@@ -3475,6 +3476,43 @@ void main() {
                 .painter
             as MiningGridPainter;
     expect(occupiedPainter.hoveredCell, isNull);
+    expect(occupiedPainter.upgradeableCells, isEmpty);
+
+    // A same-tier occupied cell is a legal merge: it rings and hovers gold.
+    final mergeable = _view(
+      MiningSiteId.landingBasin,
+      rigs: const [
+        MiningRigPlacement(tier: RigTier.t1, cell: cell),
+        MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(1, 14)),
+      ],
+      mines: minesAt({}, exhausted: {0, 1, 6, 7}),
+      movingFrom: cell,
+    );
+    expect(
+      mergeable.movableCellsByRig[cell]!,
+      isNot(contains(const MiningGridCell(1, 14))),
+    );
+    await _pumpDragMap(
+      tester,
+      mergeable,
+      hoveredCell: const MiningGridCell(1, 14),
+    );
+    final mergePainter =
+        tester
+                .widget<CustomPaint>(
+                  find.descendant(
+                    of: find.byKey(const Key('mining-grid-surface')),
+                    matching: find.byWidgetPredicate(
+                      (widget) =>
+                          widget is CustomPaint &&
+                          widget.painter is MiningGridPainter,
+                    ),
+                  ),
+                )
+                .painter
+            as MiningGridPainter;
+    expect(mergePainter.hoveredCell, const MiningGridCell(1, 14));
+    expect(mergePainter.upgradeableCells, {const MiningGridCell(1, 14)});
   });
 
   testWidgets('per-rig move actions are legal-only and never replace onTap', (
@@ -3496,7 +3534,7 @@ void main() {
       tester,
       view,
       onCellTap: taps.add,
-      onRigMove: (from, to) => moves.add((from, to)),
+      onRigMove: (from, to, _) => moves.add((from, to)),
     );
     await _revealCell(tester, cell);
 
@@ -3570,7 +3608,7 @@ void main() {
         isBusy: true,
       ),
     ]) {
-      await _pumpDragMap(tester, state, onRigMove: (_, _) {});
+      await _pumpDragMap(tester, state, onRigMove: (_, _, _) {});
       await _revealCell(tester, cell);
       final actionNode = tester.widget<Semantics>(
         find
@@ -3597,7 +3635,7 @@ void main() {
       tester,
       dragging,
       initialSource: _dockSource(dragging),
-      onRigMove: (_, _) {},
+      onRigMove: (_, _, _) {},
     );
     await _revealCell(tester, cell);
     final dragNode = tester.widget<Semantics>(
@@ -3613,6 +3651,202 @@ void main() {
       isEmpty,
       reason: 'a live drag exposes no move actions',
     );
+    handle.dispose();
+  });
+
+  testWidgets('per-rig merge actions name legal targets and dispatch merge '
+      'intent', (tester) async {
+    final handle = tester.ensureSemantics();
+    const source = MiningGridCell(0, 19);
+    const pocketTarget = MiningGridCell(4, 19);
+    const motherlodeTarget = MiningGridCell(3, 2);
+    const differentTier = MiningGridCell(7, 19);
+    const minesExhausted = {0, 1, 6, 7, 10, 11};
+    final calls = <(MiningGridCell, MiningGridCell, MineSiteMoveAction)>[];
+    final view = _view(
+      MiningSiteId.landingBasin,
+      rigs: const [
+        MiningRigPlacement(tier: RigTier.t2, cell: source),
+        MiningRigPlacement(tier: RigTier.t2, cell: pocketTarget),
+        MiningRigPlacement(tier: RigTier.t2, cell: motherlodeTarget),
+        MiningRigPlacement(tier: RigTier.t1, cell: differentTier),
+      ],
+      mines: minesAt({}, exhausted: minesExhausted),
+    );
+    expect(view.mergeCellsFor(source), {pocketTarget, motherlodeTarget});
+    await _pumpDragMap(
+      tester,
+      view,
+      onRigMove: (from, to, intent) => calls.add((from, to, intent)),
+    );
+    await _revealCell(tester, source);
+
+    final nodeFinder = find.byKey(const Key('mining-rig-action-0-19'));
+    final node = tester.widget<Semantics>(
+      find.descendant(of: nodeFinder, matching: find.byType(Semantics)).first,
+    );
+    final actions = node.properties.customSemanticsActions!;
+    final mergeActions = actions.entries
+        .where((entry) => entry.key.label?.startsWith('Merge with ') ?? false)
+        .toList();
+    expect(
+      mergeActions.map((entry) => entry.key.label),
+      unorderedEquals([
+        'Merge with T2 rig on Pockets 3',
+        'Merge with T2 rig on Motherlode',
+      ]),
+    );
+
+    mergeActions
+        .singleWhere(
+          (entry) => entry.key.label == 'Merge with T2 rig on Pockets 3',
+        )
+        .value();
+    expect(calls.single, (source, pocketTarget, MineSiteMoveAction.merge));
+    calls.clear();
+    mergeActions
+        .singleWhere(
+          (entry) => entry.key.label == 'Merge with T2 rig on Motherlode',
+        )
+        .value();
+    expect(calls.single, (source, motherlodeTarget, MineSiteMoveAction.merge));
+
+    String moveLabel(MiningDepositDefinition deposit) {
+      final site = _content.site(MiningSiteId.landingBasin);
+      final band = bandForDeposit(deposit);
+      final siblings = site.deposits
+          .where((other) => other.size == deposit.size)
+          .toList(growable: false);
+      return siblings.length == 1
+          ? 'Move to ${band.label}'
+          : 'Move to ${band.label} ${siblings.indexOf(deposit) + 1}';
+    }
+
+    calls.clear();
+    final moveEntry = view.firstMoveCellByDeposit[source]!.entries.first;
+    actions.entries
+        .singleWhere((entry) => entry.key.label == moveLabel(moveEntry.key))
+        .value();
+    expect(calls.single, (source, moveEntry.value, MineSiteMoveAction.move));
+
+    // No merge action appears while a dock rig is selected, a drag is live,
+    // or the controller is busy.
+    const gatedRigs = [
+      MiningRigPlacement(tier: RigTier.t2, cell: source),
+      MiningRigPlacement(tier: RigTier.t2, cell: pocketTarget),
+    ];
+    Finder nodeFor() => find.byKey(const Key('mining-rig-action-0-19'));
+    for (final gated in [
+      _view(
+        MiningSiteId.landingBasin,
+        rigs: gatedRigs,
+        mines: minesAt({}, exhausted: minesExhausted),
+        selectedBayId: DockBayId.b1,
+      ),
+      _view(
+        MiningSiteId.landingBasin,
+        rigs: gatedRigs,
+        mines: minesAt({}, exhausted: minesExhausted),
+        isBusy: true,
+      ),
+    ]) {
+      await _pumpDragMap(tester, gated, onRigMove: (_, _, _) {});
+      await _revealCell(tester, source);
+      final gatedNode = tester.widget<Semantics>(
+        find.descendant(of: nodeFor(), matching: find.byType(Semantics)).first,
+      );
+      expect(
+        gatedNode.properties.customSemanticsActions!.keys.where(
+          (action) => action.label?.startsWith('Merge with') ?? false,
+        ),
+        isEmpty,
+        reason: 'selected ${gated.selectedBayId} busy ${gated.isBusy}',
+      );
+    }
+
+    final dragging = _view(
+      MiningSiteId.landingBasin,
+      rigs: gatedRigs,
+      mines: minesAt({}, exhausted: minesExhausted),
+    );
+    await _pumpDragMap(
+      tester,
+      dragging,
+      initialSource: _dockSource(dragging),
+      onRigMove: (_, _, _) {},
+    );
+    await _revealCell(tester, source);
+    final dragNode = tester.widget<Semantics>(
+      find.descendant(of: nodeFor(), matching: find.byType(Semantics)).first,
+    );
+    expect(
+      dragNode.properties.customSemanticsActions!.keys.where(
+        (action) => action.label?.startsWith('Merge with') ?? false,
+      ),
+      isEmpty,
+      reason: 'a live drag exposes no merge actions',
+    );
+    handle.dispose();
+  });
+
+  testWidgets('per-rig merge actions disambiguate two targets on one deposit', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    const source = MiningGridCell(0, 19);
+    const firstTarget = MiningGridCell(0, 14);
+    const secondTarget = MiningGridCell(1, 14);
+    final calls = <(MiningGridCell, MiningGridCell, MineSiteMoveAction)>[];
+    final view = _view(
+      MiningSiteId.landingBasin,
+      rigs: const [
+        MiningRigPlacement(tier: RigTier.t2, cell: source),
+        MiningRigPlacement(tier: RigTier.t2, cell: firstTarget),
+        MiningRigPlacement(tier: RigTier.t2, cell: secondTarget),
+      ],
+      mines: minesAt({}, exhausted: {0, 1}),
+    );
+    expect(
+      view.mergeCellsFor(source),
+      unorderedEquals([firstTarget, secondTarget]),
+    );
+    await _pumpDragMap(
+      tester,
+      view,
+      onRigMove: (from, to, intent) => calls.add((from, to, intent)),
+    );
+    await _revealCell(tester, source);
+
+    final nodeFinder = find.byKey(const Key('mining-rig-action-0-19'));
+    final node = tester.widget<Semantics>(
+      find.descendant(of: nodeFinder, matching: find.byType(Semantics)).first,
+    );
+    final mergeActions = node.properties.customSemanticsActions!.entries
+        .where((entry) => entry.key.label?.startsWith('Merge with ') ?? false)
+        .toList();
+    expect(
+      mergeActions.map((entry) => entry.key.label),
+      unorderedEquals([
+        'Merge with T2 rig at (0,14) on Seams 1',
+        'Merge with T2 rig at (1,14) on Seams 1',
+      ]),
+    );
+
+    mergeActions
+        .singleWhere(
+          (entry) =>
+              entry.key.label == 'Merge with T2 rig at (0,14) on Seams 1',
+        )
+        .value();
+    expect(calls.single, (source, firstTarget, MineSiteMoveAction.merge));
+    calls.clear();
+    mergeActions
+        .singleWhere(
+          (entry) =>
+              entry.key.label == 'Merge with T2 rig at (1,14) on Seams 1',
+        )
+        .value();
+    expect(calls.single, (source, secondTarget, MineSiteMoveAction.merge));
     handle.dispose();
   });
 
@@ -3679,7 +3913,7 @@ Future<_DragMapHarnessState> _pumpDragMap(
   MiningGridCell? hoveredCell,
   Rect? upperHudHitRect,
   ValueChanged<MiningGridCell>? onCellTap,
-  void Function(MiningGridCell, MiningGridCell)? onRigMove,
+  void Function(MiningGridCell, MiningGridCell, MineSiteMoveAction)? onRigMove,
   ValueChanged<Offset>? onDragPointer,
 }) async {
   tester.view.devicePixelRatio = 1;

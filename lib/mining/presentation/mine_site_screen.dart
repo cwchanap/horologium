@@ -184,8 +184,14 @@ class MineSiteScreen extends StatefulWidget {
   final VoidCallback onSettings;
   final ValueChanged<MiningNavigationDestination>? onDestinationSelected;
 
-  /// A legal direct move dispatched from a placed rig's semantics action.
-  final void Function(MiningGridCell from, MiningGridCell to)? onRigMove;
+  /// A legal direct move or merge dispatched from a placed rig's semantics
+  /// action.
+  final void Function(
+    MiningGridCell from,
+    MiningGridCell to,
+    MineSiteMoveAction intent,
+  )?
+  onRigMove;
 
   /// Names the map's scene surface so the shell can measure a cell's on-screen
   /// rect with [miningGridCellRect].
@@ -371,7 +377,13 @@ class MineSiteScreenState extends State<MineSiteScreen> {
     final tier = source.tier.name.toUpperCase();
     final cell = _hoveredCell;
     if (cell != null) {
-      if (source.cell != null) return 'RELEASE TO MOVE HERE';
+      if (source.cell != null) {
+        if (widget.view.moveOutcome(source.cell!, cell).isMerge) {
+          final next = RigTier.values[source.tier.index + 1].name.toUpperCase();
+          return 'RELEASE TO MERGE · $tier + $tier → $next';
+        }
+        return 'RELEASE TO MOVE HERE';
+      }
       if (widget.view.upgradeableCells.contains(cell)) {
         final next = RigTier.values[source.tier.index + 1].name.toUpperCase();
         return 'RELEASE TO UPGRADE · $tier + $tier → $next';
@@ -860,7 +872,12 @@ class _CavernScene extends StatelessWidget {
   onDragHover;
   final ValueChanged<Offset>? onDragPointer;
   final MiningRigDragHint? dragHintListenable;
-  final void Function(MiningGridCell from, MiningGridCell to)? onRigMove;
+  final void Function(
+    MiningGridCell from,
+    MiningGridCell to,
+    MineSiteMoveAction intent,
+  )?
+  onRigMove;
   final Listenable? findIdleRig;
   final GlobalKey? gridSurfaceKey;
 
@@ -1033,7 +1050,12 @@ class _MineCavern extends StatelessWidget {
   onDragHover;
   final ValueChanged<Offset>? onDragPointer;
   final MiningRigDragHint? dragHintListenable;
-  final void Function(MiningGridCell from, MiningGridCell to)? onRigMove;
+  final void Function(
+    MiningGridCell from,
+    MiningGridCell to,
+    MineSiteMoveAction intent,
+  )?
+  onRigMove;
   final Listenable? findIdleRig;
   final GlobalKey? gridSurfaceKey;
   final double cavernWidth;

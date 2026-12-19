@@ -310,8 +310,13 @@ class MiningGridMap extends StatefulWidget {
   /// Live release copy for the landscape ghost label.
   final MiningRigDragHint? dragHintListenable;
 
-  /// A legal direct move chosen from the per-rig semantics actions.
-  final void Function(MiningGridCell from, MiningGridCell to)? onRigMove;
+  /// A legal direct move or merge chosen from the per-rig semantics actions.
+  final void Function(
+    MiningGridCell from,
+    MiningGridCell to,
+    MineSiteMoveAction intent,
+  )?
+  onRigMove;
 
   /// Each notification scrolls to the next idle rig, cycling in scene reading
   /// order. The screen's idle strip raises it; the map owns where it lands.
@@ -1493,7 +1498,8 @@ class _MiningGridMapState extends State<MiningGridMap> {
     final legalHovered =
         hovered != null &&
             (movingFrom != null
-                ? movingCells.contains(hovered)
+                ? movingCells.contains(hovered) ||
+                      view.upgradeableCells.contains(hovered)
                 : view.deployableCells.contains(hovered) ||
                       view.upgradeableCells.contains(hovered))
         ? hovered
@@ -1892,9 +1898,9 @@ class _MiningGridMapState extends State<MiningGridMap> {
     },
   );
 
-  /// One placed-rig semantics node. Direct-move actions appear only when no
-  /// dock rig is selected, no mutation or drag is live, and a different
-  /// deposit has a legal destination; the tap action always stays attached.
+  /// One placed-rig semantics node. Direct-move and merge actions appear only
+  /// when no dock rig is selected, no mutation or drag is live, and a legal
+  /// destination exists; the tap action always stays attached.
   Widget _rigActionNode(
     MineSiteRigView rig,
     double Function(int) x,
@@ -1905,6 +1911,29 @@ class _MiningGridMapState extends State<MiningGridMap> {
     final moves = canAddMoves
         ? widget.view.firstMoveCellsFor(rig.placement.cell)
         : const <MiningDepositDefinition, MiningGridCell>{};
+    final merges = canAddMoves
+        ? widget.view.mergeCellsFor(rig.placement.cell)
+        : const <MiningGridCell>{};
+    final mergeTier = rig.placement.tier.name.toUpperCase();
+    final mergeDeposits = <MiningGridCell, String>{
+      for (final targetCell in merges)
+        targetCell: _depositName(widget.view.rigAt(targetCell)!.target),
+    };
+    final mergeBase = <MiningGridCell, String>{
+      for (final entry in mergeDeposits.entries)
+        entry.key: 'Merge with $mergeTier rig on ${entry.value}',
+    };
+    final mergeLabelCounts = <String, int>{};
+    for (final label in mergeBase.values) {
+      mergeLabelCounts[label] = (mergeLabelCounts[label] ?? 0) + 1;
+    }
+    String mergeLabel(MiningGridCell cell) {
+      final base = mergeBase[cell]!;
+      if (mergeLabelCounts[base]! == 1) return base;
+      return 'Merge with $mergeTier rig at (${cell.x},${cell.y}) on '
+          '${mergeDeposits[cell]}';
+    }
+
     final selectedRig = widget.view.selectedRig;
     return Positioned(
       key: Key(
@@ -1920,13 +1949,24 @@ class _MiningGridMapState extends State<MiningGridMap> {
         button: true,
         enabled: selectedRig != null
             ? rig.canUpgradeWithSelection
-            : rig.canRecall || moves.isNotEmpty,
+            : rig.canRecall || moves.isNotEmpty || merges.isNotEmpty,
         label: _rigLabel(rig),
         onTap: () => widget.onCellTap(rig.placement.cell),
         customSemanticsActions: {
           for (final entry in moves.entries)
             CustomSemanticsAction(label: _moveActionLabel(entry.key)): () =>
-                widget.onRigMove?.call(rig.placement.cell, entry.value),
+                widget.onRigMove?.call(
+                  rig.placement.cell,
+                  entry.value,
+                  MineSiteMoveAction.move,
+                ),
+          for (final targetCell in merges)
+            CustomSemanticsAction(label: mergeLabel(targetCell)): () =>
+                widget.onRigMove?.call(
+                  rig.placement.cell,
+                  targetCell,
+                  MineSiteMoveAction.merge,
+                ),
         },
         child: IgnorePointer(child: const SizedBox.expand()),
       ),
@@ -2824,14 +2864,17 @@ class _MiningGridMapState extends State<MiningGridMap> {
     ),
   );
 
-  String _moveActionLabel(MiningDepositDefinition deposit) {
+  String _depositName(MiningDepositDefinition deposit) {
     final band = bandForDeposit(deposit);
     final siblings = widget.view.definition.deposits
         .where((other) => other.size == deposit.size)
         .toList(growable: false);
-    if (siblings.length == 1) return 'Move to ${band.label}';
-    return 'Move to ${band.label} ${siblings.indexOf(deposit) + 1}';
+    if (siblings.length == 1) return band.label;
+    return '${band.label} ${siblings.indexOf(deposit) + 1}';
   }
+
+  String _moveActionLabel(MiningDepositDefinition deposit) =>
+      'Move to ${_depositName(deposit)}';
 
   String _refillCountdown(Duration? refillsIn) {
     if (refillsIn == null) return 'SOON';

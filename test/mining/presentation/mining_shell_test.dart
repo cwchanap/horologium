@@ -58,8 +58,8 @@ class FlakyLoadMiningSaveRepository extends MiningSaveRepository {
 }
 
 class DelayedMiningSaveRepository extends MiningSaveRepository {
-  final saveStarted = Completer<void>();
-  final allowSave = Completer<void>();
+  var saveStarted = Completer<void>();
+  var allowSave = Completer<void>();
   var saveCount = 0;
   var delayNextSave = false;
 
@@ -9133,6 +9133,268 @@ void main() {
       expect(find.text('Rig recalled.'), findsOneWidget);
     });
 
+    testWidgets('a placed drag rings only legal same-tier merge targets and '
+        'shows the merge copy', (tester) async {
+      final repository = CountingMiningSaveRepository();
+      final source = landingRigCell;
+      const target = MiningGridCell(2, 19);
+      await repository.save(
+        _landingRigsState([
+          MiningRigPlacement(tier: RigTier.t2, cell: source),
+          const MiningRigPlacement(tier: RigTier.t2, cell: target),
+          const MiningRigPlacement(
+            tier: RigTier.t1,
+            cell: MiningGridCell(4, 19),
+          ),
+          const MiningRigPlacement(
+            tier: RigTier.t5,
+            cell: MiningGridCell(7, 19),
+          ),
+        ]),
+      );
+      await pumpShell(tester, repository: repository);
+      await _enterLanding(tester);
+      await _revealGridCell(tester, source);
+
+      final gesture = await tester.startGesture(
+        _gridCellPoint(tester, source),
+        pointer: 118,
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(_dragMineSite(tester).dragSource, isNotNull);
+      expect(_dragMineSite(tester).view.movingFrom, source);
+      await gesture.moveTo(_gridCellPoint(tester, target));
+      await tester.pump();
+
+      final view = _dragMineSite(tester).view;
+      final painter = _gridPainter(tester);
+      expect(painter.upgradeableCells, {target});
+      expect(painter.upgradeableCells, isNot(contains(source)));
+      expect(painter.moveCells, view.movableCellsByRig[source]);
+      expect(painter.moveCells, isNot(contains(target)));
+      expect(_dragScreenState(tester).hoveredCell, target);
+      expect(
+        _dragScreenState(tester).dragReleaseHint,
+        'RELEASE TO MERGE · T2 + T2 → T3',
+      );
+
+      await gesture.cancel();
+      await tester.pump();
+      expect(_dragMineSite(tester).dragSource, isNull);
+    });
+
+    testWidgets('a placed merge saves once and rewards the target cell', (
+      tester,
+    ) async {
+      final repository = CountingMiningSaveRepository();
+      final source = landingRigCell;
+      const target = MiningGridCell(2, 19);
+      await repository.save(
+        _landingRigsState([
+          MiningRigPlacement(tier: RigTier.t2, cell: source),
+          const MiningRigPlacement(tier: RigTier.t2, cell: target),
+        ]),
+      );
+      final audio = RecordingAudioManager();
+      addTearDown(audio.dispose);
+      await pumpShell(tester, repository: repository, audioManager: audio);
+      await _enterLanding(tester);
+      await _revealGridCell(tester, source);
+      final saves = repository.saveCount;
+
+      final gesture = await tester.startGesture(
+        _gridCellPoint(tester, source),
+        pointer: 119,
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+      await gesture.moveTo(_gridCellPoint(tester, target));
+      await tester.pump();
+      expect(
+        _dragScreenState(tester).dragReleaseHint,
+        'RELEASE TO MERGE · T2 + T2 → T3',
+      );
+      await gesture.up();
+      await tester.binding.idle();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final state = shellHandles(tester).controller.state;
+      expect(repository.saveCount, saves + 1);
+      expect(state.sites[MiningSiteId.landingBasin]!.rigPlacements, [
+        const MiningRigPlacement(tier: RigTier.t3, cell: target),
+      ]);
+      expect(find.text('Rigs merged.'), findsOneWidget);
+      expect(audio.count(GameSound.merge), 1);
+      expect(audio.count(GameSound.reject), 0);
+      final shown = _dragMineSite(tester).mergeReward!;
+      expect(shown.bayId, isNull);
+      expect(shown.cell, target);
+      expect(shown.tier, RigTier.t3);
+      expect(find.byKey(const Key('mining-merge-reward')), findsOneWidget);
+      expect(find.text('T3!'), findsOneWidget);
+    });
+
+    testWidgets('a placed merge under reduced motion shows only the static '
+        'tier label', (tester) async {
+      final repository = CountingMiningSaveRepository();
+      final source = landingRigCell;
+      const target = MiningGridCell(2, 19);
+      await repository.save(
+        _landingRigsState([
+          MiningRigPlacement(tier: RigTier.t2, cell: source),
+          const MiningRigPlacement(tier: RigTier.t2, cell: target),
+        ]),
+      );
+      await pumpShell(tester, repository: repository, disableAnimations: true);
+      await _enterLanding(tester);
+      await _revealGridCell(tester, source);
+
+      final gesture = await tester.startGesture(
+        _gridCellPoint(tester, source),
+        pointer: 121,
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+      await gesture.moveTo(_gridCellPoint(tester, target));
+      await tester.pump();
+      await gesture.up();
+      await tester.binding.idle();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(_dragMineSite(tester).mergeReward!.tier, RigTier.t3);
+      final reward = find.byKey(const Key('mining-merge-reward'));
+      expect(reward, findsOneWidget);
+      expect(find.text('T3!'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: reward,
+          matching: find.byType(TweenAnimationBuilder<double>),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: reward, matching: find.byType(Image)),
+        findsNothing,
+        reason: 'no burst under reduced motion',
+      );
+    });
+
+    testWidgets('a placed merge onto a different tier rejects without a '
+        'controller call', (tester) async {
+      final repository = CountingMiningSaveRepository();
+      final sourceCell = landingRigCell;
+      const targetCell = MiningGridCell(2, 19);
+      await repository.save(
+        _landingRigsState([
+          MiningRigPlacement(tier: RigTier.t2, cell: sourceCell),
+          const MiningRigPlacement(tier: RigTier.t1, cell: targetCell),
+        ]),
+      );
+      final audio = RecordingAudioManager();
+      addTearDown(audio.dispose);
+      await pumpShell(tester, repository: repository, audioManager: audio);
+      await _enterLanding(tester);
+      await _selectBay(tester, DockBayId.b2);
+      expect(_dragMineSite(tester).fleetDock.selectedBayId, DockBayId.b2);
+      await _revealGridCell(tester, sourceCell);
+      final saves = repository.saveCount;
+
+      final source = _dragPlacedSource(tester, sourceCell);
+      await _dragBegin(tester, source);
+      _dragMineSite(tester).onGridDrop!(source, targetCell);
+      expect(
+        shellHandles(tester).controller.isBusy,
+        isFalse,
+        reason: 'a rejected drop must not enqueue a controller mutation',
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(audio.count(GameSound.reject), 1);
+      expect(find.text('Rigs must be the same tier.'), findsOneWidget);
+      expect(repository.saveCount, saves);
+      expect(_dragMineSite(tester).fleetDock.selectedBayId, DockBayId.b2);
+      expect(
+        shellHandles(
+          tester,
+        ).controller.state.sites[MiningSiteId.landingBasin]!.rigPlacements,
+        [
+          MiningRigPlacement(tier: RigTier.t2, cell: sourceCell),
+          const MiningRigPlacement(tier: RigTier.t1, cell: targetCell),
+        ],
+      );
+      expect(_dragMineSite(tester).dragSource, isNull);
+    });
+
+    testWidgets('a cargo-blocked placed merge shows no ring and rejects '
+        'without saving', (tester) async {
+      final repository = CountingMiningSaveRepository();
+      final sourceCell = landingRigCell;
+      const targetCell = MiningGridCell(2, 19);
+      await repository.save(
+        _landingRigsState([
+          MiningRigPlacement(tier: RigTier.t2, cell: sourceCell),
+          const MiningRigPlacement(tier: RigTier.t2, cell: targetCell),
+        ], cargo: 1800.5),
+      );
+      final audio = RecordingAudioManager();
+      addTearDown(audio.dispose);
+      await pumpShell(tester, repository: repository, audioManager: audio);
+      await _enterLanding(tester);
+      await _revealGridCell(tester, sourceCell);
+      final saves = repository.saveCount;
+
+      final gesture = await tester.startGesture(
+        _gridCellPoint(tester, sourceCell),
+        pointer: 120,
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+      await gesture.moveTo(_gridCellPoint(tester, targetCell));
+      await tester.pump();
+
+      final view = _dragMineSite(tester).view;
+      expect(
+        view.upgradeableCells,
+        isEmpty,
+        reason: 'a cargo-blocked target shows no gold ring',
+      );
+      expect(_gridPainter(tester).upgradeableCells, isEmpty);
+      expect(_dragScreenState(tester).hoveredCell, targetCell);
+      expect(
+        _dragScreenState(tester).dragHoverHint,
+        'Sell cargo before merging these rigs.',
+      );
+      expect(
+        _dragScreenState(tester).dragReleaseHint,
+        'Sell cargo before merging these rigs.',
+      );
+
+      final source = _dragMineSite(tester).dragSource!;
+      _dragMineSite(tester).onGridDrop!(source, targetCell);
+      expect(
+        shellHandles(tester).controller.isBusy,
+        isFalse,
+        reason: 'a blocked release must not enqueue a controller mutation',
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(audio.count(GameSound.reject), 1);
+      expect(
+        find.text('Sell cargo before merging these rigs.'),
+        findsOneWidget,
+      );
+      expect(repository.saveCount, saves);
+      expect(
+        shellHandles(
+          tester,
+        ).controller.state.sites[MiningSiteId.landingBasin]!.rigPlacements,
+        [
+          MiningRigPlacement(tier: RigTier.t2, cell: sourceCell),
+          const MiningRigPlacement(tier: RigTier.t2, cell: targetCell),
+        ],
+      );
+      expect(_dragMineSite(tester).dragSource, isNull);
+      await gesture.cancel();
+      await tester.pump();
+    });
+
     testWidgets('a fitting vertical dock starts a straight bay-to-bay merge '
         'and a horizontal drag deploys', (tester) async {
       final repository = CountingMiningSaveRepository();
@@ -10580,6 +10842,172 @@ void main() {
       expect(find.text('Rig moved.'), findsNothing);
     });
 
+    testWidgets('a legal per-rig semantics merge persists once', (
+      tester,
+    ) async {
+      final repository = CountingMiningSaveRepository();
+      final source = landingRigCell;
+      const target = MiningGridCell(2, 19);
+      await repository.save(
+        _landingRigsState([
+          MiningRigPlacement(tier: RigTier.t2, cell: source),
+          const MiningRigPlacement(tier: RigTier.t2, cell: target),
+        ]),
+      );
+      await pumpShell(tester, repository: repository);
+      await _enterLanding(tester);
+      await _revealGridCell(tester, source);
+      final rigNodeFinder = find.byKey(
+        Key('mining-rig-action-${source.x}-${source.y}'),
+      );
+      final rigNode = tester.widget<Semantics>(
+        find
+            .descendant(of: rigNodeFinder, matching: find.byType(Semantics))
+            .first,
+      );
+      final mergeAction = rigNode.properties.customSemanticsActions!.entries
+          .singleWhere(
+            (entry) => entry.key.label == 'Merge with T2 rig on Pockets 2',
+          );
+
+      final saves = repository.saveCount;
+      mergeAction.value();
+      await tester.binding.idle();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(repository.saveCount, saves + 1);
+      expect(
+        shellHandles(
+          tester,
+        ).controller.state.sites[MiningSiteId.landingBasin]!.rigPlacements,
+        [const MiningRigPlacement(tier: RigTier.t3, cell: target)],
+      );
+      expect(find.text('Rigs merged.'), findsOneWidget);
+    });
+
+    testWidgets('a stale announced move rejects when its target became '
+        'occupied', (tester) async {
+      final repository = CountingMiningSaveRepository();
+      final source = landingRigCell;
+      const mover = MiningGridCell(4, 19);
+      const destination = MiningGridCell(2, 19);
+      await repository.save(
+        _landingRigsState([
+          MiningRigPlacement(tier: RigTier.t1, cell: source),
+          const MiningRigPlacement(tier: RigTier.t1, cell: mover),
+        ]),
+      );
+      await pumpShell(tester, repository: repository);
+      await _enterLanding(tester);
+      await _revealGridCell(tester, source);
+      final view = _dragMineSite(tester).view;
+      expect(
+        view.firstMoveCellByDeposit[source]!.entries
+            .singleWhere(
+              (entry) => _moveActionLabel(entry.key) == 'Move to Pockets 2',
+            )
+            .value,
+        destination,
+      );
+      final rigNodeFinder = find.byKey(
+        Key('mining-rig-action-${source.x}-${source.y}'),
+      );
+      final rigNode = tester.widget<Semantics>(
+        find
+            .descendant(of: rigNodeFinder, matching: find.byType(Semantics))
+            .first,
+      );
+      final staleAction = rigNode.properties.customSemanticsActions!.entries
+          .singleWhere((entry) => entry.key.label == 'Move to Pockets 2')
+          .value;
+
+      final moved = await shellHandles(
+        tester,
+      ).controller.moveRig(MiningSiteId.landingBasin, mover, destination);
+      expect(moved.isSuccess, isTrue);
+      await tester.pump();
+      final saves = repository.saveCount;
+
+      staleAction();
+      expect(
+        shellHandles(tester).controller.isBusy,
+        isFalse,
+        reason: 'a stale announced move must reject before any controller call',
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('Grid cell is already occupied.'), findsOneWidget);
+      expect(repository.saveCount, saves);
+      expect(
+        shellHandles(
+          tester,
+        ).controller.state.sites[MiningSiteId.landingBasin]!.rigPlacements,
+        [
+          MiningRigPlacement(tier: RigTier.t1, cell: source),
+          const MiningRigPlacement(tier: RigTier.t1, cell: destination),
+        ],
+      );
+    });
+
+    testWidgets('a stale announced merge rejects when its target moved away', (
+      tester,
+    ) async {
+      final repository = CountingMiningSaveRepository();
+      final source = landingRigCell;
+      const target = MiningGridCell(2, 19);
+      const newTargetCell = MiningGridCell(4, 19);
+      await repository.save(
+        _landingRigsState([
+          MiningRigPlacement(tier: RigTier.t2, cell: source),
+          const MiningRigPlacement(tier: RigTier.t2, cell: target),
+        ]),
+      );
+      await pumpShell(tester, repository: repository);
+      await _enterLanding(tester);
+      await _revealGridCell(tester, source);
+      final rigNodeFinder = find.byKey(
+        Key('mining-rig-action-${source.x}-${source.y}'),
+      );
+      final rigNode = tester.widget<Semantics>(
+        find
+            .descendant(of: rigNodeFinder, matching: find.byType(Semantics))
+            .first,
+      );
+      final staleAction = rigNode.properties.customSemanticsActions!.entries
+          .singleWhere(
+            (entry) => entry.key.label == 'Merge with T2 rig on Pockets 2',
+          )
+          .value;
+
+      final moved = await shellHandles(
+        tester,
+      ).controller.moveRig(MiningSiteId.landingBasin, target, newTargetCell);
+      expect(moved.isSuccess, isTrue);
+      await tester.pump();
+      final saves = repository.saveCount;
+
+      staleAction();
+      expect(
+        shellHandles(tester).controller.isBusy,
+        isFalse,
+        reason:
+            'a stale announced merge must reject before any controller call',
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('Grid cell is empty.'), findsOneWidget);
+      expect(repository.saveCount, saves);
+      expect(
+        shellHandles(
+          tester,
+        ).controller.state.sites[MiningSiteId.landingBasin]!.rigPlacements,
+        [
+          MiningRigPlacement(tier: RigTier.t2, cell: source),
+          const MiningRigPlacement(tier: RigTier.t2, cell: newTargetCell),
+        ],
+      );
+    });
+
     testWidgets('a dock drag projects its own bay over the tap selection', (
       tester,
     ) async {
@@ -11871,8 +12299,35 @@ void main() {
     testWidgets('a late success on another surface creates no reward or cue', (
       tester,
     ) async {
+      final base = deployedLandingState(_start);
       final repository = DelayedMiningSaveRepository();
-      await repository.save(MiningSave.initial(nowUtc: _start));
+      await repository.save(
+        base.copyWith(
+          docks: {
+            ...base.docks,
+            MiningPlanetId.homeworld: {
+              ...base.docks[MiningPlanetId.homeworld]!,
+              DockBayId.b1: RigTier.t1,
+            },
+          },
+          sites: {
+            ...base.sites,
+            MiningSiteId.landingBasin: base.sites[MiningSiteId.landingBasin]!
+                .copyWith(
+                  rigPlacements: const [
+                    MiningRigPlacement(
+                      tier: RigTier.t2,
+                      cell: MiningGridCell(0, 19),
+                    ),
+                    MiningRigPlacement(
+                      tier: RigTier.t2,
+                      cell: MiningGridCell(2, 19),
+                    ),
+                  ],
+                ),
+          },
+        ),
+      );
       final audio = RecordingAudioManager();
       addTearDown(audio.dispose);
       await pumpShell(tester, repository: repository, audioManager: audio);
@@ -11904,9 +12359,50 @@ void main() {
         shellHandles(
           tester,
         ).controller.state.sites[MiningSiteId.landingBasin]!.rigPlacements,
-        isEmpty,
+        const [
+          MiningRigPlacement(tier: RigTier.t2, cell: MiningGridCell(0, 19)),
+          MiningRigPlacement(tier: RigTier.t2, cell: MiningGridCell(2, 19)),
+        ],
       );
       // Re-entering cannot replay the consumed reward.
+      await _enterLanding(tester);
+      expect(reward(), findsNothing);
+
+      // A placed-rig merge resolving after leaving the site also stays silent.
+      repository
+        ..saveStarted = Completer<void>()
+        ..allowSave = Completer<void>();
+      const mergeFrom = MiningGridCell(0, 19);
+      const mergeTo = MiningGridCell(2, 19);
+      repository.delayNextSave = true;
+      final placedSource = _dragPlacedSource(tester, mergeFrom);
+      await _dragBegin(tester, placedSource);
+      _dragMineSite(tester).onGridDrop!(placedSource, mergeTo);
+      await repository.saveStarted.future;
+
+      await tester.tap(find.byKey(const Key('mine-site-back')));
+      await tester.pump();
+      expect(find.byKey(const Key('site-deck-scroll')), findsOneWidget);
+
+      repository.allowSave.complete();
+      await tester.binding.idle();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(find.byKey(const Key('site-deck-scroll')), findsOneWidget);
+      expect(reward(), findsNothing);
+      expect(
+        audio.count(GameSound.merge),
+        0,
+        reason: 'a late placed merge on a gone surface stays silent',
+      );
+      expect(
+        shellHandles(
+          tester,
+        ).controller.state.sites[MiningSiteId.landingBasin]!.rigPlacements,
+        const [
+          MiningRigPlacement(tier: RigTier.t3, cell: MiningGridCell(2, 19)),
+        ],
+      );
       await _enterLanding(tester);
       expect(reward(), findsNothing);
     });
@@ -12446,6 +12942,36 @@ String _moveActionLabel(MiningDepositDefinition deposit) {
   if (siblings.length == 1) return 'Move to ${band.label}';
   return 'Move to ${band.label} ${siblings.indexOf(deposit) + 1}';
 }
+
+/// Commissioned Landing Basin with the given placed rigs and cargo.
+MiningSave _landingRigsState(
+  List<MiningRigPlacement> rigs, {
+  double cargo = 0,
+}) {
+  final base = deployedLandingState(_start, cargo: cargo);
+  return base.copyWith(
+    sites: {
+      ...base.sites,
+      MiningSiteId.landingBasin: base.sites[MiningSiteId.landingBasin]!
+          .copyWith(rigPlacements: rigs),
+    },
+  );
+}
+
+MiningGridPainter _gridPainter(WidgetTester tester) =>
+    tester
+            .widget<CustomPaint>(
+              find.descendant(
+                of: find.byKey(const Key('mining-grid-surface')),
+                matching: find.byWidgetPredicate(
+                  (widget) =>
+                      widget is CustomPaint &&
+                      widget.painter is MiningGridPainter,
+                ),
+              ),
+            )
+            .painter
+        as MiningGridPainter;
 
 MiningSave _dragTierState() {
   final base = deployedLandingState(_start);
