@@ -312,7 +312,13 @@ class MineSiteView {
   /// Exact same-site move or merge legality, delegated to the one shared
   /// evaluator over the saved progress and Logistics; never derived from
   /// display cargo. An occupied non-source destination runs the merge rule.
-  MineSiteMoveOutcome moveOutcome(MiningGridCell from, MiningGridCell to) {
+  /// When [intent] is a captured semantics action, target occupancy is checked
+  /// against that announcement before the opposite rule shapes a rejection.
+  MineSiteMoveOutcome moveOutcome(
+    MiningGridCell from,
+    MiningGridCell to, {
+    MineSiteMoveAction? intent,
+  }) {
     if (isBusy) {
       return const MineSiteMoveOutcome.blocked('Finishing previous action…');
     }
@@ -323,6 +329,24 @@ class MineSiteView {
       return const MineSiteMoveOutcome.blocked('Travel to this planet first.');
     }
     final occupied = to != from ? rigAt(to) : null;
+    if (intent != null) {
+      if (rigAt(from) == null) {
+        return const MineSiteMoveOutcome.blocked('Grid cell is empty.');
+      }
+      if (from == to) {
+        return const MineSiteMoveOutcome.blocked(
+          'Choose a different grid cell.',
+        );
+      }
+      if (intent == MineSiteMoveAction.move && occupied != null) {
+        return const MineSiteMoveOutcome.blocked(
+          'Grid cell is already occupied.',
+        );
+      }
+      if (intent == MineSiteMoveAction.merge && occupied == null) {
+        return const MineSiteMoveOutcome.blocked('Grid cell is empty.');
+      }
+    }
     if (occupied != null) {
       final failure = _evaluateMerge(from, to).failure;
       if (failure != null) return MineSiteMoveOutcome.blocked(failure);

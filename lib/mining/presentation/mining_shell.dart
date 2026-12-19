@@ -1148,7 +1148,7 @@ class _MiningShellState extends State<MiningShell>
         isBusy: _controller.isBusy,
         movingFrom: moveFrom,
       );
-      final outcome = moveView.moveOutcome(moveFrom, cell);
+      final outcome = moveView.moveOutcome(moveFrom, cell, intent: intent);
       if (intent != null &&
           outcome.action != MineSiteMoveAction.blocked &&
           outcome.action != intent) {
