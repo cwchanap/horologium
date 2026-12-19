@@ -1,0 +1,108 @@
+# HPA-1185 — Merge placed rigs by drag on the Mine Site: design
+
+**Status:** design for review. This commit changes no runtime code.  
+**Linear:** [HPA-1185](https://linear.app/cwchanap/issue/HPA-1185/mining-ux-merge-placed-rigs-by-dragging-one-onto-another-on-the-mine)  
+**Baseline:** main at `a0fa5e7` (HPA-1240 drag and drop, HPA-1183 adaptive spawn and HPA-1184 wide mine are merged).  
+**Mockup:** the Linear PNG/HTML attachments (frames A1 today, A2 hover, A3 release), drawn over 390×844 renders of main.  
+**Delivery:** this draft PR becomes the single implementation PR for HPA-1185.
+
+## Goal
+
+Today a placed rig can be moved or recalled, and a dock rig can be dropped on a placed rig to upgrade it. A placed rig dropped on another placed rig only reports "Grid cell is already occupied." This ticket adds that last pairing: long-press a placed rig and release it on a placed rig of the same tier on the same site. The two rigs merge in place, in one save.
+
+### In scope
+
+- One rule for "placed rig onto placed rig". The controller, the gold rings, the release copy, the drop dispatcher and the semantics actions all use it.
+- One new atomic controller mutation, `mergePlacedRigs`, persisted through the repository.
+- Placed-rig drag: gold rings on legal merge targets, the `RELEASE TO MERGE · Tn + Tn → Tn+1` copy, and dispatch through the existing shell drop path.
+- The existing merge reward, tier pop and merge sound at the target cell, with the existing reduced-motion variant.
+- One custom semantics merge action per legal target on each placed-rig node.
+- `CLAUDE.md` updates (mutation list, drop dispatcher list, semantics actions, save note).
+
+### Non-goals
+
+- Merging across sites or planets, or into the dock. Recall then merge already does the dock case.
+- A tap-then-tap placed merge mode. It would be new selection state; drag plus the semantics action cover it.
+- Drag auto-scroll near the map edge. A drag still starts and ends in one viewport.
+- New art, sound, save fields, migration, or any economy retune.
+- Hardening beyond the existing rules. The source/session liveness checks, busy guard and stale-result handling of HPA-1240 are reused as they are.
+
+## The rule
+
+A placed source released on cell `to` of its own site:
+
+| `to` holds | Outcome | Copy |
+| --- | --- | --- |
+| nothing | move (unchanged) | `RELEASE TO MOVE HERE` or the move rejection |
+| the source itself | blocked (unchanged) | `Choose a different grid cell.` |
+| another rig of a different tier | blocked | `Rigs must be the same tier.` |
+| another T5, source T5 | blocked | `T5 rigs cannot merge.` |
+| another rig of the same tier, but exact cargo would not fit the post-merge capacity | blocked | `Sell cargo before merging these rigs.` |
+| another rig of the same tier, cargo fits | **merge** | `RELEASE TO MERGE · T2 + T2 → T3` |
+
+Busy, locked site and inactive planet keep their existing blocked copy and are checked first, as they are for move.
+
+A legal merge:
+
+- Replaces the target placement in its list position with the next tier on the same cell. It removes the source placement. The merged rig keeps its position relative to every other rig, so production order is stable.
+- Projects exact cargo against the post-merge weighted capacity with `_projectCargo`, as upgrade does. It never changes the exact amount.
+- Never touches cash, dock bays, `commissioned`, mastery, mine HP, refill deadlines or `everExhausted`. A merge is not an arrival, so it never calls `_persistRigArrival`.
+- Saves once.
+
+The cargo refusal is common near full storage, because a merge always lowers capacity and rate until the freed slot is filled (two T2 weigh 1.5 + 1.5; one T3 weighs 2.0 capacity and 2.25 rate). The ticket accepts this: the copy tells the player what to do.
+
+## Architecture
+
+```text
+drag / semantics action
+  -> MiningShell._handleSiteGridCellTap(to, moveFrom: from)   (existing single entry)
+     -> MineSiteView.moveOutcome(from, to)                     (move | merge | blocked)
+        -> evaluateRigMerge(...)  when `to` holds another rig  (new, beside evaluateRigMove)
+        -> evaluateRigMove(...)   otherwise                     (unchanged)
+     -> MiningController.mergePlacedRigs(siteId, from, to)     (new mutation)
+        -> evaluateRigMerge(...) on freshly accrued state      (same rule)
+```
+
+### Reuse survey
+
+| Existing seam on main | Change |
+| --- | --- |
+| `rigMergeFailure` in `mining_content.dart` | Reused unchanged for the tier rule. |
+| `evaluateRigMove` / `miningRigContributions` in `site_mining_layout.dart` | Add `evaluateRigMerge` beside it. It returns a record: `({String? failure, List<MiningRigPlacement>? placements})`. Same inputs as `evaluateRigMove`. |
+| `MiningController.upgradePlacedRig` / `moveRig` / `_projectCargo` | Add `mergePlacedRigs(siteId, from, to)`: accrue, active-planet check, evaluate, `_projectCargo`, save once, publish. It does not touch dock or cash. |
+| `MineSiteMoveOutcome` / `MineSiteView.moveOutcome` | Add `MineSiteMoveAction.merge` and `MineSiteMoveOutcome.merge(target)` with `isMerge`. `moveOutcome` sends an occupied, non-source `to` to `evaluateRigMerge`. The name stays: it is the outcome of a placed rig released on a cell. |
+| `MineSiteView.upgradeableCells` (gold rings, gold `T2→T3` chip, gold hover) | While `movingFrom` is set it becomes `mergeCellsFor(movingFrom)`. It is a `late final`, so it is built only on a placed drag. A placed drag already projects no dock selection, so the two sources never mix. |
+| new `MineSiteView.mergeCellsFor(rigCell)` | The rigs where `moveOutcome(rigCell, rig.cell).isMerge`, in placement order. There are at most four rigs per site, so no cache is needed. |
+| `MineSiteScreenState.dragReleaseHint` / `dragHoverHint` | The hover hint already reads `moveOutcome(...).message`, so it needs no change. The release hint returns the merge copy when the hovered cell is in `upgradeableCells`, else `RELEASE TO MOVE HERE`. |
+| `MiningGridMap` `legalHovered` | For a placed source, a cell is legal if it is a move cell **or** in `upgradeableCells`. The painter already draws a gold hover on upgradeable cells. |
+| `MiningGridMap._rigActionNode` (`firstMoveCellsFor` move actions) | Under the same `canAddMoves` gate, add one action per `mergeCellsFor` target: `Merge with T2 rig on Pockets 3`. It dispatches through the existing `onRigMove(from, to)`. `enabled` also counts merges. |
+| `_moveActionLabel` | Pull out `_depositName(deposit)` (`Pockets 3`, `Motherlode`), shared by the move and merge labels. |
+| `MiningShell._handleSiteGridCellTap` `moveFrom` branch | Add a `case MineSiteMoveAction.merge:` that calls `_runSheetAction(() => _controller.mergePlacedRigs(siteId, moveFrom, cell), successMessage: 'Rigs merged.', sound: GameSound.merge, onReward: () => _showMergeReward(cell: cell))`. It passes no `placedCell`, because there is no commissioning message. |
+| `MiningMergeReward` / `_showMergeReward(cell:)` | Reused unchanged. It reads the committed tier after save, does nothing for a stale or failed result, and keeps the reduced-motion static label. |
+
+### Save contract
+
+There is no new key, field or shape. A merge rewrites the existing `rigPlacements` (one fewer entry, one tier higher) and may re-encode the cargo remainder through the same capacity projection that upgrade and recall use. Mine entries are untouched. A merged state is a valid state under the existing decoder: same cells, open bands, at most four rigs. The `CLAUDE.md` save section gains one line next to the move note.
+
+### Decisions and trade-offs
+
+- **Gold rings show legal merges only.** A same-tier target whose merge is cargo-blocked shows no ring, like a cargo-blocked move cell, which is not teal. Hovering it shows `Sell cargo before merging these rigs.` and releasing it rejects with that copy. This meets the ticket's "only same-tier placed rigs show the gold ring" and keeps one legality source.
+- **Merge goes through `moveOutcome`, not a second outcome type.** The hover hint, the dispatcher and the semantics path already call it with `(from, to)`. Adding a branch there is the smallest change and keeps one entry point. A rename to "placed drop outcome" would touch many tests for no behaviour change, so the name stays.
+- **A record, not a class, for the merge evaluation.** It has two fields and two callers. `RigMoveEvaluation` is a class because it also has a deposit memo, which merge does not need.
+- **Duplicate semantics labels.** If two same-tier targets sit on the same seam, both get the same label and the action map keeps one of them. The result differs only in which of the two cells keeps the rig. This is accepted rather than adding cell coordinates to the label.
+- **HPA-1183 interaction.** A map merge can create a planet's first T5. `MiningSave.spawnTier` already reads placed rigs, so the next default Spawn becomes T2 with no extra code.
+- **HPA-1184 interaction.** The 12-column grid has merged. Drops hit-test by cell, so the rule does not change. The existing 360×640 long-press reach tests stay the guard for the smaller cells.
+
+## Acceptance (from the ticket)
+
+1. A long-press placed rig released on a same-tier placed rig on the same site merges them in one save. The target cell holds the next tier, the source cell is empty, and the merged rig keeps the target's place in the order.
+2. During a placed drag, only legal same-tier targets on that site show the gold ring: never the source, never a T5. Over them the hint reads `RELEASE TO MERGE · Tn + Tn → Tn+1`.
+3. Releasing on a different-tier rig plays the reject cue once, restores the previous selection and makes no controller call.
+4. A cargo-blocked merge is refused with `Sell cargo before merging these rigs.` and the save is unchanged.
+5. A merge never changes commissioned flags, mastery, cash, dock bays, or any mine's HP, refill deadline or history, and it survives a reload.
+6. The burst, tier pop and merge sound play at the target cell. With reduced motion only the static tier label shows.
+7. Teal move cells, dock recall and dock-rig upgrade behave as today, and a plain swipe over a placed rig still scrolls the map.
+8. A screen reader can merge two placed rigs through a custom action on the rig node.
+9. The public-action journey is unchanged and passes, and every `CLAUDE.md` gate passes.
+
+The implementation plan maps each item to automated tests and to an agent-run MCP browser check: [plan](../plans/2026-12-18-hpa-1185-placed-rig-merge.md).
