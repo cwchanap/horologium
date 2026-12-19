@@ -10885,8 +10885,8 @@ void main() {
       expect(find.text('Rigs merged.'), findsOneWidget);
     });
 
-    testWidgets('a stale announced move rejects when its target became '
-        'occupied', (tester) async {
+    testWidgets('a stale announced move rejects when a different-tier rig '
+        'took its target', (tester) async {
       final repository = CountingMiningSaveRepository();
       final source = landingRigCell;
       const mover = MiningGridCell(4, 19);
@@ -10894,7 +10894,7 @@ void main() {
       await repository.save(
         _landingRigsState([
           MiningRigPlacement(tier: RigTier.t1, cell: source),
-          const MiningRigPlacement(tier: RigTier.t1, cell: mover),
+          const MiningRigPlacement(tier: RigTier.t2, cell: mover),
         ]),
       );
       await pumpShell(tester, repository: repository);
@@ -10944,7 +10944,7 @@ void main() {
         ).controller.state.sites[MiningSiteId.landingBasin]!.rigPlacements,
         [
           MiningRigPlacement(tier: RigTier.t1, cell: source),
-          const MiningRigPlacement(tier: RigTier.t1, cell: destination),
+          const MiningRigPlacement(tier: RigTier.t2, cell: destination),
         ],
       );
     });
@@ -10953,14 +10953,19 @@ void main() {
       tester,
     ) async {
       final repository = CountingMiningSaveRepository();
-      final source = landingRigCell;
-      const target = MiningGridCell(2, 19);
-      const newTargetCell = MiningGridCell(4, 19);
+      final site = MiningContentRegistry.stellarMining().site(
+        MiningSiteId.landingBasin,
+      );
+      final source = site.perimeterCellsByDeposit[site.deposits.last]!.first;
+      final lode = site.deposits.firstWhere((deposit) => deposit.size == 3);
+      final target = site.perimeterCellsByDeposit[lode]!.first;
+      final pocket = site.deposits.firstWhere((deposit) => deposit.size == 1);
+      final newTargetCell = site.perimeterCellsByDeposit[pocket]!.first;
       await repository.save(
         _landingRigsState([
-          MiningRigPlacement(tier: RigTier.t2, cell: source),
-          const MiningRigPlacement(tier: RigTier.t2, cell: target),
-        ]),
+          MiningRigPlacement(tier: RigTier.t3, cell: source),
+          MiningRigPlacement(tier: RigTier.t3, cell: target),
+        ], cargo: 8000),
       );
       await pumpShell(tester, repository: repository);
       await _enterLanding(tester);
@@ -10975,7 +10980,8 @@ void main() {
       );
       final staleAction = rigNode.properties.customSemanticsActions!.entries
           .singleWhere(
-            (entry) => entry.key.label == 'Merge with T2 rig on Pockets 2',
+            (entry) =>
+                entry.key.label?.startsWith('Merge with T3 rig') ?? false,
           )
           .value;
 
@@ -11002,8 +11008,8 @@ void main() {
           tester,
         ).controller.state.sites[MiningSiteId.landingBasin]!.rigPlacements,
         [
-          MiningRigPlacement(tier: RigTier.t2, cell: source),
-          const MiningRigPlacement(tier: RigTier.t2, cell: newTargetCell),
+          MiningRigPlacement(tier: RigTier.t3, cell: source),
+          MiningRigPlacement(tier: RigTier.t3, cell: newTargetCell),
         ],
       );
     });

@@ -3789,6 +3789,48 @@ void main() {
     handle.dispose();
   });
 
+  testWidgets('a placed merge alone keeps the rig semantics node enabled', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    final site = _content.site(MiningSiteId.landingBasin);
+    final source = site.perimeterCellsByDeposit[site.deposits.last]!.first;
+    final lode = site.deposits.firstWhere((deposit) => deposit.size == 3);
+    final target = site.perimeterCellsByDeposit[lode]!.first;
+    final fullDock = {for (final bay in DockBayId.values) bay: RigTier.t1};
+    final view = _view(
+      MiningSiteId.landingBasin,
+      rigs: [
+        MiningRigPlacement(tier: RigTier.t3, cell: source),
+        MiningRigPlacement(tier: RigTier.t3, cell: target),
+      ],
+      storedAmount: 8000,
+      dockBays: fullDock,
+    );
+    expect(view.rigAt(source)!.canRecall, isFalse);
+    expect(view.firstMoveCellsFor(source), isEmpty);
+    expect(view.mergeCellsFor(source), {target});
+    await _pumpDragMap(tester, view, onRigMove: (_, _, _) {});
+    await _revealCell(tester, source);
+
+    final node = tester.widget<Semantics>(
+      find
+          .descendant(
+            of: find.byKey(Key('mining-rig-action-${source.x}-${source.y}')),
+            matching: find.byType(Semantics),
+          )
+          .first,
+    );
+    expect(node.properties.enabled, isTrue);
+    expect(
+      node.properties.customSemanticsActions!.keys.map(
+        (action) => action.label,
+      ),
+      contains(startsWith('Merge with T3 rig')),
+    );
+    handle.dispose();
+  });
+
   testWidgets('per-rig merge actions disambiguate two targets on one deposit', (
     tester,
   ) async {
