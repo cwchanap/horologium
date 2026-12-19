@@ -12251,7 +12251,34 @@ void main() {
       tester,
     ) async {
       final repository = DelayedMiningSaveRepository();
-      await repository.save(MiningSave.initial(nowUtc: _start));
+      final base = deployedLandingState(_start);
+      await repository.save(
+        base.copyWith(
+          docks: {
+            ...base.docks,
+            MiningPlanetId.homeworld: {
+              ...base.docks[MiningPlanetId.homeworld]!,
+              DockBayId.b1: RigTier.t1,
+            },
+          },
+          sites: {
+            ...base.sites,
+            MiningSiteId.landingBasin: base.sites[MiningSiteId.landingBasin]!
+                .copyWith(
+                  rigPlacements: const [
+                    MiningRigPlacement(
+                      tier: RigTier.t1,
+                      cell: MiningGridCell(0, 19),
+                    ),
+                    MiningRigPlacement(
+                      tier: RigTier.t1,
+                      cell: MiningGridCell(2, 19),
+                    ),
+                  ],
+                ),
+          },
+        ),
+      );
       final audio = RecordingAudioManager();
       addTearDown(audio.dispose);
       await pumpShell(tester, repository: repository, audioManager: audio);
@@ -12273,6 +12300,46 @@ void main() {
       expect(_dragMineSite(tester).mergeReward!.bayId, DockBayId.b2);
       expect(audio.count(GameSound.merge), 1);
       expect(_dragMineSite(tester).fleetDock.selectedBayId, DockBayId.b2);
+
+      // Let the bay reward expire, then release a placed merge onto its
+      // same-tier target and hold its save pending on the same site.
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(_dragMineSite(tester).mergeReward, isNull);
+      expect(reward(), findsNothing);
+
+      repository
+        ..saveStarted = Completer<void>()
+        ..allowSave = Completer<void>();
+      const mergeFrom = MiningGridCell(0, 19);
+      const mergeTo = MiningGridCell(2, 19);
+      repository.delayNextSave = true;
+      final source = _dragPlacedSource(tester, mergeFrom);
+      await _dragBegin(tester, source);
+      _dragMineSite(tester).onGridDrop!(source, mergeTo);
+      await repository.saveStarted.future;
+      await tester.pump();
+
+      expect(_dragMineSite(tester).mergeReward, isNull);
+      expect(reward(), findsNothing);
+      expect(audio.count(GameSound.merge), 1);
+
+      repository.allowSave.complete();
+      await settleReward(tester);
+      final placed = _dragMineSite(tester).mergeReward!;
+      expect(placed.bayId, isNull);
+      expect(placed.cell, mergeTo);
+      expect(placed.tier, RigTier.t2);
+      expect(reward(), findsOneWidget);
+      expect(find.text('T2!'), findsOneWidget);
+      expect(audio.count(GameSound.merge), 2);
+      expect(
+        shellHandles(
+          tester,
+        ).controller.state.sites[MiningSiteId.landingBasin]!.rigPlacements,
+        const [
+          MiningRigPlacement(tier: RigTier.t2, cell: MiningGridCell(2, 19)),
+        ],
+      );
     });
 
     testWidgets('a rejected save leaves no reward and keeps the source bay', (
