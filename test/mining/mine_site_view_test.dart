@@ -884,7 +884,7 @@ void main() {
         MiningRigPlacement(tier: RigTier.t1, cell: seamCells[0]),
         MiningRigPlacement(tier: RigTier.t1, cell: seamCells[1]),
         MiningRigPlacement(tier: RigTier.t1, cell: otherSeamCells[0]),
-        MiningRigPlacement(tier: RigTier.t1, cell: otherSeamCells[1]),
+        MiningRigPlacement(tier: RigTier.t2, cell: otherSeamCells[1]),
       ];
       final view = viewFor(
         stateWith(
@@ -898,9 +898,14 @@ void main() {
       final move = view.moveOutcome(seamCells[0], seamCells[2]);
       expect(move.isLegal, isTrue);
       expect(move.target, seam);
+      // A same-tier occupied cell is now a legal merge.
+      final merge = view.moveOutcome(seamCells[0], otherSeamCells[0]);
+      expect(merge.isMerge, isTrue);
+      expect(merge.target, otherSeam);
+      // A different-tier occupied cell stays blocked by the merge rule.
       expect(
         view.moveOutcome(seamCells[0], otherSeamCells[1]).message,
-        'Grid cell is already occupied.',
+        'Rigs must be the same tier.',
       );
       expect(
         view.moveOutcome(seamCells[0], otherSeamCells[2]).message,
@@ -1122,6 +1127,230 @@ void main() {
         cargoBlockedByTarget: cargoMemo,
       );
       expect(secondEval.cargoBlocked, isTrue);
+    });
+  });
+
+  group('placed merge projection', () {
+    final pocket = _landingSite.deposits[0];
+    final secondPocket = _landingSite.deposits[1];
+    final thirdPocket = _landingSite.deposits[2];
+    final fourthPocket = _landingSite.deposits[3];
+    MiningGridCell cellFor(
+      MiningSiteDefinition site,
+      MiningDepositDefinition deposit,
+    ) => site.perimeterCellsByDeposit[deposit]!.first;
+    final pocketCell = cellFor(_landingSite, pocket);
+    final secondPocketCell = cellFor(_landingSite, secondPocket);
+    final thirdPocketCell = cellFor(_landingSite, thirdPocket);
+    final fourthPocketCell = cellFor(_landingSite, fourthPocket);
+
+    test(
+      'move outcome on another same-tier rig is a merge onto its deposit',
+      () {
+        final view = viewFor(
+          stateWith(
+            landing: progress(
+              commissioned: true,
+              rigs: [
+                MiningRigPlacement(tier: RigTier.t1, cell: pocketCell),
+                MiningRigPlacement(tier: RigTier.t1, cell: secondPocketCell),
+              ],
+            ),
+          ),
+        );
+
+        final outcome = view.moveOutcome(pocketCell, secondPocketCell);
+        expect(outcome.action, MineSiteMoveAction.merge);
+        expect(outcome.isMerge, isTrue);
+        expect(outcome.isLegal, isFalse);
+        expect(outcome.target, secondPocket);
+        expect(outcome.message, isNull);
+      },
+    );
+
+    test('move outcome reports merge rule failures on occupied targets', () {
+      final mismatch = viewFor(
+        stateWith(
+          landing: progress(
+            commissioned: true,
+            rigs: [
+              MiningRigPlacement(tier: RigTier.t1, cell: pocketCell),
+              MiningRigPlacement(tier: RigTier.t2, cell: secondPocketCell),
+            ],
+          ),
+        ),
+      );
+      final mismatchOutcome = mismatch.moveOutcome(
+        pocketCell,
+        secondPocketCell,
+      );
+      expect(mismatchOutcome.action, MineSiteMoveAction.blocked);
+      expect(mismatchOutcome.isMerge, isFalse);
+      expect(mismatchOutcome.isLegal, isFalse);
+      expect(mismatchOutcome.message, 'Rigs must be the same tier.');
+
+      final t5 = viewFor(
+        stateWith(
+          landing: progress(
+            commissioned: true,
+            rigs: [
+              MiningRigPlacement(tier: RigTier.t5, cell: pocketCell),
+              MiningRigPlacement(tier: RigTier.t5, cell: secondPocketCell),
+            ],
+          ),
+        ),
+      );
+      final t5Outcome = t5.moveOutcome(pocketCell, secondPocketCell);
+      expect(t5Outcome.action, MineSiteMoveAction.blocked);
+      expect(t5Outcome.isMerge, isFalse);
+      expect(t5Outcome.message, 'T5 rigs cannot merge.');
+
+      // Merging the two T1 pockets leaves one T2 pocket at capacity 1,350; the
+      // 1,400 stored cargo fits the pair's pre-merge 1,800 capacity.
+      final cargo = viewFor(
+        stateWith(
+          landing: progress(
+            commissioned: true,
+            storedAmount: 1400,
+            rigs: [
+              MiningRigPlacement(tier: RigTier.t1, cell: pocketCell),
+              MiningRigPlacement(tier: RigTier.t1, cell: secondPocketCell),
+            ],
+          ),
+        ),
+      );
+      final cargoOutcome = cargo.moveOutcome(pocketCell, secondPocketCell);
+      expect(cargoOutcome.action, MineSiteMoveAction.blocked);
+      expect(cargoOutcome.isMerge, isFalse);
+      expect(cargoOutcome.message, 'Sell cargo before merging these rigs.');
+      expect(cargo.mergeCellsFor(pocketCell), isEmpty);
+    });
+
+    test('merge checks stay behind busy, locked and inactive guards', () {
+      final rigs = [
+        MiningRigPlacement(tier: RigTier.t1, cell: pocketCell),
+        MiningRigPlacement(tier: RigTier.t1, cell: secondPocketCell),
+      ];
+      final busy = viewFor(
+        stateWith(landing: progress(commissioned: true, rigs: rigs)),
+        isBusy: true,
+      );
+      final busyOutcome = busy.moveOutcome(pocketCell, secondPocketCell);
+      expect(busyOutcome.action, MineSiteMoveAction.blocked);
+      expect(busyOutcome.isMerge, isFalse);
+      expect(busyOutcome.message, 'Finishing previous action…');
+
+      final locked = viewFor(
+        stateWith(landing: progress(unlocked: false, rigs: rigs)),
+      );
+      final lockedOutcome = locked.moveOutcome(pocketCell, secondPocketCell);
+      expect(lockedOutcome.action, MineSiteMoveAction.blocked);
+      expect(lockedOutcome.isMerge, isFalse);
+      expect(lockedOutcome.message, 'Unlock this site first.');
+
+      final frozenPocket = cellFor(_frozenSite, _frozenSite.deposits[0]);
+      final frozenSecondPocket = cellFor(_frozenSite, _frozenSite.deposits[1]);
+      final inactive = viewFor(
+        stateWith(
+          frozen: progress(
+            unlocked: true,
+            commissioned: true,
+            rigs: [
+              MiningRigPlacement(tier: RigTier.t1, cell: frozenPocket),
+              MiningRigPlacement(tier: RigTier.t1, cell: frozenSecondPocket),
+            ],
+          ),
+        ).copyWith(
+          unlockedPlanetIds: {
+            MiningPlanetId.homeworld,
+            MiningPlanetId.lunarFrontier,
+          },
+        ),
+        siteId: MiningSiteId.frozenBasin,
+      );
+      final inactiveOutcome = inactive.moveOutcome(
+        frozenPocket,
+        frozenSecondPocket,
+      );
+      expect(inactiveOutcome.action, MineSiteMoveAction.blocked);
+      expect(inactiveOutcome.isMerge, isFalse);
+      expect(inactiveOutcome.message, 'Travel to this planet first.');
+    });
+
+    test(
+      'merge cells list only legal same-tier targets in placement order',
+      () {
+        final view = viewFor(
+          stateWith(
+            landing: progress(
+              commissioned: true,
+              rigs: [
+                MiningRigPlacement(tier: RigTier.t1, cell: pocketCell),
+                MiningRigPlacement(tier: RigTier.t1, cell: thirdPocketCell),
+                MiningRigPlacement(tier: RigTier.t2, cell: fourthPocketCell),
+                MiningRigPlacement(tier: RigTier.t1, cell: secondPocketCell),
+              ],
+            ),
+          ),
+        );
+
+        final cells = view.mergeCellsFor(pocketCell);
+        expect(cells, {thirdPocketCell, secondPocketCell});
+        expect(cells.toList(), [thirdPocketCell, secondPocketCell]);
+        expect(cells, isNot(contains(pocketCell)));
+        expect(cells, isNot(contains(fourthPocketCell)));
+        expect(view.mergeCellsFor(fourthPocketCell), isEmpty);
+      },
+    );
+
+    test('movingFrom projects merge cells as the upgradeable rings', () {
+      final state = stateWith(
+        landing: progress(
+          commissioned: true,
+          rigs: [
+            MiningRigPlacement(tier: RigTier.t1, cell: pocketCell),
+            MiningRigPlacement(tier: RigTier.t1, cell: secondPocketCell),
+          ],
+        ),
+      );
+      final view = viewFor(state, movingFrom: pocketCell);
+
+      expect(view.mergeCellsFor(pocketCell), {secondPocketCell});
+      expect(view.upgradeableCells, view.mergeCellsFor(pocketCell));
+      expect(view.deployableCells, isEmpty);
+
+      final selected = viewFor(state, selectedBayId: DockBayId.b1);
+      expect(selected.movingFrom, isNull);
+      expect(selected.upgradeableCells, {pocketCell, secondPocketCell});
+
+      final busy = viewFor(state, movingFrom: pocketCell, isBusy: true);
+      expect(busy.mergeCellsFor(pocketCell), isEmpty);
+      expect(busy.upgradeableCells, isEmpty);
+
+      final frozenPocket = cellFor(_frozenSite, _frozenSite.deposits[0]);
+      final frozenSecondPocket = cellFor(_frozenSite, _frozenSite.deposits[1]);
+      final inactive = viewFor(
+        stateWith(
+          frozen: progress(
+            unlocked: true,
+            commissioned: true,
+            rigs: [
+              MiningRigPlacement(tier: RigTier.t1, cell: frozenPocket),
+              MiningRigPlacement(tier: RigTier.t1, cell: frozenSecondPocket),
+            ],
+          ),
+        ).copyWith(
+          unlockedPlanetIds: {
+            MiningPlanetId.homeworld,
+            MiningPlanetId.lunarFrontier,
+          },
+        ),
+        siteId: MiningSiteId.frozenBasin,
+        movingFrom: frozenPocket,
+      );
+      expect(inactive.isActivePlanet, isFalse);
+      expect(inactive.mergeCellsFor(frozenPocket), isEmpty);
+      expect(inactive.upgradeableCells, isEmpty);
     });
   });
 }
