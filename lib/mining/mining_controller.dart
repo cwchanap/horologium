@@ -449,6 +449,47 @@ class MiningController {
     );
   });
 
+  Future<MiningActionResult> mergePlacedRigs(
+    MiningSiteId siteId,
+    MiningGridCell from,
+    MiningGridCell to,
+  ) => _enqueueMutation(() async {
+    final candidate = simulation.accrue(_state, _nowUtc().toUtc());
+    final activePlanetFailure = _activePlanetSiteFailure(
+      siteId,
+      candidate.state,
+    );
+    if (activePlanetFailure != null) return activePlanetFailure;
+
+    final definition = content.site(siteId);
+    final progress = candidate.state.sites[siteId]!;
+    if (!progress.unlocked) {
+      return const MiningActionResult.failure('Unlock this site first.');
+    }
+    final evaluation = evaluateRigMerge(
+      content: content,
+      site: definition,
+      progress: progress,
+      technology: candidate.state.technology,
+      from: from,
+      to: to,
+    );
+    final failure = evaluation.failure;
+    if (failure != null) {
+      return MiningActionResult.failure(failure);
+    }
+    final sites = <MiningSiteId, SiteProgress>{...candidate.state.sites};
+    sites[siteId] = _projectCargo(
+      siteId,
+      progress.copyWith(rigPlacements: evaluation.placements),
+      candidate.state.technology,
+    );
+    final next = candidate.state.copyWith(sites: sites);
+    await repository.save(next);
+    _state = next;
+    return const MiningActionResult.success();
+  });
+
   Future<MiningActionResult> recallRig(
     MiningSiteId siteId,
     MiningGridCell cell,

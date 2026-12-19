@@ -261,7 +261,12 @@ Future<void> _pumpMineSite(
   void Function(MiningRigDragSource source)? onDragEnd,
   void Function(MiningRigDragSource source, MiningGridCell cell)? onGridDrop,
   void Function(MiningRigDragSource source, DockBayId bayId)? onBayDrop,
-  void Function(MiningGridCell from, MiningGridCell to)? onRigMove,
+  void Function(
+    MiningGridCell from,
+    MiningGridCell to,
+    MineSiteMoveAction intent,
+  )?
+  onRigMove,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;

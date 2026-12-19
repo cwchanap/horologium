@@ -142,6 +142,59 @@ RigMoveEvaluation evaluateRigMove({
   return RigMoveEvaluation.allowed(target, placements);
 }
 
+/// The one placed-rig merge rule, used by the controller and `MineSiteView`.
+/// The target placement advances one tier at its own index, the source is
+/// removed, and exact cargo must fit the weighted post-merge capacity.
+({String? failure, List<MiningRigPlacement>? placements}) evaluateRigMerge({
+  required MiningContentRegistry content,
+  required MiningSiteDefinition site,
+  required SiteProgress progress,
+  required TechnologyLevels technology,
+  required MiningGridCell from,
+  required MiningGridCell to,
+}) {
+  final sourceIndex = progress.rigPlacements.indexWhere(
+    (placement) => placement.cell == from,
+  );
+  final targetIndex = progress.rigPlacements.indexWhere(
+    (placement) => placement.cell == to,
+  );
+  if (sourceIndex < 0 || targetIndex < 0) {
+    return (failure: 'Grid cell is empty.', placements: null);
+  }
+  if (from == to) {
+    return (failure: 'Choose a different grid cell.', placements: null);
+  }
+
+  final sourceTier = progress.rigPlacements[sourceIndex].tier;
+  final targetTier = progress.rigPlacements[targetIndex].tier;
+  final mergeFailure = rigMergeFailure(sourceTier, targetTier);
+  if (mergeFailure != null) {
+    return (failure: mergeFailure, placements: null);
+  }
+
+  final placements = [
+    for (var index = 0; index < progress.rigPlacements.length; index++)
+      if (index != sourceIndex)
+        index == targetIndex
+            ? MiningRigPlacement(
+                tier: RigTier.values[targetTier.index + 1],
+                cell: to,
+              )
+            : progress.rigPlacements[index],
+  ];
+  if (progress.cargoExceeds(
+    content.effectiveSiteCapacity(
+      site.id,
+      miningRigContributions(site: site, placements: placements),
+      technology.logistics,
+    ),
+  )) {
+    return (failure: 'Sell cargo before merging these rigs.', placements: null);
+  }
+  return (failure: null, placements: placements);
+}
+
 /// One instantaneous grouping of a site's rigs onto its authored deposits and
 /// the mine HP each one sees. Shared by display metrics and the accrual kernel
 /// so a dry mine idles in exactly one place.
