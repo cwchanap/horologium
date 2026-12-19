@@ -18,18 +18,18 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
 - Planet mastery feedback is a transient shell card driven by `MiningActionResult.masteredPlanetId`; it is not persisted.
 - `MiningController` is the sole public mutation boundary. Unlock, spawn,
   merge, deploy, recall, upgrade, move, placed merge, sale, technology, planet
-  unlock/travel, and lifecycle checkpoint operations accrue current state, mutate
-  in order, and persist through the repository. Move is one atomic same-site
-  mutation: it keeps the rig's tier and placement order, never touches a dock
-  bay or charges cash, and shares deploy's Motherlode arrival/mastery/reward
-  path. Placed merge is one atomic same-site mutation, never an arrival: it
-  advances the target rig one tier in its list position, removes the source, and
-  shares upgrade's cargo projection without touching a dock bay, cash or mines.
-  `relaunch` is the deliberate exception: it gates on
+  unlock/travel, and lifecycle checkpoint operations accrue current state,
+  mutate in order, and persist through the repository. Move is one atomic
+  same-site mutation: it keeps the rig's tier and placement order, never
+  touches a dock bay or charges cash, and shares deploy's Motherlode
+  arrival/mastery/reward path. Placed merge is one atomic same-site mutation,
+  never an arrival: it advances the target rig one tier in its list position,
+  removes the source, and shares upgrade's cargo projection without touching a
+  dock bay, cash or mines. `relaunch` is the deliberate exception: it gates on
   the current state's commissioned flags and resets immediately without
   accruing, because accrual cannot change mastery and the reset discards
-  accrued cargo anyway. `refresh()` accrues and publishes the current state
-  in memory for the foreground timer; it does not persist per second.
+  accrued cargo anyway. `refresh()` accrues and publishes the current state in
+  memory for the foreground timer; it does not persist per second.
 - `MiningSimulation` is deterministic economy logic. It accrues one supplied
   UTC window over every unlocked planet, applies technology and rig effects,
   advances between depletion, refill, and cargo-full boundaries, and reports
@@ -58,15 +58,14 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
   the matching session and calls the same validated action handlers
   (deploy/merge/upgrade/move/recall/placed merge); an invalid release restores
   committed state and the pre-drag tap selection, plays the reject cue once
-  and makes no controller call. A dock rig released on an empty dock bay is not invalid: it
-  cancels quietly with the neutral `emptyBayDropHint` message, no reject cue
-  and no controller call. The drag avatar keeps one offset from the pointer
-  over the dock and the map; over a bay a dock rig's ghost carries the release
-  copy above the art, because the art covers the dock's own hint row. A
-  vertical fleet dock uses unrestricted drag when its
-  content fits and horizontal affinity only when it actually overflows, so a
-  straight vertical bay merge works when it fits and a vertical swipe scrolls
-  when it overflows.
+  and makes no controller call. A dock rig released on an empty dock bay is
+  not invalid: it cancels quietly with the neutral `emptyBayDropHint` message,
+  no reject cue and no controller call. The drag avatar keeps one offset from
+  the pointer over the dock and the map; over a bay a dock rig's ghost carries
+  the release copy above the art, because the art covers the dock's own hint
+  row. A vertical fleet dock uses unrestricted drag when its content fits and
+  horizontal affinity only when it actually overflows, so a straight vertical
+  bay merge works when it fits and a vertical swipe scrolls when it overflows.
 - The shell's one transient `_selectionFromSpawn` marks a selection that a spawn
   or Build just made (the two-tap spawn-then-deploy flow). While it holds, a tap
   on another dock rig selects that rig instead of merging, and no bay offers a
@@ -77,15 +76,14 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
   upgrade rings; for a placed drag, legal same-tier placed rigs get the gold
   ring through `MineSiteView.moveOutcome`. The source keeps its committed art
   with a dim/dashed presentation marker, hover is never persisted, and a drag
-  survives the
-  one-second refresh. The map and dock keep their native scroll, tap fallback
-  and reduced motion. Each visible placed-rig node keeps tap and gains
-  legal-only custom move actions (one per other deposit's first legal cell)
-  plus one custom merge action per legal same-tier target (coordinates added
-  only when labels collide) only while no dock rig is selected, no drag is
-  active and no mutation is busy; those actions dispatch through the same shell
-  paths, and a captured semantics action does only what it announced — the
-  shell rejects a changed action before any controller call.
+  survives the one-second refresh. The map and dock keep their native scroll,
+  tap fallback and reduced motion. Each visible placed-rig node keeps tap and
+  gains legal-only custom move actions (one per other deposit's first legal
+  cell) plus one custom merge action per legal same-tier target (coordinates
+  added only when labels collide) only while no dock rig is selected, no drag
+  is active and no mutation is busy; those actions dispatch through the same
+  shell paths, and a captured semantics action does only what it announced —
+  the shell rejects a changed action before any controller call.
 - `MiningNextGoalView` is a stateless Site Deck read model derived from the display state; the strip only navigates through existing shell paths and never mutates, persists, or adds tutorial state. Its same-site direct-move guidance uses the shared move evaluator and prefers a legal move before the cross-site recall/sell fallback; `_canMoveRigEventually` and `_otherHasMovableRig` still predict recall sequences, not move legality.
 - A non-null `MiningVisuals.depositFramesFor` result identifies an approved animated mining site; other sites use the static layer. An animated site's transient shell-owned `impactSequence` presents passive one-second deterministic production; animation is not an economy clock.
 - `MiningController`, `MiningSimulation`, `MineSiteView`, and `_displayState` remain authoritative. User-initiated mutations may publish their accrued state immediately and do not fabricate mining impacts.
@@ -234,19 +232,21 @@ nonzero or null HP has no deadline. Each dock stores a `RigTier` or null.
   keeps mine entries. The exact cargo amount is preserved, but the stored
   remainder may be re-encoded by the weighted capacity projection. A placed
   merge changes no key or shape either: it rewrites `rigPlacements` (one fewer
-  entry, one tier higher) and keeps mine entries. There is no drag, hover,
+  entry, one tier higher), keeps mine entries, and preserves the exact cargo
+  amount with the same remainder re-encoding. There is no drag, hover,
   selection or reward field anywhere in the save.
 - `accrualRemainders` is null or a validated cargo remainder and sparse HP
   remainders, stored as reduced rational strings alongside the public
   doubles. No other owner, save key, or migration. Keep remainders on copies
   and checkpoints; sale clears cargo only, refill clears that mine's HP.
-  Reproject cargo against capacity after deploy, recall, upgrade or Logistics
-  without changing the exact amount. Recall tests the exact cargo. Locked-site
-  payloads and unlimited-mine HP remainders are rejected from that structural
-  fact before their rationals are parsed, and every HP key, authored
-  eligibility, and value type is checked for the whole site before any rational
-  parses, so a present null or non-string HP value is invalid rather than
-  absent.
+  Reproject cargo against capacity after deploy, recall, upgrade, move, placed
+  merge or Logistics without changing the exact amount; the stored remainder
+  may be re-encoded by the weighted capacity projection. Recall tests the
+  exact cargo. Locked-site payloads and unlimited-mine HP remainders are
+  rejected from that structural fact before their rationals are parsed, and
+  every HP key, authored eligibility, and value type is checked for the whole
+  site before any rational parses, so a present null or non-string HP value is
+  invalid rather than absent.
 - Locked sites and every site on a locked planet must stay pristine before HP
   normalization, and relaunch drops all mine progress with the rest of the run.
 - A decoded placement or HP field must agree with the derived bands: placements
