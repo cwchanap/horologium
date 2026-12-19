@@ -4298,6 +4298,567 @@ void main() {
     );
   });
 
+  group('placed rig merges', () {
+    final landing = _content.site(MiningSiteId.landingBasin);
+    List<MiningGridCell> cellsOn(int mineIndex) =>
+        landing.perimeterCellsByDeposit[landing.deposits[mineIndex]]!.toList();
+    final pocket = cellsOn(0).first;
+    final secondPocket = cellsOn(1).first;
+    final thirdPocket = cellsOn(2).first;
+    final fourthPocket = cellsOn(3).first;
+    final emptyPocket = cellsOn(4).first;
+    final motherlode = motherlodeCell(MiningSiteId.landingBasin);
+
+    Future<MiningController> controllerForDirection(
+      MiningSaveRepository repository,
+      SiteProgress progress,
+    ) => controllerOver(
+      repository,
+      seed: seededSave(
+        clock.now,
+        docks: docksFor(),
+        sites: sitesFor(landing: progress),
+      ),
+    );
+
+    SiteProgress directionFixture() => site(
+      unlocked: true,
+      commissioned: true,
+      rigs: [
+        MiningRigPlacement(tier: RigTier.t2, cell: pocket),
+        MiningRigPlacement(tier: RigTier.t2, cell: motherlode),
+      ],
+    );
+
+    test(
+      'a source before the target merges into the target position',
+      () async {
+        final repository = CountingMiningSaveRepository();
+        final controller = await controllerOver(
+          repository,
+          seed: seededSave(
+            clock.now,
+            docks: docksFor(homeworld: dock(b1: RigTier.t2)),
+            sites: sitesFor(
+              landing: site(
+                unlocked: true,
+                commissioned: true,
+                rigs: [
+                  MiningRigPlacement(tier: RigTier.t2, cell: pocket),
+                  MiningRigPlacement(tier: RigTier.t1, cell: secondPocket),
+                  MiningRigPlacement(tier: RigTier.t2, cell: thirdPocket),
+                  MiningRigPlacement(tier: RigTier.t1, cell: fourthPocket),
+                ],
+              ),
+            ),
+          ),
+        );
+
+        final result = await controller.mergePlacedRigs(
+          MiningSiteId.landingBasin,
+          pocket,
+          thirdPocket,
+        );
+
+        expect(result.isSuccess, isTrue, reason: result.message);
+        expect(result.message, isNull);
+        expect(result.dockBayId, isNull);
+        expect(result.masteredPlanetId, isNull);
+        expect(repository.saveCount, 1, reason: 'a merge saves exactly once');
+        expect(controller.state.cash, 100);
+        expect(
+          controller.state.docks[MiningPlanetId.homeworld],
+          dock(b1: RigTier.t2),
+        );
+        expect(
+          controller.state.sites[MiningSiteId.landingBasin]!.rigPlacements,
+          [
+            MiningRigPlacement(tier: RigTier.t1, cell: secondPocket),
+            MiningRigPlacement(tier: RigTier.t3, cell: thirdPocket),
+            MiningRigPlacement(tier: RigTier.t1, cell: fourthPocket),
+          ],
+        );
+
+        final reloaded = MiningController(
+          content: _content,
+          repository: MiningSaveRepository(),
+          nowUtc: clock.call,
+        );
+        await reloaded.initialize();
+        expect(reloaded.recoveredFromInvalidSave, isFalse);
+        expect(reloaded.state, controller.state);
+      },
+    );
+
+    test(
+      'a source after the target keeps order, cash, docks, commission and mines',
+      () async {
+        final repository = CountingMiningSaveRepository();
+        final mines = commissionedMines();
+        mines[0] = MineProgress(
+          remainingHp: 0,
+          refillAtUtc: clock.now.add(const Duration(hours: 1)),
+          everExhausted: true,
+        );
+        mines[1] = const MineProgress(remainingHp: 40, everExhausted: true);
+        final controller = await controllerOver(
+          repository,
+          seed: seededSave(
+            clock.now,
+            cash: 250,
+            docks: docksFor(
+              homeworld: dock(b1: RigTier.t2, b3: RigTier.t4),
+            ),
+            sites: sitesFor(
+              landing: site(
+                unlocked: true,
+                commissioned: true,
+                rigs: [
+                  MiningRigPlacement(tier: RigTier.t1, cell: pocket),
+                  MiningRigPlacement(tier: RigTier.t2, cell: secondPocket),
+                  MiningRigPlacement(tier: RigTier.t1, cell: motherlode),
+                ],
+                mines: mines,
+              ),
+            ),
+          ),
+        );
+        final before = controller.state;
+        final beforeMines = before.sites[MiningSiteId.landingBasin]!.mines;
+        final beforeCommissioned = {
+          for (final entry in before.sites.entries)
+            entry.key: entry.value.commissioned,
+        };
+
+        final result = await controller.mergePlacedRigs(
+          MiningSiteId.landingBasin,
+          motherlode,
+          pocket,
+        );
+
+        expect(result.isSuccess, isTrue, reason: result.message);
+        expect(result.message, isNull);
+        expect(result.dockBayId, isNull);
+        expect(result.masteredPlanetId, isNull);
+        expect(repository.saveCount, 1);
+        final after = controller.state.sites[MiningSiteId.landingBasin]!;
+        expect(after.rigPlacements, [
+          MiningRigPlacement(tier: RigTier.t2, cell: pocket),
+          MiningRigPlacement(tier: RigTier.t2, cell: secondPocket),
+        ]);
+        expect(after.commissioned, isTrue);
+        expect(controller.state.cash, before.cash);
+        expect(controller.state.docks, before.docks);
+        expect(
+          controller.state.docks[MiningPlanetId.homeworld],
+          dock(b1: RigTier.t2, b3: RigTier.t4),
+        );
+        expect({
+          for (final entry in controller.state.sites.entries)
+            entry.key: entry.value.commissioned,
+        }, beforeCommissioned);
+        expect(after.mines, beforeMines);
+        expect(after.mines, hasLength(14));
+        for (var i = 0; i < after.mines.length; i++) {
+          expect(after.mines[i].remainingHp, beforeMines[i].remainingHp);
+          expect(after.mines[i].refillAtUtc, beforeMines[i].refillAtUtc);
+          expect(after.mines[i].everExhausted, beforeMines[i].everExhausted);
+        }
+
+        final reloaded = MiningController(
+          content: _content,
+          repository: MiningSaveRepository(),
+          nowUtc: clock.call,
+        );
+        await reloaded.initialize();
+        expect(reloaded.recoveredFromInvalidSave, isFalse);
+        expect(reloaded.state, controller.state);
+      },
+    );
+
+    test(
+      'preserves exact stored cargo through projection when a remainder exists',
+      () async {
+        final exact =
+            MiningAmount.decimal(1799) + MiningAmount.readRemainder('23/27');
+        final progress = directionFixture().withAccruedCargo(exact, 6750);
+        expect(progress.cargoRemainder, isNotNull);
+        final repository = CountingMiningSaveRepository();
+        final controller = await controllerForDirection(repository, progress);
+        expect(controller.recoveredFromInvalidSave, isFalse);
+        final before = controller.state.sites[MiningSiteId.landingBasin]!;
+        expect(before.cargoRemainder, isNotNull);
+        final beforeRemainders =
+            before.toJson()['accrualRemainders']! as Map<String, Object?>;
+        expect(beforeRemainders['cargo'], isNotNull);
+
+        // Merging onto the pocket lowers capacity to 1,800; the exact amount
+        // still fits and keeps its persisted remainder.
+        final result = await controller.mergePlacedRigs(
+          MiningSiteId.landingBasin,
+          motherlode,
+          pocket,
+        );
+
+        expect(result.isSuccess, isTrue, reason: result.message);
+        expect(repository.saveCount, 1);
+        final after = controller.state.sites[MiningSiteId.landingBasin]!;
+        expect(after.rigPlacements, [
+          MiningRigPlacement(tier: RigTier.t3, cell: pocket),
+        ]);
+        expect(after.exactStoredAmount, exact);
+        expect(after.cargoRemainder, isNotNull);
+        final afterRemainders =
+            after.toJson()['accrualRemainders']! as Map<String, Object?>;
+        expect(afterRemainders['cargo'], isNotNull);
+        expect(
+          _content.effectiveSiteCapacity(
+            MiningSiteId.landingBasin,
+            miningRigContributions(
+              site: landing,
+              placements: after.rigPlacements,
+            ),
+            0,
+          ),
+          1800,
+        );
+      },
+    );
+
+    test('accrual runs before the merge', () async {
+      final repository = CountingMiningSaveRepository();
+      final controller = await controllerOver(
+        repository,
+        seed: seededSave(
+          clock.now,
+          docks: docksFor(),
+          sites: sitesFor(
+            landing: site(
+              unlocked: true,
+              commissioned: true,
+              rigs: [
+                MiningRigPlacement(tier: RigTier.t1, cell: pocket),
+                MiningRigPlacement(tier: RigTier.t1, cell: secondPocket),
+              ],
+            ),
+          ),
+        ),
+      );
+      clock.now = clock.now.add(const Duration(seconds: 10));
+      final accrued = controller.simulation
+          .accrue(controller.state, clock.now)
+          .state;
+      expect(accrued.lastAccruedAtUtc, clock.now);
+      expect(
+        accrued.sites[MiningSiteId.landingBasin]!.storedAmount,
+        greaterThan(0),
+      );
+
+      final result = await controller.mergePlacedRigs(
+        MiningSiteId.landingBasin,
+        pocket,
+        secondPocket,
+      );
+
+      expect(result.isSuccess, isTrue, reason: result.message);
+      expect(repository.saveCount, 1);
+      expect(controller.state.lastAccruedAtUtc, clock.now);
+      expect(
+        controller.state.sites[MiningSiteId.landingBasin]!.storedAmount,
+        accrued.sites[MiningSiteId.landingBasin]!.storedAmount,
+      );
+      expect(controller.state.sites[MiningSiteId.landingBasin]!.rigPlacements, [
+        MiningRigPlacement(tier: RigTier.t2, cell: secondPocket),
+      ]);
+    });
+
+    test(
+      'merging two placed T4 rigs makes the next default spawn a T2',
+      () async {
+        final repository = CountingMiningSaveRepository();
+        final controller = await controllerOver(
+          repository,
+          seed: seededSave(
+            clock.now,
+            cash: 100,
+            docks: docksFor(homeworld: dock()),
+            sites: sitesFor(
+              landing: site(
+                unlocked: true,
+                commissioned: true,
+                rigs: [
+                  MiningRigPlacement(tier: RigTier.t4, cell: pocket),
+                  MiningRigPlacement(tier: RigTier.t4, cell: secondPocket),
+                ],
+              ),
+            ),
+          ),
+        );
+
+        final result = await controller.mergePlacedRigs(
+          MiningSiteId.landingBasin,
+          pocket,
+          secondPocket,
+        );
+
+        expect(result.isSuccess, isTrue, reason: result.message);
+        expect(
+          controller.state.sites[MiningSiteId.landingBasin]!.rigPlacements,
+          [MiningRigPlacement(tier: RigTier.t5, cell: secondPocket)],
+        );
+        final spawn = await controller.spawnRig();
+
+        expect(spawn.isSuccess, isTrue);
+        expect(spawn.message, 'T2 rig spawned.');
+        expect(controller.state.cash, 50);
+        expect(
+          controller.state.docks[MiningPlanetId.homeworld]![DockBayId.b1],
+          RigTier.t2,
+        );
+      },
+    );
+
+    test('invalid merges fail without saving or publishing', () async {
+      final repository = CountingMiningSaveRepository();
+      final frozenSite = _content.site(MiningSiteId.frozenBasin);
+      final frozenPocket =
+          frozenSite.perimeterCellsByDeposit[frozenSite.deposits.first]!.first;
+      final frozenSecondPocket =
+          frozenSite.perimeterCellsByDeposit[frozenSite.deposits[1]]!.first;
+      final controller = await controllerOver(
+        repository,
+        seed: seededSave(
+          clock.now,
+          docks: docksFor(homeworld: dock(b1: RigTier.t2)),
+          unlockedPlanets: const {
+            MiningPlanetId.homeworld,
+            MiningPlanetId.lunarFrontier,
+          },
+          sites: sitesFor(
+            landing: site(
+              unlocked: true,
+              commissioned: true,
+              // Pre-merge capacity is 9,000; merging the T1 pocket pair leaves
+              // 8,550, so 8,700 fits the seed but not the post-merge layout.
+              storedAmount: 8700,
+              rigs: [
+                MiningRigPlacement(tier: RigTier.t1, cell: pocket),
+                MiningRigPlacement(tier: RigTier.t1, cell: secondPocket),
+                MiningRigPlacement(tier: RigTier.t5, cell: thirdPocket),
+                MiningRigPlacement(tier: RigTier.t5, cell: fourthPocket),
+              ],
+            ),
+            frozen: site(
+              unlocked: true,
+              commissioned: true,
+              rigs: [
+                MiningRigPlacement(tier: RigTier.t1, cell: frozenPocket),
+                MiningRigPlacement(tier: RigTier.t1, cell: frozenSecondPocket),
+              ],
+            ),
+          ),
+        ),
+      );
+      final before = controller.state;
+      final beforeJson = before.toJson();
+
+      Future<void> expectRejected(
+        MiningSiteId siteId,
+        MiningGridCell from,
+        MiningGridCell to,
+        String message,
+      ) async {
+        final result = await controller.mergePlacedRigs(siteId, from, to);
+        expect(result.isSuccess, isFalse, reason: message);
+        expect(result.message, message);
+        expect(result.dockBayId, isNull);
+        expect(result.masteredPlanetId, isNull);
+        expect(repository.saveCount, 0, reason: message);
+        expect(controller.state.toJson(), beforeJson, reason: message);
+      }
+
+      await expectRejected(
+        MiningSiteId.graniteCrater,
+        pocket,
+        secondPocket,
+        'Unlock this site first.',
+      );
+      await expectRejected(
+        MiningSiteId.landingBasin,
+        pocket,
+        thirdPocket,
+        'Rigs must be the same tier.',
+      );
+      await expectRejected(
+        MiningSiteId.landingBasin,
+        thirdPocket,
+        fourthPocket,
+        'T5 rigs cannot merge.',
+      );
+      await expectRejected(
+        MiningSiteId.landingBasin,
+        pocket,
+        pocket,
+        'Choose a different grid cell.',
+      );
+      await expectRejected(
+        MiningSiteId.landingBasin,
+        emptyPocket,
+        pocket,
+        'Grid cell is empty.',
+      );
+      await expectRejected(
+        MiningSiteId.landingBasin,
+        pocket,
+        emptyPocket,
+        'Grid cell is empty.',
+      );
+      await expectRejected(
+        MiningSiteId.frozenBasin,
+        frozenPocket,
+        frozenSecondPocket,
+        'Site is not on the active planet.',
+      );
+      await expectRejected(
+        MiningSiteId.landingBasin,
+        pocket,
+        secondPocket,
+        'Sell cargo before merging these rigs.',
+      );
+    });
+
+    test('merge direction decides whether cargo fits', () async {
+      // Exactly 1,800 cargo fits both directions at base tech.
+      final pocketTargetRepository = CountingMiningSaveRepository();
+      final pocketTarget = await controllerForDirection(
+        pocketTargetRepository,
+        site(
+          unlocked: true,
+          commissioned: true,
+          storedAmount: 1800,
+          rigs: [
+            MiningRigPlacement(tier: RigTier.t2, cell: pocket),
+            MiningRigPlacement(tier: RigTier.t2, cell: motherlode),
+          ],
+        ),
+      );
+      final ontoMotherlode = await pocketTarget.mergePlacedRigs(
+        MiningSiteId.landingBasin,
+        pocket,
+        motherlode,
+      );
+      expect(ontoMotherlode.isSuccess, isTrue, reason: ontoMotherlode.message);
+      expect(pocketTargetRepository.saveCount, 1);
+      final motherlodeSite =
+          pocketTarget.state.sites[MiningSiteId.landingBasin]!;
+      expect(motherlodeSite.rigPlacements, [
+        MiningRigPlacement(tier: RigTier.t3, cell: motherlode),
+      ]);
+      expect(motherlodeSite.storedAmount, 1800);
+      expect(
+        _content.effectiveSiteCapacity(
+          MiningSiteId.landingBasin,
+          miningRigContributions(
+            site: landing,
+            placements: motherlodeSite.rigPlacements,
+          ),
+          0,
+        ),
+        7200,
+      );
+
+      final motherlodeSourceRepository = CountingMiningSaveRepository();
+      final motherlodeSource = await controllerForDirection(
+        motherlodeSourceRepository,
+        site(
+          unlocked: true,
+          commissioned: true,
+          storedAmount: 1800,
+          rigs: [
+            MiningRigPlacement(tier: RigTier.t2, cell: pocket),
+            MiningRigPlacement(tier: RigTier.t2, cell: motherlode),
+          ],
+        ),
+      );
+      final ontoPocket = await motherlodeSource.mergePlacedRigs(
+        MiningSiteId.landingBasin,
+        motherlode,
+        pocket,
+      );
+      expect(ontoPocket.isSuccess, isTrue, reason: ontoPocket.message);
+      expect(motherlodeSourceRepository.saveCount, 1);
+      final pocketSite =
+          motherlodeSource.state.sites[MiningSiteId.landingBasin]!;
+      expect(pocketSite.rigPlacements, [
+        MiningRigPlacement(tier: RigTier.t3, cell: pocket),
+      ]);
+      expect(pocketSite.storedAmount, 1800);
+      expect(
+        _content.effectiveSiteCapacity(
+          MiningSiteId.landingBasin,
+          miningRigContributions(
+            site: landing,
+            placements: pocketSite.rigPlacements,
+          ),
+          0,
+        ),
+        1800,
+      );
+
+      // Exact cargo 1,800 plus a sub-display remainder only fits the larger
+      // post-merge capacity; the displayed amount is 1,800 in both cases.
+      final exact =
+          MiningAmount.decimal(1800) +
+          MiningAmount.readRemainder('1/10000000000000');
+      SiteProgress exactFixture() =>
+          directionFixture().withAccruedCargo(exact, 6750);
+
+      final rejectedRepository = CountingMiningSaveRepository();
+      final rejectedController = await controllerForDirection(
+        rejectedRepository,
+        exactFixture(),
+      );
+      final rejectedSite =
+          rejectedController.state.sites[MiningSiteId.landingBasin]!;
+      expect(rejectedSite.storedAmount, 1800);
+      expect(rejectedSite.cargoRemainder, isNotNull);
+      final rejectedBefore = rejectedController.state.toJson();
+      final refused = await rejectedController.mergePlacedRigs(
+        MiningSiteId.landingBasin,
+        motherlode,
+        pocket,
+      );
+      expect(refused.isSuccess, isFalse);
+      expect(refused.message, 'Sell cargo before merging these rigs.');
+      expect(rejectedRepository.saveCount, 0);
+      expect(rejectedController.state.toJson(), rejectedBefore);
+
+      final acceptedRepository = CountingMiningSaveRepository();
+      final acceptedController = await controllerForDirection(
+        acceptedRepository,
+        exactFixture(),
+      );
+      expect(
+        acceptedController.state.sites[MiningSiteId.landingBasin]!.storedAmount,
+        1800,
+      );
+      final accepted = await acceptedController.mergePlacedRigs(
+        MiningSiteId.landingBasin,
+        pocket,
+        motherlode,
+      );
+      expect(accepted.isSuccess, isTrue, reason: accepted.message);
+      expect(acceptedRepository.saveCount, 1);
+      final acceptedSite =
+          acceptedController.state.sites[MiningSiteId.landingBasin]!;
+      expect(acceptedSite.storedAmount, 1800);
+      expect(acceptedSite.exactStoredAmount, exact);
+      expect(acceptedSite.rigPlacements, [
+        MiningRigPlacement(tier: RigTier.t3, cell: motherlode),
+      ]);
+    });
+  });
+
   group('rejected platform writes', () {
     late RejectingSharedPreferencesStore store;
 
