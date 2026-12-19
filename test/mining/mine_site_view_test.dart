@@ -1303,6 +1303,23 @@ void main() {
       },
     );
 
+    test('drag rings reuse cached merge cells', () {
+      final state = stateWith(
+        landing: progress(
+          commissioned: true,
+          rigs: [
+            MiningRigPlacement(tier: RigTier.t1, cell: pocketCell),
+            MiningRigPlacement(tier: RigTier.t1, cell: secondPocketCell),
+          ],
+        ),
+      );
+      final view = viewFor(state, movingFrom: pocketCell);
+
+      final cells = view.mergeCellsFor(pocketCell);
+      expect(view.mergeCellsFor(pocketCell), same(cells));
+      expect(view.upgradeableCells, same(cells));
+    });
+
     test('movingFrom projects merge cells as the upgradeable rings', () {
       final state = stateWith(
         landing: progress(

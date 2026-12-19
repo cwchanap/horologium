@@ -205,6 +205,7 @@ class MineSiteView {
   final Map<MiningGridCell, RigMoveTargets> _moveTargetCache = {};
   final Map<MiningGridCell, Map<MiningDepositDefinition, MiningGridCell>>
   _firstMoveCache = {};
+  final Map<MiningGridCell, Set<MiningGridCell>> _mergeCellsCache = {};
 
   /// One rig's full move destinations, computed at most once per view and only
   /// when a drag highlight asks.
@@ -349,14 +350,18 @@ class MineSiteView {
   }
 
   /// Legal same-tier merge targets of the rig at [rigCell], in placement
-  /// order; never the source cell.
+  /// order; never the source cell. Computed at most once per view because the
+  /// exact cargo comparison is too costly to rerun on every scroll frame.
   Set<MiningGridCell> mergeCellsFor(MiningGridCell rigCell) =>
-      Set.unmodifiable({
-        for (final rig in rigs)
-          if (rig.placement.cell != rigCell &&
-              moveOutcome(rigCell, rig.placement.cell).isMerge)
-            rig.placement.cell,
-      });
+      _mergeCellsCache.putIfAbsent(
+        rigCell,
+        () => Set.unmodifiable({
+          for (final rig in rigs)
+            if (rig.placement.cell != rigCell &&
+                moveOutcome(rigCell, rig.placement.cell).isMerge)
+              rig.placement.cell,
+        }),
+      );
 
   MineSiteGridTapOutcome gridTapOutcome(MiningGridCell cell) {
     if (isBusy) {
