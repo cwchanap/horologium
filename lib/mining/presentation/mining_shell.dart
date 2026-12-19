@@ -1127,6 +1127,7 @@ class _MiningShellState extends State<MiningShell>
     MiningGridCell cell, {
     DockBayId? sourceBay,
     MiningGridCell? moveFrom,
+    MineSiteMoveAction? intent,
   }) {
     final siteId = _openSiteId;
     if (!_initialized || siteId == null) return;
@@ -1148,6 +1149,16 @@ class _MiningShellState extends State<MiningShell>
         movingFrom: moveFrom,
       );
       final outcome = moveView.moveOutcome(moveFrom, cell);
+      if (intent != null &&
+          outcome.action != MineSiteMoveAction.blocked &&
+          outcome.action != intent) {
+        _rejectRigDrop(
+          intent == MineSiteMoveAction.move
+              ? 'Grid cell is already occupied.'
+              : 'Grid cell is empty.',
+        );
+        return;
+      }
       switch (outcome.action) {
         case MineSiteMoveAction.move:
           _runSheetAction(
@@ -1155,6 +1166,14 @@ class _MiningShellState extends State<MiningShell>
             successMessage: 'Rig moved.',
             sound: GameSound.rig,
             placedCell: cell,
+          );
+          break;
+        case MineSiteMoveAction.merge:
+          _runSheetAction(
+            () => _controller.mergePlacedRigs(siteId, moveFrom, cell),
+            successMessage: 'Rigs merged.',
+            sound: GameSound.merge,
+            onReward: () => _showMergeReward(cell: cell),
           );
           break;
         case MineSiteMoveAction.blocked:
@@ -2194,7 +2213,7 @@ class _MiningShellState extends State<MiningShell>
       } else {
         final drag = _dragSource;
         // A dock source projects its own bay over the tap selection; a placed
-        // source projects no bay at all so deploy/upgrade/merge never light up.
+        // source projects no bay and lights placed merges through the view.
         final projectedBayId = drag == null
             ? _selectedBayId
             : drag.projectedBayId;
@@ -2223,9 +2242,9 @@ class _MiningShellState extends State<MiningShell>
           impactEpoch: impactEpoch,
           onMiningImpact: () => _playMiningImpact(impactEpoch),
           onGridCellTap: _handleSiteGridCellTap,
-          onRigMove: (from, to) {
+          onRigMove: (from, to, intent) {
             if (_selectedBayId != null) return;
-            _handleSiteGridCellTap(to, moveFrom: from);
+            _handleSiteGridCellTap(to, moveFrom: from, intent: intent);
           },
           onBayTap: _handleDockBayTap,
           dragSource: drag,

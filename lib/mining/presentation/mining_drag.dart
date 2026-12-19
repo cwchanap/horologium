@@ -48,7 +48,8 @@ class MiningRigDragSource {
   bool get isDockSource => bayId != null;
 
   /// Projected dock selection while this source drags: its own bay, or null
-  /// so a placed rig never lights deploy/upgrade/merge targets.
+  /// for a placed source, which lights placed merges through the view rather
+  /// than a projected bay.
   DockBayId? get projectedBayId => bayId;
 
   /// Whether [other] is the same gesture, even if rebuilt by a later frame.
