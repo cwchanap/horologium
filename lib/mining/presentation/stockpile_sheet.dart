@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:horologium/game/resources/resource_type.dart';
 import 'package:horologium/mining/mining_content.dart';
@@ -17,6 +18,10 @@ const _headerStyle = TextStyle(
   letterSpacing: 1,
   color: Colors.white54,
 );
+
+final int _maxKeep = kIsWeb
+    ? 0x1fffffffffffff
+    : int.parse('9223372036854775807');
 
 class StockpileSheet extends StatefulWidget {
   const StockpileSheet({
@@ -490,7 +495,7 @@ class _StockpileSheetState extends State<StockpileSheet> {
               key: Key('stockpile-keep-up-$name'),
               label: '+',
               semanticLabel: 'Increase keep',
-              onPressed: busy || keep == null
+              onPressed: busy || keep == null || keep > _maxKeep - 100
                   ? null
                   : () => widget.onSetKeep(row.resource, keep + 100),
             ),

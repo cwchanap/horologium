@@ -539,6 +539,17 @@ void main() {
     expect(logistics.properties.label, 'Logistics');
   });
 
+  testWidgets(
+    'narrow landscape header keeps its trailing hint inside the panel',
+    (tester) async {
+      await _pumpSheet(tester, const Size(640, 360));
+
+      expect(find.byKey(const Key('mining-sheet-panel')), findsOneWidget);
+      expect(find.text('gate site, then cash · max LV 5'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('enabled purchase buttons fire the callback with the track', (
     tester,
   ) async {

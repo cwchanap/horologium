@@ -19,6 +19,7 @@ Future<void> _pumpSheet(
   await tester.pumpWidget(
     MediaQuery(
       data: MediaQueryData(
+        size: viewport,
         textScaler: TextScaler.linear(textScaleBoost ? 1.3 : 1),
       ),
       child: MaterialApp(
@@ -77,7 +78,15 @@ void main() {
       'Relaunch',
     );
     expect(find.byKey(const Key('relaunch-confirm')), findsOneWidget);
-    for (final reset in ['Cash', 'Technology', 'Rigs', 'Planets', 'Cargo']) {
+    for (final reset in [
+      'Cash',
+      'Technology',
+      'Rigs',
+      'Planets',
+      'Cargo',
+      'Stockpile',
+      'Keep thresholds',
+    ]) {
       expect(find.text(reset), findsOneWidget);
     }
     expect(find.text('Relaunch count'), findsOneWidget);
@@ -151,8 +160,14 @@ void main() {
         );
 
         expect(find.text('NEXT SALES ×2.5'), findsOneWidget);
-        expect(find.byKey(const Key('relaunch-cancel')), findsOneWidget);
-        expect(find.byKey(const Key('relaunch-confirm')), findsOneWidget);
+        expect(
+          find.byKey(const Key('relaunch-cancel')).hitTestable(),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('relaunch-confirm')).hitTestable(),
+          findsOneWidget,
+        );
         expect(tester.takeException(), isNull);
       },
     );
