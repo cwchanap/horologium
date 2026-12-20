@@ -38,7 +38,7 @@ List<ResourceType> _authoredResourceOrder(MiningContentRegistry content) {
 /// sold per resource.
 class MiningSalePlan {
   const MiningSalePlan._({
-    required this.revenue,
+    required this.exactRevenue,
     required this.stockAfter,
     required this.kept,
     required this.soldFromStock,
@@ -119,7 +119,7 @@ class MiningSalePlan {
       }
     }
 
-    var revenue = 0;
+    var exactRevenue = BigInt.zero;
     final soldCargoByResource = <ResourceType, MiningAmount>{};
     for (final planetId in MiningPlanetId.values) {
       if (!state.unlockedPlanetIds.contains(planetId)) continue;
@@ -140,7 +140,7 @@ class MiningSalePlan {
           );
         }
       }
-      revenue += planetValue.floor();
+      exactRevenue += planetValue.floorBigInt();
     }
 
     var stockValue = MiningAmount.zero;
@@ -153,7 +153,7 @@ class MiningSalePlan {
         state.relaunchCount,
       );
     }
-    revenue += stockValue.floor();
+    exactRevenue += stockValue.floorBigInt();
 
     final sold = <ResourceType, double>{};
     for (final resource in resources) {
@@ -164,7 +164,7 @@ class MiningSalePlan {
     }
 
     return MiningSalePlan._(
-      revenue: revenue,
+      exactRevenue: exactRevenue,
       stockAfter: Map<ResourceType, int>.unmodifiable(stockAfter),
       kept: Map<ResourceType, int>.unmodifiable(kept),
       soldFromStock: Map<ResourceType, int>.unmodifiable(soldFromStock),
@@ -173,9 +173,12 @@ class MiningSalePlan {
     );
   }
 
-  /// Cash paid by this tap: per-unlocked-planet cargo floors plus the one
-  /// stock floor.
-  final int revenue;
+  /// Exact cash paid by this tap before platform integer narrowing:
+  /// per-unlocked-planet cargo floors plus the one stock floor.
+  final BigInt exactRevenue;
+
+  /// Cash paid by this tap, narrowed to the platform integer type.
+  int get revenue => exactRevenue.toInt();
 
   /// Complete stock after the tap for every [ResourceType]. It starts from
   /// the saved stock and overwrites authored resources in authored order.

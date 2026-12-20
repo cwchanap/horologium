@@ -806,8 +806,7 @@ class MiningController {
       }
     }
 
-    final cashAfter =
-        BigInt.from(candidate.state.cash) + BigInt.from(plan.revenue);
+    final cashAfter = BigInt.from(candidate.state.cash) + plan.exactRevenue;
     if (cashAfter.isNegative || cashAfter > _maxCash) {
       return const MiningSaleResult.failure(
         'Cash balance cannot hold this sale.',
