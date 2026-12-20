@@ -65,24 +65,43 @@ MaterialApp _app(Widget home) => MaterialApp(
   home: home,
 );
 
-void _configureViewport(WidgetTester tester, Size viewport) {
+void _configureViewport(
+  WidgetTester tester,
+  Size viewport, {
+  EdgeInsets safeArea = EdgeInsets.zero,
+}) {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = viewport;
+  if (safeArea != EdgeInsets.zero) {
+    final padding = FakeViewPadding(
+      left: safeArea.left,
+      top: safeArea.top,
+      right: safeArea.right,
+      bottom: safeArea.bottom,
+    );
+    tester.view.padding = padding;
+    tester.view.viewPadding = padding;
+  }
   addTearDown(() {
     tester.view.resetPhysicalSize();
     tester.view.resetDevicePixelRatio();
+    if (safeArea != EdgeInsets.zero) {
+      tester.view.resetPadding();
+      tester.view.resetViewPadding();
+    }
   });
 }
 
 Future<void> _pumpSheet(
   WidgetTester tester, {
   required Size viewport,
+  EdgeInsets safeArea = EdgeInsets.zero,
   required MiningSave state,
   VoidCallback? onSell,
   void Function(ResourceType, int?)? onSetKeep,
   bool isBusy = false,
 }) async {
-  _configureViewport(tester, viewport);
+  _configureViewport(tester, viewport, safeArea: safeArea);
   addTearDown(() async {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
@@ -504,6 +523,67 @@ void main() {
     }
     expect(find.bySemanticsLabel('Finishing previous action…'), findsOneWidget);
   });
+
+  const editorControlKeys = [
+    'stockpile-keep-down',
+    'stockpile-keep-0',
+    'stockpile-keep-500',
+    'stockpile-keep-1k',
+    'stockpile-keep-5k',
+    'stockpile-keep-all',
+    'stockpile-keep-up',
+  ];
+
+  Future<void> expectWrappedTouchTargets(WidgetTester tester) async {
+    final tails = [for (final base in editorControlKeys) '$base-gold'];
+    final tops = {
+      for (final key in tails) tester.getRect(find.byKey(Key(key))).top,
+    };
+    expect(tops.length, greaterThan(1), reason: 'controls wrap to fit');
+    for (final key in tails) {
+      final control = find.byKey(Key(key));
+      expect(control, findsOneWidget, reason: key);
+      await Scrollable.ensureVisible(tester.element(control), alignment: .5);
+      await tester.pump();
+      final size = tester.getSize(control);
+      expect(size.width, greaterThanOrEqualTo(44), reason: key);
+      expect(size.height, greaterThanOrEqualTo(44), reason: key);
+      expect(control.hitTestable(), findsOneWidget, reason: key);
+    }
+  }
+
+  testWidgets('editor controls keep 44dp touch targets at 320x640', (
+    tester,
+  ) async {
+    await _pumpSheet(
+      tester,
+      viewport: const Size(320, 640),
+      state: _state(stock: const {ResourceType.gold: 250}),
+    );
+    await tester.tap(find.byKey(const Key('stockpile-row-gold')));
+    await tester.pump();
+
+    await expectWrappedTouchTargets(tester);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'editor controls keep 44dp touch targets at 360x640 with horizontal '
+    'safe-area insets',
+    (tester) async {
+      await _pumpSheet(
+        tester,
+        viewport: const Size(360, 640),
+        safeArea: const EdgeInsets.only(left: 24, right: 24),
+        state: _state(stock: const {ResourceType.gold: 250}),
+      );
+      await tester.tap(find.byKey(const Key('stockpile-row-gold')));
+      await tester.pump();
+
+      await expectWrappedTouchTargets(tester);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('shows a dashed undiscovered row for remaining resources', (
     tester,

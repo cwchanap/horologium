@@ -435,83 +435,64 @@ class _StockpileSheetState extends State<StockpileSheet> {
             ],
           ),
         ),
-        Row(
+        Wrap(
+          spacing: 3,
+          runSpacing: 3,
+          alignment: WrapAlignment.spaceBetween,
           children: [
-            Expanded(
-              child: _editorButton(
-                key: Key('stockpile-keep-down-$name'),
-                label: '−',
-                semanticLabel: 'Decrease keep',
-                onPressed: busy
-                    ? null
-                    : () => widget.onSetKeep(
-                        row.resource,
-                        keep == null
-                            ? (row.held ~/ 100) * 100
-                            : math.max(0, keep - 100),
-                      ),
-              ),
+            _editorButton(
+              key: Key('stockpile-keep-down-$name'),
+              label: '−',
+              semanticLabel: 'Decrease keep',
+              onPressed: busy
+                  ? null
+                  : () => widget.onSetKeep(
+                      row.resource,
+                      keep == null
+                          ? (row.held ~/ 100) * 100
+                          : math.max(0, keep - 100),
+                    ),
             ),
-            const SizedBox(width: 3),
-            Expanded(
-              child: _editorButton(
-                key: Key('stockpile-keep-0-$name'),
-                label: '0',
-                onPressed: busy
-                    ? null
-                    : () => widget.onSetKeep(row.resource, 0),
-              ),
+            _editorButton(
+              key: Key('stockpile-keep-0-$name'),
+              label: '0',
+              onPressed: busy ? null : () => widget.onSetKeep(row.resource, 0),
             ),
-            const SizedBox(width: 3),
-            Expanded(
-              child: _editorButton(
-                key: Key('stockpile-keep-500-$name'),
-                label: '500',
-                onPressed: busy
-                    ? null
-                    : () => widget.onSetKeep(row.resource, 500),
-              ),
+            _editorButton(
+              key: Key('stockpile-keep-500-$name'),
+              label: '500',
+              onPressed: busy
+                  ? null
+                  : () => widget.onSetKeep(row.resource, 500),
             ),
-            const SizedBox(width: 3),
-            Expanded(
-              child: _editorButton(
-                key: Key('stockpile-keep-1k-$name'),
-                label: '1K',
-                onPressed: busy
-                    ? null
-                    : () => widget.onSetKeep(row.resource, 1000),
-              ),
+            _editorButton(
+              key: Key('stockpile-keep-1k-$name'),
+              label: '1K',
+              onPressed: busy
+                  ? null
+                  : () => widget.onSetKeep(row.resource, 1000),
             ),
-            const SizedBox(width: 3),
-            Expanded(
-              child: _editorButton(
-                key: Key('stockpile-keep-5k-$name'),
-                label: '5K',
-                onPressed: busy
-                    ? null
-                    : () => widget.onSetKeep(row.resource, 5000),
-              ),
+            _editorButton(
+              key: Key('stockpile-keep-5k-$name'),
+              label: '5K',
+              onPressed: busy
+                  ? null
+                  : () => widget.onSetKeep(row.resource, 5000),
             ),
-            const SizedBox(width: 3),
-            Expanded(
-              child: _editorButton(
-                key: Key('stockpile-keep-all-$name'),
-                label: 'ALL',
-                onPressed: busy
-                    ? null
-                    : () => widget.onSetKeep(row.resource, null),
-              ),
+            _editorButton(
+              key: Key('stockpile-keep-all-$name'),
+              label: 'ALL',
+              onPressed: busy
+                  ? null
+                  : () => widget.onSetKeep(row.resource, null),
             ),
-            const SizedBox(width: 3),
-            Expanded(
-              child: _editorButton(
-                key: Key('stockpile-keep-up-$name'),
-                label: '+',
-                semanticLabel: 'Increase keep',
-                onPressed: busy || keep == null
-                    ? null
-                    : () => widget.onSetKeep(row.resource, keep + 100),
-              ),
+            _editorButton(
+              key: Key('stockpile-keep-up-$name'),
+              label: '+',
+              semanticLabel: 'Increase keep',
+              onPressed: busy || keep == null
+                  ? null
+                  : () => widget.onSetKeep(row.resource, keep + 100),
             ),
           ],
         ),
@@ -527,6 +508,7 @@ class _StockpileSheetState extends State<StockpileSheet> {
     required VoidCallback? onPressed,
   }) {
     return SizedBox(
+      width: 44,
       height: 44,
       child: Material(
         color: Colors.transparent,
