@@ -1,4 +1,59 @@
+import 'package:flutter/material.dart';
+import 'package:horologium/game/resources/resource_type.dart';
 import 'package:horologium/mining/mining_content.dart';
+
+/// One resource's authored deposit art, with the silhouette icon fallback.
+class MiningResourceIcon extends StatelessWidget {
+  const MiningResourceIcon({
+    super.key,
+    required this.resource,
+    required this.content,
+    this.size = 26,
+  });
+
+  final ResourceType resource;
+  final MiningContentRegistry content;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final silhouette = MiningContentRegistry.resourceSilhouettes[resource]!;
+    final icon = Icon(
+      silhouette.icon,
+      color: silhouette.color,
+      size: size,
+      semanticLabel: silhouette.name,
+    );
+    final site = switch (resource) {
+      ResourceType.gold => MiningSiteId.landingBasin,
+      ResourceType.coal => MiningSiteId.carbonRidge,
+      ResourceType.stone => MiningSiteId.graniteCrater,
+      ResourceType.waterIce ||
+      ResourceType.titaniumOre ||
+      ResourceType.helium3 ||
+      ResourceType.ironOre ||
+      ResourceType.silica ||
+      ResourceType.cobaltOre ||
+      ResourceType.nickelOre ||
+      ResourceType.platinum ||
+      ResourceType.iridium ||
+      ResourceType.sulfur ||
+      ResourceType.cinnabar ||
+      ResourceType.osmium => null,
+    };
+    return SizedBox(
+      width: size,
+      height: size,
+      child: site == null
+          ? icon
+          : Image.asset(
+              content.site(site).depositAsset,
+              semanticLabel: silhouette.name,
+              errorBuilder: (_, _, _) => icon,
+            ),
+    );
+  }
+}
 
 abstract final class MiningVisuals {
   static String rigAsset(RigTier tier) =>

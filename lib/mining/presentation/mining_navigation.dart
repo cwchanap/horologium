@@ -3,7 +3,13 @@ import 'package:horologium/mining/presentation/mining_hex.dart';
 import 'package:horologium/mining/presentation/mining_theme.dart';
 import 'package:horologium/mining/presentation/mining_visuals.dart';
 
-enum MiningNavigationDestination { siteDeck, technology, stellarMap, settings }
+enum MiningNavigationDestination {
+  siteDeck,
+  technology,
+  stockpile,
+  stellarMap,
+  settings,
+}
 
 class MiningNavigationBar extends StatelessWidget {
   const MiningNavigationBar({
@@ -97,6 +103,13 @@ class _DestinationButton extends StatelessWidget {
         );
       case MiningNavigationDestination.technology:
         return Image.asset(MiningVisuals.extractionIcon, width: 26, height: 26);
+      case MiningNavigationDestination.stockpile:
+        return Icon(
+          Icons.inventory_2_outlined,
+          semanticLabel: label,
+          size: 25,
+          color: color,
+        );
       case MiningNavigationDestination.stellarMap:
         return Image.asset(
           'assets/images/mining/planets/lunar_frontier.png',
@@ -120,6 +133,8 @@ class _DestinationButton extends StatelessWidget {
         return 'Site Deck';
       case MiningNavigationDestination.technology:
         return 'Technology';
+      case MiningNavigationDestination.stockpile:
+        return 'Stockpile';
       case MiningNavigationDestination.stellarMap:
         return 'Stellar Map';
       case MiningNavigationDestination.settings:

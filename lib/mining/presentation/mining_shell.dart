@@ -15,6 +15,7 @@ import 'package:horologium/mining/mining_progression_views.dart';
 import 'package:horologium/mining/mining_save_repository.dart';
 import 'package:horologium/mining/mining_simulation.dart';
 import 'package:horologium/mining/mining_state.dart';
+import 'package:horologium/mining/mining_stockpile.dart';
 import 'package:horologium/mining/next_goal_view.dart';
 import 'package:horologium/mining/presentation/mining_drag.dart';
 import 'package:horologium/mining/presentation/mining_grid_map.dart';
@@ -30,6 +31,7 @@ import 'package:horologium/mining/presentation/planet_mastered_card.dart';
 import 'package:horologium/mining/presentation/relaunch_sheet.dart';
 import 'package:horologium/mining/presentation/site_deck_screen.dart';
 import 'package:horologium/mining/presentation/stellar_map_screen.dart';
+import 'package:horologium/mining/presentation/stockpile_sheet.dart';
 import 'package:horologium/mining/presentation/technology_sheet.dart';
 import 'package:horologium/mining/site_deck_view.dart';
 
@@ -146,6 +148,7 @@ abstract class MiningShellHandles implements State<MiningShell> {
   bool get reducedMotion;
   void openSettings();
   void openTechnology({TechnologyTrack? initialTrack});
+  void openStockpile();
 }
 
 class _MiningShellState extends State<MiningShell>
@@ -601,6 +604,39 @@ class _MiningShellState extends State<MiningShell>
           ),
           onSelectionChanged: () =>
               unawaited(_audioManager.playSound(GameSound.tap)),
+        ),
+      ),
+    );
+  }
+
+  @override
+  void openStockpile() {
+    if (!_initialized) return;
+    _cancelRigDrag();
+    // See openSettings: the covering sheet invalidates an in-flight reward.
+    _surfaceEpoch++;
+    _clearMergeReward();
+    unawaited(_audioManager.playSound(GameSound.tap));
+    unawaited(_audioManager.maybeStartBgm());
+    unawaited(
+      _showMiningSceneSheet(
+        destination: MiningNavigationDestination.stockpile,
+        builder: (context, state) => StockpileSheet(
+          view: StockpileSheetView.from(
+            state: state,
+            content: _content,
+            isBusy: _controller.isBusy,
+          ),
+          content: _content,
+          onSell: () => _sellCargo(initiatingRoute: ModalRoute.of(context)),
+          onSetKeep: (resource, keep) {
+            _runSheetAction(
+              () => _controller.setKeepThreshold(resource, keep),
+              successMessage: null,
+              sound: GameSound.tap,
+              initiatingRoute: ModalRoute.of(context),
+            );
+          },
         ),
       ),
     );
@@ -1279,6 +1315,9 @@ class _MiningShellState extends State<MiningShell>
         break;
       case MiningNavigationDestination.technology:
         openTechnology();
+        break;
+      case MiningNavigationDestination.stockpile:
+        openStockpile();
         break;
       case MiningNavigationDestination.stellarMap:
         _showPrimarySurface(destination);

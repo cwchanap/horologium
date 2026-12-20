@@ -127,7 +127,7 @@ class MiningSiteDefinition {
 String formatMiningCash(int amount) {
   if (amount >= 1000000000) return _compactAmount(amount, 1000000000, 'B');
   if (amount >= 1000000) return _compactAmount(amount, 1000000, 'M');
-  return _groupThousands(amount);
+  return groupMiningThousands(amount);
 }
 
 /// Formats a cash pair, such as progress against a cost, in one number
@@ -151,7 +151,7 @@ String formatMiningCash(int amount) {
 /// [formatMiningCash] throughout.
 String formatMiningCompact(int amount) {
   if (amount >= 1000000) return formatMiningCash(amount);
-  if (amount < 10000) return _groupThousands(amount);
+  if (amount < 10000) return groupMiningThousands(amount);
   if (amount >= 100000) return '${amount ~/ 1000}K';
   final tenths = amount ~/ 100;
   final fraction = tenths % 10;
@@ -245,10 +245,11 @@ String formatMiningDuration(Duration duration) {
 String _compactAmount(int amount, int unit, String suffix) {
   final hundredths = amount ~/ (unit ~/ 100);
   final cents = (hundredths % 100).toString().padLeft(2, '0');
-  return '${_groupThousands(hundredths ~/ 100)}.$cents$suffix';
+  return '${groupMiningThousands(hundredths ~/ 100)}.$cents$suffix';
 }
 
-String _groupThousands(int amount) => amount.toString().replaceAllMapped(
+/// Groups a whole number with thousands separators (`1000400` -> `1,000,400`).
+String groupMiningThousands(int amount) => amount.toString().replaceAllMapped(
   RegExp(r'\B(?=(\d{3})+(?!\d))'),
   (_) => ',',
 );

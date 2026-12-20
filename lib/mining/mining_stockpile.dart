@@ -2,6 +2,7 @@ import 'package:horologium/game/resources/resource_type.dart';
 import 'package:horologium/mining/mining_amount.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_state.dart';
+import 'package:horologium/mining/site_deck_view.dart';
 
 /// The resources of unlocked sites, deduplicated, in first-seen authored site
 /// order.
@@ -191,4 +192,88 @@ class MiningSalePlan {
 
   /// True when no unlocked site has cargo and no stock exceeds its threshold.
   final bool isEmpty;
+}
+
+/// One discovered resource row on the Stockpile sheet.
+class StockpileRowView {
+  const StockpileRowView({
+    required this.resource,
+    required this.name,
+    required this.held,
+    required this.keep,
+    required this.unitPrice,
+    required this.barFraction,
+  });
+
+  final ResourceType resource;
+  final String name;
+  final int held;
+
+  /// The keep threshold; null means ALL.
+  final int? keep;
+
+  /// Exact sale value of one unit under the current relaunch multiplier.
+  final double unitPrice;
+
+  /// Held divided by the keep threshold, clamped to 0..1: full for a held
+  /// ALL threshold, empty when nothing is held or keep is 0.
+  final double barFraction;
+}
+
+/// Presentation projection for the Stockpile sheet: the Sell affordance, one
+/// row per discovered resource and the undiscovered resource count.
+class StockpileSheetView {
+  const StockpileSheetView({
+    required this.sale,
+    required this.rows,
+    required this.undiscoveredCount,
+    this.isBusy = false,
+  });
+
+  factory StockpileSheetView.from({
+    required MiningSave state,
+    required MiningContentRegistry content,
+    bool isBusy = false,
+  }) {
+    final resources = discoveredResources(content, state.sites);
+    return StockpileSheetView(
+      sale: MiningSaleAffordance.from(
+        isBusy: isBusy,
+        plan: MiningSalePlan.of(content, state),
+      ),
+      rows: List<StockpileRowView>.unmodifiable([
+        for (final resource in resources)
+          StockpileRowView(
+            resource: resource,
+            name: MiningContentRegistry.resourceSilhouettes[resource]!.name,
+            held: state.stock[resource]!,
+            keep: state.keep[resource],
+            unitPrice: MiningContentRegistry.resourceValue(
+              resource,
+              MiningAmount.integer(1),
+              state.relaunchCount,
+            ).toDouble(),
+            barFraction: _barFraction(
+              held: state.stock[resource]!,
+              keep: state.keep[resource],
+            ),
+          ),
+      ]),
+      undiscoveredCount: ResourceType.values.length - resources.length,
+      isBusy: isBusy,
+    );
+  }
+
+  final MiningSaleAffordance sale;
+  final List<StockpileRowView> rows;
+  final int undiscoveredCount;
+  final bool isBusy;
+
+  static double _barFraction({required int held, required int? keep}) {
+    if (held <= 0) return 0;
+    if (keep == null) return 1;
+    if (keep <= 0) return 0;
+    final fraction = held / keep;
+    return fraction >= 1 ? 1 : fraction;
+  }
 }

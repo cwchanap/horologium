@@ -574,7 +574,11 @@ class OfflineReturnSheet extends StatelessWidget {
               padding: const EdgeInsets.only(bottom: 9),
               child: Row(
                 children: [
-                  _resourceIcon(entry.key),
+                  MiningResourceIcon(
+                    key: Key('offline-resource-${entry.key.name}'),
+                    resource: entry.key,
+                    content: content,
+                  ),
                   const SizedBox(width: 11),
                   Expanded(
                     child: Text(
@@ -637,39 +641,6 @@ class OfflineReturnSheet extends StatelessWidget {
       ],
     ),
   );
-
-  Widget _resourceIcon(ResourceType resource) {
-    final silhouette = MiningContentRegistry.resourceSilhouettes[resource]!;
-    final icon = Icon(silhouette.icon, color: silhouette.color, size: 26);
-    final site = switch (resource) {
-      ResourceType.gold => MiningSiteId.landingBasin,
-      ResourceType.coal => MiningSiteId.carbonRidge,
-      ResourceType.stone => MiningSiteId.graniteCrater,
-      ResourceType.waterIce ||
-      ResourceType.titaniumOre ||
-      ResourceType.helium3 ||
-      ResourceType.ironOre ||
-      ResourceType.silica ||
-      ResourceType.cobaltOre ||
-      ResourceType.nickelOre ||
-      ResourceType.platinum ||
-      ResourceType.iridium ||
-      ResourceType.sulfur ||
-      ResourceType.cinnabar ||
-      ResourceType.osmium => null,
-    };
-    return SizedBox(
-      key: Key('offline-resource-${resource.name}'),
-      width: 26,
-      height: 26,
-      child: site == null
-          ? icon
-          : Image.asset(
-              content.site(site).depositAsset,
-              errorBuilder: (_, _, _) => icon,
-            ),
-    );
-  }
 }
 
 /// One site's return-sheet entry: its idle rigs, dry mines and newly opened
