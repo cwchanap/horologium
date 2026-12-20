@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/mining_state.dart';
+import 'package:horologium/mining/mining_stockpile.dart';
 import 'package:horologium/mining/site_deck_view.dart';
 import 'package:horologium/mining/site_mining_layout.dart';
 
@@ -439,8 +440,8 @@ class MineSiteView {
     return MineSiteGridTapOutcome.blocked(_placementMessage(placement));
   }
 
-  /// True while the shell is not busy and cargo remains on any unlocked
-  /// planet, even when its aggregate value floors to 0 cash.
+  /// True while the shell is not busy and the sale plan is non-empty, even
+  /// when its aggregate value floors to 0 cash.
   bool get canSell => sale.canSell;
 
   static MineSiteView from({
@@ -712,8 +713,7 @@ class MineSiteView {
       activePlanetProjectedSale: activePlanetProjectedSale,
       sale: MiningSaleAffordance.from(
         isBusy: isBusy,
-        cargo: state.storedCargoAcrossUnlockedPlanets(content),
-        projectedValue: state.saleValueAcrossUnlockedPlanets(content),
+        plan: MiningSalePlan.of(content, state),
       ),
       isActivePlanet: active,
       selectedBayId: selectedBayId,

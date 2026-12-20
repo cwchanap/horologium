@@ -1,6 +1,8 @@
+import 'package:horologium/game/resources/resource_type.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_simulation.dart';
 import 'package:horologium/mining/mining_state.dart';
+import 'package:horologium/mining/mining_stockpile.dart';
 import 'package:horologium/mining/site_mining_layout.dart';
 
 enum MiningSiteCardState { locked, available, idle, operational }
@@ -225,29 +227,54 @@ class MiningSaleAffordance {
     required this.canSell,
     required this.projectedValue,
     required this.label,
+    required this.kept,
+    required this.soldFromStock,
   });
 
   factory MiningSaleAffordance.from({
     required bool isBusy,
-    required double cargo,
-    required int projectedValue,
+    required MiningSalePlan plan,
   }) {
-    final canSell = !isBusy && cargo > 0;
+    final canSell = !isBusy && !plan.isEmpty;
     final label = isBusy
         ? 'Finishing previous action…'
-        : canSell
-        ? 'Sell all cargo for ${formatMiningCash(projectedValue)} cash.'
-        : 'No cargo to sell.';
+        : !canSell
+        ? 'No cargo to sell.'
+        : plan.kept.isEmpty && plan.soldFromStock.isEmpty
+        ? 'Sell all cargo for ${formatMiningCash(plan.revenue)} cash.'
+        : _planLabel(plan);
     return MiningSaleAffordance._(
       canSell: canSell,
-      projectedValue: projectedValue,
+      projectedValue: plan.revenue,
       label: label,
+      kept: plan.kept,
+      soldFromStock: plan.soldFromStock,
     );
+  }
+
+  static String _planLabel(MiningSalePlan plan) {
+    final parts = <String>[
+      'Sell for ${formatMiningCash(plan.revenue)} cash',
+      for (final entry in plan.soldFromStock.entries)
+        '${formatMiningUnits(entry.value.toDouble(), hpPrecision: true)} '
+            '${MiningContentRegistry.resourceSilhouettes[entry.key]!.name} '
+            'from stock',
+      for (final entry in plan.kept.entries)
+        'keep ${formatMiningUnits(entry.value.toDouble(), hpPrecision: true)} '
+            '${MiningContentRegistry.resourceSilhouettes[entry.key]!.name}',
+    ];
+    return '${parts.join(', ')}.';
   }
 
   final bool canSell;
   final int projectedValue;
   final String label;
+
+  /// Units this tap moves from cargo into stock, in authored order.
+  final Map<ResourceType, int> kept;
+
+  /// Excess stock sold by this tap, in authored order.
+  final Map<ResourceType, int> soldFromStock;
 }
 
 /// Presentation projection for the active planet's Site Deck.
@@ -382,8 +409,7 @@ class SiteDeckView {
       projectedValue: state.saleValue(content, state.activePlanetId),
       sale: MiningSaleAffordance.from(
         isBusy: isBusy,
-        cargo: state.storedCargoAcrossUnlockedPlanets(content),
-        projectedValue: state.saleValueAcrossUnlockedPlanets(content),
+        plan: MiningSalePlan.of(content, state),
       ),
       isBusy: isBusy,
     );

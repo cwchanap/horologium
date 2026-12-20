@@ -1,8 +1,10 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:horologium/game/resources/resource_type.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_simulation.dart';
 import 'package:horologium/mining/mining_state.dart';
+import 'package:horologium/mining/mining_stockpile.dart';
 import 'package:horologium/mining/presentation/mining_hex.dart';
 import 'package:horologium/mining/presentation/mining_hud.dart';
 import 'package:horologium/mining/presentation/mining_theme.dart';
@@ -15,12 +17,18 @@ class OfflineReturnSheet extends StatelessWidget {
     required this.summary,
     required this.content,
     required this.state,
+    this.liveState,
     required this.onSellCargo,
   });
 
   final OfflineProductionSummary summary;
   final MiningContentRegistry content;
+
+  /// The opening state the away report is fixed to.
   final MiningSave state;
+
+  /// Live display state for the Sell footer; null keeps [state].
+  final ValueListenable<MiningSave>? liveState;
   final VoidCallback onSellCargo;
 
   @override
@@ -285,7 +293,19 @@ class OfflineReturnSheet extends StatelessWidget {
   );
 
   Widget _continueAction(BuildContext context) {
-    final saleValue = state.saleValueAcrossUnlockedPlanets(content);
+    final liveState = this.liveState;
+    if (liveState == null) return _continueActionFor(context, state);
+    return ValueListenableBuilder<MiningSave>(
+      valueListenable: liveState,
+      builder: (context, live, _) => _continueActionFor(context, live),
+    );
+  }
+
+  Widget _continueActionFor(BuildContext context, MiningSave liveState) {
+    final sale = MiningSaleAffordance.from(
+      isBusy: false,
+      plan: MiningSalePlan.of(content, liveState),
+    );
     void sellAll() {
       // Expose the shell before the sale reports: this sheet may sit over a
       // preexisting Technology/Settings sheet, and a single pop() would
@@ -305,11 +325,12 @@ class OfflineReturnSheet extends StatelessWidget {
               container: true,
               excludeSemantics: true,
               button: true,
-              onTap: sellAll,
-              label: 'Sell all cargo for ${formatMiningCash(saleValue)} cash.',
+              enabled: sale.canSell,
+              onTap: sale.canSell ? sellAll : null,
+              label: sale.label,
               child: OutlinedButton(
                 key: const Key('offline-return-sell-all'),
-                onPressed: sellAll,
+                onPressed: sale.canSell ? sellAll : null,
                 style: OutlinedButton.styleFrom(
                   foregroundColor: MiningTheme.highlight,
                   backgroundColor: MiningTheme.highlight.withAlpha(36),
@@ -324,7 +345,7 @@ class OfflineReturnSheet extends StatelessWidget {
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
                   child: Text(
-                    'SELL ALL · +${formatMiningCash(saleValue)}',
+                    'SELL ALL · +${formatMiningCash(sale.projectedValue)}',
                     maxLines: 1,
                     style: const TextStyle(
                       fontSize: 13,

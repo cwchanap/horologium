@@ -428,16 +428,6 @@ class MiningSave {
     return total;
   }
 
-  int saleValueAcrossUnlockedPlanets(MiningContentRegistry content) {
-    var total = 0;
-    for (final planet in MiningPlanetId.values) {
-      if (unlockedPlanetIds.contains(planet)) {
-        total += saleValue(content, planet);
-      }
-    }
-    return total;
-  }
-
   MiningSave copyWith({
     int? cash,
     DateTime? lastAccruedAtUtc,

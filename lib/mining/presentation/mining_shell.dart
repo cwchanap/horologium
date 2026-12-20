@@ -437,6 +437,7 @@ class _MiningShellState extends State<MiningShell>
         summary: summary,
         content: _content,
         state: _displayState,
+        liveState: _displayNotifier,
         onSellCargo: _sellCargo,
       ),
     );
@@ -1214,7 +1215,7 @@ class _MiningShellState extends State<MiningShell>
     }
   }
 
-  void _sellCargo() {
+  void _sellCargo({ModalRoute<dynamic>? initiatingRoute}) {
     if (!_initialized) return;
     if (_dragSource != null) return;
     if (_controller.isBusy) {
@@ -1237,16 +1238,27 @@ class _MiningShellState extends State<MiningShell>
               unawaited(_audioManager.playSound(GameSound.reject));
             }
             if (result.isSuccess) {
-              _showResult('Sold ${formatMiningCash(result.revenue!)} cash.');
+              final kept = result.kept;
+              _showResult(
+                result.revenue == 0 && kept != null && kept.isNotEmpty
+                    ? 'Kept in stockpile.'
+                    : 'Sold ${formatMiningCash(result.revenue!)} cash.',
+              );
             } else {
-              _showActionFailure(result.message ?? 'Sale failed.');
+              _showActionFailure(
+                result.message ?? 'Sale failed.',
+                initiatingRoute: initiatingRoute,
+              );
             }
           })
           .catchError((_) {
             if (!mounted) return;
             _refreshPresentation();
             unawaited(_audioManager.playSound(GameSound.reject));
-            _showActionFailure('Sale failed.');
+            _showActionFailure(
+              'Sale failed.',
+              initiatingRoute: initiatingRoute,
+            );
           }),
     );
   }
