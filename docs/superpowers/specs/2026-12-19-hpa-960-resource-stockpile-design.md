@@ -50,6 +50,8 @@ A fraction of a unit can never enter the whole-unit stock, so it is always sold 
 
 **When the tap does nothing.** If no unlocked site has cargo and no stock is above its threshold, the tap fails with the existing `No cargo to sell.` Otherwise it succeeds, even when everything is kept and the revenue is 0.
 
+**Preview and tap time.** Every preview (the Sell pills, labels and kept tiles) is the plan of the state the shell last published, once a second. The tap accrues again when it runs, as today's Sell does, and the plan of that newer state is what is paid. At the same accrued state the preview and the result are equal, and a fixed-clock test pins that. Production between the last refresh and the tap can change the result. Unlike today, it can also lower the cash: when cargo crosses a whole unit under a keep, that unit goes into the stock instead of being sold. The tap-time result is authoritative and its message reports what was actually paid. This ticket does not lock a quote.
+
 ## Architecture
 
 ```text
@@ -80,8 +82,8 @@ MiningController.setKeepThreshold(resource, keep)   accrue, validate, persist
 ### New code
 
 - **`lib/mining/mining_stockpile.dart`** (new, pure Dart):
-  - `MiningSalePlan.of(content, state)` with `revenue`, `stockAfter`, `kept` (`Map<ResourceType, int>`: the units this tap moves from cargo into the stock, only where that is above 0, in authored order), `sold` (units per resource) and `isEmpty`.
-  - `discoveredResources(content, state)`: the resources of unlocked sites, deduplicated, in first-seen authored site order. A resource is discovered once a site producing it is open.
+  - `MiningSalePlan.of(content, state)` with `revenue`, `stockAfter`, `kept` (`Map<ResourceType, int>`: the units this tap moves from cargo into the stock, only where that is above 0, in authored order), `soldFromStock` (`Map<ResourceType, int>`: the excess stock from rule 3, only where it is above 0), `sold` (units per resource) and `isEmpty`.
+  - `discoveredResources(content, sites)`: the resources of unlocked sites, deduplicated, in first-seen authored site order. It takes the sites map, so the save decoder's validation and the sheet's rows share one derivation. A resource is discovered once a site producing it is open.
   - `StockpileSheetView.from(state, content, isBusy)`: the sale affordance, one row per discovered resource (name, held, keep, unit price, bar fraction) and the undiscovered count.
 - **`lib/mining/presentation/stockpile_sheet.dart`** (new): the sheet widget. Its only local state is which row is open.
 - **`MiningSave`**: `stock` (`Map<ResourceType, int>`) and `keep` (`Map<ResourceType, int?>`, where `null` is ALL). Both are complete over `ResourceType`. When omitted they default to shared static all-zero maps, the same way `MineProgress.pristineList` is shared. A map that is supplied must be complete, so an explicit `null` (ALL) is never mistaken for a missing entry and reset to 0. They are included in `copyWith`, `toJson`, `==` and `hashCode`. `MiningSave.initial` leaves them at 0, so Relaunch empties the stock and resets every threshold.
@@ -94,8 +96,8 @@ MiningController.setKeepThreshold(resource, keep)   accrue, validate, persist
   - `canSell = !isBusy && !plan.isEmpty`.
   - `projectedValue = plan.revenue`.
   - `kept` is the plan's `kept`.
-  - The label is unchanged when nothing is kept (`Sell all cargo for X cash.`). When this tap keeps something, it is `Sell for X cash, keep Gold, Coal.`
-  - All four Sell surfaces use this affordance: Site Deck, Mine Site, the Stockpile sheet and the offline-return sheet. The offline-return sheet builds `MiningSaleAffordance.from(isBusy: false, plan: …)` and binds its label and value, replacing its hardcoded label. `saleValueAcrossUnlockedPlanets` loses its last library caller and is deleted. `saleValue(planet)` and `storedCargo…` stay, because the HUD gauges still show gross cargo value.
+  - The label is unchanged for an ordinary sale, one that keeps nothing and sells no stock (`Sell all cargo for X cash.`). Otherwise it is `Sell for X cash`, then one part per resource sold from stock (`300 Gold from stock`) and one per resource kept (`keep 12 Coal`), joined by commas. For example, `Sell for 1,200 cash, 300 Gold from stock.` or `Sell for 30 cash, keep 12 Coal.` There is no confirmation step.
+  - All four Sell surfaces use this affordance: Site Deck, Mine Site, the Stockpile sheet and the offline-return sheet. The offline-return sheet builds `MiningSaleAffordance.from(isBusy: false, plan: …)` and binds its label and value, replacing its hardcoded label. Its away report stays fixed, but its Sell footer is live: the shell passes `_displayNotifier` and the footer rebuilds from it, as the live sheet scene does. The footer's semantics and button callbacks are bound to `sale.canSell`. An enabled tap still pops, then sells, and `_sellCargo` keeps its dispatch-time busy guard. Zero cargo with excess stock stays enabled. `saleValueAcrossUnlockedPlanets` loses its last library caller and is deleted. `saleValue(planet)` and `storedCargo…` stay, because the HUD gauges still show gross cargo value.
 - **Navigation**: `MiningNavigationDestination.stockpile` sits between Technology and Stellar Map, as in the mockup. Its icon is `Icons.inventory_2_outlined`, the box that means Keep, and its label is `Stockpile`. The shell's `openStockpile()` mirrors `openTechnology()` and joins `openTechnology()` and `openSettings()` on `MiningShellHandles`.
 - **Sheet actions report failures in front of the sheet.** Shell results render under modal sheets, so `openStockpile()` passes `initiatingRoute: ModalRoute.of(context)` for both actions, the way `_purchaseTechnology` does. On failure the sheet pops and the message shows.
   - `_sellCargo` gains an optional `initiatingRoute` that it forwards to `_showActionFailure`.
@@ -117,6 +119,7 @@ The sheet follows the owner's text rule: icons and numbers, no helper sentences,
   - Tapping a row opens it, and only one row is open at a time.
 - **Open row:**
   - The unit price, as a coin and `+40`: `resourceValue(r, 1, relaunchCount)` formatted with `formatMiningUnits(…, hpPrecision: true)`, so ×1.5 prices show `+4.5`.
+  - The exact threshold, grouped (`1,000,400`), in the editor and in its screen-reader label. The closed row keeps the compact `formatMiningCash` value, which reads `1.00M` for both 1,000,500 and 1,000,400, so a 100-unit step would otherwise be invisible at large values. The grouping helper `_groupThousands` in `mining_content.dart` becomes public for this.
   - The editor: `−`, quick values `0`, `500`, `1K`, `5K`, `ALL`, then `+`. Steps move by 100 and never go below 0. On ALL, `+` is disabled and `−` sets the held amount rounded down to a multiple of 100.
   - Each tap is one `setKeepThreshold` call through `_runSheetAction`, so it is busy-guarded and persisted. While the controller is busy, the editor is disabled.
 - **Undiscovered row:** a dashed `? +N`, where `N` is `ResourceType.values.length` minus the discovered count.
@@ -139,6 +142,7 @@ The HUD Sell controls on Site Deck and Mine Site keep their current look. They s
 - **Two maps on `MiningSave`, with no value class.** `stock` and `keep` are the whole model. A per-resource class would add equality code for no gain.
 - **`null` means ALL.** ALL is a true unbounded threshold (the ticket says ALL never sells), not "keep the current amount". `null` matches the save's existing meaning of unlimited.
 - **Sell controls outside the sheet stay visually unchanged.** This keeps tight chrome stable. The fifth navigation hex still changes all eight existing goldens, because every one of them renders the navigation.
+- **The tap result wins over the preview.** Locking the last shown quote would need quote state and a second rule. Paying what the tap-time plan says matches today's Sell. Only the boundary case can now pay less than the preview showed.
 - **`kept` means kept by this tap.** Counting held stock as kept would announce already-held resources on every Sell, and would announce a resource as kept while its excess is being sold.
 - **Stockpile is a sheet, not a primary surface.** It matches Technology and Settings and reuses their live sheet scene, at the cost of the portrait navigation drawn under frame C.
 - **Threshold edits accrue and persist one at a time**, like every other mutation. Each tap is one save, which is cheap.
