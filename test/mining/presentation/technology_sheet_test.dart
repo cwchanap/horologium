@@ -550,6 +550,45 @@ void main() {
     },
   );
 
+  for (final scale in const [1.1, 1.2]) {
+    testWidgets('narrow landscape title is not clipped at text scale $scale', (
+      tester,
+    ) async {
+      const viewport = Size(640, 360);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = viewport;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      await tester.pumpWidget(
+        _app(
+          MediaQuery(
+            data: MediaQueryData(
+              size: viewport,
+              textScaler: TextScaler.linear(scale),
+            ),
+            child: Scaffold(
+              body: TechnologySheet(view: _view(), onPurchase: (_) {}),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final panel = tester.getRect(find.byKey(const Key('mining-sheet-panel')));
+      final title = tester.getRect(find.text('Technology'));
+      expect(panel.contains(title.topLeft), isTrue);
+      expect(panel.contains(title.bottomRight - const Offset(1, 1)), isTrue);
+      // One 21sp line is under 30dp at scale 1.2; two wrapped lines exceed
+      // the old 46dp header and clip the title.
+      expect(title.height, lessThan(36));
+      expect(find.text('gate site, then cash · max LV 5'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('enabled purchase buttons fire the callback with the track', (
     tester,
   ) async {

@@ -223,56 +223,68 @@ class MiningSheetFrame extends StatelessWidget {
     );
   }
 
-  Widget _header(bool landscape) => ConstrainedBox(
-    // A title that owns the row takes its natural wrapped height. A trailing
-    // widget claims its intrinsic width first, so at large text scales a
-    // squeezed title can wrap into a tall column; cap that legacy single-line
-    // row at the fixed header height so it cannot grow the fixed panel.
-    constraints: BoxConstraints(
-      minHeight: landscape ? 46 : 0,
-      maxHeight: landscape && trailing != null ? 46 : double.infinity,
-    ),
-    child: Padding(
-      padding: EdgeInsets.only(right: landscape ? 60 : 0),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          // On a narrowed landscape panel a long trailing hint must not
-          // overflow the fixed header row; leave the full-width row untouched.
-          final constrainTrailing =
-              landscape && trailing != null && constraints.maxWidth < 420;
-          return Row(
-            mainAxisAlignment: constrainTrailing
-                ? MainAxisAlignment.spaceBetween
-                : MainAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Semantics(
-                  header: true,
-                  child: Text(
-                    title,
-                    style: TextStyle(
-                      color: MiningTheme.accent,
-                      fontSize: landscape ? 21 : 23,
-                      height: 1.1,
-                      fontWeight: FontWeight.w700,
-                    ),
+  Widget _header(bool landscape) => Padding(
+    padding: EdgeInsets.only(right: landscape ? 60 : 0),
+    child: LayoutBuilder(
+      builder: (context, constraints) {
+        // On a narrowed landscape panel the trailing hint moves below the
+        // title so the title keeps its full line width; the full-width
+        // landscape row stays untouched.
+        final narrow =
+            landscape && trailing != null && constraints.maxWidth < 420;
+        return ConstrainedBox(
+          // A title that owns the row takes its natural wrapped height. A
+          // trailing widget claims its intrinsic width first, so at large text
+          // scales a squeezed title can wrap into a tall column; cap that
+          // legacy single-line row at the fixed header height so it cannot
+          // grow the fixed panel.
+          constraints: BoxConstraints(
+            minHeight: landscape ? 46 : 0,
+            maxHeight: landscape && trailing != null && !narrow
+                ? 46
+                : double.infinity,
+          ),
+          child: narrow
+              ? SizedBox(
+                  width: double.infinity,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: _headerTitle(landscape),
+                      ),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: trailing!,
+                      ),
+                    ],
                   ),
+                )
+              : Row(
+                  children: [
+                    Expanded(child: _headerTitle(landscape)),
+                    if (trailing != null) trailing!,
+                  ],
                 ),
-              ),
-              if (trailing != null)
-                constrainTrailing
-                    ? Flexible(
-                        fit: FlexFit.loose,
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: Alignment.centerRight,
-                          child: trailing!,
-                        ),
-                      )
-                    : trailing!,
-            ],
-          );
-        },
+        );
+      },
+    ),
+  );
+
+  Widget _headerTitle(bool landscape) => Semantics(
+    header: true,
+    child: Text(
+      title,
+      style: TextStyle(
+        color: MiningTheme.accent,
+        fontSize: landscape ? 21 : 23,
+        height: 1.1,
+        fontWeight: FontWeight.w700,
       ),
     ),
   );
