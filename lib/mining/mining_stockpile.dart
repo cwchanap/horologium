@@ -74,7 +74,7 @@ class MiningSalePlan {
       }
     }
 
-    final stockAfter = <ResourceType, int>{};
+    final stockAfter = <ResourceType, int>{...state.stock};
     final kept = <ResourceType, int>{};
     final soldFromStock = <ResourceType, int>{};
     final cargoKeptUnits = <ResourceType, int>{};
@@ -177,7 +177,8 @@ class MiningSalePlan {
   /// stock floor.
   final int revenue;
 
-  /// Complete stock after the tap, in [ResourceType] order.
+  /// Complete stock after the tap for every [ResourceType]. It starts from
+  /// the saved stock and overwrites authored resources in authored order.
   final Map<ResourceType, int> stockAfter;
 
   /// Units this tap moves from cargo into the stock, only where above 0, in

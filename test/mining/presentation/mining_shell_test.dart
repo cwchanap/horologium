@@ -878,6 +878,65 @@ void main() {
     },
   );
 
+  testWidgets(
+    '640x360 landscape keeps every navigation destination clear and tappable '
+    'with Stockpile open',
+    (tester) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(deployedLandingState(_start, cargo: 510));
+      await pumpShell(
+        tester,
+        repository: repository,
+        viewport: const Size(640, 360),
+        useViewSafeArea: true,
+      );
+
+      await tester.tap(find.byKey(const Key('mining-nav-stockpile')));
+      await pumpSheet(tester);
+      final sheet = find.byKey(const Key('mining-stockpile-sheet'));
+      expect(sheet, findsOneWidget);
+
+      final scene = find.byType(MiningSheetScene);
+      final navigation = tester.widget<MiningNavigationBar>(
+        find.descendant(of: scene, matching: find.byType(MiningNavigationBar)),
+      );
+      expect(navigation.selected, MiningNavigationDestination.stockpile);
+      final panel = tester.getRect(find.byKey(const Key('mining-sheet-panel')));
+      for (final destination in MiningNavigationDestination.values) {
+        final control = find.descendant(
+          of: scene,
+          matching: find.byKey(Key('mining-nav-${destination.name}')),
+        );
+        expect(control, findsOneWidget, reason: destination.name);
+        expect(
+          control.hitTestable(),
+          findsOneWidget,
+          reason: '${destination.name} must stay tappable beside the panel',
+        );
+        expect(
+          tester.getRect(control).overlaps(panel),
+          isFalse,
+          reason: '${destination.name} must stay visible beside the panel',
+        );
+      }
+      expect(
+        find.byKey(const Key('stockpile-sell')).hitTestable(),
+        findsOneWidget,
+      );
+
+      await tester.tap(
+        find.descendant(
+          of: scene,
+          matching: find.byKey(const Key('mining-nav-settings')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(sheet, findsNothing);
+      expect(find.byKey(const Key('mining-settings-sheet')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('a failed Sell from Stockpile pops the sheet and reports', (
     tester,
   ) async {

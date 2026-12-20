@@ -594,7 +594,7 @@ void main() {
     expect(updated, isNot(base.copyWith(keep: keep)));
     expect(
       updated,
-      isNot(base.copyWith(keep: {...keep, ResourceType.coal: 0})),
+      isNot(updated.copyWith(keep: {...keep, ResourceType.coal: 0})),
     );
   });
 

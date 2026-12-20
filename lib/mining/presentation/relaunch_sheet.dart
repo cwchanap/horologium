@@ -34,13 +34,15 @@ class RelaunchSheet extends StatelessWidget {
             'Rigs',
             'Planets',
             'Cargo',
+            'Stockpile',
+            'Keep thresholds',
           ], keep: false),
-          const SizedBox(height: 14),
+          const SizedBox(height: 8),
           _itemList('STAYS', const [
             'Relaunch count',
             'Sale multiplier',
           ], keep: true),
-          const SizedBox(height: 16),
+          const SizedBox(height: 8),
           Text(
             'NEXT SALES '
             '${formatSaleMultiplier(MiningContentRegistry.saleMultiplier(relaunchCount + 1))}',
@@ -51,7 +53,7 @@ class RelaunchSheet extends StatelessWidget {
               letterSpacing: .8,
             ),
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 10),
           Row(
             children: [
               Expanded(
@@ -117,10 +119,10 @@ class RelaunchSheet extends StatelessWidget {
             letterSpacing: 1.4,
           ),
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: 4),
         for (final item in items)
           Padding(
-            padding: const EdgeInsets.symmetric(vertical: 2),
+            padding: const EdgeInsets.symmetric(vertical: 1),
             child: Row(
               children: [
                 Icon(

@@ -1,8 +1,16 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:horologium/mining/presentation/mining_hud.dart';
 import 'package:horologium/mining/presentation/mining_navigation.dart';
 import 'package:horologium/mining/presentation/mining_hex.dart';
 import 'package:horologium/mining/presentation/mining_theme.dart';
+
+const _landscapePanelMaxWidth = 556.0;
+const _landscapePanelLeftInset = 28.0;
+const _landscapeNavLeft = 12.0;
+const _landscapeNavWidth = 252.0;
+const _landscapePanelGap = 8.0;
 
 /// Bottom sheet in portrait, right-hand navigation panel in landscape.
 class MiningSheetFrame extends StatelessWidget {
@@ -40,19 +48,35 @@ class MiningSheetFrame extends StatelessWidget {
         : pinnedFooter == null
         ? portraitHeight
         : (maxHeight - 30).clamp(120.0, double.infinity);
+    // Reserve the compact landscape navigation's left column so every
+    // destination stays visible beside the panel on narrow phones.
+    final landscapePanelMaxWidth = landscape
+        ? math.min(
+            _landscapePanelMaxWidth,
+            math.max(
+              0.0,
+              size.width -
+                  _landscapeNavLeft -
+                  _landscapeNavWidth -
+                  _landscapePanelGap +
+                  _landscapePanelLeftInset -
+                  pad.left,
+            ),
+          )
+        : double.infinity;
     return Align(
       alignment: Alignment.bottomRight,
       heightFactor: 1,
       child: ConstrainedBox(
         constraints: BoxConstraints(
-          maxWidth: landscape ? 556 : double.infinity,
+          maxWidth: landscapePanelMaxWidth,
           maxHeight: maxHeight,
         ),
         child: Stack(
           children: [
             Padding(
               padding: EdgeInsets.only(
-                left: landscape ? 28 : 0,
+                left: landscape ? _landscapePanelLeftInset : 0,
                 top: landscape ? 0 : 30,
               ),
               child: Container(
@@ -210,24 +234,45 @@ class MiningSheetFrame extends StatelessWidget {
     ),
     child: Padding(
       padding: EdgeInsets.only(right: landscape ? 60 : 0),
-      child: Row(
-        children: [
-          Expanded(
-            child: Semantics(
-              header: true,
-              child: Text(
-                title,
-                style: TextStyle(
-                  color: MiningTheme.accent,
-                  fontSize: landscape ? 21 : 23,
-                  height: 1.1,
-                  fontWeight: FontWeight.w700,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          // On a narrowed landscape panel a long trailing hint must not
+          // overflow the fixed header row; leave the full-width row untouched.
+          final constrainTrailing =
+              landscape && trailing != null && constraints.maxWidth < 420;
+          return Row(
+            mainAxisAlignment: constrainTrailing
+                ? MainAxisAlignment.spaceBetween
+                : MainAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Semantics(
+                  header: true,
+                  child: Text(
+                    title,
+                    style: TextStyle(
+                      color: MiningTheme.accent,
+                      fontSize: landscape ? 21 : 23,
+                      height: 1.1,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
                 ),
               ),
-            ),
-          ),
-          if (trailing != null) trailing!,
-        ],
+              if (trailing != null)
+                constrainTrailing
+                    ? Flexible(
+                        fit: FlexFit.loose,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerRight,
+                          child: trailing!,
+                        ),
+                      )
+                    : trailing!,
+            ],
+          );
+        },
       ),
     ),
   );

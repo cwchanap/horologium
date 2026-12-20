@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:horologium/game/resources/resource_type.dart';
@@ -370,6 +371,30 @@ void main() {
       (ResourceType.gold, 0),
       (ResourceType.gold, 0),
     ]);
+  });
+
+  testWidgets('increase keep is disabled when keep + 100 would overflow an '
+      'int', (tester) async {
+    final maxKeep = kIsWeb
+        ? 0x1fffffffffffff
+        : int.parse('9223372036854775807');
+    final calls = await _pumpInteractiveSheet(
+      tester,
+      viewport: const Size(360, 640),
+      state: _state(
+        stock: const {ResourceType.gold: 250},
+        keep: {ResourceType.gold: maxKeep - 50},
+      ),
+    );
+    await tester.tap(find.byKey(const Key('stockpile-row-gold')));
+    await tester.pump();
+
+    final up = find.byKey(const Key('stockpile-keep-up-gold'));
+    expect(tester.widget<InkWell>(up).onTap, isNull);
+    await tester.tap(up, warnIfMissed: false);
+    await tester.pump();
+    expect(calls, isEmpty);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('the unit price shows only on the open row', (tester) async {
