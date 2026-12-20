@@ -1,0 +1,175 @@
+# HPA-960 — Resource stockpile with keep thresholds: implementation plan
+
+**Design:** [Resource stockpile with a keep threshold per resource](../specs/2026-12-19-hpa-960-resource-stockpile-design.md)  
+**Linear:** [HPA-960](https://linear.app/cwchanap/issue/HPA-960/mining-economy-resource-stockpile-with-a-keep-threshold-per-resource)  
+**Branch:** `jack65786656/hpa-960-mining-economy-resource-stockpile-with`  
+**Delivery:** one PR for the spec, plan, implementation and verification, continued on this branch. There is no art, sound or follow-up PR. This commit is planning only, so no gate below has run yet.
+
+Work test-first in every task: write the failing test, watch it fail, then implement.
+
+## 1. Price on the resource
+
+Files: `lib/mining/mining_content.dart`, `test/mining/mining_content_test.dart`.
+
+- [ ] Add `static int saleValuePerUnit(ResourceType)` as an exhaustive switch over today's 15 values: gold 4, coal 3, stone 5, waterIce 6, titaniumOre 12, helium3 30, ironOre 32, silica 55, cobaltOre 110, nickelOre 100, platinum 180, iridium 350, sulfur 300, cinnabar 550, osmium 1050. Copy them from the current site definitions, not from this list.
+- [ ] Delete `MiningSiteDefinition.saleValuePerUnit` and its 15 authored arguments.
+- [ ] Add `resourceValue(ResourceType, MiningAmount, int relaunchCount)`, which holds today's exact multiplier math. Make `cargoValue(site, amount, relaunchCount)` a one-line delegate (`resourceValue(site(site).resource, …)`), so its callers and `test/integration/merge_mining_journey_test.dart` stay untouched.
+- [ ] Tests: the content table test (around line 650) reads the price through `saleValuePerUnit(site.resource)` with the same expected numbers. Keep the `cargoValue` multiplier test, and add one `resourceValue` case.
+
+## 2. Stockpile state and save shape
+
+Files: `lib/mining/mining_state.dart`, `lib/mining/mining_save_repository.dart`, `test/mining/mining_state_test.dart`, `test/mining/mining_save_repository_test.dart`.
+
+- [ ] Add `stock` (`Map<ResourceType, int>`) and `keep` (`Map<ResourceType, int?>`, where `null` is ALL) to `MiningSave`.
+  - Both are optional constructor arguments that default to 0 for every resource, and both are stored as unmodifiable complete maps.
+  - Include them in `copyWith`, `toJson` (`'stockpile': {name: {'held': n, 'keep': n|null}}`), `==` and `hashCode`.
+  - `MiningSave.initial` leaves them at 0.
+- [ ] Repository:
+  - Add `stockpile` to the exact root-key set and its error text.
+  - Add `_decodeStockpile(raw, discovered)`: exactly every `ResourceType` name; each value is an object with exactly `held` (an int ≥ 0) and `keep` (an int ≥ 0 or `null`).
+  - An undiscovered resource, meaning no unlocked site produces it, must be `{held: 0, keep: 0}`. Decode the sites first, then derive the discovered set from them.
+- [ ] Tests:
+  - A round trip with stock, a numeric keep and an ALL keep.
+  - A save missing `stockpile` resets fresh with the recovered flag.
+  - These each reset: a missing or extra resource, a negative or non-int `held`, a string `keep`, and non-zero `held` or `keep` on an undiscovered resource.
+  - Add `stockpile` to the raw JSON fixtures in the repository test, or build them from `toJson`.
+
+## 3. Sale plan and controller
+
+Files: `lib/mining/mining_stockpile.dart` (new), `lib/mining/mining_controller.dart`, `test/mining/mining_stockpile_test.dart` (new), `test/mining/mining_controller_test.dart`.
+
+- [ ] Add `discoveredResources(content, state)`: the resources of unlocked sites, in authored site order.
+- [ ] Add `MiningSalePlan.of(content, state)` with `revenue`, `stockAfter`, `kept`, `sold` and `isEmpty`. It follows the design's "The sale rule" exactly:
+  - `K = keep == null ? floor(S + C) : min(keep, floor(S + C))`.
+  - Kept units come from the stock first, then from cargo in planet and site order.
+  - The cargo that is sold is valued per site and floored once per unlocked planet.
+  - The excess stock is one more floored total.
+  - `isEmpty` means no unlocked cargo and no excess stock.
+- [ ] Plan tests:
+  - Fixture: two unlocked planets with fractional cargo and `relaunchCount: 2`.
+  - Every keep at 0: revenue equals the sum of `saleValue(planet)` over unlocked planets, and `stockAfter` is all 0.
+  - Keep N above the available amount: the stock is `floor(available)`, and the fraction is sold.
+  - Keep N below the available amount: the stock is N, and the rest is sold.
+  - ALL: every whole unit is kept, and only the fraction is sold.
+  - Keep lowered below the held stock with no cargo: the excess is sold as its own floored total, and the plan is not empty.
+  - Kept units taken across planets change the per-planet floors as the rule says. Assert one hand-computed case.
+  - Nothing to sell: `isEmpty` is true.
+- [ ] `sellAllCargo`:
+  - Accrue, then compute the plan.
+  - When the plan is empty, fail with `No cargo to sell.` as today.
+  - Otherwise set `cash + revenue` and `stock: stockAfter`, clear unlocked-planet site cargo as today, and save once.
+  - Return `revenue`, `sold` and `kept`.
+- [ ] `setKeepThreshold(ResourceType, int? keep)`:
+  - Accrue.
+  - Fail with `Resource not discovered.` for an undiscovered resource, and with `Keep must be zero or more.` for a negative value.
+  - Otherwise persist `keep` with that one entry changed.
+- [ ] Delete `MiningSave.saleValueAcrossUnlockedPlanets` once no library caller remains (step 4 removes the last ones). Update `mining_state_test.dart` lines 612–615 to sum `saleValue` over the unlocked planets.
+- [ ] Controller tests, using a real repository and a reload:
+  - Keep 0 credits exactly the old cash.
+  - Keep N moves units into the stock and survives a reload.
+  - Lowering keep then selling sells the excess.
+  - ALL keeps every whole unit.
+  - An undiscovered resource and a negative keep are rejected with no save.
+  - Relaunch empties the stock and keep.
+  - A sale that keeps everything succeeds with revenue 0.
+
+## 4. Sell readouts follow the plan
+
+Files: `lib/mining/site_deck_view.dart`, `lib/mining/mine_site_view.dart`, `lib/mining/presentation/offline_return_sheet.dart`, `lib/mining/presentation/mining_shell.dart`, and their tests.
+
+- [ ] Change `MiningSaleAffordance.from(isBusy:, plan:)`:
+  - `canSell = !isBusy && !plan.isEmpty`.
+  - `projectedValue = plan.revenue`.
+  - `kept` is the plan's `kept`.
+  - The label is unchanged when nothing is kept. Otherwise it is `Sell for X cash, keep Gold, Coal.`
+- [ ] Update the callers in `site_deck_view.dart` (around line 385) and `mine_site_view.dart` (around line 715).
+- [ ] Switch the offline-return sheet's `saleValueAcrossUnlockedPlanets` (around line 288) to `MiningSalePlan.of(...).revenue`.
+- [ ] Shell `_sellCargo`: on success with revenue 0 and something kept, show `Kept in stockpile.`. Otherwise keep `Sold X cash.`
+- [ ] Tests:
+  - The existing sell tests pass unchanged with keep 0.
+  - Add one Site Deck view test and one Mine Site view test where a keep makes the projected value and label match the plan.
+  - Add a next-goal test: "sell would afford" uses the kept-adjusted value, since it already reads `SiteDeckView.sale.projectedValue`.
+
+## 5. Stockpile sheet and the fifth navigation destination
+
+Files: `lib/mining/mining_stockpile.dart`, `lib/mining/presentation/stockpile_sheet.dart` (new), `lib/mining/presentation/mining_navigation.dart`, `lib/mining/presentation/mining_shell.dart`, `lib/mining/presentation/mining_visuals.dart`, `lib/mining/presentation/offline_return_sheet.dart`, `test/mining/presentation/stockpile_sheet_test.dart` (new), `test/mining/presentation/mining_shell_test.dart`.
+
+- [ ] Lift the offline-return sheet's private `_resourceIcon` into a shared `MiningResourceIcon(resource, content, size)` in `mining_visuals.dart`, keeping the `offline-resource-*` key at its call site. Use it in both sheets.
+- [ ] Add `StockpileSheetView.from(state, content, isBusy)` in `mining_stockpile.dart`:
+  - `sale` (a `MiningSaleAffordance`).
+  - `rows`: resource, name, held, keep, unit price and bar fraction.
+  - `undiscoveredCount`.
+- [ ] Add a `StockpileSheet` widget that follows the design's frame C section:
+  - Sell card: box icon, kept tiles with `Tooltip(triggerMode: tap)`, and a compact gold coin `+X` pill that calls `onSell`.
+  - `HELD` and `KEEP` headers, with the box icon on KEEP.
+  - Rows. Tapping one opens it, and only one is open at a time.
+  - The open row shows the price chip and the editor (`−`, `0`, `500`, `1K`, `5K`, `ALL`, `+`, step 100, ALL rules), which calls `onSetKeep(resource, keep)`.
+  - A dashed `? +N` row.
+  - Every icon has a semantics label, each control is at least 44dp, and the list scrolls when it overflows.
+- [ ] Navigation:
+  - Add `MiningNavigationDestination.stockpile` between `technology` and `stellarMap`, with icon `Icons.inventory_2_outlined` and label `Stockpile`.
+  - Add the case to the shell's `_handleNavigation` switch and add `openStockpile()`. It mirrors `openTechnology()` through `_showMiningSceneSheet`, wiring `onSell: _sellCargo` and `onSetKeep` through `_runSheetAction(() => _controller.setKeepThreshold(...))`.
+- [ ] Widget tests:
+  - The sheet at 360×640 and at 874×402 has no overflow, and every row and control is reachable.
+  - Quick values and steps call `onSetKeep` with the right values (100 steps, floor at 0, ALL disables `+`, `−` from ALL gives the held amount rounded down to 100).
+  - The price shows only on the open row.
+  - The Sell pill shows `+revenue` and the kept tiles, and is disabled when the plan is empty.
+- [ ] Shell test: open Stockpile from the navigation, set a keep, Sell from the sheet, then assert the held amount, the cash and the persisted save.
+- [ ] Navigation test: there are five destinations in mockup order.
+
+## 6. Goldens, documentation and full gates
+
+- [ ] Audit `test/mining/presentation/visual_parity_golden_test.dart`. Frames that show the bottom navigation should differ only in the navigation row (the fifth hex). On the canonical Linux x64 runner with pinned Flutter 3.47.4:
+  - Regenerate only those frames with `--update-goldens --plain-name <test>`.
+  - Confirm each pixel diff is confined to the navigation row.
+  - Re-run them without update.
+  - Every other baseline must stay byte-identical. Do not regenerate on macOS or arm64.
+- [ ] Update `CLAUDE.md` in place:
+  - Add `stockpile` to the root keys, with its shape (`held`, `keep`, null is ALL, undiscovered resources stay pristine).
+  - Amend the "no speculative processing/sink/currency layer" line: the stockpile is the approved material store, and no other may be added.
+  - Add `setKeepThreshold` to the controller mutation list.
+  - Rewrite the sale paragraph around `MiningSalePlan`: keep from stock first, then cargo in authored order; per-planet floors plus one stock floor; threshold 0 equals the old sale.
+  - The price is on the resource (`saleValuePerUnit(ResourceType)`, with `cargoValue` delegating).
+  - Add Stockpile to the presentation surfaces as the fifth navigation destination.
+  - Relaunch empties the stockpile.
+- [ ] Run the unchanged journey with `flutter test test/integration/merge_mining_journey_test.dart`. Every keep stays at 0, so the frozen numbers (104.22h, 312.22h, 0.750, 0.712) cannot move. Any drift blocks completion. The journey file must have no diff.
+- [ ] Run every `CLAUDE.md` gate on the pinned Flutter 3.47.4. Report any gate that could not run on this host instead of marking it passed.
+
+```sh
+dart format --output=none --set-exit-if-changed .
+flutter analyze --fatal-infos
+flutter test
+flutter test --coverage
+flutter test --platform chrome
+flutter build apk --debug
+flutter build web
+flutter build ios --simulator --debug
+```
+
+### End-to-end and visual acceptance (agent-run via MCP)
+
+The change is shared Flutter code with no platform-specific path, so one platform is enough: the production web build in Chrome.
+
+- [ ] Setup:
+  - Run `flutter build web` and serve `build/web` locally.
+  - Drive it with the Playwright MCP. Chrome DevTools MCP is an acceptable equivalent.
+  - Use a 390×844 viewport, which matches the mockup's 2× PNG.
+  - Turn on Flutter web semantics and read values from the semantics nodes.
+  - Use only the normal UI: no controller JavaScript, no seeded save, no test-only hook.
+- [ ] Fresh save: deploy the two starter T1 rigs on Landing Basin pockets through the UI, then wait until the cargo gauge shows gold.
+- [ ] **Threshold 0:** open Stockpile from the fifth navigation hex. Assert one Gold row with keep `0`, a dashed `? +14` row, and a Sell pill whose `+X` equals the Site Deck Sell value. Tap the pill, then assert that cash rose by X and Gold's held amount is `0`.
+- [ ] **Keep N:** open the Gold row and tap `500`. Assert that the price chip shows only on that row. Wait for cargo, then assert that the Sell card shows a Gold tile and that tapping the tile shows its amount. Tap Sell, then assert that the held amount equals the whole units of the cargo shown just before the tap (the value shown can be at most one refresh old), and that no cash was paid for kept units.
+- [ ] **Persist:** reload the page, reopen Stockpile and assert the same held amount and keep `500`.
+- [ ] **Lower:** set keep to `0`, then assert that the Sell pill is enabled with `+value` for the held stock even with no cargo. Tap Sell, then assert that the held amount is `0` and the cash credited matches the pill.
+- [ ] **ALL:** set `ALL` and wait for cargo. Tap Sell, then assert that the held amount grew by the whole units and the cash moved by at most the sub-unit fraction's value.
+- [ ] **Mockup parity (frame C):**
+  - Capture the sheet at 390×844 with the Gold row open and compare it with the Linear PNG.
+  - Pass when the layout and structure match: the Sell card (box, kept tiles, gold coin pill at the right), the `HELD` and `KEEP` headers with the box icon, rows with icon, name, held amount, bar and a cyan KEEP pill, the open row with the price chip and the `− 0 500 1K 5K ALL +` editor, the dashed `? +N` row, and the five-hex navigation with the box selected.
+  - These are not requirements: element tiles (today's icons are used), the Lunar Lander card (HPA-968), the resource count and the exact numbers.
+- [ ] **Small and landscape:** capture screenshots at 360×640 and 874×402. Assert no overflow stripes, that every row is reachable by scrolling, and that the editor is fully visible on the open row.
+- [ ] Record pass or fail and attach the screenshots to the PR or Linear. Do not commit screenshots.
+- [ ] The automated tests cover these cases, so the browser does not repeat them: the exact floor arithmetic, cross-planet keep order, Relaunch, old-save reset, invalid saves, the busy guard and reduced motion. There are no human acceptance steps.
+
+## Done when
+
+Every Linear acceptance criterion is met by the automated tests and the MCP run above, all gates pass, and the journey file is unchanged and passes with its frozen numbers. The diff touches only the content price, `MiningSave` and the repository, the new stockpile file, the controller, the sale affordance and its callers, the sheet, navigation and the shell, tests, the navigation goldens and `CLAUDE.md`/docs. There is no spending, migration, cap, per-body stock or economy change, and this is one PR.
