@@ -2,11 +2,13 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:horologium/game/resources/resource_type.dart';
 import 'package:horologium/game/serial_task_queue.dart';
 import 'package:horologium/mining/mining_amount.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/mining_state.dart';
+import 'package:horologium/mining/mining_stockpile.dart';
 import 'package:horologium/mining/site_mining_layout.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 import 'package:shared_preferences_platform_interface/types.dart';
@@ -224,11 +226,12 @@ class MiningSaveRepository {
       'docks',
       'sites',
       'relaunchCount',
+      'stockpile',
     })) {
       throw const FormatException(
         'root keys must be exactly '
         'cash, lastAccruedAtUtc, technology, unlockedPlanetIds, '
-        'activePlanetId, docks, sites, relaunchCount',
+        'activePlanetId, docks, sites, relaunchCount, stockpile',
       );
     }
 
@@ -260,6 +263,10 @@ class MiningSaveRepository {
     final activePlanetId = _decodePlanetId(raw['activePlanetId']);
     final docks = _decodeDocks(raw['docks']);
     final sites = _decodeSites(raw['sites'], technology, unlockedPlanetIds);
+    final stockpile = _decodeStockpile(
+      raw['stockpile'],
+      discoveredResources(content, sites),
+    );
     _validateInvariants(
       activePlanetId: activePlanetId,
       unlockedPlanetIds: unlockedPlanetIds,
@@ -277,6 +284,8 @@ class MiningSaveRepository {
       docks: docks,
       sites: sites,
       relaunchCount: relaunchCount,
+      stock: stockpile.stock,
+      keep: stockpile.keep,
     );
   }
 
@@ -376,6 +385,57 @@ class MiningSaveRepository {
       });
     }
     return docks;
+  }
+
+  ({Map<ResourceType, int> stock, Map<ResourceType, int?> keep})
+  _decodeStockpile(Object? raw, Iterable<ResourceType> discovered) {
+    if (raw is! Map<String, Object?>) {
+      throw const FormatException('stockpile must be an object');
+    }
+    final expectedKeys = ResourceType.values
+        .map((resource) => resource.name)
+        .toSet();
+    if (!hasExactKeys(raw, expectedKeys)) {
+      throw const FormatException(
+        'stockpile keys must be exactly the authored resource set',
+      );
+    }
+    final discoveredSet = discovered.toSet();
+    final stock = <ResourceType, int>{};
+    final keep = <ResourceType, int?>{};
+    for (final resource in ResourceType.values) {
+      final entryRaw = raw[resource.name];
+      if (entryRaw is! Map<String, Object?>) {
+        throw FormatException('stockpile ${resource.name} must be an object');
+      }
+      if (!hasExactKeys(entryRaw, const {'held', 'keep'})) {
+        throw FormatException(
+          'stockpile ${resource.name} keys must be exactly held, keep',
+        );
+      }
+      final held = entryRaw['held'];
+      if (held is! int || held < 0) {
+        throw FormatException(
+          'stockpile ${resource.name} held must be a non-negative integer',
+        );
+      }
+      final keepRaw = entryRaw['keep'];
+      if (keepRaw != null && (keepRaw is! int || keepRaw < 0)) {
+        throw FormatException(
+          'stockpile ${resource.name} keep must be null or a non-negative '
+          'integer',
+        );
+      }
+      if (!discoveredSet.contains(resource) && (held != 0 || keepRaw != 0)) {
+        throw FormatException(
+          'undiscovered resource ${resource.name} must have empty stock and '
+          'keep 0',
+        );
+      }
+      stock[resource] = held;
+      keep[resource] = keepRaw as int?;
+    }
+    return (stock: stock, keep: keep);
   }
 
   Map<MiningSiteId, SiteProgress> _decodeSites(
