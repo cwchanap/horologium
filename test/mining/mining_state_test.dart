@@ -694,12 +694,13 @@ void main() {
       },
     );
 
+    int saleAcrossUnlocked(MiningSave save) => MiningPlanetId.values
+        .where(save.unlockedPlanetIds.contains)
+        .fold(0, (total, planet) => total + save.saleValue(content, planet));
+
     expect(state.storedCargoAcrossUnlockedPlanets(content), 0.625);
-    expect(state.saleValueAcrossUnlockedPlanets(content), 2);
-    expect(
-      state.copyWith(relaunchCount: 2).saleValueAcrossUnlockedPlanets(content),
-      6,
-    );
+    expect(saleAcrossUnlocked(state), 2);
+    expect(saleAcrossUnlocked(state.copyWith(relaunchCount: 2)), 6);
   });
 
   test('spawnTier reads T1 on fresh state for every planet', () {

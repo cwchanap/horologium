@@ -11,6 +11,8 @@ import 'package:horologium/mining/mining_simulation.dart';
 import 'package:horologium/mining/mining_state.dart';
 import 'package:horologium/mining/presentation/offline_return_sheet.dart';
 import 'package:horologium/mining/presentation/mining_visuals.dart';
+import 'package:horologium/mining/mining_stockpile.dart';
+import 'package:horologium/mining/site_deck_view.dart';
 
 final _now = DateTime.utc(2026, 8, 26, 12);
 
@@ -25,11 +27,15 @@ MiningSave _state({
   int relaunchCount = 0,
   Set<MiningPlanetId>? unlockedPlanets,
   Map<MiningSiteId, SiteProgress>? sites,
+  Map<ResourceType, int>? stock,
+  Map<ResourceType, int?>? keep,
 }) {
   final base = MiningSave.initial(nowUtc: _now, relaunchCount: relaunchCount);
   return base.copyWith(
     unlockedPlanetIds: unlockedPlanets,
     sites: sites == null ? null : {...base.sites, ...sites},
+    stock: stock == null ? null : {...base.stock, ...stock},
+    keep: keep == null ? null : {...base.keep, ...keep},
   );
 }
 
@@ -836,6 +842,217 @@ void main() {
     );
   });
 
+  testWidgets('SELL ALL names the kept resource and value from the plan', (
+    tester,
+  ) async {
+    final content = MiningContentRegistry.stellarMining();
+    const summary = OfflineProductionSummary(
+      elapsedAway: Duration(hours: 1),
+      elapsedUsed: Duration(hours: 1),
+      produced: {ResourceType.coal: 12},
+      productionByPlanet: {
+        MiningPlanetId.homeworld: {ResourceType.coal: 12},
+      },
+      fullSites: {},
+      wasOfflineCapped: false,
+    );
+    final state = _state(
+      sites: {MiningSiteId.carbonRidge: _site(stored: 22)},
+      keep: {ResourceType.coal: 12},
+    );
+    final plan = MiningSalePlan.of(content, state);
+    final sale = MiningSaleAffordance.from(isBusy: false, plan: plan);
+
+    expect(plan.kept, {ResourceType.coal: 12});
+    expect(plan.revenue, 30);
+    expect(sale.label, 'Sell for 30 cash, keep 12 Coal.');
+
+    await tester.pumpWidget(
+      _app(
+        Scaffold(
+          body: OfflineReturnSheet(
+            summary: summary,
+            content: content,
+            state: state,
+            onSellCargo: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(
+      find.text('SELL ALL · +${formatMiningCash(sale.projectedValue)}'),
+      findsOneWidget,
+    );
+    expect(find.bySemanticsLabel(sale.label), findsOneWidget);
+  });
+
+  testWidgets('a display refresh updates the live Sell footer but not report', (
+    tester,
+  ) async {
+    final content = MiningContentRegistry.stellarMining();
+    const summary = OfflineProductionSummary(
+      elapsedAway: Duration(hours: 1),
+      elapsedUsed: Duration(hours: 1),
+      produced: {ResourceType.gold: 5},
+      productionByPlanet: {
+        MiningPlanetId.homeworld: {ResourceType.gold: 5},
+      },
+      fullSites: {},
+      wasOfflineCapped: false,
+    );
+    final opening = _state(
+      sites: {MiningSiteId.landingBasin: _site(stored: 10)},
+      keep: {ResourceType.gold: 10},
+    );
+    final live = ValueNotifier<MiningSave>(opening);
+    addTearDown(live.dispose);
+
+    await tester.pumpWidget(
+      _app(
+        Scaffold(
+          body: OfflineReturnSheet(
+            summary: summary,
+            content: content,
+            state: opening,
+            liveState: live,
+            onSellCargo: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(
+      tester
+          .widget<Text>(find.byKey(const Key('offline-return-sale-homeworld')))
+          .data,
+      '40',
+    );
+    expect(find.text('SELL ALL · +0'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel('Sell for 0 cash, keep 10 Gold.'),
+      findsOneWidget,
+    );
+
+    live.value = live.value.copyWith(
+      sites: {
+        ...live.value.sites,
+        MiningSiteId.landingBasin: _site(stored: 20),
+      },
+    );
+    await tester.pump();
+
+    // The report stays anchored to the opening state; only the footer moves.
+    expect(
+      tester
+          .widget<Text>(find.byKey(const Key('offline-return-sale-homeworld')))
+          .data,
+      '40',
+    );
+    expect(find.text('SELL ALL · +40'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel('Sell for 40 cash, keep 10 Gold.'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('an empty return disables Sell without selling or dismissing', (
+    tester,
+  ) async {
+    final content = MiningContentRegistry.stellarMining();
+    const summary = OfflineProductionSummary(
+      elapsedAway: Duration(hours: 1),
+      elapsedUsed: Duration(hours: 1),
+      produced: {},
+      productionByPlanet: {},
+      fullSites: {},
+      wasOfflineCapped: false,
+    );
+    var sales = 0;
+
+    await tester.pumpWidget(
+      _app(
+        Builder(
+          builder: (context) => Scaffold(
+            body: OutlinedButton(
+              key: const Key('open-return'),
+              onPressed: () => showModalBottomSheet<void>(
+                context: context,
+                isScrollControlled: true,
+                builder: (_) => OfflineReturnSheet(
+                  summary: summary,
+                  content: content,
+                  state: _state(),
+                  onSellCargo: () => sales++,
+                ),
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(const Key('open-return')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.byKey(const Key('offline-return-sheet')), findsOneWidget);
+    final button = find.byKey(const Key('offline-return-sell-all'));
+    expect(tester.widget<OutlinedButton>(button).onPressed, isNull);
+    expect(find.bySemanticsLabel('No cargo to sell.'), findsOneWidget);
+
+    await tester.tap(button, warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(sales, 0);
+    expect(find.byKey(const Key('offline-return-sheet')), findsOneWidget);
+  });
+
+  testWidgets('zero cargo with excess stock keeps Sell enabled', (
+    tester,
+  ) async {
+    final content = MiningContentRegistry.stellarMining();
+    const summary = OfflineProductionSummary(
+      elapsedAway: Duration(hours: 1),
+      elapsedUsed: Duration(hours: 1),
+      produced: {},
+      productionByPlanet: {},
+      fullSites: {},
+      wasOfflineCapped: false,
+    );
+    final state = _state(
+      stock: {ResourceType.gold: 300},
+      keep: {ResourceType.gold: 0},
+    );
+    var sales = 0;
+
+    await tester.pumpWidget(
+      _app(
+        Scaffold(
+          body: OfflineReturnSheet(
+            summary: summary,
+            content: content,
+            state: state,
+            onSellCargo: () => sales++,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final button = find.byKey(const Key('offline-return-sell-all'));
+    expect(tester.widget<OutlinedButton>(button).onPressed, isNotNull);
+    expect(find.text('SELL ALL · +1,200'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel('Sell for 1,200 cash, 300 Gold from stock.'),
+      findsOneWidget,
+    );
+    await tester.tap(button);
+    await tester.pump();
+    expect(sales, 1);
+  });
+
   testWidgets('SELL ALL pops the sheet before invoking the sale once', (
     tester,
   ) async {
@@ -1160,7 +1377,9 @@ void main() {
                     builder: (_) => OfflineReturnSheet(
                       summary: _fivePlanetSummary,
                       content: MiningContentRegistry.stellarMining(),
-                      state: _state(),
+                      state: _state(
+                        sites: {MiningSiteId.landingBasin: _site(stored: 10)},
+                      ),
                       onSellCargo: () => sales++,
                     ),
                   ),

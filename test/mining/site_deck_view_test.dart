@@ -1,7 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:horologium/game/resources/resource_type.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/mining_state.dart';
+import 'package:horologium/mining/mining_stockpile.dart';
 import 'package:horologium/mining/site_deck_view.dart';
 
 import '../support/mining_content_fixtures.dart';
@@ -25,12 +27,16 @@ MiningSave stateWith({
   Map<MiningSiteId, SiteProgress>? sites,
   Set<MiningPlanetId>? unlockedPlanetIds,
   MiningPlanetId? activePlanetId,
+  Map<ResourceType, int>? stock,
+  Map<ResourceType, int?>? keep,
 }) {
   final initial = MiningSave.initial(nowUtc: DateTime.utc(2026, 8, 26));
   return initial.copyWith(
     unlockedPlanetIds: unlockedPlanetIds,
     activePlanetId: activePlanetId,
     sites: sites == null ? null : {...initial.sites, ...sites},
+    stock: stock == null ? null : {...initial.stock, ...stock},
+    keep: keep == null ? null : {...initial.keep, ...keep},
   );
 }
 
@@ -594,11 +600,36 @@ void main() {
   });
 
   group('MiningSaleAffordance', () {
+    MiningSalePlan planFor({
+      double gold = 0,
+      double coal = 0,
+      int goldStock = 0,
+      int coalStock = 0,
+      Map<ResourceType, int?> keep = const {},
+    }) => MiningSalePlan.of(
+      content,
+      stateWith(
+        sites: {
+          MiningSiteId.landingBasin: progress(
+            unlocked: true,
+            commissioned: true,
+            storedAmount: gold,
+          ),
+          MiningSiteId.carbonRidge: progress(
+            unlocked: true,
+            commissioned: true,
+            storedAmount: coal,
+          ),
+        },
+        stock: {ResourceType.gold: goldStock, ResourceType.coal: coalStock},
+        keep: keep,
+      ),
+    );
+
     test('disables sale with busy copy while an action is in flight', () {
       final sale = MiningSaleAffordance.from(
         isBusy: true,
-        cargo: 10,
-        projectedValue: 40,
+        plan: planFor(gold: 10),
       );
 
       expect(sale.canSell, isFalse);
@@ -609,8 +640,7 @@ void main() {
     test('enables sale with the projected cash copy', () {
       final sale = MiningSaleAffordance.from(
         isBusy: false,
-        cargo: 10,
-        projectedValue: 40,
+        plan: planFor(gold: 10),
       );
 
       expect(sale.canSell, isTrue);
@@ -621,8 +651,7 @@ void main() {
     test('sells cargo whose projected value floors to zero cash', () {
       final sale = MiningSaleAffordance.from(
         isBusy: false,
-        cargo: 0.1,
-        projectedValue: 0,
+        plan: planFor(gold: 0.1),
       );
 
       expect(sale.canSell, isTrue);
@@ -631,15 +660,71 @@ void main() {
     });
 
     test('disables sale with empty copy when there is no cargo', () {
-      final sale = MiningSaleAffordance.from(
-        isBusy: false,
-        cargo: 0,
-        projectedValue: 0,
-      );
+      final sale = MiningSaleAffordance.from(isBusy: false, plan: planFor());
 
       expect(sale.canSell, isFalse);
       expect(sale.projectedValue, 0);
       expect(sale.label, 'No cargo to sell.');
+    });
+
+    test('enables a stock-only sale with zero cargo', () {
+      final plan = planFor(goldStock: 10);
+      final sale = MiningSaleAffordance.from(isBusy: false, plan: plan);
+
+      expect(plan.isEmpty, isFalse);
+      expect(sale.canSell, isTrue);
+      expect(sale.projectedValue, 40);
+      expect(sale.kept, isEmpty);
+      expect(sale.soldFromStock, {ResourceType.gold: 10});
+      expect(sale.label, 'Sell for 40 cash, 10 Gold from stock.');
+    });
+
+    test('labels an ordinary sale with the unchanged copy', () {
+      final sale = MiningSaleAffordance.from(
+        isBusy: false,
+        plan: planFor(gold: 10),
+      );
+
+      expect(sale.label, 'Sell all cargo for 40 cash.');
+    });
+
+    test('labels a stock-only sale with the sold resources', () {
+      final sale = MiningSaleAffordance.from(
+        isBusy: false,
+        plan: planFor(goldStock: 300),
+      );
+
+      expect(sale.label, 'Sell for 1,200 cash, 300 Gold from stock.');
+    });
+
+    test('labels a keep-only sale with the kept resources', () {
+      final sale = MiningSaleAffordance.from(
+        isBusy: false,
+        plan: planFor(coal: 22, keep: {ResourceType.coal: 12}),
+      );
+
+      expect(sale.projectedValue, 30);
+      expect(sale.kept, {ResourceType.coal: 12});
+      expect(sale.label, 'Sell for 30 cash, keep 12 Coal.');
+    });
+
+    test('labels a mixed sale with stock before kept resources', () {
+      final sale = MiningSaleAffordance.from(
+        isBusy: false,
+        plan: planFor(
+          gold: 12,
+          coalStock: 300,
+          keep: {ResourceType.gold: 12, ResourceType.coal: 0},
+        ),
+      );
+
+      expect(sale.projectedValue, 900);
+      expect(sale.soldFromStock, {ResourceType.coal: 300});
+      expect(sale.kept, {ResourceType.gold: 12});
+      expect(
+        sale.label,
+        'Sell for 900 cash, 300 Coal from stock, keep 12 Gold.',
+      );
     });
   });
 
@@ -777,6 +862,31 @@ void main() {
         expect(view.sale.label, 'Sell all cargo for 120 cash.');
       },
     );
+
+    test('projects the keep-adjusted plan value and label', () {
+      final state = stateWith(
+        sites: {
+          MiningSiteId.landingBasin: progress(
+            unlocked: true,
+            commissioned: true,
+            storedAmount: 10,
+          ),
+        },
+        keep: {ResourceType.gold: 6},
+      );
+      final plan = MiningSalePlan.of(content, state);
+      final view = SiteDeckView.from(
+        state: state,
+        content: content,
+        isBusy: false,
+      );
+
+      expect(plan.revenue, 16);
+      expect(view.sale.canSell, isTrue);
+      expect(view.sale.projectedValue, plan.revenue);
+      expect(view.sale.kept, plan.kept);
+      expect(view.sale.label, 'Sell for 16 cash, keep 6 Gold.');
+    });
   });
 
   group('maximum UTC boundary', () {

@@ -8,6 +8,7 @@ import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:horologium/game/audio_manager.dart';
+import 'package:horologium/game/resources/resource_type.dart';
 import 'package:horologium/game/storage_alerts.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_controller.dart';
@@ -3096,6 +3097,44 @@ void main() {
     expect(state.sites[MiningSiteId.landingBasin]!.storedAmount, 0);
     expect(state.sites[MiningSiteId.frozenBasin]!.storedAmount, 0);
     expect(find.text('Sold 3,640 cash.'), findsOneWidget);
+    expect(
+      effects.playedAssets.where((path) => path == 'audio/sale.wav'),
+      hasLength(1),
+    );
+  });
+
+  testWidgets('a zero-revenue sale that only keeps reports kept in stockpile', (
+    tester,
+  ) async {
+    final repository = CountingMiningSaveRepository();
+    final seeded = deployedLandingState(_start, cargo: 1);
+    await repository.save(
+      seeded.copyWith(keep: {...seeded.keep, ResourceType.gold: 1}),
+    );
+    final effects = FakeBackgroundMusicPlayer();
+    final audio = AudioManager(
+      backgroundMusicPlayer: FakeBackgroundMusicPlayer(),
+      soundEffectPlayer: effects,
+    );
+    addTearDown(audio.dispose);
+    await pumpShell(tester, repository: repository, audioManager: audio);
+
+    final sell = find.byKey(const Key('site-deck-sell'));
+    expect(sell, findsOneWidget);
+    expect(tester.widget<OutlinedButton>(sell).onPressed, isNotNull);
+    expect(
+      find.bySemanticsLabel('Sell for 0 cash, keep 1 Gold.'),
+      findsOneWidget,
+    );
+
+    await tester.tap(sell);
+    await tester.pump(const Duration(milliseconds: 300));
+
+    final state = shellHandles(tester).controller.state;
+    expect(state.cash, 100);
+    expect(state.sites[MiningSiteId.landingBasin]!.storedAmount, 0);
+    expect(state.stock[ResourceType.gold], 1);
+    expect(find.text('Kept in stockpile.'), findsOneWidget);
     expect(
       effects.playedAssets.where((path) => path == 'audio/sale.wav'),
       hasLength(1),
@@ -6672,6 +6711,28 @@ void main() {
         findsOneWidget,
       );
       expect(shellHandles(tester).controller.state.cash, 250);
+    });
+
+    testWidgets('kept cargo does not count toward sell-would-afford', (
+      tester,
+    ) async {
+      final repository = CountingMiningSaveRepository();
+      final base = deployedLandingState(_start).copyWith(cash: 220);
+      await repository.save(
+        base.copyWith(keep: {...base.keep, ResourceType.gold: 7}),
+      );
+      final clock = TestClock(_start);
+      await pumpShell(tester, repository: repository, clock: clock);
+
+      // 60 s produces 7.5 Gold (30 cash), which with 220 cash would cover the
+      // 250 Carbon Ridge unlock. Keeping 7 Gold sells only 0.5 Gold (2 cash),
+      // so the kept-adjusted sale value cannot afford it.
+      await pumpMiningTick(tester, clock, elapsed: const Duration(seconds: 60));
+      expect(_inGoalStrip(find.text('Sell cargo to afford it.')), findsNothing);
+      expect(
+        _inGoalStrip(find.text('Unlock it on its site card.')),
+        findsOneWidget,
+      );
     });
   });
 

@@ -1,9 +1,11 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:horologium/game/resources/resource_type.dart';
 import 'package:horologium/mining/mine_site_view.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/mining_state.dart';
+import 'package:horologium/mining/mining_stockpile.dart';
 import 'package:horologium/mining/site_mining_layout.dart';
 
 import '../support/mining_grid_fixtures.dart';
@@ -76,6 +78,8 @@ MiningSave stateWith({
   SiteProgress? landing,
   SiteProgress? carbon,
   SiteProgress? frozen,
+  Map<ResourceType, int>? stock,
+  Map<ResourceType, int?>? keep,
 }) {
   final initial = MiningSave.initial(nowUtc: DateTime.utc(2026, 8, 26));
   return initial.copyWith(
@@ -85,6 +89,8 @@ MiningSave stateWith({
       if (carbon != null) MiningSiteId.carbonRidge: carbon,
       if (frozen != null) MiningSiteId.frozenBasin: frozen,
     },
+    stock: stock == null ? null : {...initial.stock, ...stock},
+    keep: keep == null ? null : {...initial.keep, ...keep},
   );
 }
 
@@ -264,6 +270,21 @@ void main() {
     expect(view.canSell, isTrue);
     expect(view.sale.projectedValue, 120);
     expect(view.sale.label, 'Sell all cargo for 120 cash.');
+  });
+
+  test('projects the keep-adjusted plan value and label', () {
+    final state = stateWith(
+      landing: progress(commissioned: true, storedAmount: 10),
+      keep: {ResourceType.gold: 6},
+    );
+    final plan = MiningSalePlan.of(content, state);
+    final view = viewFor(state);
+
+    expect(plan.revenue, 16);
+    expect(view.canSell, isTrue);
+    expect(view.sale.projectedValue, plan.revenue);
+    expect(view.sale.kept, plan.kept);
+    expect(view.sale.label, 'Sell for 16 cash, keep 6 Gold.');
   });
 
   test('does not expose sale while the shell is busy', () {
