@@ -10,6 +10,7 @@ import 'package:horologium/mining/mining_controller.dart';
 import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/mining_save_repository.dart';
 import 'package:horologium/mining/mining_state.dart';
+import 'package:horologium/mining/mining_stockpile.dart';
 import 'package:horologium/mining/site_mining_layout.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
@@ -2646,6 +2647,412 @@ void main() {
     );
   });
 
+  group('stockpile sales and keep thresholds', () {
+    Map<ResourceType, int> stockMap(Map<ResourceType, int> values) => {
+      for (final resource in ResourceType.values)
+        resource: values[resource] ?? 0,
+    };
+
+    Map<ResourceType, int?> keepMap(Map<ResourceType, int?> values) => {
+      for (final resource in ResourceType.values)
+        resource: values.containsKey(resource) ? values[resource] : 0,
+    };
+
+    Future<MiningController> reloadController() async {
+      final reloaded = MiningController(
+        content: _content,
+        repository: MiningSaveRepository(),
+        nowUtc: clock.call,
+      );
+      await reloaded.initialize();
+      expect(reloaded.recoveredFromInvalidSave, isFalse);
+      return reloaded;
+    }
+
+    test('keep 0 credits exactly the sum of per-planet saleValue', () async {
+      final repository = CountingMiningSaveRepository();
+      final seed = seededSave(
+        clock.now,
+        cash: 1000,
+        technology: const TechnologyLevels(surveying: 5),
+        unlockedPlanets: const {
+          MiningPlanetId.homeworld,
+          MiningPlanetId.lunarFrontier,
+        },
+        sites: sitesFor(
+          landing: site(
+            unlocked: true,
+            commissioned: true,
+            storedAmount: 2.7,
+            rigs: placements(n1: RigTier.t1),
+          ),
+          frozen: site(
+            unlocked: true,
+            commissioned: true,
+            storedAmount: 1.4,
+            rigs: siteRig(frozenCell, RigTier.t1),
+          ),
+        ),
+      ).copyWith(relaunchCount: 1);
+      final controller = await controllerOver(repository, seed: seed);
+      final before = controller.state;
+      final expectedRevenue =
+          before.saleValue(_content, MiningPlanetId.homeworld) +
+          before.saleValue(_content, MiningPlanetId.lunarFrontier);
+      expect(expectedRevenue, 28);
+      final savesBefore = repository.saveCount;
+
+      final result = await controller.sellAllCargo();
+
+      expect(result.isSuccess, isTrue);
+      expect(result.revenue, expectedRevenue);
+      expect(result.kept, isEmpty);
+      expect(result.sold, {ResourceType.gold: 2.7, ResourceType.waterIce: 1.4});
+      expect(controller.state.cash, 1000 + expectedRevenue);
+      expect(controller.state.stock, stockMap(const {}));
+      expect(repository.saveCount, savesBefore + 1);
+      final reloaded = await reloadController();
+      expect(reloaded.state.cash, 1028);
+      expect(reloaded.state.stock, stockMap(const {}));
+      expect(reloaded.state.keep, keepMap(const {}));
+      expect(reloaded.state.sites[MiningSiteId.landingBasin]!.storedAmount, 0);
+      expect(reloaded.state.sites[MiningSiteId.frozenBasin]!.storedAmount, 0);
+    });
+
+    test('the stock floor pools excess resources into one total', () async {
+      final repository = CountingMiningSaveRepository();
+      final seed =
+          seededSave(
+            clock.now,
+            cash: 1000,
+            sites: sitesFor(
+              landing: site(unlocked: true),
+              carbon: site(unlocked: true),
+              granite: site(unlocked: true),
+            ),
+          ).copyWith(
+            relaunchCount: 1,
+            stock: stockMap(const {
+              ResourceType.coal: 2,
+              ResourceType.stone: 2,
+            }),
+            keep: keepMap(const {ResourceType.coal: 1, ResourceType.stone: 1}),
+          );
+      final controller = await controllerOver(repository, seed: seed);
+      final plan = MiningSalePlan.of(_content, controller.state);
+      expect(plan.revenue, 12);
+      expect(plan.soldFromStock, {ResourceType.coal: 1, ResourceType.stone: 1});
+      expect(plan.kept, isEmpty);
+      final savesBefore = repository.saveCount;
+
+      final result = await controller.sellAllCargo();
+
+      expect(result.isSuccess, isTrue);
+      expect(result.revenue, plan.revenue);
+      expect(result.sold, {ResourceType.coal: 1, ResourceType.stone: 1});
+      expect(result.kept, isEmpty);
+      expect(controller.state.cash, 1000 + plan.revenue);
+      expect(controller.state.stock[ResourceType.coal], 1);
+      expect(controller.state.stock[ResourceType.stone], 1);
+      expect(repository.saveCount, savesBefore + 1);
+      final reloaded = await reloadController();
+      expect(reloaded.state.cash, 1012);
+      expect(reloaded.state.stock[ResourceType.coal], 1);
+      expect(reloaded.state.stock[ResourceType.stone], 1);
+      expect(reloaded.state.keep[ResourceType.coal], 1);
+      expect(reloaded.state.keep[ResourceType.stone], 1);
+    });
+
+    test('the stock floor is separate from the cargo floors', () async {
+      final repository = CountingMiningSaveRepository();
+      final seed =
+          seededSave(
+            clock.now,
+            cash: 1000,
+            sites: sitesFor(
+              landing: site(
+                unlocked: true,
+                commissioned: true,
+                storedAmount: 0.125,
+                rigs: placements(n1: RigTier.t1),
+              ),
+              carbon: site(unlocked: true),
+            ),
+          ).copyWith(
+            relaunchCount: 1,
+            stock: stockMap(const {ResourceType.coal: 2}),
+            keep: keepMap(const {ResourceType.coal: 1}),
+          );
+      final controller = await controllerOver(repository, seed: seed);
+      final plan = MiningSalePlan.of(_content, controller.state);
+      expect(plan.revenue, 4);
+      expect(plan.soldFromStock, {ResourceType.coal: 1});
+      expect(plan.kept, isEmpty);
+      final savesBefore = repository.saveCount;
+
+      final result = await controller.sellAllCargo();
+
+      expect(result.isSuccess, isTrue);
+      expect(result.revenue, plan.revenue);
+      expect(controller.state.cash, 1000 + plan.revenue);
+      expect(controller.state.stock[ResourceType.coal], 1);
+      expect(repository.saveCount, savesBefore + 1);
+      final reloaded = await reloadController();
+      expect(reloaded.state.cash, 1004);
+      expect(reloaded.state.stock[ResourceType.coal], 1);
+      expect(reloaded.state.sites[MiningSiteId.landingBasin]!.storedAmount, 0);
+    });
+
+    test(
+      'the preview plan equals the sale result at the same instant',
+      () async {
+        final seed = deployedLandingBasinState(
+          clock.now,
+        ).copyWith(cash: 1000, keep: keepMap(const {ResourceType.gold: 5}));
+        final controller = await controllerOver(
+          CountingMiningSaveRepository(),
+          seed: seed,
+        );
+        clock.now = clock.now.add(const Duration(seconds: 50));
+        controller.refresh();
+        final preview = MiningSalePlan.of(_content, controller.state);
+        expect(preview.kept, {ResourceType.gold: 5});
+        expect(preview.stockAfter[ResourceType.gold], 5);
+        expect(preview.revenue, 5);
+
+        final result = await controller.sellAllCargo();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.revenue, preview.revenue);
+        expect(result.kept, preview.kept);
+        expect(result.sold, preview.sold);
+        expect(controller.state.cash, 1000 + preview.revenue);
+        expect(controller.state.stock[ResourceType.gold], 5);
+        final reloaded = await reloadController();
+        expect(reloaded.state.cash, 1005);
+        expect(reloaded.state.stock[ResourceType.gold], 5);
+      },
+    );
+
+    test(
+      'the tap-time plan wins when accrual crosses a keep boundary',
+      () async {
+        final repository = CountingMiningSaveRepository();
+        final seed = seededSave(
+          clock.now,
+          cash: 1000,
+          sites: sitesFor(
+            landing: site(
+              unlocked: true,
+              commissioned: true,
+              storedAmount: 0.95,
+              rigs: placements(n1: RigTier.t1),
+            ),
+          ),
+        ).copyWith(keep: keepMap(const {ResourceType.gold: 500}));
+        final controller = await controllerOver(repository, seed: seed);
+        controller.refresh();
+        final published = controller.state;
+        expect(published.sites[MiningSiteId.landingBasin]!.storedAmount, 0.95);
+        expect(published.stock[ResourceType.gold], 0);
+        final preview = MiningSalePlan.of(_content, published);
+        expect(preview.kept, isEmpty);
+        expect(preview.revenue, 3);
+
+        clock.now = clock.now.add(const Duration(seconds: 1));
+        final result = await controller.sellAllCargo();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.kept, {ResourceType.gold: 1});
+        expect(result.sold, {ResourceType.gold: 0.075});
+        expect(result.revenue, lessThan(preview.revenue));
+        expect(controller.state.cash, 1000 + result.revenue!);
+        expect(controller.state.stock[ResourceType.gold], 1);
+        final reloaded = await reloadController();
+        expect(reloaded.state.cash, controller.state.cash);
+        expect(reloaded.state.stock[ResourceType.gold], 1);
+        expect(reloaded.state.keep[ResourceType.gold], 500);
+      },
+    );
+
+    test(
+      'setting keep N moves units into stock and survives a reload',
+      () async {
+        final repository = CountingMiningSaveRepository();
+        final controller = await controllerOver(
+          repository,
+          seed: seededSave(
+            clock.now,
+            cash: 1000,
+            sites: sitesFor(
+              landing: site(
+                unlocked: true,
+                commissioned: true,
+                storedAmount: 12.5,
+                rigs: placements(n1: RigTier.t1),
+              ),
+            ),
+          ),
+        );
+        final savesBefore = repository.saveCount;
+
+        final edited = await controller.setKeepThreshold(ResourceType.gold, 5);
+
+        expect(edited.isSuccess, isTrue);
+        expect(controller.state.keep[ResourceType.gold], 5);
+        expect(repository.saveCount, savesBefore + 1);
+        final result = await controller.sellAllCargo();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.revenue, 30);
+        expect(result.kept, {ResourceType.gold: 5});
+        expect(result.sold, {ResourceType.gold: 7.5});
+        expect(controller.state.cash, 1030);
+        expect(controller.state.stock[ResourceType.gold], 5);
+        expect(repository.saveCount, savesBefore + 2);
+        final reloaded = await reloadController();
+        expect(reloaded.state.cash, 1030);
+        expect(reloaded.state.stock[ResourceType.gold], 5);
+        expect(reloaded.state.keep[ResourceType.gold], 5);
+        expect(
+          reloaded.state.sites[MiningSiteId.landingBasin]!.storedAmount,
+          0,
+        );
+      },
+    );
+
+    test('lowering keep then selling sells the excess stock', () async {
+      final repository = CountingMiningSaveRepository();
+      final seed = seededSave(clock.now, cash: 1000).copyWith(
+        stock: stockMap(const {ResourceType.gold: 8}),
+        keep: keepMap(const {ResourceType.gold: 10}),
+      );
+      final controller = await controllerOver(repository, seed: seed);
+      final savesBefore = repository.saveCount;
+
+      final edited = await controller.setKeepThreshold(ResourceType.gold, 3);
+
+      expect(edited.isSuccess, isTrue);
+      expect(controller.state.keep[ResourceType.gold], 3);
+      expect(controller.state.stock[ResourceType.gold], 8);
+      final result = await controller.sellAllCargo();
+
+      expect(result.isSuccess, isTrue);
+      expect(result.revenue, 20);
+      expect(result.kept, isEmpty);
+      expect(result.sold, {ResourceType.gold: 5});
+      expect(controller.state.cash, 1020);
+      expect(controller.state.stock[ResourceType.gold], 3);
+      expect(repository.saveCount, savesBefore + 2);
+      final reloaded = await reloadController();
+      expect(reloaded.state.cash, 1020);
+      expect(reloaded.state.stock[ResourceType.gold], 3);
+      expect(reloaded.state.keep[ResourceType.gold], 3);
+    });
+
+    test('ALL keeps every whole unit and sells only the fraction', () async {
+      final repository = CountingMiningSaveRepository();
+      final controller = await controllerOver(
+        repository,
+        seed: seededSave(
+          clock.now,
+          cash: 1000,
+          sites: sitesFor(
+            landing: site(
+              unlocked: true,
+              commissioned: true,
+              storedAmount: 12.5,
+              rigs: placements(n1: RigTier.t1),
+            ),
+          ),
+        ),
+      );
+
+      final edited = await controller.setKeepThreshold(ResourceType.gold, null);
+
+      expect(edited.isSuccess, isTrue);
+      expect(controller.state.keep[ResourceType.gold], isNull);
+      final result = await controller.sellAllCargo();
+
+      expect(result.isSuccess, isTrue);
+      expect(result.revenue, 2);
+      expect(result.kept, {ResourceType.gold: 12});
+      expect(result.sold, {ResourceType.gold: 0.5});
+      expect(controller.state.cash, 1002);
+      expect(controller.state.stock[ResourceType.gold], 12);
+      final reloaded = await reloadController();
+      expect(reloaded.state.cash, 1002);
+      expect(reloaded.state.stock[ResourceType.gold], 12);
+      expect(reloaded.state.keep[ResourceType.gold], isNull);
+    });
+
+    test(
+      'undiscovered resources and negative keep are rejected without saving',
+      () async {
+        final repository = CountingMiningSaveRepository();
+        final controller = await controllerOver(
+          repository,
+          seed: seededSave(clock.now),
+        );
+        final before = controller.state.toJson();
+        final savesBefore = repository.saveCount;
+
+        final undiscovered = await controller.setKeepThreshold(
+          ResourceType.coal,
+          5,
+        );
+        expect(undiscovered.isSuccess, isFalse);
+        expect(undiscovered.message, 'Resource not discovered.');
+        final negative = await controller.setKeepThreshold(
+          ResourceType.gold,
+          -1,
+        );
+        expect(negative.isSuccess, isFalse);
+        expect(negative.message, 'Keep must be zero or more.');
+
+        expect(controller.state.toJson(), before);
+        expect(repository.saveCount, savesBefore);
+      },
+    );
+
+    test('a sale that keeps everything succeeds with revenue 0', () async {
+      final repository = CountingMiningSaveRepository();
+      final seed = seededSave(
+        clock.now,
+        cash: 1000,
+        sites: sitesFor(
+          landing: site(
+            unlocked: true,
+            commissioned: true,
+            storedAmount: 5,
+            rigs: placements(n1: RigTier.t1),
+          ),
+        ),
+      ).copyWith(keep: keepMap(const {ResourceType.gold: 10}));
+      final controller = await controllerOver(repository, seed: seed);
+      final savesBefore = repository.saveCount;
+
+      final result = await controller.sellAllCargo();
+
+      expect(result.isSuccess, isTrue);
+      expect(result.revenue, 0);
+      expect(result.kept, {ResourceType.gold: 5});
+      expect(result.sold, isEmpty);
+      expect(controller.state.cash, 1000);
+      expect(controller.state.stock[ResourceType.gold], 5);
+      expect(repository.saveCount, savesBefore + 1);
+      expect(
+        controller.state.sites[MiningSiteId.landingBasin]!.storedAmount,
+        0,
+      );
+      final reloaded = await reloadController();
+      expect(reloaded.state.cash, 1000);
+      expect(reloaded.state.stock[ResourceType.gold], 5);
+      expect(reloaded.state.keep[ResourceType.gold], 10);
+      expect(reloaded.state.sites[MiningSiteId.landingBasin]!.storedAmount, 0);
+    });
+  });
+
   group('mastery and save ordering', () {
     test(
       'final Mars and Ceres commissions master the planet without a reward',
@@ -2941,6 +3348,53 @@ void main() {
         MiningSave.initial(nowUtc: clock(), relaunchCount: 1),
       );
       expect(repository.saveCount, 1);
+    });
+
+    test('relaunch empties the stock and keep', () async {
+      final repository = CountingMiningSaveRepository();
+      final controller = await controllerOver(
+        repository,
+        seed: finalPlanetMasteredState().copyWith(
+          stock: {
+            for (final resource in ResourceType.values)
+              resource: switch (resource) {
+                ResourceType.gold => 5,
+                ResourceType.osmium => 2,
+                _ => 0,
+              },
+          },
+          keep: {
+            for (final resource in ResourceType.values)
+              resource: switch (resource) {
+                ResourceType.gold => 3,
+                ResourceType.coal => 10,
+                ResourceType.osmium => null,
+                _ => 0,
+              },
+          },
+        ),
+      );
+
+      final result = await controller.relaunch();
+
+      expect(result.isSuccess, isTrue);
+      expect(controller.state.stock.values, everyElement(0));
+      expect(controller.state.keep.values, everyElement(0));
+      expect(
+        controller.state,
+        MiningSave.initial(nowUtc: clock.now, relaunchCount: 1),
+      );
+      final reloaded = MiningController(
+        content: _content,
+        repository: MiningSaveRepository(),
+        nowUtc: clock.call,
+      );
+      await reloaded.initialize();
+      expect(reloaded.recoveredFromInvalidSave, isFalse);
+      expect(
+        reloaded.state,
+        MiningSave.initial(nowUtc: clock.now, relaunchCount: 1),
+      );
     });
 
     test(
