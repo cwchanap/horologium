@@ -405,6 +405,17 @@ void main() {
     );
   });
 
+  test('resourceValue prices a resource directly', () {
+    expect(
+      MiningContentRegistry.resourceValue(
+        ResourceType.silica,
+        MiningAmount.integer(10),
+        1,
+      ),
+      MiningAmount.integer(825),
+    );
+  });
+
   test('formats sale multiplier with up to two trimmed decimals', () {
     expect(formatSaleMultiplier(1.0), '×1');
     expect(formatSaleMultiplier(1.5), '×1.5');
@@ -647,7 +658,10 @@ void main() {
       expect(site.unlockCost, values['unlock']);
       expect(site.baseRatePerSecond, values['rate']);
       expect(site.baseCapacity, values['capacity']);
-      expect(site.saleValuePerUnit, values['sale']);
+      expect(
+        MiningContentRegistry.saleValuePerUnit(site.resource),
+        values['sale'],
+      );
       expect(site.cavernAsset, startsWith('assets/images/mining/caverns/'));
       expect(site.depositAsset, startsWith('assets/images/mining/nodes/'));
       expect(site.cardAsset, startsWith('assets/images/mining/'));
