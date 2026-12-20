@@ -86,7 +86,6 @@ class MiningSiteDefinition {
     required this.requiredSurveyingLevel,
     required this.baseRatePerSecond,
     required this.baseCapacity,
-    required this.saleValuePerUnit,
     required this.gridWidth,
     required this.gridHeight,
     required List<MiningDepositDefinition> deposits,
@@ -110,7 +109,6 @@ class MiningSiteDefinition {
   final int requiredSurveyingLevel;
   final double baseRatePerSecond;
   final double baseCapacity;
-  final int saleValuePerUnit;
   final int gridWidth;
   final int gridHeight;
   final List<MiningDepositDefinition> deposits;
@@ -427,6 +425,26 @@ class MiningContentRegistry {
   /// Total sale multiplier after [relaunchCount] relaunches.
   static double saleMultiplier(int relaunchCount) =>
       1 + relaunchSaleBonus * relaunchCount;
+
+  /// Sale price of one unit of [resource], before the relaunch multiplier.
+  static int saleValuePerUnit(ResourceType resource) => switch (resource) {
+    ResourceType.gold => 4,
+    ResourceType.coal => 3,
+    ResourceType.stone => 5,
+    ResourceType.waterIce => 6,
+    ResourceType.titaniumOre => 12,
+    ResourceType.helium3 => 30,
+    ResourceType.ironOre => 32,
+    ResourceType.silica => 55,
+    ResourceType.cobaltOre => 110,
+    ResourceType.nickelOre => 100,
+    ResourceType.platinum => 180,
+    ResourceType.iridium => 350,
+    ResourceType.sulfur => 300,
+    ResourceType.cinnabar => 550,
+    ResourceType.osmium => 1050,
+  };
+
   static const rateMultipliers = <double>[1.0, 1.5, 2.25, 3.25, 4.5];
   static const capacityMultipliers = <double>[1.0, 1.5, 2.0, 3.0, 4.0];
   static const extractionRateMultipliers = <double>[
@@ -564,7 +582,6 @@ class MiningContentRegistry {
           requiredSurveyingLevel: 0,
           baseRatePerSecond: 0.50,
           baseCapacity: 3600,
-          saleValuePerUnit: 4,
           gridWidth: mineGridWidth,
           gridHeight: mineGridHeight,
           deposits: _bandedResourceField(),
@@ -581,7 +598,6 @@ class MiningContentRegistry {
           requiredSurveyingLevel: 0,
           baseRatePerSecond: 0.75,
           baseCapacity: 5400,
-          saleValuePerUnit: 3,
           gridWidth: mineGridWidth,
           gridHeight: mineGridHeight,
           deposits: _bandedResourceField(),
@@ -598,7 +614,6 @@ class MiningContentRegistry {
           requiredSurveyingLevel: 0,
           baseRatePerSecond: 0.60,
           baseCapacity: 4320,
-          saleValuePerUnit: 5,
           gridWidth: mineGridWidth,
           gridHeight: mineGridHeight,
           deposits: _bandedResourceField(),
@@ -629,7 +644,6 @@ class MiningContentRegistry {
           requiredSurveyingLevel: 3,
           baseRatePerSecond: 1.00,
           baseCapacity: 7200,
-          saleValuePerUnit: 6,
           gridWidth: mineGridWidth,
           gridHeight: mineGridHeight,
           deposits: _bandedResourceField(),
@@ -646,7 +660,6 @@ class MiningContentRegistry {
           requiredSurveyingLevel: 4,
           baseRatePerSecond: 0.80,
           baseCapacity: 5760,
-          saleValuePerUnit: 12,
           gridWidth: mineGridWidth,
           gridHeight: mineGridHeight,
           deposits: _bandedResourceField(),
@@ -663,7 +676,6 @@ class MiningContentRegistry {
           requiredSurveyingLevel: 5,
           baseRatePerSecond: 0.55,
           baseCapacity: 3960,
-          saleValuePerUnit: 30,
           gridWidth: mineGridWidth,
           gridHeight: mineGridHeight,
           deposits: _bandedResourceField(),
@@ -694,7 +706,6 @@ class MiningContentRegistry {
           requiredSurveyingLevel: 5,
           baseRatePerSecond: 0.75,
           baseCapacity: 5400,
-          saleValuePerUnit: 32,
           gridWidth: mineGridWidth,
           gridHeight: mineGridHeight,
           deposits: _bandedResourceField(),
@@ -714,7 +725,6 @@ class MiningContentRegistry {
           requiredSurveyingLevel: 5,
           baseRatePerSecond: 0.55,
           baseCapacity: 3960,
-          saleValuePerUnit: 55,
           gridWidth: mineGridWidth,
           gridHeight: mineGridHeight,
           deposits: _bandedResourceField(),
@@ -734,7 +744,6 @@ class MiningContentRegistry {
           requiredSurveyingLevel: 5,
           baseRatePerSecond: 0.35,
           baseCapacity: 2520,
-          saleValuePerUnit: 110,
           gridWidth: mineGridWidth,
           gridHeight: mineGridHeight,
           deposits: _bandedResourceField(),
@@ -768,7 +777,6 @@ class MiningContentRegistry {
           requiredSurveyingLevel: 5,
           baseRatePerSecond: 0.60,
           baseCapacity: 4320,
-          saleValuePerUnit: 100,
           gridWidth: mineGridWidth,
           gridHeight: mineGridHeight,
           deposits: _bandedResourceField(),
@@ -787,7 +795,6 @@ class MiningContentRegistry {
           requiredSurveyingLevel: 5,
           baseRatePerSecond: 0.45,
           baseCapacity: 3240,
-          saleValuePerUnit: 180,
           gridWidth: mineGridWidth,
           gridHeight: mineGridHeight,
           deposits: _bandedResourceField(),
@@ -807,7 +814,6 @@ class MiningContentRegistry {
           requiredSurveyingLevel: 5,
           baseRatePerSecond: 0.30,
           baseCapacity: 2160,
-          saleValuePerUnit: 350,
           gridWidth: mineGridWidth,
           gridHeight: mineGridHeight,
           deposits: _bandedResourceField(),
@@ -841,7 +847,6 @@ class MiningContentRegistry {
           requiredSurveyingLevel: 5,
           baseRatePerSecond: 0.60,
           baseCapacity: 4320,
-          saleValuePerUnit: 300,
           gridWidth: mineGridWidth,
           gridHeight: mineGridHeight,
           deposits: _bandedResourceField(),
@@ -860,7 +865,6 @@ class MiningContentRegistry {
           requiredSurveyingLevel: 5,
           baseRatePerSecond: 0.45,
           baseCapacity: 3240,
-          saleValuePerUnit: 550,
           gridWidth: mineGridWidth,
           gridHeight: mineGridHeight,
           deposits: _bandedResourceField(),
@@ -879,7 +883,6 @@ class MiningContentRegistry {
           requiredSurveyingLevel: 5,
           baseRatePerSecond: 0.30,
           baseCapacity: 2160,
-          saleValuePerUnit: 1050,
           gridWidth: mineGridWidth,
           gridHeight: mineGridHeight,
           deposits: _bandedResourceField(),
@@ -926,10 +929,10 @@ class MiningContentRegistry {
   /// Last authored planet; mastering it enables Relaunch.
   MiningPlanetId get finalPlanetId => MiningPlanetId.values.last;
 
-  /// Unrounded exact sale value of [amount] units stored at [site] under
+  /// Unrounded exact sale value of [amount] units of [resource] under
   /// [relaunchCount]. Callers floor aggregates once, not this value.
-  MiningAmount cargoValue(
-    MiningSiteId site,
+  static MiningAmount resourceValue(
+    ResourceType resource,
     MiningAmount amount,
     int relaunchCount,
   ) {
@@ -938,9 +941,17 @@ class MiningContentRegistry {
         MiningAmount.decimal(relaunchSaleBonus) *
             MiningAmount.integer(relaunchCount);
     return amount *
-        MiningAmount.integer(this.site(site).saleValuePerUnit) *
+        MiningAmount.integer(saleValuePerUnit(resource)) *
         multiplier;
   }
+
+  /// Unrounded exact sale value of [amount] units stored at [site] under
+  /// [relaunchCount]. Callers floor aggregates once, not this value.
+  MiningAmount cargoValue(
+    MiningSiteId site,
+    MiningAmount amount,
+    int relaunchCount,
+  ) => resourceValue(this.site(site).resource, amount, relaunchCount);
 
   // Authored decimal coefficients are rounded back out of binary noise so
   // exact event arithmetic sees the intended decimal value, without altering
