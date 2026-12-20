@@ -170,6 +170,70 @@ void main() {
     expect(plan.revenue, 16);
   });
 
+  test('result maps follow authored site order', () {
+    final keptState = saleState(
+      cargo: const {
+        MiningSiteId.landingBasin: 2.2,
+        MiningSiteId.carbonRidge: 1.2,
+        MiningSiteId.frozenBasin: 1.2,
+      },
+      keep: const {
+        ResourceType.gold: 2,
+        ResourceType.coal: 1,
+        ResourceType.waterIce: 1,
+      },
+    );
+
+    final keptPlan = MiningSalePlan.of(content, keptState);
+
+    // Authored site order: Landing Basin (Gold), Carbon Ridge (Coal), then
+    // Lunar's Frozen Basin (Water Ice).
+    expect(keptPlan.kept.keys.toList(), [
+      ResourceType.gold,
+      ResourceType.coal,
+      ResourceType.waterIce,
+    ]);
+    expect(keptPlan.kept, {
+      ResourceType.gold: 2,
+      ResourceType.coal: 1,
+      ResourceType.waterIce: 1,
+    });
+    expect(keptPlan.sold.keys.toList(), [
+      ResourceType.gold,
+      ResourceType.coal,
+      ResourceType.waterIce,
+    ]);
+
+    final excessState = saleState(
+      unlockedPlanets: const {MiningPlanetId.homeworld},
+      stock: const {
+        ResourceType.gold: 2,
+        ResourceType.coal: 3,
+        ResourceType.stone: 4,
+      },
+      keep: const {
+        ResourceType.gold: 1,
+        ResourceType.coal: 1,
+        ResourceType.stone: 1,
+      },
+    );
+
+    final excessPlan = MiningSalePlan.of(content, excessState);
+
+    // Authored Homeworld site order: Landing Basin (Gold), Carbon Ridge
+    // (Coal), Granite Crater (Stone).
+    expect(excessPlan.soldFromStock.keys.toList(), [
+      ResourceType.gold,
+      ResourceType.coal,
+      ResourceType.stone,
+    ]);
+    expect(excessPlan.soldFromStock, {
+      ResourceType.gold: 1,
+      ResourceType.coal: 2,
+      ResourceType.stone: 3,
+    });
+  });
+
   test('lowering keep below held stock sells the excess as its own floored '
       'total', () {
     final state = saleState(
