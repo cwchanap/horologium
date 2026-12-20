@@ -3001,6 +3001,31 @@ void main() {
       },
     );
 
+    test(
+      'sale fails without writing when exact revenue exceeds cash range',
+      () async {
+        final repository = CountingMiningSaveRepository();
+        final seed = seededSave(clock.now, cash: 0).copyWith(
+          stock: stockMap({
+            ResourceType.gold: int.parse('2305843009213693952'),
+          }),
+          keep: keepMap(const {ResourceType.gold: 0}),
+        );
+        final controller = await controllerOver(repository, seed: seed);
+        final before = controller.state.toJson();
+        final savesBefore = repository.saveCount;
+
+        final result = await controller.sellAllCargo();
+
+        expect(result.isSuccess, isFalse);
+        expect(result.message, 'Cash balance cannot hold this sale.');
+        expect(result.revenue, isNull);
+        expect(result.sold, isNull);
+        expect(controller.state.toJson(), before);
+        expect(repository.saveCount, savesBefore);
+      },
+    );
+
     test('ALL keeps every whole unit and sells only the fraction', () async {
       final repository = CountingMiningSaveRepository();
       final controller = await controllerOver(

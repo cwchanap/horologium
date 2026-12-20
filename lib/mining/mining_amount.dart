@@ -103,11 +103,13 @@ final class MiningAmount implements Comparable<MiningAmount> {
     return quotient.toInt();
   }
 
-  int floor() {
+  BigInt floorBigInt() {
     var quotient = _n ~/ _d;
     if (_n.isNegative && _n % _d != BigInt.zero) quotient -= _one;
-    return quotient.toInt();
+    return quotient;
   }
+
+  int floor() => floorBigInt().toInt();
 
   double toDouble() {
     if (_d == _one && _n.bitLength <= 53) return _n.toDouble();
