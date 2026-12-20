@@ -21,6 +21,17 @@ List<ResourceType> discoveredResources(
   return List<ResourceType>.unmodifiable(discovered);
 }
 
+List<ResourceType> _authoredResourceOrder(MiningContentRegistry content) {
+  final resources = <ResourceType>[];
+  final seen = <ResourceType>{};
+  for (final planet in content.planets.values) {
+    for (final site in planet.sites) {
+      if (seen.add(site.resource)) resources.add(site.resource);
+    }
+  }
+  return resources;
+}
+
 /// The pure result of one Sell tap: what the player is paid, the stock left
 /// behind, the units this tap keeps and sells from stock, and the total units
 /// sold per resource.
@@ -41,6 +52,7 @@ class MiningSalePlan {
   /// - Cargo sold is valued per site and floored once per unlocked planet.
   /// - Excess stock sold is one more floored total across all resources.
   factory MiningSalePlan.of(MiningContentRegistry content, MiningSave state) {
+    final resources = _authoredResourceOrder(content);
     final sites =
         <MiningSiteId, ({ResourceType resource, MiningAmount cargo})>{};
     final cargoByResource = <ResourceType, MiningAmount>{};
@@ -65,7 +77,7 @@ class MiningSalePlan {
     final kept = <ResourceType, int>{};
     final soldFromStock = <ResourceType, int>{};
     final cargoKeptUnits = <ResourceType, int>{};
-    for (final resource in ResourceType.values) {
+    for (final resource in resources) {
       final stock = state.stock[resource]!;
       final cargo = cargoByResource[resource] ?? MiningAmount.zero;
       final available = (MiningAmount.integer(stock) + cargo).floor();
@@ -87,7 +99,7 @@ class MiningSalePlan {
     final takenBySite = <MiningSiteId, MiningAmount>{
       for (final id in sites.keys) id: MiningAmount.zero,
     };
-    for (final resource in ResourceType.values) {
+    for (final resource in resources) {
       final remaining = cargoKeptUnits[resource];
       if (remaining == null) continue;
       var need = MiningAmount.integer(remaining);
@@ -131,7 +143,7 @@ class MiningSalePlan {
     }
 
     var stockValue = MiningAmount.zero;
-    for (final resource in ResourceType.values) {
+    for (final resource in resources) {
       final excess = soldFromStock[resource];
       if (excess == null) continue;
       stockValue += MiningContentRegistry.resourceValue(
@@ -143,7 +155,7 @@ class MiningSalePlan {
     revenue += stockValue.floor();
 
     final sold = <ResourceType, double>{};
-    for (final resource in ResourceType.values) {
+    for (final resource in resources) {
       final excess = soldFromStock[resource] ?? 0;
       final cargoSold = soldCargoByResource[resource] ?? MiningAmount.zero;
       final total = cargoSold + MiningAmount.integer(excess);
