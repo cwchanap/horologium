@@ -1,3 +1,4 @@
+import 'package:horologium/game/resources/resource_type.dart';
 import 'package:horologium/mining/mining_amount.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_grid.dart';
@@ -286,6 +287,14 @@ class SiteProgress {
 }
 
 class MiningSave {
+  /// One shared all-zero stockpile and threshold per resource.
+  static final Map<ResourceType, int> _zeroStock = Map.unmodifiable({
+    for (final resource in ResourceType.values) resource: 0,
+  });
+  static final Map<ResourceType, int?> _zeroKeep = Map.unmodifiable({
+    for (final resource in ResourceType.values) resource: 0,
+  });
+
   MiningSave({
     required this.cash,
     required this.lastAccruedAtUtc,
@@ -295,9 +304,37 @@ class MiningSave {
     required Map<MiningPlanetId, Map<DockBayId, RigTier?>> docks,
     required Map<MiningSiteId, SiteProgress> sites,
     required this.relaunchCount,
+    Map<ResourceType, int>? stock,
+    Map<ResourceType, int?>? keep,
   }) : unlockedPlanetIds = Set.unmodifiable(unlockedPlanetIds),
        docks = _copyDocks(docks),
-       sites = _copySites(sites);
+       sites = _copySites(sites),
+       stock = _snapshotStock(stock),
+       keep = _snapshotKeep(keep);
+
+  static Map<ResourceType, int> _snapshotStock(Map<ResourceType, int>? stock) {
+    if (stock == null || identical(stock, _zeroStock)) return _zeroStock;
+    assert(
+      stock.length == ResourceType.values.length &&
+          ResourceType.values.every(stock.containsKey),
+      'stock must cover every ResourceType',
+    );
+    return Map<ResourceType, int>.unmodifiable({
+      for (final resource in ResourceType.values) resource: stock[resource]!,
+    });
+  }
+
+  static Map<ResourceType, int?> _snapshotKeep(Map<ResourceType, int?>? keep) {
+    if (keep == null || identical(keep, _zeroKeep)) return _zeroKeep;
+    assert(
+      keep.length == ResourceType.values.length &&
+          ResourceType.values.every(keep.containsKey),
+      'keep must cover every ResourceType',
+    );
+    return Map<ResourceType, int?>.unmodifiable({
+      for (final resource in ResourceType.values) resource: keep[resource],
+    });
+  }
 
   final int cash;
   final DateTime lastAccruedAtUtc;
@@ -307,6 +344,8 @@ class MiningSave {
   final Map<MiningPlanetId, Map<DockBayId, RigTier?>> docks;
   final Map<MiningSiteId, SiteProgress> sites;
   final int relaunchCount;
+  final Map<ResourceType, int> stock;
+  final Map<ResourceType, int?> keep;
 
   factory MiningSave.initial({
     required DateTime nowUtc,
@@ -408,6 +447,8 @@ class MiningSave {
     Map<MiningPlanetId, Map<DockBayId, RigTier?>>? docks,
     Map<MiningSiteId, SiteProgress>? sites,
     int? relaunchCount,
+    Map<ResourceType, int>? stock,
+    Map<ResourceType, int?>? keep,
   }) => MiningSave(
     cash: cash ?? this.cash,
     lastAccruedAtUtc: lastAccruedAtUtc ?? this.lastAccruedAtUtc,
@@ -417,6 +458,8 @@ class MiningSave {
     docks: docks ?? this.docks,
     sites: sites ?? this.sites,
     relaunchCount: relaunchCount ?? this.relaunchCount,
+    stock: stock ?? this.stock,
+    keep: keep ?? this.keep,
   );
 
   Map<String, Object?> toJson() => {
@@ -438,6 +481,10 @@ class MiningSave {
       (siteId, progress) => MapEntry(siteId.name, progress.toJson()),
     ),
     'relaunchCount': relaunchCount,
+    'stockpile': {
+      for (final resource in ResourceType.values)
+        resource.name: {'held': stock[resource]!, 'keep': keep[resource]},
+    },
   };
 
   @override
@@ -455,7 +502,9 @@ class MiningSave {
     }
     if (!unlockedPlanetIds.containsAll(other.unlockedPlanetIds) ||
         !_nestedMapsEqual(docks, other.docks) ||
-        !_mapsEqual(sites, other.sites)) {
+        !_mapsEqual(sites, other.sites) ||
+        !_mapsEqual(stock, other.stock) ||
+        !_mapsEqual(keep, other.keep)) {
       return false;
     }
     return true;
@@ -481,6 +530,12 @@ class MiningSave {
     ),
     Object.hashAllUnordered(
       sites.entries.map((entry) => Object.hash(entry.key, entry.value)),
+    ),
+    Object.hashAllUnordered(
+      stock.entries.map((entry) => Object.hash(entry.key, entry.value)),
+    ),
+    Object.hashAllUnordered(
+      keep.entries.map((entry) => Object.hash(entry.key, entry.value)),
     ),
   );
 }

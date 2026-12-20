@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:horologium/game/resources/resource_type.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/mining_state.dart';
@@ -538,6 +539,90 @@ void main() {
     );
   });
 
+  test('stockpile defaults to shared all-zero maps', () {
+    final now = DateTime.utc(2026, 8, 26, 12);
+    final state = MiningSave.initial(nowUtc: now);
+    final another = MiningSave.initial(nowUtc: now);
+
+    expect(state.stock, {
+      for (final resource in ResourceType.values) resource: 0,
+    });
+    expect(state.keep, <ResourceType, int?>{
+      for (final resource in ResourceType.values) resource: 0,
+    });
+    expect(identical(state.stock, another.stock), isTrue);
+    expect(identical(state.keep, another.keep), isTrue);
+  });
+
+  test('stock and keep participate in copyWith, JSON, equality and hash', () {
+    final base = MiningSave.initial(nowUtc: DateTime.utc(2026, 8, 26, 12));
+    final stock = {
+      for (final resource in ResourceType.values)
+        resource: resource == ResourceType.gold ? 12 : 0,
+    };
+    final keep = <ResourceType, int?>{
+      for (final resource in ResourceType.values)
+        resource: switch (resource) {
+          ResourceType.gold => 5,
+          ResourceType.coal => null,
+          _ => 0,
+        },
+    };
+    final updated = base.copyWith(stock: stock, keep: keep);
+    final same = base.copyWith(
+      stock: Map<ResourceType, int>.from(stock),
+      keep: Map<ResourceType, int?>.from(keep),
+    );
+
+    expect(updated.stock, stock);
+    expect(updated.keep, keep);
+    expect(updated.toJson()['stockpile'], {
+      for (final resource in ResourceType.values)
+        resource.name: {
+          'held': resource == ResourceType.gold ? 12 : 0,
+          'keep': switch (resource) {
+            ResourceType.gold => 5,
+            ResourceType.coal => null,
+            _ => 0,
+          },
+        },
+    });
+    expect(updated, same);
+    expect(updated.hashCode, same.hashCode);
+    expect(updated, isNot(base));
+    expect(updated, isNot(base.copyWith(stock: stock)));
+    expect(updated, isNot(base.copyWith(keep: keep)));
+    expect(
+      updated,
+      isNot(base.copyWith(keep: {...keep, ResourceType.coal: 0})),
+    );
+  });
+
+  test('stock and keep snapshot complete maps and reject gaps', () {
+    final base = MiningSave.initial(nowUtc: DateTime.utc(2026, 8, 26, 12));
+    final stock = <ResourceType, int>{
+      for (final resource in ResourceType.values) resource: 0,
+    };
+    final keep = <ResourceType, int?>{
+      for (final resource in ResourceType.values) resource: 0,
+    };
+    final state = base.copyWith(stock: stock, keep: keep);
+
+    stock[ResourceType.gold] = 9;
+    keep[ResourceType.gold] = 7;
+    expect(state.stock[ResourceType.gold], 0);
+    expect(state.keep[ResourceType.gold], 0);
+    expect(() => state.stock[ResourceType.gold] = 1, throwsUnsupportedError);
+    expect(() => state.keep[ResourceType.gold] = 1, throwsUnsupportedError);
+
+    final partialStock = Map<ResourceType, int>.from(stock)
+      ..remove(ResourceType.gold);
+    final partialKeep = Map<ResourceType, int?>.from(keep)
+      ..remove(ResourceType.gold);
+    expect(() => base.copyWith(stock: partialStock), throwsAssertionError);
+    expect(() => base.copyWith(keep: partialKeep), throwsAssertionError);
+  });
+
   test('saleValue sums unrounded site values then floors once', () {
     final content = MiningContentRegistry.stellarMining();
     final now = DateTime.utc(2026, 8, 26, 12);
@@ -993,6 +1078,7 @@ void main() {
       'docks',
       'sites',
       'relaunchCount',
+      'stockpile',
     });
     expect(state.toJson()['relaunchCount'], 0);
     expect(

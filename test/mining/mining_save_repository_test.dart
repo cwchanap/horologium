@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:horologium/game/resources/resource_type.dart';
 import 'package:horologium/mining/mining_amount.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_grid.dart';
@@ -1287,6 +1288,7 @@ void main() {
         'docks',
         'sites',
         'relaunchCount',
+        'stockpile',
       });
     });
 
@@ -1367,6 +1369,169 @@ void main() {
         ),
         throwsUnsupportedError,
       );
+      expect(
+        () => result.state.stock[ResourceType.gold] = 1,
+        throwsUnsupportedError,
+      );
+      expect(
+        () => result.state.keep[ResourceType.gold] = 1,
+        throwsUnsupportedError,
+      );
+    });
+  });
+
+  group('stockpile save shape', () {
+    Map<ResourceType, int> fullStock([
+      Map<ResourceType, int> values = const {},
+    ]) => {
+      for (final resource in ResourceType.values)
+        resource: values[resource] ?? 0,
+    };
+
+    Map<ResourceType, int?> fullKeep([
+      Map<ResourceType, int?> values = const {},
+    ]) => {
+      for (final resource in ResourceType.values)
+        resource: values.containsKey(resource) ? values[resource] : 0,
+    };
+
+    Future<MiningLoadResult> loadRaw(Map<String, Object?> raw) async {
+      SharedPreferences.setMockInitialValues({
+        MiningSaveRepository.saveKey: jsonEncode(raw),
+      });
+      return MiningSaveRepository().load(nowUtc: now);
+    }
+
+    Future<void> expectRecovered(
+      Map<String, Object?> raw, {
+      String? reason,
+    }) async {
+      final result = await loadRaw(raw);
+      expect(result.recoveredFromInvalidSave, isTrue, reason: reason);
+      expect(result.wasMissing, isFalse, reason: reason);
+      expect(result.state, MiningSave.initial(nowUtc: now), reason: reason);
+    }
+
+    Map<String, Object?> stockpileEntry(
+      Map<String, Object?> raw,
+      String resource,
+    ) =>
+        (raw['stockpile']! as Map<String, Object?>)[resource]!
+            as Map<String, Object?>;
+
+    test('round-trips stock, a numeric keep and an ALL keep', () async {
+      final repository = MiningSaveRepository();
+      final stock = {
+        ...fullStock(),
+        ResourceType.gold: 12,
+        ResourceType.coal: 7,
+      };
+      final keep = fullKeep({ResourceType.gold: 5, ResourceType.coal: null});
+      final expected = _progressedState(now).copyWith(stock: stock, keep: keep);
+
+      await repository.save(expected);
+      final loaded = await repository.load(nowUtc: now);
+
+      expect(loaded.recoveredFromInvalidSave, isFalse);
+      expect(loaded.state, expected);
+      expect(loaded.state.stock, stock);
+      expect(loaded.state.keep, keep);
+      expect(loaded.state.keep[ResourceType.coal], isNull);
+      final prefs = await SharedPreferences.getInstance();
+      final stored =
+          jsonDecode(prefs.getString(MiningSaveRepository.saveKey)!)
+              as Map<String, Object?>;
+      expect(
+        (stored['stockpile']! as Map<String, Object?>).keys.toSet(),
+        ResourceType.values.map((resource) => resource.name).toSet(),
+      );
+      expect(stockpileEntry(stored, 'gold'), {'held': 12, 'keep': 5});
+      expect(stockpileEntry(stored, 'coal'), {'held': 7, 'keep': null});
+      expect(stockpileEntry(stored, 'stone'), {'held': 0, 'keep': 0});
+    });
+
+    test('missing stockpile resets fresh with the recovered flag', () async {
+      final raw = _rawDocument(nowUtc: now)..remove('stockpile');
+
+      await expectRecovered(raw);
+    });
+
+    test('malformed stockpile entries reset through recovery', () async {
+      Map<String, Object?> withStockpile(
+        void Function(Map<String, Object?> stockpile) mutate,
+      ) {
+        final raw = _rawDocument(nowUtc: now);
+        final stockpile = Map<String, Object?>.from(
+          raw['stockpile']! as Map<String, Object?>,
+        );
+        mutate(stockpile);
+        raw['stockpile'] = stockpile;
+        return raw;
+      }
+
+      Map<String, Object?> editableEntry(
+        Map<String, Object?> stockpile,
+        String resource,
+      ) => Map<String, Object?>.from(
+        stockpile[resource]! as Map<String, Object?>,
+      );
+
+      final cases = <String, Map<String, Object?>>{
+        'stockpile is not an object': _rawDocument(nowUtc: now)
+          ..['stockpile'] = <Object?>[],
+        'missing resource': withStockpile(
+          (stockpile) => stockpile.remove('osmium'),
+        ),
+        'extra resource': withStockpile(
+          (stockpile) => stockpile['unobtainium'] = {'held': 0, 'keep': 0},
+        ),
+        'resource entry is not an object': withStockpile(
+          (stockpile) => stockpile['gold'] = 5,
+        ),
+        'missing held': withStockpile((stockpile) {
+          final entry = editableEntry(stockpile, 'gold')..remove('held');
+          stockpile['gold'] = entry;
+        }),
+        'missing keep': withStockpile((stockpile) {
+          final entry = editableEntry(stockpile, 'gold')..remove('keep');
+          stockpile['gold'] = entry;
+        }),
+        'extra entry key': withStockpile((stockpile) {
+          final entry = editableEntry(stockpile, 'gold')..['extra'] = true;
+          stockpile['gold'] = entry;
+        }),
+        'negative held': withStockpile(
+          (stockpile) => stockpile['gold'] = {'held': -1, 'keep': 0},
+        ),
+        'non-int held': withStockpile(
+          (stockpile) => stockpile['gold'] = {'held': 1.5, 'keep': 0},
+        ),
+        'string held': withStockpile(
+          (stockpile) => stockpile['gold'] = {'held': '1', 'keep': 0},
+        ),
+        'negative keep': withStockpile(
+          (stockpile) => stockpile['gold'] = {'held': 0, 'keep': -1},
+        ),
+        'non-int keep': withStockpile(
+          (stockpile) => stockpile['gold'] = {'held': 0, 'keep': 1.5},
+        ),
+        'string keep': withStockpile(
+          (stockpile) => stockpile['gold'] = {'held': 0, 'keep': '5'},
+        ),
+        'undiscovered held': withStockpile(
+          (stockpile) => stockpile['stone'] = {'held': 1, 'keep': 0},
+        ),
+        'undiscovered keep': withStockpile(
+          (stockpile) => stockpile['stone'] = {'held': 0, 'keep': 1},
+        ),
+        'undiscovered ALL keep': withStockpile(
+          (stockpile) => stockpile['stone'] = {'held': 0, 'keep': null},
+        ),
+      };
+
+      for (final entry in cases.entries) {
+        await expectRecovered(entry.value, reason: entry.key);
+      }
     });
   });
 
