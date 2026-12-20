@@ -17,9 +17,12 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
   propagation, and Flutter navigation/action sheets.
 - Planet mastery feedback is a transient shell card driven by `MiningActionResult.masteredPlanetId`; it is not persisted.
 - `MiningController` is the sole public mutation boundary. Unlock, spawn,
-  merge, deploy, recall, upgrade, move, placed merge, sale, technology, planet
-  unlock/travel, and lifecycle checkpoint operations accrue current state,
-  mutate in order, and persist through the repository. Move is one atomic
+  merge, deploy, recall, upgrade, move, placed merge, sale,
+  `setKeepThreshold`, technology, planet unlock/travel, and lifecycle
+  checkpoint operations accrue current state, mutate in order, and persist
+  through the repository. `setKeepThreshold(resource, keep)` accrues, rejects
+  an undiscovered resource or a negative threshold, and otherwise replaces
+  that resource's keep (`null` = ALL) and persists. Move is one atomic
   same-site mutation: it keeps the rig's tier and placement order, never
   touches a dock bay or charges cash, and shares deploy's Motherlode
   arrival/mastery/reward path. Placed merge is one atomic same-site mutation,
@@ -47,8 +50,12 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
   key, strict decoding, current-save validation, and missing/invalid
   recovery.
 - The active mining presentation is Flutter code: Site Deck, Mine Site, Fleet
-  Dock, Stellar Map, Technology, Settings, and offline-return surfaces. There
-  is no Flame runtime in this ownership path.
+  Dock, Stellar Map, Technology, Stockpile, Settings, and offline-return
+  surfaces. There is no Flame runtime in this ownership path. The Stockpile
+  sheet is the fifth navigation destination between Technology and Stellar Map
+  (`MiningNavigationDestination.stockpile`, box icon), hosted by the existing
+  live sheet scene; `StockpileSheetView` reads `MiningSalePlan` and
+  `discoveredResources` without owning state.
 - `MiningShell` owns the one transient drag source beside the tap-selected bay;
   `MineSiteScreen` holds only raw hover geometry. Both views rebuild from live
   display state, so legal targets and release copy come from the existing view
@@ -180,7 +187,8 @@ migration.
   cell and headings; other messages keep their fixed placement.
 
 Do not add a second state owner, direct widget/repository writes, a parallel
-mutation path, or a speculative processing/sink/currency layer.
+mutation path, or a speculative processing/sink/currency layer. The stockpile
+is the approved material store; no other may be added.
 Do not revive the city-era `Building`/`Resources`/recipe/worker/city-tick
 architecture in mining; its docs were removed in `768d991` and remain in git
 history.
@@ -192,7 +200,7 @@ history.
 and unversioned. Its root keys are exactly:
 
 ```text
-cash, lastAccruedAtUtc, technology, unlockedPlanetIds, activePlanetId, docks, sites, relaunchCount
+cash, lastAccruedAtUtc, technology, unlockedPlanetIds, activePlanetId, docks, sites, relaunchCount, stockpile
 ```
 
 `technology` has exactly `extraction`, `logistics`, and `surveying`. `sites` is
@@ -204,6 +212,11 @@ exactly fourteen entries in authored deposit order, each with `remainingHp`,
 `refillAtUtc`, and `everExhausted`. Null HP means full or unlimited against the
 authored max; zero HP requires a UTC deadline and `everExhausted` true;
 nonzero or null HP has no deadline. Each dock stores a `RigTier` or null.
+`stockpile` maps every `ResourceType` name to exactly `{held, keep}`: `held`
+is an int >= 0, `keep` is an int >= 0 or null meaning ALL. A resource no
+unlocked site produces (undiscovered) must stay `{held: 0, keep: 0}`; a
+missing or malformed `stockpile` invalidates the save and clean-resets through
+the recovery boundary, with no migration.
 
 - Missing data creates and persists a fresh initial state.
 - Malformed, incompatible, and pre-release mining data clean-reset to a fresh
@@ -226,8 +239,8 @@ nonzero or null HP has no deadline. Each dock stores a `RigTier` or null.
   published before a failed commit can reach disk through a later unrelated
   write, and a process restarted after that commit reads it. Closing that needs
   an atomic per-key store; there is deliberately no compensating write.
-- Relaunch replaces the save with a fresh initial state and keeps only
-  `relaunchCount`.
+- Relaunch replaces the save with a fresh initial state (empties the stockpile
+  and resets every keep threshold) and keeps only `relaunchCount`.
 - Move changes no key or shape: it rewrites the existing `rigPlacements` and
   keeps mine entries. The exact cargo amount is preserved, but the stored
   remainder may be re-encoded by the weighted capacity projection. A placed
@@ -281,8 +294,10 @@ grants the game's single 90,000,000 cash completion reward once per run, always
 equal to its unlock cost; Mars and Ceres grant none. Io Frontier is the final
 authored planet, so mastering it unlocks Relaunch, and mastering it again after
 Relaunch pays the reward again; each relaunch adds +50% sale value through
-`MiningContentRegistry.cargoValue` for sites and `MiningSave.saleValue` for
-floored planet totals.
+`MiningContentRegistry.resourceValue(...)`, whose price comes from
+`saleValuePerUnit(ResourceType)` (the 15 authored unit prices), and
+`MiningSave.saleValue` for floored planet totals; `cargoValue(site, …)`
+delegates to `resourceValue`.
 `formatSaleMultiplier` is the display contract for the current run multiplier.
 Newly unlocked planets start with their authored starter dock bays and starter
 site.
@@ -360,12 +375,22 @@ million (`150.00K / 30.00M`). HUD cash, messages and Sell keep
 `formatMiningCash`.
 Pacing is proven by the public-action journey on its injected clock, never
 by a wall-clock playtest. The simulation stores cargo per flat site and
-produces across all unlocked planets. One `sellAllCargo` sale empties every
-unlocked planet's sites, credits the sum of separately floored per-planet
-`MiningSave.saleValue` totals, and persists once. `MiningSave.storedCargo`
-totals one planet's cargo; `storedCargoAcrossUnlockedPlanets` and
-`saleValueAcrossUnlockedPlanets` iterate unlocked planets only, so Sell
-controls display the global total while HUD gauges stay active-planet-local.
+produces across all unlocked planets. `MiningSalePlan.of(content, state)` is
+the one pure sale rule shared by `sellAllCargo`, the Sell affordances on Site
+Deck, Mine Site, Stockpile and offline-return, and the Stockpile sheet: per
+resource, `K` is the keep threshold (`null` = ALL) capped by
+`floor(stock + cargo)`; kept units come from stock first, then from cargo in
+authored planet/site order. Every unlocked planet's remaining cargo is emptied
+and valued with the Relaunch multiplier, floored once per unlocked planet,
+plus one floored stock total for excess above `K`. Threshold 0 with empty
+stock equals the old sale. A tap with no cargo and no excess stock fails
+`No cargo to sell.`; `MiningSaleResult` includes `kept` (units this tap moved
+from cargo into stock) beside `revenue` and `sold`. `MiningSave.storedCargo`
+totals one planet's cargo; `storedCargoAcrossUnlockedPlanets` iterates
+unlocked planets only, and `MiningSave.saleValue(planet)` remains for gross
+HUD gauges and planet totals, so Sell controls display the global plan total
+while HUD gauges stay active-planet-local. `saleValueAcrossUnlockedPlanets`
+is deleted.
 A recall with cargo that cannot fit the replacement rig is rejected; the
 user must sell before recalling. The shell's foreground timer refreshes the
 controller once per second; initialization/lifecycle accrual remains
