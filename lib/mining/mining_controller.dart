@@ -7,6 +7,7 @@ import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/mining_save_repository.dart';
 import 'package:horologium/mining/mining_simulation.dart';
 import 'package:horologium/mining/mining_state.dart';
+import 'package:horologium/mining/mining_stockpile.dart';
 import 'package:horologium/mining/site_mining_layout.dart';
 
 class MiningActionResult {
@@ -35,17 +36,24 @@ class MiningActionResult {
 }
 
 class MiningSaleResult {
-  const MiningSaleResult.success({required this.revenue, required this.sold})
-    : isSuccess = true,
-      message = null;
+  const MiningSaleResult.success({
+    required this.revenue,
+    required this.sold,
+    required this.kept,
+  }) : isSuccess = true,
+       message = null;
   const MiningSaleResult.failure(this.message)
     : isSuccess = false,
       revenue = null,
-      sold = null;
+      sold = null,
+      kept = null;
 
   final bool isSuccess;
   final int? revenue;
   final Map<ResourceType, double>? sold;
+
+  /// Units this tap moved from cargo into the stock, only where above 0.
+  final Map<ResourceType, int>? kept;
   final String? message;
 }
 
@@ -752,41 +760,60 @@ class MiningController {
         return const MiningActionResult.success();
       });
 
+  Future<MiningActionResult> setKeepThreshold(
+    ResourceType resource,
+    int? keep,
+  ) => _enqueueMutation(() async {
+    final candidate = simulation.accrue(_state, _nowUtc().toUtc());
+    if (!discoveredResources(
+      content,
+      candidate.state.sites,
+    ).contains(resource)) {
+      return const MiningActionResult.failure('Resource not discovered.');
+    }
+    if (keep != null && keep < 0) {
+      return const MiningActionResult.failure('Keep must be zero or more.');
+    }
+
+    final next = candidate.state.copyWith(
+      keep: <ResourceType, int?>{...candidate.state.keep, resource: keep},
+    );
+    await repository.save(next);
+    _state = next;
+    return const MiningActionResult.success();
+  });
+
   Future<MiningSaleResult> sellAllCargo() => _enqueueMutation(() async {
     final candidate = simulation.accrue(_state, _nowUtc().toUtc());
+    final plan = MiningSalePlan.of(content, candidate.state);
+    if (plan.isEmpty) {
+      return const MiningSaleResult.failure('No cargo to sell.');
+    }
 
-    final revenue = candidate.state.saleValueAcrossUnlockedPlanets(content);
-    var totalCargo = 0.0;
-    final sold = <ResourceType, double>{};
     final sites = <MiningSiteId, SiteProgress>{...candidate.state.sites};
-
     for (final planetId in MiningPlanetId.values) {
       if (!candidate.state.unlockedPlanetIds.contains(planetId)) continue;
       for (final definition in content.planet(planetId).sites) {
         final progress = sites[definition.id]!;
-        if (progress.storedAmount <= 0) continue;
-
-        totalCargo += progress.storedAmount;
-        sold.update(
-          definition.resource,
-          (value) => value + progress.storedAmount,
-          ifAbsent: () => progress.storedAmount,
-        );
+        if (progress.storedAmount <= 0 && progress.cargoRemainder == null) {
+          continue;
+        }
         sites[definition.id] = progress.copyWith(storedAmount: 0);
       }
     }
 
-    if (totalCargo <= 0) {
-      return const MiningSaleResult.failure('No cargo to sell.');
-    }
-
     final next = candidate.state.copyWith(
-      cash: candidate.state.cash + revenue,
+      cash: candidate.state.cash + plan.revenue,
       sites: sites,
+      stock: plan.stockAfter,
     );
     await repository.save(next);
     _state = next;
-    return MiningSaleResult.success(revenue: revenue, sold: sold);
+    return MiningSaleResult.success(
+      revenue: plan.revenue,
+      sold: plan.sold,
+      kept: plan.kept,
+    );
   });
 
   /// Resets the run: cargo, technology, rigs, planets, and cash return to a

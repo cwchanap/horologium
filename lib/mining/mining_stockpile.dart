@@ -1,4 +1,5 @@
 import 'package:horologium/game/resources/resource_type.dart';
+import 'package:horologium/mining/mining_amount.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_state.dart';
 
@@ -18,4 +19,164 @@ List<ResourceType> discoveredResources(
     }
   }
   return List<ResourceType>.unmodifiable(discovered);
+}
+
+/// The pure result of one Sell tap: what the player is paid, the stock left
+/// behind, the units this tap keeps and sells from stock, and the total units
+/// sold per resource.
+class MiningSalePlan {
+  const MiningSalePlan._({
+    required this.revenue,
+    required this.stockAfter,
+    required this.kept,
+    required this.soldFromStock,
+    required this.sold,
+    required this.isEmpty,
+  });
+
+  /// Computes the tap for [state] under the design's sale rule:
+  ///
+  /// - `K = keep == null ? floor(S + C) : min(keep, floor(S + C))`.
+  /// - Kept units come from stock first, then cargo in planet and site order.
+  /// - Cargo sold is valued per site and floored once per unlocked planet.
+  /// - Excess stock sold is one more floored total across all resources.
+  factory MiningSalePlan.of(MiningContentRegistry content, MiningSave state) {
+    final sites =
+        <MiningSiteId, ({ResourceType resource, MiningAmount cargo})>{};
+    final cargoByResource = <ResourceType, MiningAmount>{};
+    var hasCargo = false;
+    for (final planetId in MiningPlanetId.values) {
+      if (!state.unlockedPlanetIds.contains(planetId)) continue;
+      for (final definition in content.planet(planetId).sites) {
+        final cargo = state.sites[definition.id]!.exactStoredAmount;
+        sites[definition.id] = (resource: definition.resource, cargo: cargo);
+        if (cargo.isPositive) {
+          hasCargo = true;
+          cargoByResource.update(
+            definition.resource,
+            (total) => total + cargo,
+            ifAbsent: () => cargo,
+          );
+        }
+      }
+    }
+
+    final stockAfter = <ResourceType, int>{};
+    final kept = <ResourceType, int>{};
+    final soldFromStock = <ResourceType, int>{};
+    final cargoKeptUnits = <ResourceType, int>{};
+    for (final resource in ResourceType.values) {
+      final stock = state.stock[resource]!;
+      final cargo = cargoByResource[resource] ?? MiningAmount.zero;
+      final available = (MiningAmount.integer(stock) + cargo).floor();
+      final threshold = state.keep[resource];
+      final after = threshold == null
+          ? available
+          : (threshold < available ? threshold : available);
+      stockAfter[resource] = after;
+      final heldFromStock = stock < after ? stock : after;
+      final fromCargo = after - heldFromStock;
+      final excess = stock - heldFromStock;
+      if (fromCargo > 0) {
+        kept[resource] = fromCargo;
+        cargoKeptUnits[resource] = fromCargo;
+      }
+      if (excess > 0) soldFromStock[resource] = excess;
+    }
+
+    final takenBySite = <MiningSiteId, MiningAmount>{
+      for (final id in sites.keys) id: MiningAmount.zero,
+    };
+    for (final resource in ResourceType.values) {
+      final remaining = cargoKeptUnits[resource];
+      if (remaining == null) continue;
+      var need = MiningAmount.integer(remaining);
+      for (final planetId in MiningPlanetId.values) {
+        if (!state.unlockedPlanetIds.contains(planetId)) continue;
+        for (final definition in content.planet(planetId).sites) {
+          if (definition.resource != resource) continue;
+          final cargo = sites[definition.id]!.cargo;
+          if (!cargo.isPositive) continue;
+          final take = cargo < need ? cargo : need;
+          takenBySite[definition.id] = take;
+          need = need - take;
+          if (!need.isPositive) break;
+        }
+        if (!need.isPositive) break;
+      }
+    }
+
+    var revenue = 0;
+    final soldCargoByResource = <ResourceType, MiningAmount>{};
+    for (final planetId in MiningPlanetId.values) {
+      if (!state.unlockedPlanetIds.contains(planetId)) continue;
+      var planetValue = MiningAmount.zero;
+      for (final definition in content.planet(planetId).sites) {
+        final site = sites[definition.id]!;
+        final soldCargo = site.cargo - takenBySite[definition.id]!;
+        planetValue += content.cargoValue(
+          definition.id,
+          soldCargo,
+          state.relaunchCount,
+        );
+        if (soldCargo.isPositive) {
+          soldCargoByResource.update(
+            site.resource,
+            (total) => total + soldCargo,
+            ifAbsent: () => soldCargo,
+          );
+        }
+      }
+      revenue += planetValue.floor();
+    }
+
+    var stockValue = MiningAmount.zero;
+    for (final resource in ResourceType.values) {
+      final excess = soldFromStock[resource];
+      if (excess == null) continue;
+      stockValue += MiningContentRegistry.resourceValue(
+        resource,
+        MiningAmount.integer(excess),
+        state.relaunchCount,
+      );
+    }
+    revenue += stockValue.floor();
+
+    final sold = <ResourceType, double>{};
+    for (final resource in ResourceType.values) {
+      final excess = soldFromStock[resource] ?? 0;
+      final cargoSold = soldCargoByResource[resource] ?? MiningAmount.zero;
+      final total = cargoSold + MiningAmount.integer(excess);
+      if (total.isPositive) sold[resource] = total.toDouble();
+    }
+
+    return MiningSalePlan._(
+      revenue: revenue,
+      stockAfter: Map<ResourceType, int>.unmodifiable(stockAfter),
+      kept: Map<ResourceType, int>.unmodifiable(kept),
+      soldFromStock: Map<ResourceType, int>.unmodifiable(soldFromStock),
+      sold: Map<ResourceType, double>.unmodifiable(sold),
+      isEmpty: !hasCargo && soldFromStock.isEmpty,
+    );
+  }
+
+  /// Cash paid by this tap: per-unlocked-planet cargo floors plus the one
+  /// stock floor.
+  final int revenue;
+
+  /// Complete stock after the tap, in [ResourceType] order.
+  final Map<ResourceType, int> stockAfter;
+
+  /// Units this tap moves from cargo into the stock, only where above 0, in
+  /// authored order.
+  final Map<ResourceType, int> kept;
+
+  /// Excess stock sold by this tap, only where above 0, in authored order.
+  final Map<ResourceType, int> soldFromStock;
+
+  /// Total units sold this tap (cargo plus excess stock), only where above 0.
+  final Map<ResourceType, double> sold;
+
+  /// True when no unlocked site has cargo and no stock exceeds its threshold.
+  final bool isEmpty;
 }

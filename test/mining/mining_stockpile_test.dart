@@ -52,4 +52,240 @@ void main() {
       ResourceType.ironOre,
     ]);
   });
+
+  Map<ResourceType, int> stockMap(Map<ResourceType, int> values) => {
+    for (final resource in ResourceType.values) resource: values[resource] ?? 0,
+  };
+
+  Map<ResourceType, int?> keepMap(Map<ResourceType, int?> values) => {
+    for (final resource in ResourceType.values)
+      resource: values.containsKey(resource) ? values[resource] : 0,
+  };
+
+  MiningSave saleState({
+    Set<MiningPlanetId> unlockedPlanets = const {
+      MiningPlanetId.homeworld,
+      MiningPlanetId.lunarFrontier,
+    },
+    Map<MiningSiteId, double> cargo = const {},
+    Map<ResourceType, int> stock = const {},
+    Map<ResourceType, int?> keep = const {},
+    int relaunchCount = 1,
+  }) {
+    final base = MiningSave.initial(nowUtc: now);
+    return base.copyWith(
+      unlockedPlanetIds: unlockedPlanets,
+      relaunchCount: relaunchCount,
+      stock: stockMap(stock),
+      keep: keepMap(keep),
+      sites: {
+        ...base.sites,
+        for (final entry in cargo.entries)
+          entry.key: base.sites[entry.key]!.copyWith(
+            unlocked: true,
+            storedAmount: entry.value,
+          ),
+      },
+    );
+  }
+
+  test('every keep at 0 credits the sum of per-planet saleValue', () {
+    final state = saleState(
+      cargo: const {
+        MiningSiteId.landingBasin: 2.7,
+        MiningSiteId.frozenBasin: 1.4,
+      },
+    );
+
+    final plan = MiningSalePlan.of(content, state);
+
+    final expectedRevenue =
+        state.saleValue(content, MiningPlanetId.homeworld) +
+        state.saleValue(content, MiningPlanetId.lunarFrontier);
+    expect(expectedRevenue, 28);
+    expect(plan.revenue, expectedRevenue);
+    expect(plan.stockAfter, stockMap(const {}));
+    expect(plan.kept, isEmpty);
+    expect(plan.soldFromStock, isEmpty);
+    expect(plan.sold, {ResourceType.gold: 2.7, ResourceType.waterIce: 1.4});
+    expect(plan.isEmpty, isFalse);
+  });
+
+  test('keep above the available amount stores the floor and sells the '
+      'fraction', () {
+    final state = saleState(
+      cargo: const {
+        MiningSiteId.landingBasin: 2.7,
+        MiningSiteId.frozenBasin: 1.4,
+      },
+      keep: const {ResourceType.gold: 5},
+    );
+
+    final plan = MiningSalePlan.of(content, state);
+
+    expect(plan.stockAfter[ResourceType.gold], 2);
+    expect(plan.stockAfter[ResourceType.waterIce], 0);
+    expect(plan.kept, {ResourceType.gold: 2});
+    expect(plan.soldFromStock, isEmpty);
+    expect(plan.sold, {ResourceType.gold: 0.7, ResourceType.waterIce: 1.4});
+    // Homeworld: floor(0.7 * 4 * 1.5) = floor(4.2) = 4.
+    // Lunar: floor(1.4 * 6 * 1.5) = floor(12.6) = 12.
+    expect(plan.revenue, 16);
+  });
+
+  test('keep below the available amount stores N and sells the rest', () {
+    final state = saleState(
+      cargo: const {
+        MiningSiteId.landingBasin: 2.7,
+        MiningSiteId.frozenBasin: 1.4,
+      },
+      keep: const {ResourceType.gold: 1},
+    );
+
+    final plan = MiningSalePlan.of(content, state);
+
+    expect(plan.stockAfter[ResourceType.gold], 1);
+    expect(plan.kept, {ResourceType.gold: 1});
+    expect(plan.soldFromStock, isEmpty);
+    expect(plan.sold, {ResourceType.gold: 1.7, ResourceType.waterIce: 1.4});
+    // Homeworld: floor(1.7 * 4 * 1.5) = floor(10.2) = 10.
+    expect(plan.revenue, 22);
+  });
+
+  test('ALL keeps every whole unit and sells only the fraction', () {
+    final state = saleState(
+      cargo: const {
+        MiningSiteId.landingBasin: 2.7,
+        MiningSiteId.frozenBasin: 1.4,
+      },
+      keep: const {ResourceType.gold: null},
+    );
+
+    final plan = MiningSalePlan.of(content, state);
+
+    expect(plan.stockAfter[ResourceType.gold], 2);
+    expect(plan.kept, {ResourceType.gold: 2});
+    expect(plan.soldFromStock, isEmpty);
+    expect(plan.sold, {ResourceType.gold: 0.7, ResourceType.waterIce: 1.4});
+    expect(plan.revenue, 16);
+  });
+
+  test('lowering keep below held stock sells the excess as its own floored '
+      'total', () {
+    final state = saleState(
+      unlockedPlanets: const {MiningPlanetId.homeworld},
+      stock: const {ResourceType.coal: 5},
+      keep: const {ResourceType.coal: 2},
+    );
+
+    final plan = MiningSalePlan.of(content, state);
+
+    expect(plan.stockAfter[ResourceType.coal], 2);
+    expect(plan.kept, isEmpty);
+    expect(plan.soldFromStock, {ResourceType.coal: 3});
+    expect(plan.sold, {ResourceType.coal: 3});
+    // floor(3 * 3 * 1.5) = floor(13.5) = 13.
+    expect(plan.revenue, 13);
+    expect(plan.isEmpty, isFalse);
+  });
+
+  test('the stock floor pools every excess resource into one total', () {
+    final state = saleState(
+      unlockedPlanets: const {MiningPlanetId.homeworld},
+      stock: const {ResourceType.coal: 2, ResourceType.stone: 2},
+      keep: const {ResourceType.coal: 1, ResourceType.stone: 1},
+    );
+
+    final plan = MiningSalePlan.of(content, state);
+
+    // floor(1 * 3 * 1.5 + 1 * 5 * 1.5) = floor(4.5 + 7.5) = 12.
+    expect(plan.revenue, 12);
+    expect(plan.soldFromStock, {ResourceType.coal: 1, ResourceType.stone: 1});
+    expect(plan.kept, isEmpty);
+  });
+
+  test('the stock floor is separate from the cargo floors', () {
+    final state = saleState(
+      unlockedPlanets: const {MiningPlanetId.homeworld},
+      cargo: const {MiningSiteId.landingBasin: 0.125},
+      stock: const {ResourceType.coal: 2},
+      keep: const {ResourceType.coal: 1},
+    );
+
+    final plan = MiningSalePlan.of(content, state);
+
+    // Stock: floor(1 * 3 * 1.5) = floor(4.5) = 4.
+    // Cargo: floor(0.125 * 4 * 1.5) = floor(0.75) = 0.
+    expect(plan.revenue, 4);
+    expect(plan.soldFromStock, {ResourceType.coal: 1});
+    expect(plan.kept, isEmpty);
+    expect(plan.sold, {ResourceType.gold: 0.125, ResourceType.coal: 1});
+  });
+
+  test('keeping units from a planet cargo changes that planet floor', () {
+    MiningSave state(Map<ResourceType, int?> keep) => saleState(
+      cargo: const {
+        MiningSiteId.graniteCrater: 2.9,
+        MiningSiteId.frozenBasin: 1,
+      },
+      keep: keep,
+    );
+
+    final keptOne = MiningSalePlan.of(
+      content,
+      state(const {ResourceType.stone: 1}),
+    );
+    final keptNone = MiningSalePlan.of(content, state(const {}));
+
+    // Homeworld keeps 1 of 2.9 Stone, selling 1.9: floor(1.9 * 5 * 1.5) =
+    // floor(14.25) = 14, down from floor(2.9 * 7.5) = 21.
+    // Lunar sells its whole 1 Water Ice: floor(1 * 6 * 1.5) = 9.
+    expect(keptOne.stockAfter[ResourceType.stone], 1);
+    expect(keptOne.kept, {ResourceType.stone: 1});
+    expect(keptOne.sold, {ResourceType.stone: 1.9, ResourceType.waterIce: 1});
+    expect(keptOne.revenue, 23);
+    expect(keptNone.revenue, 30);
+  });
+
+  test('held stock at its threshold is not kept and leaves an empty plan', () {
+    final state = saleState(
+      unlockedPlanets: const {MiningPlanetId.homeworld},
+      stock: const {ResourceType.coal: 4},
+      keep: const {ResourceType.coal: 4},
+    );
+
+    final plan = MiningSalePlan.of(content, state);
+
+    expect(plan.kept, isEmpty);
+    expect(plan.sold, isEmpty);
+    expect(plan.soldFromStock, isEmpty);
+    expect(plan.stockAfter[ResourceType.coal], 4);
+    expect(plan.revenue, 0);
+    expect(plan.isEmpty, isTrue);
+  });
+
+  test('nothing to sell makes an empty plan even with cargo on locked '
+      'planets', () {
+    final initial = MiningSave.initial(nowUtc: now);
+    final empty = MiningSalePlan.of(content, initial);
+    expect(empty.isEmpty, isTrue);
+    expect(empty.kept, isEmpty);
+    expect(empty.revenue, 0);
+    final state = initial.copyWith(
+      sites: {
+        ...initial.sites,
+        MiningSiteId.ochreBasin: initial.sites[MiningSiteId.ochreBasin]!
+            .copyWith(storedAmount: 5),
+      },
+    );
+
+    final plan = MiningSalePlan.of(content, state);
+
+    expect(plan.revenue, 0);
+    expect(plan.stockAfter, stockMap(const {}));
+    expect(plan.kept, isEmpty);
+    expect(plan.soldFromStock, isEmpty);
+    expect(plan.sold, isEmpty);
+    expect(plan.isEmpty, isTrue);
+  });
 }
