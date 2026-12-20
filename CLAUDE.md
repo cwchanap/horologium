@@ -386,7 +386,9 @@ plus one floored stock total for excess above `K`. Threshold 0 with empty
 stock equals the old sale. A tap with no cargo and no excess stock fails
 `No cargo to sell.`; a sale whose exact resulting cash does not fit the
 platform's exact integer range fails `Cash balance cannot hold this sale.`
-before writing. `MiningSaleResult` includes `kept` (units this tap moved
+before writing, and an ALL-kept stock balance that does not fit fails
+`Stock balance cannot hold this sale.` before writing. `MiningSaleResult`
+includes `kept` (units this tap moved
 from cargo into stock) beside `revenue` and `sold`. `MiningSave.storedCargo`
 totals one planet's cargo; `storedCargoAcrossUnlockedPlanets` iterates
 unlocked planets only, and `MiningSave.saleValue(planet)` remains for gross

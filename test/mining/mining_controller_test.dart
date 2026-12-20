@@ -3026,6 +3026,84 @@ void main() {
       },
     );
 
+    test('sale exactly filling stock under ALL survives a reload', () async {
+      final maxStock = kIsWeb
+          ? 0x1fffffffffffff
+          : int.parse('9223372036854775807');
+      final seed =
+          seededSave(
+            clock.now,
+            cash: 0,
+            sites: sitesFor(
+              landing: site(
+                unlocked: true,
+                commissioned: true,
+                storedAmount: 1,
+                rigs: placements(n1: RigTier.t1),
+              ),
+            ),
+          ).copyWith(
+            stock: stockMap({ResourceType.gold: maxStock - 1}),
+            keep: keepMap(const {ResourceType.gold: null}),
+          );
+      final controller = await controllerOver(
+        CountingMiningSaveRepository(),
+        seed: seed,
+      );
+
+      final result = await controller.sellAllCargo();
+
+      expect(result.isSuccess, isTrue);
+      expect(result.revenue, 0);
+      expect(result.kept, {ResourceType.gold: 1});
+      expect(controller.state.stock[ResourceType.gold], maxStock);
+      expect(
+        controller.state.sites[MiningSiteId.landingBasin]!.storedAmount,
+        0,
+      );
+      final reloaded = await reloadController();
+      expect(reloaded.state.stock[ResourceType.gold], maxStock);
+      expect(reloaded.state.keep[ResourceType.gold], isNull);
+    });
+
+    test(
+      'sale fails without writing when ALL cannot hold the kept balance',
+      () async {
+        final repository = CountingMiningSaveRepository();
+        final maxStock = kIsWeb
+            ? 0x1fffffffffffff
+            : int.parse('9223372036854775807');
+        final seed =
+            seededSave(
+              clock.now,
+              cash: 0,
+              sites: sitesFor(
+                landing: site(
+                  unlocked: true,
+                  commissioned: true,
+                  storedAmount: 1,
+                  rigs: placements(n1: RigTier.t1),
+                ),
+              ),
+            ).copyWith(
+              stock: stockMap({ResourceType.gold: maxStock}),
+              keep: keepMap(const {ResourceType.gold: null}),
+            );
+        final controller = await controllerOver(repository, seed: seed);
+        final before = controller.state.toJson();
+        final savesBefore = repository.saveCount;
+
+        final result = await controller.sellAllCargo();
+
+        expect(result.isSuccess, isFalse);
+        expect(result.message, 'Stock balance cannot hold this sale.');
+        expect(result.revenue, isNull);
+        expect(result.sold, isNull);
+        expect(controller.state.toJson(), before);
+        expect(repository.saveCount, savesBefore);
+      },
+    );
+
     test('ALL keeps every whole unit and sells only the fraction', () async {
       final repository = CountingMiningSaveRepository();
       final controller = await controllerOver(

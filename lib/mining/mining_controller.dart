@@ -793,6 +793,11 @@ class MiningController {
     if (plan.isEmpty) {
       return const MiningSaleResult.failure('No cargo to sell.');
     }
+    if (plan.hasUnrepresentableStock) {
+      return const MiningSaleResult.failure(
+        'Stock balance cannot hold this sale.',
+      );
+    }
 
     final sites = <MiningSiteId, SiteProgress>{...candidate.state.sites};
     for (final planetId in MiningPlanetId.values) {
