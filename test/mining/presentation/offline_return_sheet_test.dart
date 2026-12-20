@@ -7,12 +7,15 @@ import 'package:flutter/services.dart' show ByteData, FontLoader;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:horologium/game/resources/resource_type.dart';
 import 'package:horologium/mining/mining_content.dart';
+import 'package:horologium/mining/mining_grid.dart';
 import 'package:horologium/mining/mining_simulation.dart';
 import 'package:horologium/mining/mining_state.dart';
 import 'package:horologium/mining/presentation/offline_return_sheet.dart';
 import 'package:horologium/mining/presentation/mining_visuals.dart';
 import 'package:horologium/mining/mining_stockpile.dart';
 import 'package:horologium/mining/site_deck_view.dart';
+
+import '../../support/mining_grid_fixtures.dart';
 
 final _now = DateTime.utc(2026, 8, 26, 12);
 
@@ -958,17 +961,50 @@ void main() {
     );
   });
 
-  testWidgets('an empty return disables Sell without selling or dismissing', (
+  testWidgets('an empty dry-fleet return disables Sell over another sheet', (
     tester,
   ) async {
     final content = MiningContentRegistry.stellarMining();
+    final landing = content.site(MiningSiteId.landingBasin);
+    final rigCell = firstPlayableCell(landing);
+    final dryIndex = landing.deposits.indexOf(
+      uniqueAdjacentDeposit(deposits: landing.deposits, cell: rigCell)!,
+    );
+    final state = _state(
+      sites: {
+        MiningSiteId.landingBasin: SiteProgress(
+          unlocked: true,
+          commissioned: false,
+          storedAmount: 0,
+          rigPlacements: [MiningRigPlacement(tier: RigTier.t1, cell: rigCell)],
+          mines: [
+            for (var index = 0; index < landing.deposits.length; index++)
+              index == dryIndex
+                  ? MineProgress(
+                      remainingHp: 0,
+                      refillAtUtc: _now.add(const Duration(hours: 2)),
+                      everExhausted: true,
+                    )
+                  : const MineProgress(),
+          ],
+        ),
+      },
+    );
     const summary = OfflineProductionSummary(
-      elapsedAway: Duration(hours: 1),
-      elapsedUsed: Duration(hours: 1),
+      elapsedAway: Duration(minutes: 10),
+      elapsedUsed: Duration(minutes: 10),
       produced: {},
       productionByPlanet: {},
       fullSites: {},
       wasOfflineCapped: false,
+    );
+    expect(
+      OfflineReturnSheet.needsAttention(
+        summary: summary,
+        content: content,
+        state: state,
+      ),
+      isTrue,
     );
     var sales = 0;
 
@@ -977,28 +1013,49 @@ void main() {
         Builder(
           builder: (context) => Scaffold(
             body: OutlinedButton(
-              key: const Key('open-return'),
+              key: const Key('open-under-sheet'),
               onPressed: () => showModalBottomSheet<void>(
                 context: context,
-                isScrollControlled: true,
-                builder: (_) => OfflineReturnSheet(
-                  summary: summary,
-                  content: content,
-                  state: _state(),
-                  onSellCargo: () => sales++,
+                builder: (sheetContext) => SizedBox(
+                  key: const Key('under-sheet'),
+                  height: 220,
+                  child: Center(
+                    child: OutlinedButton(
+                      key: const Key('open-return'),
+                      onPressed: () => showModalBottomSheet<void>(
+                        context: sheetContext,
+                        isScrollControlled: true,
+                        builder: (_) => OfflineReturnSheet(
+                          summary: summary,
+                          content: content,
+                          state: state,
+                          onSellCargo: () => sales++,
+                        ),
+                      ),
+                      child: const Text('open return'),
+                    ),
+                  ),
                 ),
               ),
-              child: const Text('open'),
+              child: const Text('open under sheet'),
             ),
           ),
         ),
       ),
     );
-    await tester.tap(find.byKey(const Key('open-return')));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byKey(const Key('open-under-sheet')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('under-sheet')), findsOneWidget);
 
+    await tester.tap(find.byKey(const Key('open-return')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('under-sheet')), findsOneWidget);
     expect(find.byKey(const Key('offline-return-sheet')), findsOneWidget);
+    expect(
+      find.byKey(const Key('offline-return-needs-landingBasin')),
+      findsOneWidget,
+    );
     final button = find.byKey(const Key('offline-return-sell-all'));
     expect(tester.widget<OutlinedButton>(button).onPressed, isNull);
     expect(find.bySemanticsLabel('No cargo to sell.'), findsOneWidget);
@@ -1007,6 +1064,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(sales, 0);
     expect(find.byKey(const Key('offline-return-sheet')), findsOneWidget);
+    expect(find.byKey(const Key('under-sheet')), findsOneWidget);
   });
 
   testWidgets('zero cargo with excess stock keeps Sell enabled', (
