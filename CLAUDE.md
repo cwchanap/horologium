@@ -384,7 +384,9 @@ authored planet/site order. Every unlocked planet's remaining cargo is emptied
 and valued with the Relaunch multiplier, floored once per unlocked planet,
 plus one floored stock total for excess above `K`. Threshold 0 with empty
 stock equals the old sale. A tap with no cargo and no excess stock fails
-`No cargo to sell.`; `MiningSaleResult` includes `kept` (units this tap moved
+`No cargo to sell.`; a sale whose exact resulting cash does not fit the
+platform's exact integer range fails `Cash balance cannot hold this sale.`
+before writing. `MiningSaleResult` includes `kept` (units this tap moved
 from cargo into stock) beside `revenue` and `sold`. `MiningSave.storedCargo`
 totals one planet's cargo; `storedCargoAcrossUnlockedPlanets` iterates
 unlocked planets only, and `MiningSave.saleValue(planet)` remains for gross

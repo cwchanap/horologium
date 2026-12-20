@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:horologium/game/resources/resource_type.dart';
 import 'package:horologium/mining/mining_amount.dart';
@@ -2949,6 +2950,56 @@ void main() {
       expect(reloaded.state.stock[ResourceType.gold], 3);
       expect(reloaded.state.keep[ResourceType.gold], 3);
     });
+
+    test('sale exactly filling cash succeeds and survives a reload', () async {
+      final maxCash = kIsWeb
+          ? 0x1fffffffffffff
+          : int.parse('9223372036854775807');
+      final seed = seededSave(clock.now, cash: maxCash - 4).copyWith(
+        stock: stockMap(const {ResourceType.gold: 1}),
+        keep: keepMap(const {ResourceType.gold: 0}),
+      );
+      final controller = await controllerOver(
+        CountingMiningSaveRepository(),
+        seed: seed,
+      );
+
+      final result = await controller.sellAllCargo();
+
+      expect(result.isSuccess, isTrue);
+      expect(result.revenue, 4);
+      expect(controller.state.cash, maxCash);
+      expect(controller.state.stock[ResourceType.gold], 0);
+      final reloaded = await reloadController();
+      expect(reloaded.state.cash, maxCash);
+      expect(reloaded.state.stock[ResourceType.gold], 0);
+    });
+
+    test(
+      'sale fails without writing when revenue would overflow cash',
+      () async {
+        final repository = CountingMiningSaveRepository();
+        final maxCash = kIsWeb
+            ? 0x1fffffffffffff
+            : int.parse('9223372036854775807');
+        final seed = seededSave(clock.now, cash: maxCash).copyWith(
+          stock: stockMap(const {ResourceType.gold: 1}),
+          keep: keepMap(const {ResourceType.gold: 0}),
+        );
+        final controller = await controllerOver(repository, seed: seed);
+        final before = controller.state.toJson();
+        final savesBefore = repository.saveCount;
+
+        final result = await controller.sellAllCargo();
+
+        expect(result.isSuccess, isFalse);
+        expect(result.message, 'Cash balance cannot hold this sale.');
+        expect(result.revenue, isNull);
+        expect(result.sold, isNull);
+        expect(controller.state.toJson(), before);
+        expect(repository.saveCount, savesBefore);
+      },
+    );
 
     test('ALL keeps every whole unit and sells only the fraction', () async {
       final repository = CountingMiningSaveRepository();

@@ -10,6 +10,10 @@ import 'package:horologium/mining/mining_state.dart';
 import 'package:horologium/mining/mining_stockpile.dart';
 import 'package:horologium/mining/site_mining_layout.dart';
 
+final _maxCash = BigInt.from(
+  kIsWeb ? 0x1fffffffffffff : int.parse('9223372036854775807'),
+);
+
 class MiningActionResult {
   const MiningActionResult.success({
     this.message,
@@ -802,8 +806,16 @@ class MiningController {
       }
     }
 
+    final cashAfter =
+        BigInt.from(candidate.state.cash) + BigInt.from(plan.revenue);
+    if (cashAfter.isNegative || cashAfter > _maxCash) {
+      return const MiningSaleResult.failure(
+        'Cash balance cannot hold this sale.',
+      );
+    }
+
     final next = candidate.state.copyWith(
-      cash: candidate.state.cash + plan.revenue,
+      cash: cashAfter.toInt(),
       sites: sites,
       stock: plan.stockAfter,
     );
