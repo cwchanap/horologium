@@ -1,8 +1,13 @@
+import 'package:flutter/foundation.dart';
 import 'package:horologium/game/resources/resource_type.dart';
 import 'package:horologium/mining/mining_amount.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_state.dart';
 import 'package:horologium/mining/site_deck_view.dart';
+
+final _maxStock = BigInt.from(
+  kIsWeb ? 0x1fffffffffffff : int.parse('9223372036854775807'),
+);
 
 /// The resources of unlocked sites, deduplicated, in first-seen authored site
 /// order.
@@ -44,6 +49,7 @@ class MiningSalePlan {
     required this.soldFromStock,
     required this.sold,
     required this.isEmpty,
+    required this.hasUnrepresentableStock,
   });
 
   /// Computes the tap for [state] under the design's sale rule:
@@ -78,14 +84,21 @@ class MiningSalePlan {
     final kept = <ResourceType, int>{};
     final soldFromStock = <ResourceType, int>{};
     final cargoKeptUnits = <ResourceType, int>{};
+    var hasUnrepresentableStock = false;
     for (final resource in resources) {
       final stock = state.stock[resource]!;
       final cargo = cargoByResource[resource] ?? MiningAmount.zero;
-      final available = (MiningAmount.integer(stock) + cargo).floor();
+      final availableExact = (MiningAmount.integer(stock) + cargo)
+          .floorBigInt();
       final threshold = state.keep[resource];
-      final after = threshold == null
-          ? available
-          : (threshold < available ? threshold : available);
+      final thresholdExact = threshold == null ? null : BigInt.from(threshold);
+      final afterExact = thresholdExact == null
+          ? availableExact
+          : (thresholdExact < availableExact ? thresholdExact : availableExact);
+      if (afterExact > _maxStock) {
+        hasUnrepresentableStock = true;
+      }
+      final after = afterExact.toInt();
       stockAfter[resource] = after;
       final heldFromStock = stock < after ? stock : after;
       final fromCargo = after - heldFromStock;
@@ -170,6 +183,7 @@ class MiningSalePlan {
       soldFromStock: Map<ResourceType, int>.unmodifiable(soldFromStock),
       sold: Map<ResourceType, double>.unmodifiable(sold),
       isEmpty: !hasCargo && soldFromStock.isEmpty,
+      hasUnrepresentableStock: hasUnrepresentableStock,
     );
   }
 
@@ -196,6 +210,10 @@ class MiningSalePlan {
 
   /// True when no unlocked site has cargo and no stock exceeds its threshold.
   final bool isEmpty;
+
+  /// True when the threshold rule would keep more units than the platform
+  /// integer type can represent.
+  final bool hasUnrepresentableStock;
 }
 
 /// One discovered resource row on the Stockpile sheet.
