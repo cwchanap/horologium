@@ -540,6 +540,8 @@ void expectDestinationReached(
       expect(find.byKey(const Key('mine-site-screen')), findsNothing);
     case MiningNavigationDestination.technology:
       expect(find.byKey(const Key('mining-technology-sheet')), findsOneWidget);
+    case MiningNavigationDestination.stockpile:
+      expect(find.byKey(const Key('mining-stockpile-sheet')), findsOneWidget);
     case MiningNavigationDestination.stellarMap:
       expect(find.byKey(const Key('stellar-map-screen')), findsOneWidget);
     case MiningNavigationDestination.settings:
@@ -790,6 +792,153 @@ void main() {
     await tester.tap(find.byKey(const Key('mining-nav-siteDeck')));
     await tester.pump();
     expect(find.byKey(const Key('site-deck-scroll')), findsOneWidget);
+  });
+
+  testWidgets('navigation shows five destinations in mockup order', (
+    tester,
+  ) async {
+    await pumpShell(tester);
+
+    expect(MiningNavigationDestination.values, [
+      MiningNavigationDestination.siteDeck,
+      MiningNavigationDestination.technology,
+      MiningNavigationDestination.stockpile,
+      MiningNavigationDestination.stellarMap,
+      MiningNavigationDestination.settings,
+    ]);
+    var previousRight = double.negativeInfinity;
+    for (final destination in MiningNavigationDestination.values) {
+      final control = find.byKey(Key('mining-nav-${destination.name}'));
+      expect(control, findsOneWidget);
+      final rect = tester.getRect(control);
+      expect(rect.left, greaterThanOrEqualTo(previousRight));
+      previousRight = rect.right;
+    }
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('mining-nav-stockpile')),
+        matching: find.byIcon(Icons.inventory_2_outlined),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.byWidgetPredicate(
+        (widget) => widget is MiningHex && widget.semanticLabel == 'Stockpile',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets(
+    'Stockpile navigation sets a keep and sells, persisting stock and cash',
+    (tester) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(deployedLandingState(_start, cargo: 510));
+      await pumpShell(tester, repository: repository);
+
+      await tester.tap(find.byKey(const Key('mining-nav-stockpile')));
+      await pumpSheet(tester);
+      final sheet = find.byKey(const Key('mining-stockpile-sheet'));
+      expect(sheet, findsOneWidget);
+      expect(find.byKey(const Key('stockpile-row-gold')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('stockpile-row-gold')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('stockpile-keep-500-gold')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      var state = shellHandles(tester).controller.state;
+      expect(state.keep[ResourceType.gold], 500);
+      expect(sheet, findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('stockpile-sell')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      state = shellHandles(tester).controller.state;
+      expect(state.stock[ResourceType.gold], 500);
+      expect(state.cash, 140);
+      expect(state.sites[MiningSiteId.landingBasin]!.storedAmount, 0);
+      expect(
+        tester.widget<Text>(find.byKey(const Key('stockpile-held-gold'))).data,
+        '500',
+      );
+
+      final persisted = await repository.load(nowUtc: _start);
+      expect(persisted.state.keep[ResourceType.gold], 500);
+      expect(persisted.state.stock[ResourceType.gold], 500);
+      expect(persisted.state.cash, 140);
+      expect(persisted.state.sites[MiningSiteId.landingBasin]!.storedAmount, 0);
+
+      await tester.tap(find.bySemanticsLabel('Close Stockpile'));
+      await pumpSheet(tester);
+      expect(sheet, findsNothing);
+      expect(find.text('Sold 40 cash.'), findsOneWidget);
+    },
+  );
+
+  testWidgets('a failed Sell from Stockpile pops the sheet and reports', (
+    tester,
+  ) async {
+    final repository = DelayedMiningSaveRepository();
+    await repository.save(deployedLandingState(_start, cargo: 10));
+    await pumpShell(tester, repository: repository);
+    shellHandles(tester).openStockpile();
+    await pumpSheet(tester);
+    final sheet = find.byKey(const Key('mining-stockpile-sheet'));
+    expect(sheet, findsOneWidget);
+
+    repository.delayNextSave = true;
+    await tester.tap(find.byKey(const Key('stockpile-sell')));
+    await repository.saveStarted.future;
+    await tester.pump();
+    expect(
+      tester.widget<InkWell>(find.byKey(const Key('stockpile-sell'))).onTap,
+      isNull,
+    );
+    expect(find.bySemanticsLabel('Finishing previous action…'), findsOneWidget);
+
+    repository.allowSave.completeError(StateError('save failed'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(sheet, findsNothing);
+    expect(find.text('Sale failed.'), findsOneWidget);
+    final state = shellHandles(tester).controller.state;
+    expect(state.cash, 100);
+    expect(state.sites[MiningSiteId.landingBasin]!.storedAmount, 10);
+  });
+
+  testWidgets('a failed keep edit from Stockpile pops the sheet and reports', (
+    tester,
+  ) async {
+    final repository = DelayedMiningSaveRepository();
+    await repository.save(deployedLandingState(_start, cargo: 10));
+    await pumpShell(tester, repository: repository);
+    shellHandles(tester).openStockpile();
+    await pumpSheet(tester);
+    final sheet = find.byKey(const Key('mining-stockpile-sheet'));
+    expect(sheet, findsOneWidget);
+    await tester.tap(find.byKey(const Key('stockpile-row-gold')));
+    await tester.pump();
+
+    repository.delayNextSave = true;
+    await tester.tap(find.byKey(const Key('stockpile-keep-500-gold')));
+    await repository.saveStarted.future;
+    await tester.pump();
+    expect(
+      tester
+          .widget<InkWell>(find.byKey(const Key('stockpile-keep-500-gold')))
+          .onTap,
+      isNull,
+    );
+
+    repository.allowSave.completeError(StateError('save failed'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(sheet, findsNothing);
+    expect(find.text('Action failed.'), findsOneWidget);
+    expect(shellHandles(tester).controller.state.keep[ResourceType.gold], 0);
   });
 
   testWidgets(
@@ -3432,13 +3581,14 @@ void main() {
             expectDestinationReached(tester, destination);
 
             if (destination == MiningNavigationDestination.technology ||
+                destination == MiningNavigationDestination.stockpile ||
                 destination == MiningNavigationDestination.settings) {
               await tester.tap(
-                find.bySemanticsLabel(
-                  destination == MiningNavigationDestination.technology
-                      ? 'Close Technology'
-                      : 'Close Settings',
-                ),
+                find.bySemanticsLabel(switch (destination) {
+                  MiningNavigationDestination.technology => 'Close Technology',
+                  MiningNavigationDestination.stockpile => 'Close Stockpile',
+                  _ => 'Close Settings',
+                }),
               );
               await pumpSheet(tester);
 
