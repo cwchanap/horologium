@@ -327,7 +327,7 @@ void main() {
     expect(view.isBuilt, isFalse);
     expect(
       view.gridTapOutcome(_landingRigCell).message,
-      'Unlock this site first.',
+      'Build this site first.',
     );
   });
 
@@ -1081,7 +1081,7 @@ void main() {
       );
       expect(
         locked.moveOutcome(_landingRigCell, _landingClearCell).message,
-        'Unlock this site first.',
+        'Build this site first.',
       );
 
       final inactive = viewFor(
@@ -1285,7 +1285,7 @@ void main() {
       final lockedOutcome = locked.moveOutcome(pocketCell, secondPocketCell);
       expect(lockedOutcome.action, MineSiteMoveAction.blocked);
       expect(lockedOutcome.isMerge, isFalse);
-      expect(lockedOutcome.message, 'Unlock this site first.');
+      expect(lockedOutcome.message, 'Build this site first.');
 
       final frozenPocket = cellFor(_frozenSite, _frozenSite.deposits[0]);
       final frozenSecondPocket = cellFor(_frozenSite, _frozenSite.deposits[1]);

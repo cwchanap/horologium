@@ -788,7 +788,7 @@ class _SiteStepRow extends StatelessWidget {
   static const _chipHorizontalPadding = 5.0;
   static const _chipIconSize = 14.0;
   static const _chipIconGap = 4.0;
-  // Keeps the compact pill readable before the row reflows at large scales.
+  // Reserves a readable pill for long prerequisite names that ellipsize.
   static const _minPillWidth = 88.0;
   static const _chipTextStyle = TextStyle(
     fontSize: 11,
@@ -824,6 +824,9 @@ class _SiteStepRow extends StatelessWidget {
         ? _pillForeground
         : MiningTheme.secondaryText;
     const iconSize = 15.0;
+    const iconGap = 4.0;
+    const iconTextGap = 4.0;
+    const pillPadding = 8.0;
     final pillIcons = <Widget>[];
     final String pillText;
     if (blockedBySite) {
@@ -832,14 +835,14 @@ class _SiteStepRow extends StatelessWidget {
           .name;
       pillIcons.addAll([
         Icon(Icons.lock_rounded, size: iconSize, color: pillForeground),
-        const SizedBox(width: 4),
+        const SizedBox(width: iconGap),
         Icon(Icons.handyman_rounded, size: iconSize, color: pillForeground),
       ]);
     } else if (blockedBySurveying) {
       pillText = 'LV ${card.waitsForSurveyingLevel}';
       pillIcons.addAll([
         Icon(Icons.lock_rounded, size: iconSize, color: pillForeground),
-        const SizedBox(width: 4),
+        const SizedBox(width: iconGap),
         Icon(Icons.biotech_rounded, size: iconSize, color: pillForeground),
       ]);
     } else {
@@ -852,6 +855,24 @@ class _SiteStepRow extends StatelessWidget {
         ),
       );
     }
+    final pillIconsWidth = blockedBySite || blockedBySurveying
+        ? iconSize * 2 + iconGap
+        : iconSize;
+    final pillTextStyle = TextStyle(
+      fontFamily: 'Orbitron',
+      fontSize: 13,
+      fontWeight: FontWeight.w900,
+      color: pillForeground,
+    );
+    // Reserve the scaled price's measured width so intermediate text scales
+    // reflow before the pill can ellipsize the price. Long prerequisite names
+    // deliberately keep the fixed minimum and ellipsize inside the pill.
+    final pillReservedWidth = blockedBySite
+        ? _minPillWidth
+        : pillPadding * 2 +
+              pillIconsWidth +
+              iconTextGap +
+              _textWidth(context, pillText, pillTextStyle);
     final yieldChip = _chip(
       key: Key('site-card-${card.id.name}-yield'),
       icon: const Icon(
@@ -899,7 +920,7 @@ class _SiteStepRow extends StatelessWidget {
             borderRadius: BorderRadius.circular(22),
             child: Container(
               constraints: const BoxConstraints(minHeight: 44),
-              padding: const EdgeInsets.symmetric(horizontal: 8),
+              padding: const EdgeInsets.symmetric(horizontal: pillPadding),
               decoration: BoxDecoration(
                 color: card.canStep
                     ? MiningTheme.warning
@@ -911,18 +932,13 @@ class _SiteStepRow extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   ...pillIcons,
-                  const SizedBox(width: 4),
+                  const SizedBox(width: iconTextGap),
                   Flexible(
                     child: Text(
                       pillText,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontFamily: 'Orbitron',
-                        fontSize: 13,
-                        fontWeight: FontWeight.w900,
-                        color: pillForeground,
-                      ),
+                      style: pillTextStyle,
                     ),
                   ),
                 ],
@@ -941,7 +957,7 @@ class _SiteStepRow extends StatelessWidget {
       builder: (context, constraints) {
         final reflow =
             constraints.hasBoundedWidth &&
-            chipsWidth + _chipGap + _minPillWidth > constraints.maxWidth;
+            chipsWidth + _chipGap + pillReservedWidth > constraints.maxWidth;
         if (reflow) {
           return Column(
             key: stepRowKey,
@@ -1561,120 +1577,111 @@ class _SiteCard extends StatelessWidget {
                   ),
                 ),
               ),
-              if (card.isBuilt)
-                Positioned(
-                  top: 10,
-                  right: 10,
-                  child: _StateChip(label: stateLabel, state: card.state),
-                ),
-              if (card.isBuilt)
-                Positioned(
-                  top: 12,
-                  left: 12,
-                  child: Row(
-                    children: [
-                      _RigSlotPips(
-                        key: Key('site-card-${card.id.name}-rig-pips'),
-                        rigs: card.deployedRigs.length,
+              Positioned(
+                top: 10,
+                right: 10,
+                child: _StateChip(label: stateLabel, state: card.state),
+              ),
+              Positioned(
+                top: 12,
+                left: 12,
+                child: Row(
+                  children: [
+                    _RigSlotPips(
+                      key: Key('site-card-${card.id.name}-rig-pips'),
+                      rigs: card.deployedRigs.length,
+                    ),
+                    if (card.isCommissioned) ...[
+                      const SizedBox(width: 8),
+                      _CommissionedTag(
+                        key: Key('site-card-${card.id.name}-commissioned'),
                       ),
-                      if (card.isCommissioned) ...[
-                        const SizedBox(width: 8),
-                        _CommissionedTag(
-                          key: Key('site-card-${card.id.name}-commissioned'),
-                        ),
-                      ],
                     ],
-                  ),
+                  ],
                 ),
+              ),
               Positioned(
                 left: 12,
-                right: card.isBuilt ? 74 : 12,
+                right: 74,
                 bottom: 58 + warningReserve + depthReserve,
                 child: _landscapeTitle(silhouette),
               ),
-              if (card.isBuilt)
-                Positioned(
-                  right: 10,
-                  bottom: 54 + warningReserve + depthReserve,
-                  child: MiningCargoGauge(
-                    key: Key('site-card-${card.id.name}-cargo-gauge'),
-                    cargo: card.cargo,
-                    capacity: card.capacity,
-                    projectedValue: card.projectedValue,
-                    size: 62,
-                  ),
+              Positioned(
+                right: 10,
+                bottom: 54 + warningReserve + depthReserve,
+                child: MiningCargoGauge(
+                  key: Key('site-card-${card.id.name}-cargo-gauge'),
+                  cargo: card.cargo,
+                  capacity: card.capacity,
+                  projectedValue: card.projectedValue,
+                  size: 62,
                 ),
+              ),
               Positioned(
                 left: 12,
                 right: 10,
                 bottom: 8,
-                child: card.isBuilt
-                    ? Row(
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Expanded(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                if (warning.isNotEmpty)
-                                  ExcludeSemantics(
-                                    child: Text(
-                                      warning,
-                                      key: Key(
-                                        'site-card-${card.id.name}-dry-warning',
-                                      ),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: _siteCardWarningStyle,
-                                    ),
-                                  ),
-                                Text(
-                                  status,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    color: MiningTheme.secondaryText,
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w700,
-                                  ),
+                          if (warning.isNotEmpty)
+                            ExcludeSemantics(
+                              child: Text(
+                                warning,
+                                key: Key(
+                                  'site-card-${card.id.name}-dry-warning',
                                 ),
-                                if (depthReserve > 0) ...[
-                                  const SizedBox(height: 4),
-                                  _SiteDepth(card: card),
-                                ],
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          SizedBox(
-                            width: 132,
-                            height: 48,
-                            child: OutlinedButton(
-                              key: Key('site-card-${card.id.name}-enter'),
-                              onPressed: card.canEnter && !card.isBusy
-                                  ? onEnter
-                                  : null,
-                              style: OutlinedButton.styleFrom(
-                                minimumSize: const Size(48, 48),
-                                foregroundColor: MiningTheme.accent,
-                                disabledForegroundColor: MiningTheme.mutedText,
-                                side: BorderSide(
-                                  color: MiningTheme.accent.withAlpha(160),
-                                ),
-                                shape: BeveledRectangleBorder(
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: _siteCardWarningStyle,
                               ),
-                              child: const Icon(Icons.play_arrow_rounded),
+                            ),
+                          Text(
+                            status,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: MiningTheme.secondaryText,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
                             ),
                           ),
+                          if (depthReserve > 0) ...[
+                            const SizedBox(height: 4),
+                            _SiteDepth(card: card),
+                          ],
                         ],
-                      )
-                    : _SiteStepRow(
-                        card: card,
-                        onSurvey: onSurvey,
-                        onBuild: onBuild,
                       ),
+                    ),
+                    const SizedBox(width: 8),
+                    SizedBox(
+                      width: 132,
+                      height: 48,
+                      child: OutlinedButton(
+                        key: Key('site-card-${card.id.name}-enter'),
+                        onPressed: card.canEnter && !card.isBusy
+                            ? onEnter
+                            : null,
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(48, 48),
+                          foregroundColor: MiningTheme.accent,
+                          disabledForegroundColor: MiningTheme.mutedText,
+                          side: BorderSide(
+                            color: MiningTheme.accent.withAlpha(160),
+                          ),
+                          shape: BeveledRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        child: const Icon(Icons.play_arrow_rounded),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),

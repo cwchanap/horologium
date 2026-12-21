@@ -2270,7 +2270,22 @@ void main() {
   });
 
   group('invalid saves reset to initial with recovery flag', () {
-    Future<void> expectRecovered(Map<String, Object?> raw) async {
+    Future<void> expectRecovered(
+      Map<String, Object?> raw, {
+      String? reason,
+    }) async {
+      if (reason != null) {
+        expect(
+          () => MiningSaveRepository().decodeForTesting(jsonEncode(raw)),
+          throwsA(
+            isA<FormatException>().having(
+              (error) => error.message,
+              'message',
+              contains(reason),
+            ),
+          ),
+        );
+      }
       SharedPreferences.setMockInitialValues({
         MiningSaveRepository.saveKey: jsonEncode(raw),
       });
@@ -2483,46 +2498,11 @@ void main() {
           ...(_rawDocument(nowUtc: now)['docks']! as Map<String, Object?>),
           'ceresFrontier': {'b1': 't1', 'b2': null, 'b3': null, 'b4': null},
         },
-      'locked Ceres has a built site': withSiteStage(
-        _rawDocument(nowUtc: now),
-        'nickelShoals',
-        'built',
-      ),
       'locked Io has a docked rig': _rawDocument(nowUtc: now)
         ..['docks'] = {
           ...(_rawDocument(nowUtc: now)['docks']! as Map<String, Object?>),
           'ioFrontier': {'b1': 't1', 'b2': null, 'b3': null, 'b4': null},
         },
-      'locked Io has a built site': withSiteStage(
-        _rawDocument(nowUtc: now),
-        'sulfurFlats',
-        'built',
-      ),
-      'locked planet has non-pristine site': withSite(
-        _rawDocument(nowUtc: now),
-        'frozenBasin',
-        (site) => site['storedAmount'] = 1,
-      ),
-      'locked site is commissioned': withSite(
-        _rawDocument(nowUtc: now),
-        'carbonRidge',
-        (site) => site['commissioned'] = true,
-      ),
-      'commissioned site is not built': withSite(
-        _rawDocument(nowUtc: now),
-        'carbonRidge',
-        (site) => site
-          ..['stage'] = 'surveyed'
-          ..['commissioned'] = true,
-      ),
-      'later site surveyed before prerequisite': withSiteStage(
-        _rawDocument(nowUtc: now),
-        'graniteCrater',
-        'surveyed',
-      ),
-      'unlocked planet first site is not built': _rawDocument(nowUtc: now)
-        ..['unlockedPlanetIds'] = ['homeworld', 'lunarFrontier']
-        ..['activePlanetId'] = 'lunarFrontier',
       'negative cargo': withSite(
         _rawDocument(nowUtc: now),
         'landingBasin',
@@ -2539,17 +2519,72 @@ void main() {
       test(name, () => expectRecovered(raw));
     });
 
+    test('a locked planet rejects a built site for that reason', () async {
+      for (final (siteId, planetName) in [
+        ('nickelShoals', 'Ceres Frontier'),
+        ('sulfurFlats', 'Io Frontier'),
+      ]) {
+        await expectRecovered(
+          withSiteStage(_rawDocument(nowUtc: now), siteId, 'built'),
+          reason:
+              '$planetName sites must be prospect and pristine while the '
+              'planet is locked',
+        );
+      }
+    });
+
+    test(
+      'a locked planet rejects a non-pristine prospect for that reason',
+      () async {
+        await expectRecovered(
+          withSite(
+            _rawDocument(nowUtc: now),
+            'frozenBasin',
+            (site) => site['storedAmount'] = 1,
+          ),
+          reason: 'unbuilt site frozenBasin must be pristine',
+        );
+      },
+    );
+
+    test('a locked site rejects commissioning for that reason', () async {
+      await expectRecovered(
+        withSite(
+          _rawDocument(nowUtc: now),
+          'carbonRidge',
+          (site) => site['commissioned'] = true,
+        ),
+        reason: 'unbuilt site carbonRidge must be pristine',
+      );
+    });
+
+    test(
+      'an unlocked planet rejects an unbuilt first site for that reason',
+      () async {
+        await expectRecovered(
+          _rawDocument(nowUtc: now)
+            ..['unlockedPlanetIds'] = ['homeworld', 'lunarFrontier']
+            ..['activePlanetId'] = 'lunarFrontier',
+          reason: 'Frozen Basin must be built with Lunar Frontier',
+        );
+      },
+    );
+
     test('the old unlocked key clean-resets', () async {
       final raw = withSite(_rawDocument(nowUtc: now), 'landingBasin', (site) {
         site.remove('stage');
         site['unlocked'] = true;
       });
-      await expectRecovered(raw);
+      await expectRecovered(
+        raw,
+        reason: 'site landingBasin keys must be exactly',
+      );
     });
 
     test('an unknown stage string clean-resets', () async {
       await expectRecovered(
         withSiteStage(_rawDocument(nowUtc: now), 'carbonRidge', 'locked'),
+        reason: 'site carbonRidge has unknown stage locked',
       );
     });
 
@@ -2560,6 +2595,7 @@ void main() {
           'carbonRidge',
           (site) => site['stage'] = 1,
         ),
+        reason: 'site carbonRidge stage must be a string',
       );
     });
 
@@ -2572,6 +2608,7 @@ void main() {
             ..['stage'] = 'surveyed'
             ..['storedAmount'] = 1,
         ),
+        reason: 'unbuilt site carbonRidge must be pristine',
       );
     });
 
@@ -2590,12 +2627,16 @@ void main() {
               },
             ],
         ),
+        reason: 'unbuilt site carbonRidge must be pristine',
       );
     });
 
     test('a surveyed site on a locked planet clean-resets', () async {
       await expectRecovered(
         withSiteStage(_rawDocument(nowUtc: now), 'nickelShoals', 'surveyed'),
+        reason:
+            'Ceres Frontier sites must be prospect and pristine while the '
+            'planet is locked',
       );
     });
 
@@ -2608,6 +2649,7 @@ void main() {
             ..['stage'] = 'surveyed'
             ..['commissioned'] = true,
         ),
+        reason: 'unbuilt site carbonRidge must be pristine',
       );
     });
 
@@ -2619,6 +2661,7 @@ void main() {
             'graniteCrater',
             graniteStage,
           ),
+          reason: 'Granite Crater requires Carbon Ridge',
         );
       }
     });

@@ -389,7 +389,7 @@ class MiningController {
     final definition = content.site(siteId);
     final progress = candidate.state.sites[siteId]!;
     if (!progress.isBuilt) {
-      return const MiningActionResult.failure('Unlock this site first.');
+      return const MiningActionResult.failure('Build this site first.');
     }
     final layout = SiteMiningLayout.of(
       content: content,
@@ -449,7 +449,7 @@ class MiningController {
     final definition = content.site(siteId);
     final progress = candidate.state.sites[siteId]!;
     if (!progress.isBuilt) {
-      return const MiningActionResult.failure('Unlock this site first.');
+      return const MiningActionResult.failure('Build this site first.');
     }
     final evaluation = evaluateRigMove(
       content: content,
@@ -509,7 +509,7 @@ class MiningController {
     final definition = content.site(siteId);
     final progress = candidate.state.sites[siteId]!;
     if (!progress.isBuilt) {
-      return const MiningActionResult.failure('Unlock this site first.');
+      return const MiningActionResult.failure('Build this site first.');
     }
     final evaluation = evaluateRigMerge(
       content: content,

@@ -575,7 +575,7 @@ void main() {
       find.text('Exhaust 2 pockets to dig deeper · 0/2'),
       findsNWidgets(3),
     );
-    expect(find.text('Unlock this site first.'), findsNothing);
+    expect(find.text('Build this site first.'), findsNothing);
   });
 
   testWidgets('tap outside any interaction still resolves a grid cell', (

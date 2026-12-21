@@ -110,6 +110,11 @@ class MiningSaveRepository {
     });
   }
 
+  /// Exposes the strict decoder [load] uses so tests can assert which rule
+  /// rejected a malformed save document.
+  @visibleForTesting
+  MiningSave decodeForTesting(String raw) => _decode(jsonDecode(raw));
+
   Future<void> save(MiningSave state) {
     final encoded = jsonEncode(state.toJson());
     return _writeQueue.enqueue(() async {
