@@ -338,16 +338,19 @@ void main() {
     final third = tester.getRect(
       find.byKey(const Key('site-card-graniteCrater')),
     );
-    // The open featured card grows by its measured depth reserve; locked cards
-    // keep their authored heights. Only the fixed parts are asserted exactly so
-    // the composition check holds under both the test font and Orbitron.
+    // The open featured card grows by its measured depth reserve; non-built
+    // cards grow from their authored minimum to fit title, resource and row.
+    // Only the fixed parts are asserted exactly so the composition check holds
+    // under both the test font and Orbitron.
     expect(first.topLeft, const Offset(14, 164));
     expect(first.width, 374);
     expect(first.height, greaterThan(216));
     expect(second.top, first.bottom + 11);
-    expect(second.size, const Size(374, 170));
+    expect(second.width, 374);
+    expect(second.height, greaterThanOrEqualTo(170));
     expect(third.top, second.bottom + 11);
-    expect(third.size, const Size(374, 104));
+    expect(third.width, 374);
+    expect(third.height, greaterThanOrEqualTo(104));
 
     final cash = tester.getRect(find.byKey(const Key('mining-cash-chip')));
     final gauge = tester.getRect(find.byKey(const Key('mining-cargo-gauge')));
@@ -929,12 +932,10 @@ void main() {
     expect(
       find.byKey(const Key('site-card-carbonRidge-rig-pips')),
       findsNothing,
-      reason: 'A locked card has no rig slots to show.',
+      reason: 'A non-built card has no rig slots to show.',
     );
     expect(
-      find.bySemanticsLabel(
-        RegExp(r'Carbon Ridge.*locked', caseSensitive: false),
-      ),
+      find.bySemanticsLabel(RegExp(r'Carbon Ridge, PROSPECT site')),
       findsOneWidget,
     );
     expect(
@@ -1034,9 +1035,7 @@ void main() {
       );
       expect(find.byKey(const Key('site-card-nickelShoals')), findsOneWidget);
       expect(
-        find.bySemanticsLabel(
-          RegExp(r'Platinum Rift.*locked', caseSensitive: false),
-        ),
+        find.bySemanticsLabel(RegExp(r'Platinum Rift, PROSPECT site')),
         findsOneWidget,
       );
     });
@@ -1084,9 +1083,7 @@ void main() {
       );
       expect(find.byKey(const Key('site-card-sulfurFlats')), findsOneWidget);
       expect(
-        find.bySemanticsLabel(
-          RegExp(r'Cinnabar Vents.*locked', caseSensitive: false),
-        ),
+        find.bySemanticsLabel(RegExp(r'Cinnabar Vents, PROSPECT site')),
         findsOneWidget,
       );
     });
@@ -1213,7 +1210,7 @@ void main() {
       const Offset(0, -240),
     );
     await tester.pump();
-    await tester.tap(find.byKey(const Key('site-card-carbonRidge-unlock')));
+    await tester.tap(find.byKey(const Key('site-card-carbonRidge-survey')));
     await tester.tap(find.byKey(const Key('mining-nav-technology')));
 
     expect(entered, <MiningSiteId>[MiningSiteId.landingBasin]);
@@ -1246,7 +1243,7 @@ void main() {
       const Offset(0, -240),
     );
     await tester.pump();
-    await tester.tap(find.byKey(const Key('site-card-carbonRidge-unlock')));
+    await tester.tap(find.byKey(const Key('site-card-carbonRidge-build')));
 
     expect(surveyed, isEmpty);
     expect(built, <MiningSiteId>[MiningSiteId.carbonRidge]);
@@ -1274,9 +1271,7 @@ void main() {
       await _pumpDeck(tester, view: _deckView(state), onBuildSite: built.add);
 
       final card = find.byKey(const Key('site-card-titaniumHighlands'));
-      final button = find.byKey(
-        const Key('site-card-titaniumHighlands-unlock'),
-      );
+      final button = find.byKey(const Key('site-card-titaniumHighlands-build'));
       expect(card, findsOneWidget);
       expect(button, findsOneWidget);
       await tester.ensureVisible(button);
@@ -1285,11 +1280,12 @@ void main() {
         find.descendant(of: card, matching: find.text('Requires Surveying 4.')),
         findsNothing,
       );
-      expect(tester.widget<OutlinedButton>(button).onPressed, isNotNull);
+      expect(tester.widget<InkWell>(button).onTap, isNotNull);
       expect(
-        find.descendant(of: card, matching: find.text('210,000')),
+        find.descendant(of: card, matching: find.text('210K')),
         findsOneWidget,
       );
+      expect(find.bySemanticsLabel('Build for 210,000'), findsOneWidget);
 
       await tester.tap(button);
       await tester.pump();
@@ -1760,14 +1756,22 @@ void main() {
 
     await _pumpDeck(tester, view: _deckView(sellable, isBusy: true));
     expect(tester.widget<OutlinedButton>(sell).onPressed, isNull);
+    final sellSemantics = find.ancestor(
+      of: sell,
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is Semantics &&
+            widget.properties.label == 'Finishing previous action…',
+      ),
+    );
+    expect(sellSemantics, findsOneWidget);
     expect(
       tester
-          .getSemantics(find.bySemanticsLabel('Finishing previous action…'))
+          .getSemantics(sellSemantics)
           .getSemanticsData()
           .hasAction(SemanticsAction.tap),
       isFalse,
     );
-    expect(find.bySemanticsLabel('Finishing previous action…'), findsOneWidget);
 
     final tinySale = _stateWith(
       sites: {
@@ -1946,13 +1950,12 @@ void main() {
     },
   );
 
-  testWidgets('portrait locked card shows the prerequisite-site gate', (
+  testWidgets('portrait gated card shows the site blocker on the pill', (
     tester,
   ) async {
-    // Granite Crater requires Carbon Ridge. With only Landing Basin unlocked,
-    // Granite Crater is blocked by the prerequisite site (not Surveying or
-    // cash), so the portrait _LockedSite must surface that gate alongside the
-    // authored LV 0 / 700 requirements rather than looking cash/Surveying-only.
+    final semantics = tester.ensureSemantics();
+    // Granite Crater requires Carbon Ridge. With only Landing Basin built,
+    // Granite Crater's single blocker is its previous site, shown on the pill.
     final state = _stateWith(
       sites: {
         MiningSiteId.landingBasin: _progress(stage: MiningSiteStage.built),
@@ -1962,24 +1965,33 @@ void main() {
 
     final granite = find.byKey(const Key('site-card-graniteCrater'));
     expect(granite, findsOneWidget);
+    final pill = find.byKey(const Key('site-card-graniteCrater-survey'));
+    expect(pill, findsOneWidget);
+    expect(
+      find.descendant(of: pill, matching: find.byIcon(Icons.lock_rounded)),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: pill, matching: find.byIcon(Icons.handyman_rounded)),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: granite, matching: find.text('Carbon Ridge')),
+      findsOneWidget,
+    );
+    expect(find.bySemanticsLabel('Build Carbon Ridge first.'), findsOneWidget);
     expect(
       find.descendant(of: granite, matching: find.text('LV 0')),
-      findsOneWidget,
+      findsNothing,
     );
     expect(
       find.descendant(of: granite, matching: find.text('100')),
-      findsOneWidget,
+      findsNothing,
     );
-    expect(
-      find.descendant(
-        of: granite,
-        matching: find.text('Build Carbon Ridge first.'),
-      ),
-      findsOneWidget,
-    );
+    semantics.dispose();
   });
 
-  testWidgets('names a goal-referenced locked site and its resource', (
+  testWidgets('names a goal-referenced prospect site and its resource', (
     tester,
   ) async {
     final state = _stateWith(
@@ -2019,14 +2031,15 @@ void main() {
                   'assets/images/mining/nodes/coal.png',
         ),
       ),
-      findsOneWidget,
+      findsNothing,
+      reason: 'the top resource pill and its deposit art are dropped',
     );
-    final level = find.descendant(of: card, matching: find.text('LV 0'));
-    expect(level, findsOneWidget);
+    final row = find.byKey(const Key('site-card-carbonRidge-step-row'));
+    expect(row, findsOneWidget);
     expect(
       tester.getRect(name).bottom,
-      lessThanOrEqualTo(tester.getRect(level).top),
-      reason: 'the site name must sit above the lock requirements',
+      lessThanOrEqualTo(tester.getRect(row).top),
+      reason: 'the site name must sit above the step row',
     );
   });
 
@@ -2533,4 +2546,647 @@ void main() {
       );
     },
   );
+
+  group('non-built Site Deck cards (frame D)', () {
+    Future<void> reveal(
+      WidgetTester tester,
+      MiningSiteId id, {
+      required bool landscape,
+    }) async {
+      final card = find.byKey(Key('site-card-${id.name}'));
+      if (landscape) {
+        await tester.dragUntilVisible(
+          card,
+          find.byKey(const Key('site-deck-scroll')),
+          const Offset(0, -120),
+        );
+      }
+      await tester.ensureVisible(card);
+      await tester.pump();
+    }
+
+    for (final size in const [
+      Size(430, 932),
+      Size(390, 844),
+      Size(360, 640),
+      Size(874, 402),
+    ]) {
+      testWidgets('prospect cards show frame D pills and chips at '
+          '${size.width.toInt()}x${size.height.toInt()}', (tester) async {
+        final semantics = tester.ensureSemantics();
+        final landscape = size.width > size.height;
+        await _pumpDeck(
+          tester,
+          view: _deckView(_stateWith(cash: 100)),
+          size: size,
+        );
+        expect(tester.takeException(), isNull);
+
+        await reveal(tester, MiningSiteId.carbonRidge, landscape: landscape);
+        final carbonYield = find.byKey(
+          const Key('site-card-carbonRidge-yield'),
+        );
+        final carbonSale = find.byKey(const Key('site-card-carbonRidge-sale'));
+        final carbonPill = find.byKey(
+          const Key('site-card-carbonRidge-survey'),
+        );
+        expect(
+          find.descendant(
+            of: carbonYield,
+            matching: find.byIcon(Icons.speed_rounded),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: carbonYield, matching: find.text('?')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: carbonSale, matching: find.text('+3')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: carbonPill,
+            matching: find.byIcon(Icons.radar_rounded),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: carbonPill, matching: find.text('40')),
+          findsOneWidget,
+        );
+        expect(find.bySemanticsLabel('Survey for 40'), findsOneWidget);
+        final pillContainer = tester.widget<Container>(
+          find.descendant(of: carbonPill, matching: find.byType(Container)),
+        );
+        expect(
+          (pillContainer.decoration! as BoxDecoration).color,
+          MiningTheme.warning,
+        );
+        if (landscape) {
+          expect(
+            find.descendant(
+              of: find.byKey(const Key('site-card-carbonRidge')),
+              matching: find.text('PROSPECT'),
+            ),
+            findsNothing,
+            reason: 'landscape non-built cards drop the state chip',
+          );
+        }
+
+        await reveal(tester, MiningSiteId.graniteCrater, landscape: landscape);
+        final graniteYield = find.byKey(
+          const Key('site-card-graniteCrater-yield'),
+        );
+        final graniteSale = find.byKey(
+          const Key('site-card-graniteCrater-sale'),
+        );
+        final granitePill = find.byKey(
+          const Key('site-card-graniteCrater-survey'),
+        );
+        expect(
+          find.descendant(of: graniteYield, matching: find.text('?')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: graniteSale, matching: find.text('+5')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: granitePill,
+            matching: find.byIcon(Icons.lock_rounded),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: granitePill,
+            matching: find.byIcon(Icons.handyman_rounded),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: granitePill, matching: find.text('Carbon Ridge')),
+          findsOneWidget,
+        );
+        expect(
+          find.bySemanticsLabel('Build Carbon Ridge first.'),
+          findsOneWidget,
+        );
+        expect(
+          find.byIcon(Icons.precision_manufacturing_rounded),
+          findsNothing,
+        );
+        if (landscape) {
+          expect(
+            find.descendant(
+              of: find.byKey(const Key('site-card-graniteCrater')),
+              matching: find.text('PROSPECT'),
+            ),
+            findsNothing,
+          );
+          expect(find.text('Surveying 0 required'), findsNothing);
+          expect(find.text('Build Carbon Ridge first.'), findsNothing);
+        }
+        expect(tester.takeException(), isNull);
+        semantics.dispose();
+      });
+    }
+
+    testWidgets('portrait non-built card shows resource under the title', (
+      tester,
+    ) async {
+      await _pumpDeck(tester, view: _deckView(_stateWith(cash: 100)));
+      expect(
+        find.byKey(const Key('site-card-carbonRidge-resource-pill')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const Key('site-card-graniteCrater-resource-pill')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const Key('site-card-landingBasin-resource-pill')),
+        findsOneWidget,
+        reason: 'built cards keep today\'s resource pill',
+      );
+      final card = find.byKey(const Key('site-card-carbonRidge'));
+      final title = find.descendant(
+        of: card,
+        matching: find.text('Carbon Ridge'),
+      );
+      final resource = find.descendant(of: card, matching: find.text('COAL'));
+      final row = find.byKey(const Key('site-card-carbonRidge-step-row'));
+      final titleRect = tester.getRect(title);
+      final resourceRect = tester.getRect(resource);
+      final rowRect = tester.getRect(row);
+      expect(titleRect.bottom, lessThanOrEqualTo(resourceRect.top));
+      expect(resourceRect.bottom, lessThanOrEqualTo(rowRect.top));
+      expect(tester.takeException(), isNull);
+    });
+
+    for (final scale in const [1.0, 1.3]) {
+      testWidgets(
+        '104dp index 2 title, resource and row never overlap at text scale '
+        '$scale',
+        (tester) async {
+          await _pumpDeck(
+            tester,
+            view: _deckView(_stateWith(cash: 100)),
+            textScale: scale,
+          );
+          expect(tester.takeException(), isNull);
+          final card = find.byKey(const Key('site-card-graniteCrater'));
+          final title = find.descendant(
+            of: card,
+            matching: find.text('Granite Crater'),
+          );
+          final resource = find.descendant(
+            of: card,
+            matching: find.text('STONE'),
+          );
+          final row = find.byKey(const Key('site-card-graniteCrater-step-row'));
+          expect(title, findsOneWidget);
+          expect(resource, findsOneWidget);
+          expect(row, findsOneWidget);
+          final cardRect = tester.getRect(card);
+          final titleRect = tester.getRect(title);
+          final resourceRect = tester.getRect(resource);
+          final rowRect = tester.getRect(row);
+          expect(cardRect.height, greaterThanOrEqualTo(104));
+          for (final rect in [titleRect, resourceRect, rowRect]) {
+            expect(
+              cardRect.contains(rect.topLeft),
+              isTrue,
+              reason: '$rect inside $cardRect',
+            );
+            expect(
+              cardRect.contains(rect.bottomRight - const Offset(.01, .01)),
+              isTrue,
+              reason: '$rect inside $cardRect',
+            );
+          }
+          expect(
+            titleRect.overlaps(resourceRect),
+            isFalse,
+            reason: 'title $titleRect overlaps resource $resourceRect',
+          );
+          expect(
+            titleRect.overlaps(rowRect),
+            isFalse,
+            reason: 'title $titleRect overlaps row $rowRect',
+          );
+          expect(
+            resourceRect.overlaps(rowRect),
+            isFalse,
+            reason: 'resource $resourceRect overlaps row $rowRect',
+          );
+          expect(titleRect.top, lessThanOrEqualTo(resourceRect.top));
+          expect(resourceRect.top, lessThanOrEqualTo(rowRect.top));
+        },
+      );
+    }
+
+    testWidgets(
+      'narrow Lunar Helium Mare shows padlock, tools and ellipsized site name',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        final state = _stateWith(
+          cash: 500000,
+          technology: const TechnologyLevels(surveying: 3),
+          unlockedPlanetIds: const {
+            MiningPlanetId.homeworld,
+            MiningPlanetId.lunarFrontier,
+          },
+          activePlanetId: MiningPlanetId.lunarFrontier,
+          sites: {
+            MiningSiteId.frozenBasin: _progress(stage: MiningSiteStage.built),
+          },
+        );
+        await _pumpDeck(
+          tester,
+          view: _deckView(state),
+          size: const Size(360, 640),
+        );
+        expect(tester.takeException(), isNull);
+        final pill = find.byKey(const Key('site-card-heliumMare-survey'));
+        expect(pill, findsOneWidget);
+        expect(
+          find.descendant(of: pill, matching: find.byIcon(Icons.lock_rounded)),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: pill,
+            matching: find.byIcon(Icons.handyman_rounded),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: pill, matching: find.byIcon(Icons.radar_rounded)),
+          findsNothing,
+        );
+        final name = find.descendant(
+          of: pill,
+          matching: find.text('Titanium Highlands'),
+        );
+        expect(name, findsOneWidget);
+        expect(
+          tester.renderObject<RenderParagraph>(name).didExceedMaxLines,
+          isTrue,
+          reason: 'the long gate name ellipsizes inside the pill at 360dp',
+        );
+        expect(
+          find.bySemanticsLabel('Build Titanium Highlands first.'),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+        semantics.dispose();
+      },
+    );
+
+    testWidgets(
+      'a Surveying blocker shows padlock, biotech and LV n on the pill',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        final state = _stateWith(
+          cash: 500000,
+          technology: const TechnologyLevels(surveying: 3),
+          unlockedPlanetIds: const {
+            MiningPlanetId.homeworld,
+            MiningPlanetId.lunarFrontier,
+          },
+          activePlanetId: MiningPlanetId.lunarFrontier,
+          sites: {
+            MiningSiteId.frozenBasin: _progress(stage: MiningSiteStage.built),
+          },
+        );
+        await _pumpDeck(
+          tester,
+          view: _deckView(state),
+          size: const Size(390, 844),
+        );
+        expect(tester.takeException(), isNull);
+        final pill = find.byKey(
+          const Key('site-card-titaniumHighlands-survey'),
+        );
+        expect(pill, findsOneWidget);
+        expect(
+          find.descendant(of: pill, matching: find.byIcon(Icons.lock_rounded)),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: pill,
+            matching: find.byIcon(Icons.biotech_rounded),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: pill,
+            matching: find.byIcon(Icons.handyman_rounded),
+          ),
+          findsNothing,
+        );
+        expect(
+          find.descendant(of: pill, matching: find.byIcon(Icons.radar_rounded)),
+          findsNothing,
+        );
+        expect(
+          find.descendant(of: pill, matching: find.text('LV 4')),
+          findsOneWidget,
+        );
+        expect(find.bySemanticsLabel('Requires Surveying 4.'), findsOneWidget);
+        expect(tester.widget<InkWell>(pill).onTap, isNull);
+        semantics.dispose();
+      },
+    );
+
+    testWidgets(
+      'narrow Io Osmium Caldera chips and build pill fit at relaunch 1',
+      (tester) async {
+        final state = _stateWith(
+          cash: 200000000,
+          technology: const TechnologyLevels(surveying: 5),
+          unlockedPlanetIds: MiningPlanetId.values.toSet(),
+          activePlanetId: MiningPlanetId.ioFrontier,
+          sites: {
+            MiningSiteId.sulfurFlats: _progress(stage: MiningSiteStage.built),
+            MiningSiteId.cinnabarVents: _progress(stage: MiningSiteStage.built),
+            MiningSiteId.osmiumCaldera: _progress(
+              stage: MiningSiteStage.surveyed,
+            ),
+          },
+        ).copyWith(relaunchCount: 1);
+        await _pumpDeck(
+          tester,
+          view: _deckView(state),
+          size: const Size(360, 640),
+        );
+        expect(tester.takeException(), isNull);
+        final sale = find.byKey(const Key('site-card-osmiumCaldera-sale'));
+        final pill = find.byKey(const Key('site-card-osmiumCaldera-build'));
+        final saleText = find.descendant(
+          of: sale,
+          matching: find.text('+1,575'),
+        );
+        final priceText = find.descendant(
+          of: pill,
+          matching: find.text('115.00M'),
+        );
+        expect(saleText, findsOneWidget);
+        expect(priceText, findsOneWidget);
+        expect(
+          tester.renderObject<RenderParagraph>(saleText).didExceedMaxLines,
+          isFalse,
+        );
+        expect(
+          tester.renderObject<RenderParagraph>(priceText).didExceedMaxLines,
+          isFalse,
+        );
+        expect(
+          find.descendant(
+            of: pill,
+            matching: find.byIcon(Icons.handyman_rounded),
+          ),
+          findsOneWidget,
+        );
+        expect(find.bySemanticsLabel('Build for 115.00M'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('step pill is at least 44dp tall and right of both chips', (
+      tester,
+    ) async {
+      for (final size in const [Size(360, 640), Size(874, 402)]) {
+        final landscape = size.width > size.height;
+        await _pumpDeck(
+          tester,
+          view: _deckView(_stateWith(cash: 100)),
+          size: size,
+        );
+        await reveal(tester, MiningSiteId.carbonRidge, landscape: landscape);
+        final yieldRect = tester.getRect(
+          find.byKey(const Key('site-card-carbonRidge-yield')),
+        );
+        final saleRect = tester.getRect(
+          find.byKey(const Key('site-card-carbonRidge-sale')),
+        );
+        final pillRect = tester.getRect(
+          find.byKey(const Key('site-card-carbonRidge-survey')),
+        );
+        final cardRect = tester.getRect(
+          find.byKey(const Key('site-card-carbonRidge')),
+        );
+        expect(pillRect.height, greaterThanOrEqualTo(44), reason: '$size');
+        expect(
+          pillRect.right,
+          closeTo(cardRect.right - (landscape ? 10 : 13), 1.5),
+          reason: '$size pill sits at the row right end',
+        );
+        expect(
+          pillRect.left,
+          greaterThanOrEqualTo(yieldRect.right),
+          reason: '$size',
+        );
+        expect(
+          pillRect.left,
+          greaterThanOrEqualTo(saleRect.right),
+          reason: '$size',
+        );
+        expect(
+          saleRect.left,
+          greaterThanOrEqualTo(yieldRect.right),
+          reason: '$size',
+        );
+        expect(tester.takeException(), isNull, reason: '$size');
+      }
+    });
+
+    testWidgets('a disabled step pill does not call back', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final surveyed = <MiningSiteId>[];
+      final built = <MiningSiteId>[];
+      await _pumpDeck(
+        tester,
+        view: _deckView(_stateWith(cash: 0)),
+        onSurveySite: surveyed.add,
+        onBuildSite: built.add,
+      );
+      await reveal(tester, MiningSiteId.carbonRidge, landscape: false);
+      final surveyPill = find.byKey(const Key('site-card-carbonRidge-survey'));
+      expect(tester.widget<InkWell>(surveyPill).onTap, isNull);
+      expect(find.bySemanticsLabel('Need 40 cash.'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: surveyPill,
+          matching: find.byIcon(Icons.radar_rounded),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: surveyPill, matching: find.text('40')),
+        findsOneWidget,
+      );
+      final surveyPillContainer = tester.widget<Container>(
+        find.descendant(of: surveyPill, matching: find.byType(Container)),
+      );
+      expect(
+        (surveyPillContainer.decoration! as BoxDecoration).color,
+        MiningTheme.warning.withAlpha(48),
+      );
+      await tester.tap(surveyPill, warnIfMissed: false);
+      await tester.pump();
+      expect(surveyed, isEmpty);
+      expect(built, isEmpty);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+
+      await _pumpDeck(
+        tester,
+        view: _deckView(
+          _stateWith(
+            cash: 0,
+            sites: {
+              MiningSiteId.landingBasin: _progress(
+                stage: MiningSiteStage.built,
+              ),
+              MiningSiteId.carbonRidge: _progress(
+                stage: MiningSiteStage.surveyed,
+              ),
+            },
+          ),
+        ),
+        onSurveySite: surveyed.add,
+        onBuildSite: built.add,
+      );
+      await reveal(tester, MiningSiteId.carbonRidge, landscape: false);
+      final buildPill = find.byKey(const Key('site-card-carbonRidge-build'));
+      expect(tester.widget<InkWell>(buildPill).onTap, isNull);
+      expect(find.bySemanticsLabel('Need 210 cash.'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: buildPill,
+          matching: find.byIcon(Icons.handyman_rounded),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: buildPill, matching: find.text('210')),
+        findsOneWidget,
+      );
+      await tester.tap(buildPill, warnIfMissed: false);
+      await tester.pump();
+      expect(surveyed, isEmpty);
+      expect(built, isEmpty);
+      expect(tester.takeException(), isNull);
+      semantics.dispose();
+    });
+
+    testWidgets('chip taps show their exact tooltip bubble text', (
+      tester,
+    ) async {
+      final state = _stateWith(
+        cash: 300,
+        sites: {
+          MiningSiteId.landingBasin: _progress(stage: MiningSiteStage.built),
+          MiningSiteId.carbonRidge: _progress(stage: MiningSiteStage.surveyed),
+        },
+      );
+      await _pumpDeck(tester, view: _deckView(state));
+      await reveal(tester, MiningSiteId.carbonRidge, landscape: false);
+      await tester.tap(find.byKey(const Key('site-card-carbonRidge-yield')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('Yield 0.75 Coal per second'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.byKey(const Key('site-card-carbonRidge-sale')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('Sells for 3 cash each'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(milliseconds: 300));
+      await _pumpDeck(tester, view: _deckView(_stateWith(cash: 100)));
+      await reveal(tester, MiningSiteId.carbonRidge, landscape: false);
+      await tester.tap(find.byKey(const Key('site-card-carbonRidge-yield')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('Survey to reveal the yield'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('step pill semantics use full cash phrases', (tester) async {
+      final semantics = tester.ensureSemantics();
+
+      await _pumpDeck(tester, view: _deckView(_stateWith(cash: 100)));
+      expect(find.bySemanticsLabel('Survey for 40'), findsOneWidget);
+      expect(
+        find.bySemanticsLabel('Build Carbon Ridge first.'),
+        findsOneWidget,
+      );
+
+      await _pumpDeck(
+        tester,
+        view: _deckView(
+          _stateWith(
+            cash: 300,
+            sites: {
+              MiningSiteId.landingBasin: _progress(
+                stage: MiningSiteStage.built,
+              ),
+              MiningSiteId.carbonRidge: _progress(
+                stage: MiningSiteStage.surveyed,
+              ),
+            },
+          ),
+        ),
+      );
+      final buildPill = find.byKey(const Key('site-card-carbonRidge-build'));
+      expect(find.bySemanticsLabel('Build for 210'), findsOneWidget);
+      expect(
+        find.bySemanticsLabel(RegExp(r'Carbon Ridge, SURVEYED site')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: buildPill, matching: find.text('210')),
+        findsOneWidget,
+      );
+
+      final lunar = _stateWith(
+        cash: 50000,
+        technology: const TechnologyLevels(surveying: 4),
+        unlockedPlanetIds: const {
+          MiningPlanetId.homeworld,
+          MiningPlanetId.lunarFrontier,
+        },
+        activePlanetId: MiningPlanetId.lunarFrontier,
+        sites: {
+          MiningSiteId.frozenBasin: _progress(stage: MiningSiteStage.built),
+        },
+      );
+      await _pumpDeck(
+        tester,
+        view: _deckView(lunar),
+        size: const Size(430, 932),
+      );
+      final titaniumPill = find.byKey(
+        const Key('site-card-titaniumHighlands-survey'),
+      );
+      expect(titaniumPill, findsOneWidget);
+      expect(
+        find.descendant(of: titaniumPill, matching: find.text('40K')),
+        findsOneWidget,
+      );
+      expect(find.bySemanticsLabel('Survey for 40,000'), findsOneWidget);
+
+      semantics.dispose();
+      expect(tester.takeException(), isNull);
+    });
+  });
 }
