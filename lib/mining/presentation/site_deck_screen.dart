@@ -1482,20 +1482,19 @@ class _SiteCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final silhouette =
+        MiningContentRegistry.resourceSilhouettes[card.definition.resource];
+    if (!card.isBuilt) {
+      return _buildNonBuilt(context, silhouette);
+    }
     final stateLabel = _siteCardLabel(card);
     final warning = _siteCardWarning(card);
     final warningTextScaler = MediaQuery.textScalerOf(context);
     final warningBaseStyle = Theme.of(context).textTheme.bodyMedium;
     final artBaseHeight = MediaQuery.sizeOf(context).height < 500
         ? 148.0
-        : card.isBuilt
-        ? 196.0
-        : 128.0;
-    final silhouette =
-        MiningContentRegistry.resourceSilhouettes[card.definition.resource];
-    final status = !card.isBuilt
-        ? ''
-        : card.isCargoFull
+        : 196.0;
+    final status = card.isCargoFull
         ? 'FULL · ${card.rate.toStringAsFixed(2)}/s · '
               '${formatMiningUnits(card.cargo)} / ${formatMiningUnits(card.capacity)}\n'
               'SELL TO RESUME'
@@ -1591,59 +1590,7 @@ class _SiteCard extends StatelessWidget {
                 left: 12,
                 right: card.isBuilt ? 74 : 12,
                 bottom: 58 + warningReserve + depthReserve,
-                child: Row(
-                  children: [
-                    if (silhouette != null)
-                      Container(
-                        width: 38,
-                        height: 38,
-                        decoration: BoxDecoration(
-                          color: silhouette.color.withAlpha(45),
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: silhouette.color.withAlpha(150),
-                          ),
-                        ),
-                        child: Icon(
-                          silhouette.icon,
-                          color: silhouette.color,
-                          size: 22,
-                          semanticLabel: silhouette.name,
-                        ),
-                      ),
-                    const SizedBox(width: 9),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            card.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: MiningTheme.primaryText,
-                              fontSize: 18,
-                              fontWeight: FontWeight.w900,
-                            ),
-                          ),
-                          Text(
-                            silhouette?.name.toUpperCase() ?? 'RESOURCE',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color:
-                                  silhouette?.color ??
-                                  MiningTheme.secondaryText,
-                              fontSize: 10,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 1,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
+                child: _landscapeTitle(silhouette),
               ),
               if (card.isBuilt)
                 Positioned(
@@ -1731,6 +1678,133 @@ class _SiteCard extends StatelessWidget {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _landscapeTitle(ResourceSilhouette? silhouette) => Row(
+    children: [
+      if (silhouette != null)
+        Container(
+          width: 38,
+          height: 38,
+          decoration: BoxDecoration(
+            color: silhouette.color.withAlpha(45),
+            shape: BoxShape.circle,
+            border: Border.all(color: silhouette.color.withAlpha(150)),
+          ),
+          child: Icon(
+            silhouette.icon,
+            color: silhouette.color,
+            size: 22,
+            semanticLabel: silhouette.name,
+          ),
+        ),
+      const SizedBox(width: 9),
+      Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              card.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: MiningTheme.primaryText,
+                fontSize: 18,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+            Text(
+              silhouette?.name.toUpperCase() ?? 'RESOURCE',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: silhouette?.color ?? MiningTheme.secondaryText,
+                fontSize: 10,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 1,
+              ),
+            ),
+          ],
+        ),
+      ),
+    ],
+  );
+
+  /// Landscape non-built card: the title and shared step row form one
+  /// bottom-aligned column so a reflowed row grows the card instead of
+  /// overlapping the title. Built cards keep their fixed-height stack.
+  Widget _buildNonBuilt(BuildContext context, ResourceSilhouette? silhouette) {
+    final baseHeight = MediaQuery.sizeOf(context).height < 500 ? 148.0 : 128.0;
+    return Semantics(
+      container: true,
+      label: _siteCardSemantics(card),
+      child: Container(
+        key: Key('site-card-${card.id.name}'),
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          color: MiningTheme.panel,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: _borderColor(card.state),
+            width: card.isOperational ? 1.5 : 1,
+          ),
+          boxShadow: const [
+            BoxShadow(
+              color: Colors.black38,
+              blurRadius: 8,
+              offset: Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Stack(
+          key: Key('site-card-${card.id.name}-art-frame'),
+          children: [
+            Positioned.fill(
+              child: Image.asset(
+                card.cardAsset,
+                key: Key('site-card-${card.id.name}-art'),
+                fit: BoxFit.cover,
+                opacity: card.state == MiningSiteCardState.locked
+                    ? const AlwaysStoppedAnimation(0.48)
+                    : null,
+                errorBuilder: (context, error, stackTrace) => const SizedBox(),
+              ),
+            ),
+            const Positioned.fill(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [Colors.transparent, Color(0xE607111E)],
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                  ),
+                ),
+              ),
+            ),
+            ConstrainedBox(
+              constraints: BoxConstraints(minHeight: baseHeight),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 12, 10, 8),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _landscapeTitle(silhouette),
+                    const SizedBox(height: 6),
+                    _SiteStepRow(
+                      card: card,
+                      onSurvey: onSurvey,
+                      onBuild: onBuild,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
