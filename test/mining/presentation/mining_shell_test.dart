@@ -212,6 +212,24 @@ MiningSave deployedLandingState(DateTime now, {double cargo = 0}) {
   );
 }
 
+MiningSave mixedKeepSellStockpileState(DateTime now) {
+  final base = deployedLandingState(now, cargo: 510);
+  final sites = <MiningSiteId, SiteProgress>{...base.sites};
+  for (final id in const [MiningSiteId.frozenBasin, MiningSiteId.ochreBasin]) {
+    sites[id] = sites[id]!.copyWith(unlocked: true);
+  }
+  return base.copyWith(
+    unlockedPlanetIds: const {
+      MiningPlanetId.homeworld,
+      MiningPlanetId.lunarFrontier,
+      MiningPlanetId.marsFrontier,
+    },
+    sites: sites,
+    stock: {...base.stock, ResourceType.ironOre: 25000},
+    keep: {...base.keep, ResourceType.gold: null},
+  );
+}
+
 /// Landing Basin staffed by one T1 rig, uncommissioned, with the mine under
 /// that rig dry until [refillIn] under the finite [content]. Only the actual
 /// dry mine carries history, so partial finite fixtures stay decodable.
@@ -942,18 +960,43 @@ void main() {
     'Stockpile panel',
     (tester) async {
       final repository = CountingMiningSaveRepository();
-      await repository.save(deployedLandingState(_start, cargo: 510));
+      await repository.save(mixedKeepSellStockpileState(_start));
       await pumpShell(
         tester,
         repository: repository,
         viewport: const Size(640, 360),
         safeArea: const EdgeInsets.only(left: 44, right: 44),
+        textScale: 1.3,
         useViewSafeArea: true,
       );
 
       await tester.tap(find.byKey(const Key('mining-nav-stockpile')));
       await pumpSheet(tester);
       expect(find.byKey(const Key('mining-stockpile-sheet')), findsOneWidget);
+
+      final sell = find.byKey(const Key('stockpile-sell'));
+      expect(
+        find.descendant(of: sell, matching: find.text('+800,000')),
+        findsOneWidget,
+      );
+      final tile = find.byKey(const Key('stockpile-kept-gold'));
+      expect(tile, findsOneWidget);
+      final strip = find.descendant(
+        of: find.byKey(const Key('stockpile-sell-card')),
+        matching: find.byType(SingleChildScrollView),
+      );
+      expect(strip, findsOneWidget);
+      final tileRect = tester.getRect(tile);
+      final stripRect = tester.getRect(strip);
+      expect(stripRect.contains(tileRect.topLeft), isTrue);
+      expect(
+        stripRect.contains(tileRect.bottomRight - const Offset(1, 1)),
+        isTrue,
+      );
+      await tester.tap(tile);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('Gold +510'), findsOneWidget);
 
       final scene = find.byType(MiningSheetScene);
       final navigation = find.descendant(
