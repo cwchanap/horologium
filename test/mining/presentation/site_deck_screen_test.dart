@@ -2687,9 +2687,15 @@ void main() {
           ),
           findsNothing,
         );
+        final buildPrice = find.descendant(
+          of: buildPill,
+          matching: find.text('210'),
+        );
+        expect(buildPrice, findsOneWidget);
         expect(
-          find.descendant(of: buildPill, matching: find.text('210')),
-          findsOneWidget,
+          tester.renderObject<RenderParagraph>(buildPrice).didExceedMaxLines,
+          isFalse,
+          reason: 'the surveyed Build price must render without ellipsis',
         );
         expect(find.bySemanticsLabel('Build for 210'), findsOneWidget);
         expect(tester.takeException(), isNull);
@@ -3111,6 +3117,100 @@ void main() {
       );
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets(
+      '400x300 landscape at 2.0 text scale reflows below the title with no '
+      'overlap',
+      (tester) async {
+        final state = _stateWith(
+          cash: 200000000,
+          technology: const TechnologyLevels(surveying: 5),
+          unlockedPlanetIds: MiningPlanetId.values.toSet(),
+          activePlanetId: MiningPlanetId.ioFrontier,
+          sites: {
+            MiningSiteId.sulfurFlats: _progress(stage: MiningSiteStage.built),
+            MiningSiteId.cinnabarVents: _progress(stage: MiningSiteStage.built),
+            MiningSiteId.osmiumCaldera: _progress(
+              stage: MiningSiteStage.surveyed,
+            ),
+          },
+        ).copyWith(relaunchCount: 1);
+        await _pumpDeck(
+          tester,
+          view: _deckView(state),
+          size: const Size(400, 300),
+          textScale: 2.0,
+        );
+        expect(tester.takeException(), isNull);
+        await reveal(tester, MiningSiteId.osmiumCaldera, landscape: true);
+        expect(tester.takeException(), isNull);
+
+        final card = find.byKey(const Key('site-card-osmiumCaldera'));
+        final title = find.descendant(
+          of: card,
+          matching: find.text('Osmium Caldera'),
+        );
+        final resource = find.descendant(
+          of: card,
+          matching: find.text('OSMIUM'),
+        );
+        final row = find.byKey(const Key('site-card-osmiumCaldera-step-row'));
+        final pill = find.byKey(const Key('site-card-osmiumCaldera-build'));
+        final yieldChip = find.byKey(
+          const Key('site-card-osmiumCaldera-yield'),
+        );
+        expect(title, findsOneWidget);
+        expect(resource, findsOneWidget);
+        expect(row, findsOneWidget);
+        expect(pill, findsOneWidget);
+
+        final cardRect = tester.getRect(card);
+        final titleRect = tester.getRect(title);
+        final resourceRect = tester.getRect(resource);
+        final rowRect = tester.getRect(row);
+        final pillRect = tester.getRect(pill);
+        final yieldRect = tester.getRect(yieldChip);
+        expect(
+          cardRect.height,
+          greaterThan(148),
+          reason: 'the non-built landscape card grows for the reflowed row',
+        );
+        expect(
+          rowRect.height,
+          greaterThan(44),
+          reason: 'the narrow landscape row is reflowed into a column',
+        );
+        expect(
+          pillRect.top,
+          greaterThanOrEqualTo(yieldRect.bottom),
+          reason: 'the pill sits below the wrapped chips',
+        );
+        expect(
+          rowRect.overlaps(titleRect),
+          isFalse,
+          reason: 'reflowed row $rowRect overlaps title $titleRect',
+        );
+        expect(
+          rowRect.overlaps(resourceRect),
+          isFalse,
+          reason: 'reflowed row $rowRect overlaps resource $resourceRect',
+        );
+        expect(titleRect.overlaps(resourceRect), isFalse);
+        for (final rect in [titleRect, resourceRect, rowRect, pillRect]) {
+          expect(
+            cardRect.contains(rect.topLeft),
+            isTrue,
+            reason: '$rect inside $cardRect',
+          );
+          expect(
+            cardRect.contains(rect.bottomRight - const Offset(.01, .01)),
+            isTrue,
+            reason: '$rect inside $cardRect',
+          );
+        }
+        expect(tester.takeException(), isNull);
+      },
+    );
 
     testWidgets('step pill is at least 44dp tall and right of both chips', (
       tester,
