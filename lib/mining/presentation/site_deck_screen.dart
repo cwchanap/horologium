@@ -390,7 +390,9 @@ class _PrototypeSiteCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final silhouette =
         MiningContentRegistry.resourceSilhouettes[card.definition.resource];
-    final locked = !card.isBuilt && !card.canStep;
+    if (!card.isBuilt) {
+      return _buildNonBuilt(silhouette);
+    }
     final warning = _siteCardWarning(card);
     final textScaler = MediaQuery.textScalerOf(context);
     final baseStyle = Theme.of(context).textTheme.bodyMedium;
@@ -404,11 +406,7 @@ class _PrototypeSiteCard extends StatelessWidget {
         : _siteDepthReserve(
             textScaler,
             baseStyle,
-            MediaQuery.sizeOf(context).width -
-                28 -
-                26 -
-                10 -
-                (card.isBuilt ? 54 : 96),
+            MediaQuery.sizeOf(context).width - 28 - 26 - 10 - 54,
           );
     return Semantics(
       container: true,
@@ -420,9 +418,7 @@ class _PrototypeSiteCard extends StatelessWidget {
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(18),
           border: Border.all(
-            color: locked
-                ? Colors.transparent
-                : card.isOperational
+            color: card.isOperational
                 ? MiningTheme.accent.withAlpha(150)
                 : const Color.fromRGBO(255, 255, 255, .14),
             width: card.isOperational ? 1.5 : 1,
@@ -437,12 +433,6 @@ class _PrototypeSiteCard extends StatelessWidget {
               : null,
         ),
         child: CustomPaint(
-          foregroundPainter: locked
-              ? const MiningDashedRoundedBorderPainter(
-                  color: Color.fromRGBO(255, 255, 255, .18),
-                  radius: 18,
-                )
-              : null,
           child: SizedBox.expand(
             key: Key('site-card-${card.id.name}-art-frame'),
             child: Stack(
@@ -452,16 +442,13 @@ class _PrototypeSiteCard extends StatelessWidget {
                   card.cardAsset,
                   key: Key('site-card-${card.id.name}-art'),
                   fit: BoxFit.cover,
-                  opacity: locked ? const AlwaysStoppedAnimation(.48) : null,
                   errorBuilder: (context, error, stackTrace) =>
                       const SizedBox(),
                 ),
                 DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
-                      colors: locked
-                          ? const [Color(0x70060A10), Color(0x70060A10)]
-                          : card.isOperational
+                      colors: card.isOperational
                           ? const [
                               Color.fromRGBO(6, 10, 16, .05),
                               Color.fromRGBO(6, 10, 16, .5),
@@ -472,212 +459,243 @@ class _PrototypeSiteCard extends StatelessWidget {
                               Color.fromRGBO(6, 10, 16, .58),
                               Color.fromRGBO(6, 10, 16, .94),
                             ],
-                      stops: locked ? null : const [0, .55, 1],
+                      stops: const [0, .55, 1],
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
                     ),
                   ),
                 ),
-                if (locked)
-                  _LockedSite(card: card)
-                else ...[
-                  Positioned(
-                    left: 12,
-                    // Step clear of the rig-slot pips; a long resource name
-                    // plus the tag scales down instead of overflowing.
-                    right: card.isBuilt ? 12 + _rigSlotPipsWidth + 8 : 12,
-                    top: 11,
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
+                Positioned(
+                  left: 12,
+                  // Step clear of the rig-slot pips; a long resource name
+                  // plus the tag scales down instead of overflowing.
+                  right: 12 + _rigSlotPipsWidth + 8,
+                  top: 11,
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            key: Key('site-card-${card.id.name}-resource-pill'),
+                            padding: const EdgeInsets.fromLTRB(6, 5, 11, 5),
+                            decoration: BoxDecoration(
+                              color: const Color(0xB8060A10),
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                            child: Row(
+                              children: [
+                                Image.asset(
+                                  card.definition.depositAsset,
+                                  width: 22,
+                                  height: 22,
+                                ),
+                                const SizedBox(width: 7),
+                                Text(
+                                  (silhouette?.name ?? 'Resource')
+                                      .toUpperCase(),
+                                  style: TextStyle(
+                                    color:
+                                        silhouette?.color ??
+                                        MiningTheme.warning,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: 1.1,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (card.isCommissioned) ...[
+                            const SizedBox(width: 6),
+                            _CommissionedTag(
                               key: Key(
-                                'site-card-${card.id.name}-resource-pill',
-                              ),
-                              padding: const EdgeInsets.fromLTRB(6, 5, 11, 5),
-                              decoration: BoxDecoration(
-                                color: const Color(0xB8060A10),
-                                borderRadius: BorderRadius.circular(16),
-                              ),
-                              child: Row(
-                                children: [
-                                  Image.asset(
-                                    card.definition.depositAsset,
-                                    width: 22,
-                                    height: 22,
-                                  ),
-                                  const SizedBox(width: 7),
-                                  Text(
-                                    (silhouette?.name ?? 'Resource')
-                                        .toUpperCase(),
-                                    style: TextStyle(
-                                      color:
-                                          silhouette?.color ??
-                                          MiningTheme.warning,
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w800,
-                                      letterSpacing: 1.1,
-                                    ),
-                                  ),
-                                ],
+                                'site-card-${card.id.name}-commissioned',
                               ),
                             ),
-                            if (card.isCommissioned) ...[
-                              const SizedBox(width: 6),
-                              _CommissionedTag(
-                                key: Key(
-                                  'site-card-${card.id.name}-commissioned',
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                  if (card.isBuilt)
-                    Positioned(
-                      top: 14,
-                      right: 12,
-                      child: _RigSlotPips(
-                        key: Key('site-card-${card.id.name}-rig-pips'),
-                        rigs: card.deployedRigs.length,
-                      ),
-                    ),
-                  if (height >= 200 && card.deployedRigs.isNotEmpty)
-                    Positioned(
-                      left: 22,
-                      bottom: 74 + warningReserve + depthReserve,
-                      child: Row(
-                        children: [
-                          for (final rig in card.deployedRigs) ...[
-                            _RigBadge(rig: rig),
-                            const SizedBox(width: 16),
                           ],
                         ],
                       ),
                     ),
+                  ),
+                ),
+                Positioned(
+                  top: 14,
+                  right: 12,
+                  child: _RigSlotPips(
+                    key: Key('site-card-${card.id.name}-rig-pips'),
+                    rigs: card.deployedRigs.length,
+                  ),
+                ),
+                if (height >= 200 && card.deployedRigs.isNotEmpty)
                   Positioned(
-                    left: 13,
-                    right: 13,
-                    bottom: height >= 200 ? 12 : 6,
+                    left: 22,
+                    bottom: 74 + warningReserve + depthReserve,
                     child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                card.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: height >= 200 ? 22 : 20,
-                                  fontWeight: FontWeight.w800,
-                                  height: 1.1,
-                                  letterSpacing: height >= 200 ? .44 : null,
-                                ),
-                              ),
-                              const SizedBox(height: 10),
-                              if (card.isBuilt)
-                                _SiteProgress(card: card)
-                              else
-                                const _AvailableSiteMetrics(),
-                              if (warning.isNotEmpty) ...[
-                                const SizedBox(height: 4),
-                                ExcludeSemantics(
-                                  child: Text(
-                                    warning,
-                                    key: Key(
-                                      'site-card-${card.id.name}-dry-warning',
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: _siteCardWarningStyle,
-                                  ),
-                                ),
-                              ],
-                              if (depthReserve > 0) ...[
-                                const SizedBox(height: 4),
-                                _SiteDepth(card: card),
-                              ],
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        if (card.isBuilt)
-                          SizedBox(
-                            width: 54,
-                            height: 60,
-                            child: _CardAction(
-                              key: Key('site-card-${card.id.name}-enter'),
-                              onPressed: card.canEnter && !card.isBusy
-                                  ? onEnter
-                                  : null,
-                              icon: Icons.play_arrow_rounded,
-                            ),
-                          )
-                        else
-                          SizedBox(
-                            width: 96,
-                            height: 48,
-                            child: Center(
-                              child: OutlinedButton(
-                                key: Key('site-card-${card.id.name}-unlock'),
-                                onPressed: card.canStep
-                                    ? _stepAction(
-                                        card,
-                                        onSurvey: onSurvey,
-                                        onBuild: onBuild,
-                                      )
-                                    : null,
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: MiningTheme.warning,
-                                  padding: const EdgeInsets.fromLTRB(
-                                    12,
-                                    10,
-                                    16,
-                                    10,
-                                  ),
-                                  side: const BorderSide(
-                                    color: MiningTheme.warning,
-                                    width: 1.5,
-                                  ),
-                                  shape: const StadiumBorder(),
-                                  minimumSize: const Size(0, 40),
-                                  tapTargetSize:
-                                      MaterialTapTargetSize.shrinkWrap,
-                                ),
-                                child: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Image.asset(
-                                        MiningVisuals.cashIcon,
-                                        width: 18,
-                                        height: 18,
-                                      ),
-                                      const SizedBox(width: 7),
-                                      Text(formatMiningCash(card.stepCost)),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
+                        for (final rig in card.deployedRigs) ...[
+                          _RigBadge(rig: rig),
+                          const SizedBox(width: 16),
+                        ],
                       ],
                     ),
                   ),
-                ],
+                Positioned(
+                  left: 13,
+                  right: 13,
+                  bottom: height >= 200 ? 12 : 6,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              card.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: height >= 200 ? 22 : 20,
+                                fontWeight: FontWeight.w800,
+                                height: 1.1,
+                                letterSpacing: height >= 200 ? .44 : null,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            _SiteProgress(card: card),
+                            if (warning.isNotEmpty) ...[
+                              const SizedBox(height: 4),
+                              ExcludeSemantics(
+                                child: Text(
+                                  warning,
+                                  key: Key(
+                                    'site-card-${card.id.name}-dry-warning',
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: _siteCardWarningStyle,
+                                ),
+                              ),
+                            ],
+                            if (depthReserve > 0) ...[
+                              const SizedBox(height: 4),
+                              _SiteDepth(card: card),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      SizedBox(
+                        width: 54,
+                        height: 60,
+                        child: _CardAction(
+                          key: Key('site-card-${card.id.name}-enter'),
+                          onPressed: card.canEnter && !card.isBusy
+                              ? onEnter
+                              : null,
+                          icon: Icons.play_arrow_rounded,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ],
             ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Portrait non-built card: title, resource and the shared step row in one
+  /// padded column that grows from [height] instead of colliding.
+  Widget _buildNonBuilt(ResourceSilhouette? silhouette) {
+    return Semantics(
+      container: true,
+      label: _siteCardSemantics(card),
+      child: Container(
+        key: Key('site-card-${card.id.name}'),
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: Colors.transparent),
+        ),
+        child: CustomPaint(
+          foregroundPainter: const MiningDashedRoundedBorderPainter(
+            color: Color.fromRGBO(255, 255, 255, .18),
+            radius: 18,
+          ),
+          child: Stack(
+            key: Key('site-card-${card.id.name}-art-frame'),
+            children: [
+              Positioned.fill(
+                child: Image.asset(
+                  card.cardAsset,
+                  key: Key('site-card-${card.id.name}-art'),
+                  fit: BoxFit.cover,
+                  opacity: const AlwaysStoppedAnimation(.48),
+                  errorBuilder: (context, error, stackTrace) =>
+                      const SizedBox(),
+                ),
+              ),
+              const Positioned.fill(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: [Color(0x70060A10), Color(0x70060A10)],
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                    ),
+                  ),
+                ),
+              ),
+              ConstrainedBox(
+                constraints: BoxConstraints(minHeight: height),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(13, 12, 13, 12),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        card.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: height >= 200 ? 22 : 20,
+                          fontWeight: FontWeight.w800,
+                          height: 1.1,
+                          letterSpacing: height >= 200 ? .44 : null,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        (silhouette?.name ?? 'Resource').toUpperCase(),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: silhouette?.color ?? MiningTheme.warning,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 1.1,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      _SiteStepRow(
+                        card: card,
+                        onSurvey: onSurvey,
+                        onBuild: onBuild,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -752,178 +770,206 @@ class _CommissionedTag extends StatelessWidget {
   );
 }
 
-class _AvailableSiteMetrics extends StatelessWidget {
-  const _AvailableSiteMetrics();
-
-  @override
-  Widget build(BuildContext context) => Row(
-    children: [
-      const Icon(
-        Icons.precision_manufacturing_rounded,
-        size: 16,
-        color: Colors.white54,
-      ),
-      const SizedBox(width: 8),
-      const Text('0', style: TextStyle(color: Colors.white54, fontSize: 12)),
-      const SizedBox(width: 8),
-      Container(width: 1, height: 13, color: Colors.white24),
-      const SizedBox(width: 8),
-      Image.asset(
-        MiningVisuals.cargoIcon,
-        width: 16,
-        height: 16,
-        errorBuilder: (context, error, stackTrace) => const Icon(
-          Icons.inventory_2_rounded,
-          color: Colors.white54,
-          size: 16,
-        ),
-      ),
-      const SizedBox(width: 8),
-      const Text('0', style: TextStyle(color: Colors.white54, fontSize: 12)),
-    ],
-  );
-}
-
-class _LockedSite extends StatelessWidget {
-  const _LockedSite({required this.card});
+/// Shared non-built card row: yield chip, sale chip and the one compact step
+/// pill. Built cards keep their progress bar and play action.
+class _SiteStepRow extends StatelessWidget {
+  const _SiteStepRow({
+    required this.card,
+    required this.onSurvey,
+    required this.onBuild,
+  });
 
   final MiningSiteCardView card;
+  final VoidCallback onSurvey;
+  final VoidCallback onBuild;
 
-  /// The prerequisite-site gate copy when a previous site (not Surveying or
-  /// cash) is the active step blocker. The LV and cash rows already convey
-  /// the Surveying and cash requirements; this restores the prerequisite-site
-  /// feedback that the landscape `_SiteCard` surfaces via
-  /// `stepBlockedReason`.
-  String? get _prerequisiteGate {
-    if (card.waitsForSite == null) return null;
-    return card.stepBlockedReason;
-  }
+  static const _pillForeground = Color(0xFF04121A);
 
   @override
   Widget build(BuildContext context) {
-    final prerequisiteGate = _prerequisiteGate;
     final silhouette =
         MiningContentRegistry.resourceSilhouettes[card.definition.resource];
-    return Center(
-      child: FittedBox(
-        fit: BoxFit.scaleDown,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Image.asset(
-                  card.definition.depositAsset,
-                  width: 22,
-                  height: 22,
-                  errorBuilder: (context, error, stackTrace) =>
-                      const SizedBox(width: 22, height: 22),
-                ),
-                const SizedBox(width: 9),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 240),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        card.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 20,
-                          fontWeight: FontWeight.w800,
-                          height: 1.1,
-                        ),
-                      ),
-                      Text(
-                        (silhouette?.name ?? 'Resource').toUpperCase(),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: silhouette?.color ?? MiningTheme.warning,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 1.1,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.lock_rounded, color: Colors.white38, size: 30),
-                const SizedBox(width: 18),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 240),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          const Icon(
-                            Icons.biotech_rounded,
-                            size: 19,
-                            color: MiningTheme.accent,
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            'LV ${card.requiredSurveyingLevel}',
-                            style: const TextStyle(
-                              color: Colors.white70,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 9),
-                      Row(
-                        children: [
-                          Image.asset(
-                            MiningVisuals.cashIcon,
-                            width: 19,
-                            height: 19,
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            formatMiningCash(card.stepCost),
-                            style: const TextStyle(
-                              color: MiningTheme.gate,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (prerequisiteGate != null) ...[
-                        const SizedBox(height: 9),
-                        Text(
-                          prerequisiteGate,
-                          style: const TextStyle(
-                            color: MiningTheme.warning,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ],
+    final resourceName = silhouette?.name ?? 'Resource';
+    final yieldValue = card.revealedYield?.toStringAsFixed(2);
+    final yieldText = yieldValue == null ? '?' : '$yieldValue/s';
+    final saleValue = formatMiningUnits(card.unitSaleValue, hpPrecision: true);
+    final isSurvey = card.stage == MiningSiteStage.prospect;
+    final action = card.canStep
+        ? _stepAction(card, onSurvey: onSurvey, onBuild: onBuild)
+        : null;
+    final blockedBySite = card.waitsForSite != null;
+    final blockedBySurveying = card.waitsForSurveyingLevel != null;
+    final actionLabel = isSurvey ? 'Survey' : 'Build';
+    final pillLabel = card.canStep
+        ? '$actionLabel for ${formatMiningCash(card.stepCost)}'
+        : card.stepBlockedReason ??
+              '$actionLabel for ${formatMiningCash(card.stepCost)}';
+    final pillKey = Key(
+      'site-card-${card.id.name}-${isSurvey ? 'survey' : 'build'}',
+    );
+    final pillForeground = card.canStep
+        ? _pillForeground
+        : _pillForeground.withAlpha(120);
+    const iconSize = 15.0;
+    final pillIcons = <Widget>[];
+    final String pillText;
+    if (blockedBySite) {
+      pillText = MiningContentRegistry.stellarMining()
+          .site(card.waitsForSite!)
+          .name;
+      pillIcons.addAll([
+        Icon(Icons.lock_rounded, size: iconSize, color: pillForeground),
+        const SizedBox(width: 4),
+        Icon(Icons.handyman_rounded, size: iconSize, color: pillForeground),
+      ]);
+    } else if (blockedBySurveying) {
+      pillText = 'LV ${card.waitsForSurveyingLevel}';
+      pillIcons.addAll([
+        Icon(Icons.lock_rounded, size: iconSize, color: pillForeground),
+        const SizedBox(width: 4),
+        Icon(Icons.biotech_rounded, size: iconSize, color: pillForeground),
+      ]);
+    } else {
+      pillText = formatMiningCompact(card.stepCost);
+      pillIcons.add(
+        Icon(
+          isSurvey ? Icons.radar_rounded : Icons.handyman_rounded,
+          size: iconSize,
+          color: pillForeground,
         ),
-      ),
+      );
+    }
+    return Row(
+      key: Key('site-card-${card.id.name}-step-row'),
+      children: [
+        _chip(
+          key: Key('site-card-${card.id.name}-yield'),
+          icon: const Icon(
+            Icons.speed_rounded,
+            size: 14,
+            color: MiningTheme.accent,
+          ),
+          text: yieldText,
+          color: MiningTheme.accent,
+          tooltip: yieldValue == null
+              ? 'Survey to reveal the yield'
+              : 'Yield $yieldValue $resourceName per second',
+        ),
+        const SizedBox(width: 5),
+        _chip(
+          key: Key('site-card-${card.id.name}-sale'),
+          icon: Image.asset(
+            MiningVisuals.cashIcon,
+            width: 14,
+            height: 14,
+            semanticLabel: 'Cash',
+            errorBuilder: (_, _, _) => const Icon(
+              Icons.monetization_on_rounded,
+              size: 14,
+              color: MiningTheme.warning,
+            ),
+          ),
+          text: '+$saleValue',
+          color: MiningTheme.warning,
+          tooltip: 'Sells for $saleValue cash each',
+        ),
+        const SizedBox(width: 5),
+        Flexible(
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: Tooltip(
+              message: pillLabel,
+              child: Semantics(
+                container: true,
+                excludeSemantics: true,
+                button: true,
+                enabled: card.canStep,
+                onTap: action,
+                label: pillLabel,
+                child: Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    key: pillKey,
+                    onTap: action,
+                    borderRadius: BorderRadius.circular(22),
+                    child: Container(
+                      constraints: const BoxConstraints(minHeight: 44),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      decoration: BoxDecoration(
+                        color: card.canStep
+                            ? MiningTheme.warning
+                            : MiningTheme.warning.withAlpha(48),
+                        borderRadius: BorderRadius.circular(22),
+                        border: Border.all(
+                          color: MiningTheme.warning.withAlpha(200),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ...pillIcons,
+                          const SizedBox(width: 4),
+                          Flexible(
+                            child: Text(
+                              pillText,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontFamily: 'Orbitron',
+                                fontSize: 13,
+                                fontWeight: FontWeight.w900,
+                                color: pillForeground,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
+
+  Widget _chip({
+    required Key key,
+    required Widget icon,
+    required String text,
+    required Color color,
+    required String tooltip,
+  }) => Tooltip(
+    triggerMode: TooltipTriggerMode.tap,
+    message: tooltip,
+    child: Container(
+      key: key,
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 5),
+      decoration: BoxDecoration(
+        color: const Color(0xB8060A10),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: color.withAlpha(90)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          icon,
+          const SizedBox(width: 4),
+          Text(
+            text,
+            maxLines: 1,
+            style: TextStyle(
+              color: color,
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 }
 
 class _RigBadge extends StatelessWidget {
@@ -1265,7 +1311,8 @@ double _landscapeWarningReserve(
 String _siteCardLabel(MiningSiteCardView card) => card.isCargoFull
     ? 'FULL'
     : switch (card.state) {
-        MiningSiteCardState.locked => 'LOCKED',
+        MiningSiteCardState.locked =>
+          card.stage == MiningSiteStage.surveyed ? 'SURVEYED' : 'PROSPECT',
         MiningSiteCardState.available => 'AVAILABLE',
         MiningSiteCardState.idle => 'IDLE',
         MiningSiteCardState.operational => 'OPERATIONAL',
@@ -1382,10 +1429,7 @@ class _SiteCard extends StatelessWidget {
     final silhouette =
         MiningContentRegistry.resourceSilhouettes[card.definition.resource];
     final status = !card.isBuilt
-        ? card.stepBlockedReason ??
-              (card.requiredSite == null
-                  ? 'Surveying ${card.requiredSurveyingLevel} required'
-                  : 'Previous site required')
+        ? ''
         : card.isCargoFull
         ? 'FULL · ${card.rate.toStringAsFixed(2)}/s · '
               '${formatMiningUnits(card.cargo)} / ${formatMiningUnits(card.capacity)}\n'
@@ -1453,11 +1497,12 @@ class _SiteCard extends StatelessWidget {
                   ),
                 ),
               ),
-              Positioned(
-                top: 10,
-                right: 10,
-                child: _StateChip(label: stateLabel, state: card.state),
-              ),
+              if (card.isBuilt)
+                Positioned(
+                  top: 10,
+                  right: 10,
+                  child: _StateChip(label: stateLabel, state: card.state),
+                ),
               if (card.isBuilt)
                 Positioned(
                   top: 12,
@@ -1551,48 +1596,48 @@ class _SiteCard extends StatelessWidget {
                 left: 12,
                 right: 10,
                 bottom: 8,
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                child: card.isBuilt
+                    ? Row(
                         children: [
-                          if (warning.isNotEmpty)
-                            ExcludeSemantics(
-                              child: Text(
-                                warning,
-                                key: Key(
-                                  'site-card-${card.id.name}-dry-warning',
+                          Expanded(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                if (warning.isNotEmpty)
+                                  ExcludeSemantics(
+                                    child: Text(
+                                      warning,
+                                      key: Key(
+                                        'site-card-${card.id.name}-dry-warning',
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: _siteCardWarningStyle,
+                                    ),
+                                  ),
+                                Text(
+                                  status,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: MiningTheme.secondaryText,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                  ),
                                 ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: _siteCardWarningStyle,
-                              ),
-                            ),
-                          Text(
-                            status,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: MiningTheme.secondaryText,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
+                                if (depthReserve > 0) ...[
+                                  const SizedBox(height: 4),
+                                  _SiteDepth(card: card),
+                                ],
+                              ],
                             ),
                           ),
-                          if (depthReserve > 0) ...[
-                            const SizedBox(height: 4),
-                            _SiteDepth(card: card),
-                          ],
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    SizedBox(
-                      width: 132,
-                      height: 48,
-                      child: card.isBuilt
-                          ? OutlinedButton(
+                          const SizedBox(width: 8),
+                          SizedBox(
+                            width: 132,
+                            height: 48,
+                            child: OutlinedButton(
                               key: Key('site-card-${card.id.name}-enter'),
                               onPressed: card.canEnter && !card.isBusy
                                   ? onEnter
@@ -1609,39 +1654,15 @@ class _SiteCard extends StatelessWidget {
                                 ),
                               ),
                               child: const Icon(Icons.play_arrow_rounded),
-                            )
-                          : OutlinedButton(
-                              key: Key('site-card-${card.id.name}-unlock'),
-                              onPressed: card.canStep
-                                  ? _stepAction(
-                                      card,
-                                      onSurvey: onSurvey,
-                                      onBuild: onBuild,
-                                    )
-                                  : null,
-                              style: OutlinedButton.styleFrom(
-                                minimumSize: const Size(48, 48),
-                                foregroundColor: MiningTheme.warning,
-                                disabledForegroundColor: MiningTheme.mutedText,
-                                side: BorderSide(
-                                  color: MiningTheme.warning.withAlpha(160),
-                                ),
-                                shape: BeveledRectangleBorder(
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                              ),
-                              child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                child: Text(
-                                  'UNLOCK · ${formatMiningCash(card.stepCost)}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
                             ),
-                    ),
-                  ],
-                ),
+                          ),
+                        ],
+                      )
+                    : _SiteStepRow(
+                        card: card,
+                        onSurvey: onSurvey,
+                        onBuild: onBuild,
+                      ),
               ),
             ],
           ),

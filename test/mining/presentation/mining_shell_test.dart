@@ -1041,7 +1041,17 @@ void main() {
       tester.widget<InkWell>(find.byKey(const Key('stockpile-sell'))).onTap,
       isNull,
     );
-    expect(find.bySemanticsLabel('Finishing previous action…'), findsOneWidget);
+    expect(
+      find.ancestor(
+        of: find.byKey(const Key('stockpile-sell')),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is Semantics &&
+              widget.properties.label == 'Finishing previous action…',
+        ),
+      ),
+      findsOneWidget,
+    );
 
     repository.allowSave.completeError(StateError('save failed'));
     await tester.pump();
@@ -3454,7 +3464,17 @@ void main() {
     await tester.pump();
 
     expect(tester.widget<OutlinedButton>(sell).onPressed, isNull);
-    expect(find.bySemanticsLabel('Finishing previous action…'), findsOneWidget);
+    expect(
+      find.ancestor(
+        of: sell,
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is Semantics &&
+              widget.properties.label == 'Finishing previous action…',
+        ),
+      ),
+      findsOneWidget,
+    );
 
     await tester.tap(sell, warnIfMissed: false);
     repository.allowSave.complete();
@@ -4393,7 +4413,7 @@ void main() {
     });
   });
 
-  testWidgets('Site Deck surveys then builds an eligible site', (tester) async {
+  testWidgets('Site Deck surveys, builds, then enters a site', (tester) async {
     final initial = MiningSave.initial(nowUtc: _start);
     final repository = CountingMiningSaveRepository();
     await repository.save(
@@ -4409,14 +4429,14 @@ void main() {
     await pumpShell(tester, repository: repository);
 
     await tester.ensureVisible(
-      find.byKey(const Key('site-card-carbonRidge-unlock')),
+      find.byKey(const Key('site-card-carbonRidge-survey')),
     );
     await tester.drag(
       find.byKey(const Key('site-deck-scroll')),
       const Offset(0, -240),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('site-card-carbonRidge-unlock')));
+    await tester.tap(find.byKey(const Key('site-card-carbonRidge-survey')));
     await tester.pump(const Duration(milliseconds: 300));
 
     final controller = shellHandles(tester).controller;
@@ -4427,7 +4447,7 @@ void main() {
     expect(controller.state.sites[MiningSiteId.carbonRidge]!.isBuilt, isFalse);
     expect(controller.state.cash, 260);
 
-    await tester.tap(find.byKey(const Key('site-card-carbonRidge-unlock')));
+    await tester.tap(find.byKey(const Key('site-card-carbonRidge-build')));
     await tester.pump(const Duration(milliseconds: 300));
 
     expect(
@@ -4436,6 +4456,17 @@ void main() {
     );
     expect(controller.state.sites[MiningSiteId.carbonRidge]!.isBuilt, isTrue);
     expect(controller.state.cash, 50);
+
+    final enter = find.byKey(const Key('site-card-carbonRidge-enter'));
+    await tester.ensureVisible(enter);
+    await tester.pump();
+    await tester.tap(enter);
+    await tester.pump();
+    expect(find.byType(MineSiteScreen), findsOneWidget);
+    expect(
+      tester.widget<MineSiteScreen>(find.byType(MineSiteScreen)).view.siteId,
+      MiningSiteId.carbonRidge,
+    );
   });
 
   testWidgets(
