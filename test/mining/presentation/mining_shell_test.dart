@@ -937,6 +937,48 @@ void main() {
     },
   );
 
+  testWidgets(
+    '640x360 landscape reserves horizontal safe-area insets beside the '
+    'Stockpile panel',
+    (tester) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(deployedLandingState(_start, cargo: 510));
+      await pumpShell(
+        tester,
+        repository: repository,
+        viewport: const Size(640, 360),
+        safeArea: const EdgeInsets.only(left: 44, right: 44),
+        useViewSafeArea: true,
+      );
+
+      await tester.tap(find.byKey(const Key('mining-nav-stockpile')));
+      await pumpSheet(tester);
+      expect(find.byKey(const Key('mining-stockpile-sheet')), findsOneWidget);
+
+      final scene = find.byType(MiningSheetScene);
+      final navigation = find.descendant(
+        of: scene,
+        matching: find.byKey(const Key('mining-bottom-navigation')),
+      );
+      final panel = tester.getRect(find.byKey(const Key('mining-sheet-panel')));
+      final navigationRect = tester.getRect(navigation);
+      expect(panel.left, closeTo(navigationRect.right + 8, .5));
+      for (final destination in MiningNavigationDestination.values) {
+        final control = find.descendant(
+          of: scene,
+          matching: find.byKey(Key('mining-nav-${destination.name}')),
+        );
+        expect(control.hitTestable(), findsOneWidget, reason: destination.name);
+        expect(
+          tester.getRect(control).overlaps(panel),
+          isFalse,
+          reason: destination.name,
+        );
+      }
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('a failed Sell from Stockpile pops the sheet and reports', (
     tester,
   ) async {

@@ -256,11 +256,11 @@ class MiningSaleAffordance {
     final parts = <String>[
       'Sell for ${formatMiningCash(plan.revenue)} cash',
       for (final entry in plan.soldFromStock.entries)
-        '${formatMiningUnits(entry.value.toDouble(), hpPrecision: true)} '
+        '${formatMiningCash(entry.value)} '
             '${MiningContentRegistry.resourceSilhouettes[entry.key]!.name} '
             'from stock',
       for (final entry in plan.kept.entries)
-        'keep ${formatMiningUnits(entry.value.toDouble(), hpPrecision: true)} '
+        'keep ${formatMiningCash(entry.value)} '
             '${MiningContentRegistry.resourceSilhouettes[entry.key]!.name}',
     ];
     return '${parts.join(', ')}.';

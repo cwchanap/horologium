@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:horologium/game/resources/resource_type.dart';
+import 'package:horologium/mining/mining_amount.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_state.dart';
 import 'package:horologium/mining/mining_stockpile.dart';
@@ -323,6 +324,32 @@ void main() {
     },
   );
 
+  testWidgets('kept tile formats whole units without a double round-trip', (
+    tester,
+  ) async {
+    final units = int.parse('9007199259999999');
+    var state = _state(keep: const {ResourceType.gold: null});
+    final landing = state.sites[MiningSiteId.landingBasin]!;
+    state = state.copyWith(
+      sites: {
+        ...state.sites,
+        MiningSiteId.landingBasin: landing.copyWith(
+          cargoRemainder: MiningAmount.readRemainder('$units/1'),
+        ),
+      },
+    );
+    expect(StockpileSheetView.from(state: state, content: _content).sale.kept, {
+      ResourceType.gold: units,
+    });
+    await _pumpSheet(tester, viewport: const Size(360, 640), state: state);
+
+    await tester.tap(find.byKey(const Key('stockpile-kept-gold')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(find.text('Gold +9,007,199.25B'), findsOneWidget);
+  }, skip: kIsWeb);
+
   testWidgets('quick values and steps call onSetKeep with the right values', (
     tester,
   ) async {
@@ -356,7 +383,11 @@ void main() {
     await tapKey('stockpile-keep-down-gold');
     await tapKey('stockpile-keep-down-gold');
     await tapKey('stockpile-keep-down-gold');
-    await tapKey('stockpile-keep-down-gold');
+
+    final downAtZero = find.byKey(const Key('stockpile-keep-down-gold'));
+    expect(tester.widget<InkWell>(downAtZero).onTap, isNull);
+    await tester.tap(downAtZero, warnIfMissed: false);
+    await tester.pump();
 
     expect(calls, [
       (ResourceType.gold, 500),
@@ -368,7 +399,6 @@ void main() {
       (ResourceType.gold, 300),
       (ResourceType.gold, 200),
       (ResourceType.gold, 100),
-      (ResourceType.gold, 0),
       (ResourceType.gold, 0),
     ]);
   });

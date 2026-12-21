@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:horologium/game/resources/resource_type.dart';
 import 'package:horologium/mining/mining_content.dart';
@@ -707,6 +708,17 @@ void main() {
       expect(sale.kept, {ResourceType.coal: 12});
       expect(sale.label, 'Sell for 30 cash, keep 12 Coal.');
     });
+
+    test('formats whole stock units without a double round-trip', () {
+      final units = int.parse('9007199259999999');
+      final sale = MiningSaleAffordance.from(
+        isBusy: false,
+        plan: planFor(goldStock: units),
+      );
+
+      expect(sale.soldFromStock, {ResourceType.gold: units});
+      expect(sale.label, contains('9,007,199.25B Gold from stock'));
+    }, skip: kIsWeb);
 
     test('labels a mixed sale with stock before kept resources', () {
       final sale = MiningSaleAffordance.from(
