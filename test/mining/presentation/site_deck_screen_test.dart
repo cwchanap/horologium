@@ -3029,9 +3029,15 @@ void main() {
     );
 
     testWidgets(
-      '360dp at 1.1 and 1.6 text scales keep the Io build price unellipsized',
+      'intermediate text scales keep the Io build price unellipsized',
       (tester) async {
-        for (final textScale in const [1.1, 1.6]) {
+        for (final (size, textScale) in const [
+          (Size(360, 640), 1.1),
+          (Size(360, 640), 1.6),
+          (Size(366, 640), 1.1),
+        ]) {
+          final caseLabel =
+              '${size.width.toInt()}x${size.height.toInt()} @ ${textScale}x';
           final state = _stateWith(
             cash: 200000000,
             technology: const TechnologyLevels(surveying: 5),
@@ -3050,11 +3056,11 @@ void main() {
           await _pumpDeck(
             tester,
             view: _deckView(state),
-            size: const Size(360, 640),
+            size: size,
             textScale: textScale,
           );
           await reveal(tester, MiningSiteId.osmiumCaldera, landscape: false);
-          expect(tester.takeException(), isNull, reason: '$textScale');
+          expect(tester.takeException(), isNull, reason: caseLabel);
 
           final card = find.byKey(const Key('site-card-osmiumCaldera'));
           final yieldChip = find.byKey(
@@ -3068,11 +3074,11 @@ void main() {
             of: pill,
             matching: find.text('115.00M'),
           );
-          expect(priceText, findsOneWidget, reason: '$textScale');
+          expect(priceText, findsOneWidget, reason: caseLabel);
           expect(
             tester.renderObject<RenderParagraph>(priceText).didExceedMaxLines,
             isFalse,
-            reason: 'the scaled build price must not ellipsize at $textScale',
+            reason: 'the scaled build price must not ellipsize at $caseLabel',
           );
           final cardRect = tester.getRect(card);
           for (final finder in [yieldChip, saleChip, pill]) {
@@ -3080,15 +3086,15 @@ void main() {
             expect(
               cardRect.contains(rect.topLeft),
               isTrue,
-              reason: '$finder inside $cardRect at $textScale',
+              reason: '$finder inside $cardRect at $caseLabel',
             );
             expect(
               cardRect.contains(rect.bottomRight - const Offset(.01, .01)),
               isTrue,
-              reason: '$finder inside $cardRect at $textScale',
+              reason: '$finder inside $cardRect at $caseLabel',
             );
           }
-          expect(tester.takeException(), isNull, reason: '$textScale');
+          expect(tester.takeException(), isNull, reason: caseLabel);
         }
       },
     );

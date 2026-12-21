@@ -788,6 +788,8 @@ class _SiteStepRow extends StatelessWidget {
   static const _chipHorizontalPadding = 5.0;
   static const _chipIconSize = 14.0;
   static const _chipIconGap = 4.0;
+  static const _chipBorderWidth = 1.0;
+  static const _pillBorderWidth = 1.0;
   // Reserves a readable pill for long prerequisite names that ellipsize.
   static const _minPillWidth = 88.0;
   static const _chipTextStyle = TextStyle(
@@ -867,12 +869,14 @@ class _SiteStepRow extends StatelessWidget {
     // Reserve the scaled price's measured width so intermediate text scales
     // reflow before the pill can ellipsize the price. Long prerequisite names
     // deliberately keep the fixed minimum and ellipsize inside the pill.
-    final pillReservedWidth = blockedBySite
-        ? _minPillWidth
-        : pillPadding * 2 +
-              pillIconsWidth +
-              iconTextGap +
-              _textWidth(context, pillText, pillTextStyle);
+    final pillReservedWidth =
+        (blockedBySite
+            ? _minPillWidth
+            : pillPadding * 2 +
+                  pillIconsWidth +
+                  iconTextGap +
+                  _textWidth(context, pillText, pillTextStyle)) +
+        _pillBorderWidth * 2;
     final yieldChip = _chip(
       key: Key('site-card-${card.id.name}-yield'),
       icon: const Icon(
@@ -926,7 +930,10 @@ class _SiteStepRow extends StatelessWidget {
                     ? MiningTheme.warning
                     : MiningTheme.warning.withAlpha(48),
                 borderRadius: BorderRadius.circular(22),
-                border: Border.all(color: MiningTheme.warning.withAlpha(200)),
+                border: Border.all(
+                  color: MiningTheme.warning.withAlpha(200),
+                  width: _pillBorderWidth,
+                ),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -997,6 +1004,7 @@ class _SiteStepRow extends StatelessWidget {
       _chipHorizontalPadding * 2 +
       _chipIconSize +
       _chipIconGap +
+      _chipBorderWidth * 2 +
       _textWidth(context, text, _chipTextStyle);
 
   double _textWidth(BuildContext context, String text, TextStyle style) {
@@ -1039,7 +1047,7 @@ class _SiteStepRow extends StatelessWidget {
       decoration: BoxDecoration(
         color: const Color(0xB8060A10),
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: color.withAlpha(90)),
+        border: Border.all(color: color.withAlpha(90), width: _chipBorderWidth),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
