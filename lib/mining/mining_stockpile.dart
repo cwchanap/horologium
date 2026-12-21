@@ -100,9 +100,12 @@ class MiningSalePlan {
       }
       final after = afterExact.toInt();
       stockAfter[resource] = after;
-      final heldFromStock = stock < after ? stock : after;
-      final fromCargo = after - heldFromStock;
-      final excess = stock - heldFromStock;
+      final stockExact = BigInt.from(stock);
+      final heldFromStockExact = stockExact < afterExact
+          ? stockExact
+          : afterExact;
+      final fromCargo = (afterExact - heldFromStockExact).toInt();
+      final excess = (stockExact - heldFromStockExact).toInt();
       if (fromCargo > 0) {
         kept[resource] = fromCargo;
         cargoKeptUnits[resource] = fromCargo;

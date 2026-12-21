@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:horologium/game/resources/resource_type.dart';
 import 'package:horologium/mining/mining_content.dart';
@@ -310,6 +311,30 @@ void main() {
     expect(keptOne.revenue, 23);
     expect(keptNone.revenue, 30);
   });
+
+  test(
+    'unrepresentable ALL stock keeps exact cargo accounting in the preview',
+    () {
+      final maxStock = kIsWeb
+          ? 0x1fffffffffffff
+          : int.parse('9223372036854775807');
+      final state = saleState(
+        unlockedPlanets: const {MiningPlanetId.homeworld},
+        cargo: const {MiningSiteId.landingBasin: 4},
+        stock: {ResourceType.gold: maxStock},
+        keep: const {ResourceType.gold: null},
+      );
+
+      final plan = MiningSalePlan.of(content, state);
+
+      expect(plan.hasUnrepresentableStock, isTrue);
+      expect(plan.kept, {ResourceType.gold: 4});
+      expect(plan.soldFromStock, isEmpty);
+      expect(plan.sold, isEmpty);
+      expect(plan.exactRevenue, BigInt.zero);
+      expect(plan.revenue, 0);
+    },
+  );
 
   test('held stock at its threshold is not kept and leaves an empty plan', () {
     final state = saleState(

@@ -112,8 +112,7 @@ class _StockpileSheetState extends State<StockpileSheet> {
 
   Widget _keptTile(ResourceType resource, int units) {
     final name = MiningContentRegistry.resourceSilhouettes[resource]!.name;
-    final message =
-        '$name +${formatMiningUnits(units.toDouble(), hpPrecision: true)}';
+    final message = '$name +${formatMiningCash(units)}';
     return Tooltip(
       triggerMode: TooltipTriggerMode.tap,
       message: message,
@@ -449,7 +448,7 @@ class _StockpileSheetState extends State<StockpileSheet> {
               key: Key('stockpile-keep-down-$name'),
               label: '−',
               semanticLabel: 'Decrease keep',
-              onPressed: busy
+              onPressed: busy || keep == 0
                   ? null
                   : () => widget.onSetKeep(
                       row.resource,
