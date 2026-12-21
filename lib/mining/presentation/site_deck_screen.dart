@@ -784,6 +784,16 @@ class _SiteStepRow extends StatelessWidget {
   final VoidCallback onBuild;
 
   static const _pillForeground = Color(0xFF04121A);
+  static const _chipGap = 5.0;
+  static const _chipHorizontalPadding = 5.0;
+  static const _chipIconSize = 14.0;
+  static const _chipIconGap = 4.0;
+  // Keeps the compact pill readable before the row reflows at large scales.
+  static const _minPillWidth = 88.0;
+  static const _chipTextStyle = TextStyle(
+    fontSize: 11,
+    fontWeight: FontWeight.w800,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -793,6 +803,7 @@ class _SiteStepRow extends StatelessWidget {
     final yieldValue = card.revealedYield?.toStringAsFixed(2);
     final yieldText = yieldValue == null ? '?' : '$yieldValue/s';
     final saleValue = formatMiningUnits(card.unitSaleValue, hpPrecision: true);
+    final saleText = '+$saleValue';
     final isSurvey = card.stage == MiningSiteStage.prospect;
     final action = card.canStep
         ? _stepAction(card, onSurvey: onSurvey, onBuild: onBuild)
@@ -807,9 +818,11 @@ class _SiteStepRow extends StatelessWidget {
     final pillKey = Key(
       'site-card-${card.id.name}-${isSurvey ? 'survey' : 'build'}',
     );
+    // Disabled pills keep the dimmed background but need a light muted
+    // foreground to stay legible over the dark card art.
     final pillForeground = card.canStep
         ? _pillForeground
-        : _pillForeground.withAlpha(120);
+        : MiningTheme.secondaryText;
     const iconSize = 15.0;
     final pillIcons = <Widget>[];
     final String pillText;
@@ -839,100 +852,157 @@ class _SiteStepRow extends StatelessWidget {
         ),
       );
     }
-    return Row(
-      key: Key('site-card-${card.id.name}-step-row'),
-      children: [
-        _chip(
-          key: Key('site-card-${card.id.name}-yield'),
-          icon: const Icon(
-            Icons.speed_rounded,
-            size: 14,
-            color: MiningTheme.accent,
-          ),
-          text: yieldText,
-          color: MiningTheme.accent,
-          tooltip: yieldValue == null
-              ? 'Survey to reveal the yield'
-              : 'Yield $yieldValue $resourceName per second',
-        ),
-        const SizedBox(width: 5),
-        _chip(
-          key: Key('site-card-${card.id.name}-sale'),
-          icon: Image.asset(
-            MiningVisuals.cashIcon,
-            width: 14,
-            height: 14,
-            semanticLabel: 'Cash',
-            errorBuilder: (_, _, _) => const Icon(
-              Icons.monetization_on_rounded,
-              size: 14,
-              color: MiningTheme.warning,
-            ),
-          ),
-          text: '+$saleValue',
+    final yieldChip = _chip(
+      key: Key('site-card-${card.id.name}-yield'),
+      icon: const Icon(
+        Icons.speed_rounded,
+        size: _chipIconSize,
+        color: MiningTheme.accent,
+      ),
+      text: yieldText,
+      color: MiningTheme.accent,
+      tooltip: yieldValue == null
+          ? 'Survey to reveal the yield'
+          : 'Yield $yieldValue $resourceName per second',
+    );
+    final saleChip = _chip(
+      key: Key('site-card-${card.id.name}-sale'),
+      icon: Image.asset(
+        MiningVisuals.cashIcon,
+        width: _chipIconSize,
+        height: _chipIconSize,
+        semanticLabel: 'Cash',
+        errorBuilder: (_, _, _) => const Icon(
+          Icons.monetization_on_rounded,
+          size: _chipIconSize,
           color: MiningTheme.warning,
-          tooltip: 'Sells for $saleValue cash each',
         ),
-        const SizedBox(width: 5),
-        Flexible(
-          child: Align(
-            alignment: Alignment.centerRight,
-            child: Tooltip(
-              message: pillLabel,
-              child: Semantics(
-                container: true,
-                excludeSemantics: true,
-                button: true,
-                enabled: card.canStep,
-                onTap: action,
-                label: pillLabel,
-                child: Material(
-                  color: Colors.transparent,
-                  child: InkWell(
-                    key: pillKey,
-                    onTap: action,
-                    borderRadius: BorderRadius.circular(22),
-                    child: Container(
-                      constraints: const BoxConstraints(minHeight: 44),
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      decoration: BoxDecoration(
-                        color: card.canStep
-                            ? MiningTheme.warning
-                            : MiningTheme.warning.withAlpha(48),
-                        borderRadius: BorderRadius.circular(22),
-                        border: Border.all(
-                          color: MiningTheme.warning.withAlpha(200),
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          ...pillIcons,
-                          const SizedBox(width: 4),
-                          Flexible(
-                            child: Text(
-                              pillText,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontFamily: 'Orbitron',
-                                fontSize: 13,
-                                fontWeight: FontWeight.w900,
-                                color: pillForeground,
-                              ),
-                            ),
-                          ),
-                        ],
+      ),
+      text: saleText,
+      color: MiningTheme.warning,
+      tooltip: 'Sells for $saleValue cash each',
+    );
+    final pill = Tooltip(
+      message: pillLabel,
+      child: Semantics(
+        container: true,
+        excludeSemantics: true,
+        button: true,
+        enabled: card.canStep,
+        onTap: action,
+        label: pillLabel,
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            key: pillKey,
+            onTap: action,
+            borderRadius: BorderRadius.circular(22),
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 44),
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              decoration: BoxDecoration(
+                color: card.canStep
+                    ? MiningTheme.warning
+                    : MiningTheme.warning.withAlpha(48),
+                borderRadius: BorderRadius.circular(22),
+                border: Border.all(color: MiningTheme.warning.withAlpha(200)),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ...pillIcons,
+                  const SizedBox(width: 4),
+                  Flexible(
+                    child: Text(
+                      pillText,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: 'Orbitron',
+                        fontSize: 13,
+                        fontWeight: FontWeight.w900,
+                        color: pillForeground,
                       ),
                     ),
                   ),
-                ),
+                ],
               ),
             ),
           ),
         ),
-      ],
+      ),
     );
+    final stepRowKey = Key('site-card-${card.id.name}-step-row');
+    final chipsWidth =
+        _chipWidth(context, yieldText) +
+        _chipGap +
+        _chipWidth(context, saleText);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final reflow =
+            constraints.hasBoundedWidth &&
+            chipsWidth + _chipGap + _minPillWidth > constraints.maxWidth;
+        if (reflow) {
+          return Column(
+            key: stepRowKey,
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Wrap(
+                spacing: _chipGap,
+                runSpacing: 4,
+                children: [yieldChip, saleChip],
+              ),
+              const SizedBox(height: 4),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [Flexible(child: pill)],
+              ),
+            ],
+          );
+        }
+        return Row(
+          key: stepRowKey,
+          children: [
+            yieldChip,
+            const SizedBox(width: _chipGap),
+            saleChip,
+            const SizedBox(width: _chipGap),
+            Flexible(
+              child: Align(alignment: Alignment.centerRight, child: pill),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  double _chipWidth(BuildContext context, String text) =>
+      _chipHorizontalPadding * 2 +
+      _chipIconSize +
+      _chipIconGap +
+      _textWidth(context, text, _chipTextStyle);
+
+  double _textWidth(BuildContext context, String text, TextStyle style) {
+    var effective = DefaultTextStyle.of(context).style.merge(style);
+    if (MediaQuery.boldTextOf(context)) {
+      effective = effective.merge(const TextStyle(fontWeight: FontWeight.bold));
+    }
+    effective = effective.merge(
+      TextStyle(
+        letterSpacing: MediaQuery.maybeLetterSpacingOverrideOf(context),
+        wordSpacing: MediaQuery.maybeWordSpacingOverrideOf(context),
+      ),
+    );
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: effective),
+      maxLines: 1,
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout();
+    final width = painter.width;
+    painter.dispose();
+    return width;
   }
 
   Widget _chip({
@@ -946,7 +1016,10 @@ class _SiteStepRow extends StatelessWidget {
     message: tooltip,
     child: Container(
       key: key,
-      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 5),
+      padding: const EdgeInsets.symmetric(
+        horizontal: _chipHorizontalPadding,
+        vertical: 5,
+      ),
       decoration: BoxDecoration(
         color: const Color(0xB8060A10),
         borderRadius: BorderRadius.circular(10),
@@ -956,16 +1029,8 @@ class _SiteStepRow extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           icon,
-          const SizedBox(width: 4),
-          Text(
-            text,
-            maxLines: 1,
-            style: TextStyle(
-              color: color,
-              fontSize: 11,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
+          const SizedBox(width: _chipIconGap),
+          Text(text, maxLines: 1, style: _chipTextStyle.copyWith(color: color)),
         ],
       ),
     ),

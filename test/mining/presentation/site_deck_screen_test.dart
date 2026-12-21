@@ -1980,6 +1980,10 @@ void main() {
       findsOneWidget,
     );
     expect(find.bySemanticsLabel('Build Carbon Ridge first.'), findsOneWidget);
+    final blockerText = tester.widget<Text>(
+      find.descendant(of: pill, matching: find.text('Carbon Ridge')),
+    );
+    expect(blockerText.style?.color, MiningTheme.secondaryText);
     expect(
       find.descendant(of: granite, matching: find.text('LV 0')),
       findsNothing,
@@ -2635,6 +2639,61 @@ void main() {
           );
         }
 
+        // Surveyed Build pill: same matrix must fit the tools icon and price.
+        await _pumpDeck(
+          tester,
+          view: _deckView(
+            _stateWith(
+              cash: 300,
+              sites: {
+                MiningSiteId.landingBasin: _progress(
+                  stage: MiningSiteStage.built,
+                ),
+                MiningSiteId.carbonRidge: _progress(
+                  stage: MiningSiteStage.surveyed,
+                ),
+              },
+            ),
+          ),
+          size: size,
+        );
+        await reveal(tester, MiningSiteId.carbonRidge, landscape: landscape);
+        final surveyedYield = find.byKey(
+          const Key('site-card-carbonRidge-yield'),
+        );
+        final surveyedSale = find.byKey(
+          const Key('site-card-carbonRidge-sale'),
+        );
+        final buildPill = find.byKey(const Key('site-card-carbonRidge-build'));
+        expect(
+          find.descendant(of: surveyedYield, matching: find.text('0.75/s')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: surveyedSale, matching: find.text('+3')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: buildPill,
+            matching: find.byIcon(Icons.handyman_rounded),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: buildPill,
+            matching: find.byIcon(Icons.radar_rounded),
+          ),
+          findsNothing,
+        );
+        expect(
+          find.descendant(of: buildPill, matching: find.text('210')),
+          findsOneWidget,
+        );
+        expect(find.bySemanticsLabel('Build for 210'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
         await reveal(tester, MiningSiteId.graniteCrater, landscape: landscape);
         final graniteYield = find.byKey(
           const Key('site-card-graniteCrater-yield'),
@@ -2899,6 +2958,10 @@ void main() {
           find.descendant(of: pill, matching: find.text('LV 4')),
           findsOneWidget,
         );
+        final levelText = tester.widget<Text>(
+          find.descendant(of: pill, matching: find.text('LV 4')),
+        );
+        expect(levelText.style?.color, MiningTheme.secondaryText);
         expect(find.bySemanticsLabel('Requires Surveying 4.'), findsOneWidget);
         expect(tester.widget<InkWell>(pill).onTap, isNull);
         semantics.dispose();
@@ -2958,6 +3021,96 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets('360dp at 2.0 text scale reflows chips and keeps the pill', (
+      tester,
+    ) async {
+      final state = _stateWith(
+        cash: 200000000,
+        technology: const TechnologyLevels(surveying: 5),
+        unlockedPlanetIds: MiningPlanetId.values.toSet(),
+        activePlanetId: MiningPlanetId.ioFrontier,
+        sites: {
+          MiningSiteId.sulfurFlats: _progress(stage: MiningSiteStage.built),
+          MiningSiteId.cinnabarVents: _progress(stage: MiningSiteStage.built),
+          MiningSiteId.osmiumCaldera: _progress(
+            stage: MiningSiteStage.surveyed,
+          ),
+        },
+      ).copyWith(relaunchCount: 1);
+      await _pumpDeck(
+        tester,
+        view: _deckView(state),
+        size: const Size(360, 640),
+        textScale: 2.0,
+      );
+      expect(tester.takeException(), isNull);
+
+      final card = find.byKey(const Key('site-card-osmiumCaldera'));
+      final yieldChip = find.byKey(const Key('site-card-osmiumCaldera-yield'));
+      final saleChip = find.byKey(const Key('site-card-osmiumCaldera-sale'));
+      final pill = find.byKey(const Key('site-card-osmiumCaldera-build'));
+      final yieldText = find.descendant(
+        of: yieldChip,
+        matching: find.text('0.30/s'),
+      );
+      final saleText = find.descendant(
+        of: saleChip,
+        matching: find.text('+1,575'),
+      );
+      expect(yieldText, findsOneWidget);
+      expect(saleText, findsOneWidget);
+      expect(
+        find.descendant(of: pill, matching: find.text('115.00M')),
+        findsOneWidget,
+      );
+
+      final cardRect = tester.getRect(card);
+      final yieldRect = tester.getRect(yieldChip);
+      final saleRect = tester.getRect(saleChip);
+      final pillRect = tester.getRect(pill);
+      expect(yieldRect.width, greaterThan(150));
+      expect(saleRect.width, greaterThan(150));
+      expect(
+        yieldRect.width,
+        closeTo(tester.getSize(yieldText).width + 28, 2.5),
+        reason: 'the yield chip keeps its intrinsic width',
+      );
+      expect(
+        saleRect.width,
+        closeTo(tester.getSize(saleText).width + 28, 2.5),
+        reason: 'the sale chip keeps its intrinsic width',
+      );
+      for (final rect in [yieldRect, saleRect, pillRect]) {
+        expect(
+          cardRect.contains(rect.topLeft),
+          isTrue,
+          reason: '$rect inside $cardRect',
+        );
+        expect(
+          cardRect.contains(rect.bottomRight - const Offset(.01, .01)),
+          isTrue,
+          reason: '$rect inside $cardRect',
+        );
+      }
+      expect(
+        yieldRect.bottom,
+        lessThanOrEqualTo(saleRect.top),
+        reason: 'large-scale chips reflow onto separate lines',
+      );
+      expect(
+        saleRect.bottom,
+        lessThanOrEqualTo(pillRect.top),
+        reason: 'the pill reflows below the chips',
+      );
+      expect(pillRect.height, greaterThanOrEqualTo(44));
+      expect(
+        pillRect.right,
+        closeTo(cardRect.right - 13, 1.5),
+        reason: 'the reflowed pill stays at the right end',
+      );
+      expect(tester.takeException(), isNull);
+    });
 
     testWidgets('step pill is at least 44dp tall and right of both chips', (
       tester,
@@ -3032,6 +3185,10 @@ void main() {
         find.descendant(of: surveyPill, matching: find.text('40')),
         findsOneWidget,
       );
+      final surveyPillText = tester.widget<Text>(
+        find.descendant(of: surveyPill, matching: find.text('40')),
+      );
+      expect(surveyPillText.style?.color, MiningTheme.secondaryText);
       final surveyPillContainer = tester.widget<Container>(
         find.descendant(of: surveyPill, matching: find.byType(Container)),
       );
@@ -3079,6 +3236,10 @@ void main() {
         find.descendant(of: buildPill, matching: find.text('210')),
         findsOneWidget,
       );
+      final buildPillText = tester.widget<Text>(
+        find.descendant(of: buildPill, matching: find.text('210')),
+      );
+      expect(buildPillText.style?.color, MiningTheme.secondaryText);
       await tester.tap(buildPill, warnIfMissed: false);
       await tester.pump();
       expect(surveyed, isEmpty);
