@@ -156,7 +156,7 @@ class _StockpileSheetState extends State<StockpileSheet> {
       '+${formatMiningCash(sale.projectedValue)}',
       _sellPillTextStyle(sale.canSell),
     );
-    return math.max(44.0, textWidth + 16 + 5 + 24);
+    return math.max(44.0, textWidth + 16 + 5 + 26);
   }
 
   double _textWidth(BuildContext context, String text, TextStyle style) {
