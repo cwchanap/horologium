@@ -11,7 +11,9 @@ Task 1 is one compiling foundation slice, and it lands as one green commit. `unl
 - `mining_save_repository.dart` → `mining_stockpile.dart` → `site_deck_view.dart`;
 - the simulation, the shell and the journey.
 
-Removing any one of them breaks compilation everywhere until every consumer is switched, so no smaller slice compiles. Inside task 1, write each sub-step's tests first. They run once the slice compiles. Tasks 2 to 4 then start from a green tree, and each runs test-first and lands green.
+Removing any one of them breaks compilation everywhere until every consumer is switched, so no smaller slice compiles. Inside task 1, write each sub-step's tests first. They run once the slice compiles.
+
+The slice also switches the Site Deck cards and the shell to their **final** view-model API (1f), so no interim API survives it. Task 2 is then purely the visual redesign and task 3 the docs and gates. Each starts from a green tree, runs test-first and lands green.
 
 ## 1. Foundation: prices, stage, save, mutations and every consumer
 
@@ -49,13 +51,19 @@ Removing any one of them breaks compilation everywhere until every consumer is s
 - [ ] Tests:
   - Update the exact site-key sets.
   - Round-trip one save that has a prospect, a surveyed and a built site.
+  - **Each invalid document must fail for the reason it names, not at the exact-key check.**
+    - Build each one from `_rawDocument` (test lines 119–123), which has every key. Change only the field under test, and use the `stage` key.
+    - The old `unlocked` key appears only in the legacy-save case.
+    - Rewrite the fixtures that set a quoted `'unlocked'`: the `..['unlocked'] =` helpers around lines 2134 and 2505, and the hand-written site maps around 2440–2458. The site maps also omit `mines` and `accrualRemainders`, so they currently fail at the key check, not at the rule they target.
   - These each clean-reset with the recovered flag:
-    - the old `unlocked` key;
+    - the old `unlocked` key on otherwise current JSON;
     - an unknown `stage` string;
     - a non-string `stage`;
     - a surveyed site with rigs or cargo;
-    - a surveyed site whose previous site is not built;
-    - a `surveyed` site on a locked planet.
+    - a `surveyed` site on a locked planet;
+    - a commissioned site that is not built;
+    - **prerequisite:** Granite Crater `surveyed`, and separately `built`, while Carbon Ridge is still `prospect`.
+  - Positive control for the prerequisite rule: the same two Granite documents with Carbon Ridge `built` load without the recovered flag.
 
 **1c. Survey and build mutations.** Files: `lib/mining/mining_controller.dart`, `test/mining/mining_controller_test.dart`.
 
@@ -71,6 +79,16 @@ Removing any one of them breaks compilation everywhere until every consumer is s
   - Replace `unlockSite enforces active planet, prerequisite, Surveying, and cash` (around line 1103) with two tests:
     - survey enforces active planet, previous site built, Surveying and cash, then charges 40 and leaves the site `surveyed` and not deployable;
     - build rejects a prospect, charges 210, makes the site `built` and deployable, and rejects a second build.
+  - **A queued repeat survey is rejected inside the queue:**
+    - Use 300 cash and `DelayedMiningSaveRepository` (test lines 48–62).
+    - Start the first Carbon Ridge survey and wait for `saveStarted`.
+    - Queue a second `surveySite(carbonRidge)`, then complete `allowFirstSave`.
+    - Expect `saveCount == 1`, 260 cash and `surveyed`. The second result fails with `Site already surveyed.`.
+  - **An unaffordable build writes nothing:**
+    - Use `CountingMiningSaveRepository` (test lines 94–102).
+    - Survey Carbon Ridge, then set cash to 209.
+    - `buildSite` fails with `Not enough cash.`.
+    - `saveCount` does not change, and the stage and cash are unchanged.
   - With a real repository, survey, reload, build and reload, and assert the stage and cash each time.
   - Survey on another planet's site fails without writing.
   - A technology purchase gated on Carbon Ridge fails while it is only `surveyed` (`Build the Carbon Ridge site first.`) and succeeds once it is built.
@@ -95,35 +113,10 @@ Removing any one of them breaks compilation everywhere until every consumer is s
   - Add one case on a hand-built save: a surveyed Titanium Highlands at Surveying 3 (it requires 4) still yields `Build Titanium Highlands` at cost 210,000, not a research goal.
   - Update the strip fixture's kind.
 
-**1f. Minimal Site Deck and shell wiring.** Files: `lib/mining/site_deck_view.dart`, `lib/mining/presentation/site_deck_screen.dart`, `lib/mining/presentation/mining_shell.dart`, and the tests that construct them.
+**1f. Site Deck view model and live card bindings.** Files: `lib/mining/site_deck_view.dart`, `lib/mining/presentation/site_deck_screen.dart`, `lib/mining/presentation/mining_shell.dart`, `test/mining/site_deck_view_test.dart`, `test/mining/presentation/site_deck_screen_test.dart`, `test/mining/presentation/mining_shell_test.dart`, `test/mining/presentation/visual_parity_golden_test.dart`.
 
-These are compile-level changes only. Task 2 adds the new fields and task 3 the new look.
-- [ ] `site_deck_view.dart`:
-  - Read `isBuilt`.
-  - `unlockCost` becomes the current step's cost (`surveyCost` for a prospect, `buildCost` for a surveyed site).
-  - `_unlockDisabledReason` checks the previous site and Surveying only for a prospect.
-- [ ] Replace `SiteDeckScreen.onUnlockSite` with `onSurveySite` and `onBuildSite`. Today's unlock buttons call the one that matches the card's stage.
-- [ ] In the shell, replace `_unlockSite` with `_surveySite` and `_buildSite` (`_runSheetAction`, `Site surveyed.` / `Site built.`, `GameSound.upgrade`).
-- [ ] Rename every `onUnlockSite:` argument in the tests and in the golden harness.
-
-**1g. Journey.** File: `test/integration/merge_mining_journey_test.dart`.
-
-- [ ] The entry target's cost becomes `site.surveyCost + site.buildCost + …` (around line 400). `_enterSite` calls `surveySite` and then `buildSite` at the same instant, and keeps one `purchases` entry per site entry so purchase counts do not move.
-- [ ] No other line changes beyond the fixture rewrite in 1h.
-
-**1h. Fixture rewrite and the green gate for the slice.**
-
-- [ ] Rewrite every test mechanically: `unlocked: true` → `stage: MiningSiteStage.built`, `unlocked: false` → `stage: MiningSiteStage.prospect`, `.unlocked` → `.isBuilt`. Hand-fix the expression forms, such as `unlocked: id == …`. Find them with `rg -l 'unlocked:' test`, and leave `unlockedPlanetIds` alone.
-- [ ] `rg -n '\.unlocked\b|unlocked:|unlockCost|unlockSite\b' lib test` returns nothing. Only `unlockedPlanetIds`, `unlockPlanet` and the planet's own `unlock*` fields remain.
-- [ ] Run `flutter analyze --fatal-infos` and `flutter test` until both are green.
-- [ ] Run the journey and confirm the frozen numbers are unchanged: run1 Io at 104.22h (2h visits) and 312.22h (6h visits), second-run ratios 0.750 and 0.712. Any drift blocks the commit.
-- [ ] Commit the slice.
-
-## 2. Site Deck view model
-
-Files: `lib/mining/site_deck_view.dart`, `test/mining/site_deck_view_test.dart`.
-
-- [ ] Replace the interim fields `isUnlocked`, `canUnlock`, `unlockCost` and `unlockDisabledReason` with the spec's fields:
+The view model reaches its final API here, and today's widgets read it. Task 2 changes only how the cards look.
+- [ ] In `MiningSiteCardView`, replace `isUnlocked`, `canUnlock`, `unlockCost` and `unlockDisabledReason` with the spec's fields:
   - `stage`, `isBuilt`, `stepCost`;
   - `canStep` and `stepBlockedReason`;
   - `waitsForSite` and `waitsForSurveyingLevel`;
@@ -131,7 +124,11 @@ Files: `lib/mining/site_deck_view.dart`, `test/mining/site_deck_view_test.dart`.
 
   Keep `canEnter`. Do not add a step enum.
 - [ ] Derive the reason in this order: busy, then previous site, then Surveying, then cash. Set the one active gate field from the first failing gate among previous site and Surveying.
-- [ ] Tests on a fresh save with 100 cash:
+- [ ] Rebind every widget read of a removed field to the new one, in both orientations: `site_deck_screen.dart` around lines 383, 401, 478, 532, 578, 604, 623, 652, 782, 1364–1370, 1446, 1467, 1523, 1579, 1600 and 1615.
+  - Today's unlock buttons keep their look. They show `stepCost`, are enabled by `canStep`, and call `onSurveySite` or `onBuildSite` by `stage`.
+  - `_LockedSite`'s prerequisite line reads `stepBlockedReason` when `waitsForSite` is set.
+- [ ] Replace `SiteDeckScreen.onUnlockSite` with `onSurveySite` and `onBuildSite`. In the shell, replace `_unlockSite` with `_surveySite` and `_buildSite` (`_runSheetAction`, `Site surveyed.` / `Site built.`, `GameSound.upgrade`). Rename every `onUnlockSite:` argument in the tests and the golden harness.
+- [ ] View-model tests on a fresh save with 100 cash:
   - Carbon Ridge is a `prospect` with cost 40, `canStep`, a null yield and a sale value of 3.
   - Granite Crater has cost 100, `waitsForSite == carbonRidge`, a null `waitsForSurveyingLevel`, the reason `Build Carbon Ridge first.` and `canStep == false`.
   - After surveying Carbon Ridge, it is `surveyed` with cost 210, yield 0.75, the reason `Need 210 cash.` and no gate field set.
@@ -142,8 +139,33 @@ Files: `lib/mining/site_deck_view.dart`, `test/mining/site_deck_view_test.dart`.
   - **Titanium Highlands** at Surveying 3: `waitsForSurveyingLevel == 4` and `waitsForSite == null`.
   - Busy: every non-built card has `canStep == false` with `Finishing previous action…`. A built card has no reason, and `canEnter` is unchanged.
   - With `relaunchCount: 1`, Coal's sale value is 4.5.
+- [ ] Update the expectations tied to the old 250 price:
+  - `site_deck_view_test.dart:109` (`Need 250 cash.`): Carbon Ridge's reason is now about its 40 survey.
+  - `site_deck_screen_test.dart:1176` (`find.text('250')`): now `40`.
+  - `site_deck_screen_test.dart:2072–2078`: at 100 cash the strip now reads `Survey Carbon Ridge` and is ready. If the test is about the cash-progress pair, lower the fixture's cash below 40 and expect `<cash> / 40`.
+- [ ] Rewrite the shell test at `mining_shell_test.dart:4413–4426` as two taps through the existing key:
+  - Tap Carbon Ridge's button. It is `surveyed` and cash is 260.
+  - Tap it again. It is `built` and cash is 50, the same end state as today's single unlock.
+- [ ] Golden G (`exhaustion_g_site_deck_430x932.png`) shows Carbon Ridge's price, which changes here. Regenerate that frame alone in this commit on the canonical Linux x64 runner, following the golden rules in task 3.
 
-## 3. Site Deck cards (frame D)
+**1g. Journey.** File: `test/integration/merge_mining_journey_test.dart`.
+
+- [ ] The entry target's cost becomes `site.surveyCost + site.buildCost + …` (around line 400). `_enterSite` calls `surveySite` and then `buildSite` at the same instant, and keeps one `purchases` entry per site entry so purchase counts do not move.
+- [ ] No other line changes beyond the fixture rewrite in 1h.
+
+**1h. Fixture rewrite and the green gate for the slice.**
+
+- [ ] Rewrite every test mechanically: `unlocked: true` → `stage: MiningSiteStage.built`, `unlocked: false` → `stage: MiningSiteStage.prospect`, `.unlocked` → `.isBuilt`. Hand-fix the expression forms, such as `unlocked: id == …`. Find them with `rg -l 'unlocked:' test`, and leave `unlockedPlanetIds` alone. Raw JSON fixtures with a quoted `'unlocked'` key follow 1b, not this rewrite.
+- [ ] `rg -n "\.unlocked\b|unlocked:|'unlocked'|isUnlocked|canUnlock|unlockCost|unlockDisabledReason|unlockSite\b|onUnlockSite|site-card-\w+-unlock" lib test` returns only:
+  - the one legacy-save case in `mining_save_repository_test.dart`;
+  - the `site-card-<id>-unlock` keys that today's buttons keep until task 2.
+
+  Only `unlockedPlanetIds`, `unlockPlanet` and the planet's own `unlock*` fields remain otherwise.
+- [ ] Run `flutter analyze --fatal-infos` and `flutter test` until both are green.
+- [ ] Run the journey and confirm the frozen numbers are unchanged: run1 Io at 104.22h (2h visits) and 312.22h (6h visits), second-run ratios 0.750 and 0.712. Any drift blocks the commit.
+- [ ] Commit the slice.
+
+## 2. Site Deck cards (frame D)
 
 Files: `lib/mining/presentation/site_deck_screen.dart`, `test/mining/presentation/site_deck_screen_test.dart`, `test/mining/presentation/mining_shell_test.dart`.
 
@@ -175,17 +197,17 @@ Files: `lib/mining/presentation/site_deck_screen.dart`, `test/mining/presentatio
   - Tapping the survey pill calls `onSurveySite(carbonRidge)`, and tapping the build pill calls `onBuildSite`. A disabled pill does not call back.
   - A chip tap shows its bubble text.
   - The semantics labels read `Survey for 40`, `Build for 210`, `Survey for 40,000` (unlike the pill's `40K`) and `Build Carbon Ridge first.`.
-  - Shell test:
-    - Fresh save: tap survey. Cash goes from 100 to 60, and the card shows the build pill.
-    - Raise the cash and tap build. The card shows the play button, and the Mine Site opens through the existing enter path.
+  - Shell test: point the two-tap test from 1f at the new `site-card-carbonRidge-survey` and `-build` keys. Then tap play, and the Mine Site opens through the existing enter path.
+- [ ] Golden G changes again here, in the same two non-built cards. Regenerate it in this commit under the golden rules below.
 
-## 4. Goldens, documentation and full gates
+## 3. Documentation and full gates
 
-- [ ] Golden `G: Site Deck dry/idle warning` (`exhaustion_g_site_deck_430x932.png`) renders Carbon Ridge and Granite Crater as non-built cards, so it changes only inside those two cards. On the canonical Linux x64 runner with pinned Flutter 3.47.4:
+- [ ] **Golden rules** (used by 1f and task 2). Golden `G: Site Deck dry/idle warning` (`exhaustion_g_site_deck_430x932.png`) renders Carbon Ridge and Granite Crater as non-built cards. It is the only frame this ticket changes. On the canonical Linux x64 runner with pinned Flutter 3.47.4:
   - Regenerate only that frame with `--update-goldens --plain-name 'G: Site Deck dry/idle warning'`.
   - Confirm that the pixel diff is confined to the two non-built cards.
   - Re-run it without update.
   - Every other baseline stays byte-identical. Do not regenerate on macOS or arm64.
+  - In this task, re-run the whole golden file without update on that runner.
 - [ ] Update `CLAUDE.md` in place:
   - the site keys (`stage` replaces `unlocked`, with its three values);
   - the mutation list (`surveySite` and `buildSite` replace unlock);
@@ -227,20 +249,8 @@ The change is shared Flutter code with no platform-specific path, so one platfor
 - [ ] **Persist:**
   - Reload the page.
   - Carbon Ridge is still surveyed and cash is still 60.
-- [ ] **Build:**
-  - To fund it, run the normal loop: deploy the starter rigs on Landing Basin and sell. Alternatively, find the mining save key in `localStorage` and raise `cash` in its JSON before a reload. This is the only allowed seeding, and only for cash.
-  - Click `Build for 210`.
-  - Cash drops by exactly 210.
-  - Carbon Ridge shows the play button and enters its Mine Site.
-  - Granite Crater's pill now reads `Survey for 100`.
-- [ ] **Technology copy:**
-  - Open Technology.
-  - Any track gated on a non-built site reads `Build <site>`, and none reads `Unlock <site>`.
-- [ ] **Old save:**
-  - Rewrite the stored JSON's Carbon Ridge `stage` key back to `unlocked: true` and reload.
-  - The game restarts fresh: 100 cash, Carbon Ridge is a prospect.
-- [ ] **Mockup parity (frame D):**
-  - Capture the Site Deck at 390×844 with Landing Basin built, Carbon Ridge surveyed and Granite Crater a gated prospect, and compare it with the Linear PNG.
+- [ ] **Mockup parity (frame D):** do this now, while Landing Basin is built, Carbon Ridge is surveyed and Granite Crater is a gated prospect.
+  - Capture the Site Deck at 390×844 and compare it with the Linear PNG.
   - Pass when, on each non-built card, the structure matches:
     - the name, with the resource underneath;
     - the yield chip and the coin `+N` chip on the left;
@@ -253,8 +263,19 @@ The change is shared Flutter code with no platform-specific path, so one platfor
     - the exact numbers;
     - the HUD.
 - [ ] **Small and landscape:**
-  - Capture 360×640 and 874×402 with the same state.
+  - Capture 360×640 and 874×402 in the same state.
   - Assert no overflow stripes and that both chips and the pill are fully visible on every non-built card.
+- [ ] **Technology gate, then Build.** A fresh save's level-0 gates all name the already-built Landing Basin, so the changed label shows only after one purchase.
+  - Find the mining save key in `localStorage`, set `cash` to 610 in its JSON and reload. This is the only allowed seeding, and only for cash.
+  - Open Technology and buy Extraction 1 for 300. Cash is now 310.
+  - Extraction's next level is gated on Carbon Ridge, which is only surveyed. Assert that it reads `Build Carbon Ridge` and that no track reads `Unlock Carbon Ridge`.
+  - Close the sheet and click `Build for 210`. Cash drops to exactly 100, and Carbon Ridge shows the play button.
+  - Reopen Technology. Extraction's gate is satisfied (check icon and `Carbon Ridge`).
+  - On the Site Deck, Granite Crater's pill now reads `Survey for 100` and is enabled by the remaining 100.
+  - Enter Carbon Ridge's Mine Site with play.
+- [ ] **Old save:**
+  - Rewrite the stored JSON's Carbon Ridge `stage` key back to `unlocked: true` and reload.
+  - The game restarts fresh: 100 cash, Carbon Ridge is a prospect.
 - [ ] Record pass or fail and attach the screenshots to the PR or Linear. Do not commit screenshots.
 - [ ] The automated tests cover these cases, so the browser does not repeat them:
   - every gate order and failure message;
