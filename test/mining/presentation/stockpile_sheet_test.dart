@@ -324,6 +324,68 @@ void main() {
     },
   );
 
+  testWidgets('sell card includes the pill border at the inline breakpoint', (
+    tester,
+  ) async {
+    Future<void> expectProbeStacks(
+      MiningSave state, {
+      required bool hasKeptTile,
+    }) async {
+      const wideWidth = 500.0;
+      await _pumpSheet(
+        tester,
+        viewport: const Size(wideWidth, 640),
+        state: state,
+      );
+      final card = find.byKey(const Key('stockpile-sell-card'));
+      final cardWidth = tester.getSize(card).width;
+      final cardContentWidth = tester
+          .getSize(
+            find.descendant(of: card, matching: find.byType(LayoutBuilder)),
+          )
+          .width;
+      final pillWidth = tester
+          .getSize(find.byKey(const Key('stockpile-sell')))
+          .width;
+      expect(pillWidth, greaterThan(44));
+      expect(tester.takeException(), isNull);
+
+      final frameChromeWidth = wideWidth - cardWidth;
+      final cardHorizontalInset = cardWidth - cardContentWidth;
+      final inlineWidth = 22 + 6 + (hasKeptTile ? 44 : 0) + 6 + pillWidth;
+      final breakpointWidth =
+          frameChromeWidth + cardHorizontalInset + inlineWidth;
+
+      await _pumpSheet(
+        tester,
+        viewport: Size(breakpointWidth - 1, 640),
+        state: state,
+      );
+      expect(tester.takeException(), isNull);
+      if (hasKeptTile) {
+        final pillRect = tester.getRect(
+          find.byKey(const Key('stockpile-sell')),
+        );
+        final tileRect = tester.getRect(
+          find.byKey(const Key('stockpile-kept-gold')),
+        );
+        expect(tileRect.top, greaterThanOrEqualTo(pillRect.bottom - 0.5));
+      }
+    }
+
+    await expectProbeStacks(
+      _state(cargo: const {MiningSiteId.landingBasin: 150000}),
+      hasKeptTile: false,
+    );
+    await expectProbeStacks(
+      _state(
+        cargo: const {MiningSiteId.landingBasin: 150000},
+        keep: const {ResourceType.gold: 10},
+      ),
+      hasKeptTile: true,
+    );
+  });
+
   testWidgets('kept tile formats whole units without a double round-trip', (
     tester,
   ) async {
