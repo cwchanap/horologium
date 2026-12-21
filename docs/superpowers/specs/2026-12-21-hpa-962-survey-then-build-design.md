@@ -100,6 +100,7 @@ The ownership chain is unchanged: `MiningShell → MiningController → MiningSi
 | `surveySite(id)` | another planet's site (existing active-planet check); `Site already surveyed.` (stage ≠ prospect); `Build the previous site first.`; `Requires Surveying n.`; `Not enough cash.` | stage `surveyed`, cash − `surveyCost` |
 | `buildSite(id)` | another planet's site; `Survey the site first.` (prospect); `Site already built.`; `Not enough cash.` | stage `built`, cash − `buildCost` |
 
+- Both guards read the stage and cash from the state they accrue inside the mutation queue, never from the state at tap time. A survey queued behind another survey of the same site therefore fails with `Site already surveyed.` once the first payment has landed. A build without enough cash writes nothing.
 - `unlockPlanet` sets the starter site to `built`.
 - The technology gate reads `isBuilt`.
 - The site guards in `deployRig`, `moveRig` and `mergePlacedRigs` read `isBuilt`. `recallRig` has no site guard.
