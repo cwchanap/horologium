@@ -16,11 +16,21 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
   foreground refresh, lifecycle checkpoints, audio, reduced-motion
   propagation, and Flutter navigation/action sheets.
 - Planet mastery feedback is a transient shell card driven by `MiningActionResult.masteredPlanetId`; it is not persisted.
-- `MiningController` is the sole public mutation boundary. Unlock, spawn,
-  merge, deploy, recall, upgrade, move, placed merge, sale,
+- `MiningController` is the sole public mutation boundary. Survey, build,
+  spawn, merge, deploy, recall, upgrade, move, placed merge, sale,
   `setKeepThreshold`, technology, planet unlock/travel, and lifecycle
   checkpoint operations accrue current state, mutate in order, and persist
-  through the repository. `setKeepThreshold(resource, keep)` accrues, rejects
+  through the repository. `surveySite(id)` and `buildSite(id)` share one
+  mutation shape: accrue, reject a site not on the active planet, apply the
+  stage guard (survey: `Site already surveyed.`, `Build the previous site
+  first.`, `Requires Surveying n.`; build: `Survey the site first.`, `Site
+  already built.`), reject `Not enough cash.`, charge the authored
+  `surveyCost` or `buildCost`, set the stage to `surveyed` or `built`, and
+  persist. Both read the stage and cash from the accrued state inside the
+  mutation queue, so a queued action cannot double-charge or skip a step and
+  a failure writes nothing. Deploy, move, and placed merge require a built
+  site; recall has no site guard, and `unlockPlanet` sets the planet's starter
+  site to `built`. `setKeepThreshold(resource, keep)` accrues, rejects
   an undiscovered resource or a negative threshold, and otherwise replaces
   that resource's keep (`null` = ALL) and persists. Move is one atomic
   same-site mutation: it keeps the rig's tier and placement order, never
@@ -117,9 +127,9 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
   the next idle rig). Every strip tap then
   rings that rig for a second once the map has settled (a static ring under
   reduced motion; pointer-transparent, never restarted by a refresh), so a
-  rig already on screen still answers. Site Deck cards add a compact dry/idle
-  warning, and an all-dry staffed card stays operational. All of that is
-  presentation state, never persisted.
+  rig already on screen still answers. Built Site Deck cards add a compact
+  dry/idle warning, and an all-dry staffed card stays operational. All of that
+  is presentation state, never persisted.
 - Each planet authors pocket HP and baseline T1 HP drain per second in the
   same player-visible unit (no display multiplier or second HP unit); every
   site inherits those values, adds ×4.5 seam / ×16 lode HP over the actual
@@ -206,22 +216,24 @@ cash, lastAccruedAtUtc, technology, unlockedPlanetIds, activePlanetId, docks, si
 `technology` has exactly `extraction`, `logistics`, and `surveying`. `sites` is
 one flat map containing all fifteen authored `MiningSiteId` values. `docks` is
 a separate map from each of the five authored `MiningPlanetId` values to four
-`DockBayId` slots. Each site has exactly `unlocked`, `commissioned`,
-`storedAmount`, `rigPlacements`, `mines`, and `accrualRemainders`. `mines` is
-exactly fourteen entries in authored deposit order, each with `remainingHp`,
+`DockBayId` slots. Each site has exactly `stage`, `commissioned`,
+`storedAmount`, `rigPlacements`, `mines`, and `accrualRemainders`. `stage` is
+one of `prospect`, `surveyed`, or `built`; any other value is invalid. `mines`
+is exactly fourteen entries in authored deposit order, each with `remainingHp`,
 `refillAtUtc`, and `everExhausted`. Null HP means full or unlimited against the
 authored max; zero HP requires a UTC deadline and `everExhausted` true;
 nonzero or null HP has no deadline. Each dock stores a `RigTier` or null.
 `stockpile` maps every `ResourceType` name to exactly `{held, keep}`: `held`
 is an int >= 0, `keep` is an int >= 0 or null meaning ALL. A resource no
-unlocked site produces (undiscovered) must stay `{held: 0, keep: 0}`; a
+built site produces (undiscovered) must stay `{held: 0, keep: 0}`; a
 missing or malformed `stockpile` invalidates the save and clean-resets through
 the recovery boundary, with no migration.
 
 - Missing data creates and persists a fresh initial state.
 - Malformed, incompatible, and pre-release mining data clean-reset to a fresh
   initial state and set the recovered-load flag; there is no migration table or
-  compatibility reader.
+  compatibility reader. A save whose sites still carry the old `unlocked` key
+  fails the exact-key check and clean-resets through the same boundary.
 - Mining saves from every repository instance run on one serialized write chain,
   and reads wait for pending writes. Reads and writes of the mining key go to the
   platform store, reads with a mining-key allowlist. Neither path uses the legacy
@@ -255,13 +267,17 @@ the recovery boundary, with no migration.
   Reproject cargo against capacity after deploy, recall, upgrade, move, placed
   merge or Logistics without changing the exact amount; the stored remainder
   may be re-encoded by the weighted capacity projection. Recall tests the
-  exact cargo. Locked-site payloads and unlimited-mine HP remainders are
+  exact cargo. Non-built site payloads and unlimited-mine HP remainders are
   rejected from that structural fact before their rationals are parsed, and
   every HP key, authored eligibility, and value type is checked for the whole
   site before any rational parses, so a present null or non-string HP value is
   invalid rather than absent.
-- Locked sites and every site on a locked planet must stay pristine before HP
-  normalization, and relaunch drops all mine progress with the rest of the run.
+- A non-built site is pristine: no commission, cargo, rigs, mine progress, or
+  remainders, checked before HP normalization. Every site on a locked planet
+  is `prospect` and pristine; an unlocked planet's starter site is `built`; a
+  commissioned site is built; and a `surveyed` or `built` site whose
+  `requiredSite` is not built is invalid. Relaunch drops all mine progress with
+  the rest of the run and returns every site to its initial stage.
 - A decoded placement or HP field must agree with the derived bands: placements
   into closed bands, non-pristine history in a closed band, and a commissioned
   site without an open Motherlode are invalid saves.
@@ -300,7 +316,7 @@ Relaunch pays the reward again; each relaunch adds +50% sale value through
 delegates to `resourceValue`.
 `formatSaleMultiplier` is the display contract for the current run multiplier.
 Newly unlocked planets start with their authored starter dock bays and starter
-site.
+site built; starter sites never show Survey or Build.
 
 Final values:
 
@@ -312,10 +328,16 @@ Final values:
 | Ceres Frontier | 96,000,000 | 10,000 | 3,000,000 |
 | Io Frontier | 2,400,000,000 | 100,000 | 4,000,000 |
 
-Mars unlock costs 10,000,000; Silica Dunes 6,000,000; Cobalt Chasm 15,000,000.
-The Io T1 rig price is the measured tuning. Pocket HP anchor: the previously
-measured Mars pocket base 6,750,000 became the authored pocket 4,500,000
-(×2/3); future retunes referring to the old base must preserve that
+Mars unlock costs 10,000,000; Silica Dunes totals 6,000,000 and Cobalt Chasm
+15,000,000 across survey plus build. Every non-starter site's authored
+`surveyCost` is 15% of its former unlock price rounded to one significant
+figure, and its authored `buildCost` is the remainder, so survey plus build
+equals the former unlock price (Carbon Ridge 40 + 210 = 250; Granite Crater
+100 + 600 = 700); starter sites are 0 + 0. Both prices are authored on
+`MiningSiteDefinition`, and nothing computes them at runtime. The Io T1 rig
+price is the measured tuning. Pocket HP anchor: the
+previously measured Mars pocket base 6,750,000 became the authored pocket
+4,500,000 (×2/3); future retunes referring to the old base must preserve that
 conversion.
 The authored base rates and capacities are unchanged: each placement is
 weighted by its unique adjacent deposit's size / 4 (pocket ¼, seam ½, lode ¾,
@@ -333,15 +355,17 @@ Deploying a rig onto a site's Motherlode commissions that site on the first
 arrival and only then; recall, upgrade, refill, and later Motherlode work do
 not change the flag. Individual commission flags drive Stellar Map progress and
 portrait pips, so one pip can light before mastery; commissioning all three
-sites on a planet is its mastery. Unlocked Site Deck cards show four rig-slot
+sites on a planet is its mastery. Built Site Deck cards show four rig-slot
 pips (deployed rigs out of four), and a commissioned card a COMMISSIONED tag.
 Mastery is the prerequisite for the next
 planet's unlock — which still checks that mastery, its Surveying level and
 cash — and for rewards and Relaunch. A staffed, uncommissioned site is
 operational and produces, and landscape Site Deck ONLINE counts those
 operational sites rather than commissioned ones. Technology purchases require
-the gate site's unlocked flag in both the controller and the Technology sheet,
-whose reason names the site, or the planet for a planet-locked starter site.
+the gate site's `built` stage in both the controller and the Technology sheet.
+The gate label reads `Build <site>` (or `Unlock <planet>` for a planet-locked
+starter site), and the refusal reason reads `Build the <site> site first.` (or
+`Unlock <planet> first.`).
 
 Rig tier and Extraction determine rate. `MiningContentRegistry.rigCost` is
 the single rig-price formula (planet `rigSpawnCost` × 2^tier index), shared
@@ -404,10 +428,10 @@ foreground return that produced nothing still surfaces it when a site needs the
 player (`OfflineReturnSheet.needsAttention`, headed "Away" instead of
 "Credited"); a cold start does the same under the same five-minute rule,
 because initialization forwards any positive away interval to the shell. It
-adds a "Needs you" block listing each unlocked site with idle rigs, dry mines or
+adds a "Needs you" block listing each built site with idle rigs, dry mines or
 a band that opened while away (`OfflineProductionSummary.openedBands`, the
 deepest band whose `SiteMiningLayout.openBandsOf` depth grew inside the window),
-points its Next line at idle rigs before selling, and counts unlocked sites
+points its Next line at idle rigs before selling, and counts built sites
 ("2 OF 3 SITES"). The summary is never persisted and adds no notification.
 
 `SiteMetrics` is the shared instantaneous read model: rate over working rigs,
@@ -533,13 +557,13 @@ active on macOS and Chrome.
 
 The public-action journey is
 `test/integration/merge_mining_journey_test.dart`; it must initialize a fresh
-save and use only controller actions to merge, commission, sell, research,
-unlock, travel, reward, and reload through Io Frontier — the final authored
-planet — then relaunch and replay a complete, faster second run through Io
-again. Run both existing visit cadences (2h and 6h) with their timing bands
-unchanged. On the frozen policy, run1 masters Io at 104.22h with 2h visits and
-312.22h with 6h visits; second-run ratios are 0.750 and 0.712. The Io
-4,000,000 T1 rig price and the pocket HP anchor above are the measured
+save and use only controller actions to merge, commission, survey, build,
+sell, research, unlock, travel, reward, and reload through Io Frontier — the
+final authored planet — then relaunch and replay a complete, faster second
+run through Io again. Run both existing visit cadences (2h and 6h) with their
+timing bands unchanged. On the frozen policy, run1 masters Io at 104.22h with
+2h visits and 312.22h with 6h visits; second-run ratios are 0.750 and 0.712.
+The Io 4,000,000 T1 rig price and the pocket HP anchor above are the measured
 tuning; do not retune the policy or those values without an approved design
 change. The
 journey stays unchanged and never uses move; move's public-action coverage with
