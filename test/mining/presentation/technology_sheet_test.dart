@@ -27,7 +27,7 @@ TechnologySheetView _view() => const TechnologySheetView(
       nextEffect: 'Mining rate ×1.10',
       cost: 300,
       gateSiteName: 'Landing Basin',
-      gateUnlockLabel: 'Landing Basin',
+      gateLabel: 'Build Landing Basin',
       isGateSatisfied: true,
       isAffordable: true,
       isMaxLevel: false,
@@ -41,11 +41,11 @@ TechnologySheetView _view() => const TechnologySheetView(
       nextEffect: 'Storage ×1.15 · fills in 2h 18m at T1',
       cost: 300,
       gateSiteName: 'Landing Basin',
-      gateUnlockLabel: 'Landing Basin',
+      gateLabel: 'Build Landing Basin',
       isGateSatisfied: false,
       isAffordable: true,
       isMaxLevel: false,
-      disabledReason: 'Unlock the Landing Basin site first.',
+      disabledReason: 'Build the Landing Basin site first.',
     ),
     TechnologyTrackView(
       track: TechnologyTrack.surveying,
@@ -55,7 +55,7 @@ TechnologySheetView _view() => const TechnologySheetView(
       nextEffect: null,
       cost: null,
       gateSiteName: null,
-      gateUnlockLabel: null,
+      gateLabel: null,
       isGateSatisfied: true,
       isAffordable: true,
       isMaxLevel: true,
@@ -177,7 +177,7 @@ void main() {
       expect(find.text('×1.10'), findsOneWidget);
       await tester.tap(find.byKey(const Key('technology-track-logistics')));
       await tester.pump();
-      expect(find.text('Unlock Landing Basin'), findsOneWidget);
+      expect(find.text('Build Landing Basin'), findsOneWidget);
       await tester.tap(find.byKey(const Key('technology-track-surveying')));
       await tester.pump();
       expect(find.text('No site or frontier at this level'), findsOneWidget);
@@ -259,7 +259,7 @@ void main() {
         const Key('mining-technology-buy-logistics'),
       );
       expect(logistics.hitTestable(), findsOneWidget);
-      expect(find.text('Unlock Landing Basin'), findsOneWidget);
+      expect(find.text('Build Landing Basin'), findsOneWidget);
       expect(
         tester.getRect(logistics).bottom,
         lessThanOrEqualTo(viewport.height),
@@ -692,7 +692,7 @@ void main() {
     await tester.tap(find.byKey(const Key('technology-node-logistics-1')));
     await tester.pump();
     expect(selectionCalls, 1);
-    expect(find.text('Unlock Landing Basin'), findsOneWidget);
+    expect(find.text('Build Landing Basin'), findsOneWidget);
 
     // Re-tapping a node on the already-selected track stays quiet.
     await tester.tap(find.byKey(const Key('technology-node-logistics-2')));
@@ -742,7 +742,7 @@ void main() {
 
     await tester.tap(find.byKey(const Key('technology-track-logistics')));
     await tester.pump();
-    expect(find.text('Unlock Landing Basin'), findsOneWidget);
+    expect(find.text('Build Landing Basin'), findsOneWidget);
   });
 
   testWidgets('keeps its selected track when the view updates live', (
@@ -772,7 +772,7 @@ void main() {
 
     await tester.tap(find.byKey(const Key('technology-track-logistics')));
     await tester.pump();
-    expect(find.text('Unlock Landing Basin'), findsOneWidget);
+    expect(find.text('Build Landing Basin'), findsOneWidget);
 
     live.value = TechnologySheetView(
       tracks: [
@@ -785,7 +785,7 @@ void main() {
           nextEffect: 'Storage ×1.30 · fills in 2h 35m at T1',
           cost: 700,
           gateSiteName: 'Carbon Ridge',
-          gateUnlockLabel: 'Carbon Ridge',
+          gateLabel: 'Build Carbon Ridge',
           isGateSatisfied: true,
           isAffordable: true,
           isMaxLevel: false,
@@ -854,7 +854,7 @@ TechnologySheetView _purchasedView() => TechnologySheetView(
       nextEffect: 'Mining rate ×1.21',
       cost: 700,
       gateSiteName: 'Landing Basin',
-      gateUnlockLabel: 'Landing Basin',
+      gateLabel: 'Build Landing Basin',
       isGateSatisfied: true,
       isAffordable: true,
       isMaxLevel: false,
@@ -876,7 +876,7 @@ TechnologySheetView _highCostView() => TechnologySheetView(
         nextEffect: 'Level 5',
         cost: 750000,
         gateSiteName: null,
-        gateUnlockLabel: null,
+        gateLabel: null,
         isGateSatisfied: true,
         isAffordable: true,
         isMaxLevel: false,

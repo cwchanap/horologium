@@ -70,7 +70,7 @@ MiningSave homeworldMasteredState(
               .planet(MiningPlanetId.homeworld)
               .sites)
         site.id: base.sites[site.id]!.copyWith(
-          unlocked: true,
+          stage: MiningSiteStage.built,
           commissioned: true,
           mines: openMotherlodeHistory(site),
         ),
@@ -92,7 +92,7 @@ MiningSave finalPlanetMasteredState(DateTime now) {
       for (final planet in MiningPlanetId.values)
         for (final site in content.planet(planet).sites)
           site.id: base.sites[site.id]!.copyWith(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             commissioned: true,
             mines: openMotherlodeHistory(site),
           ),

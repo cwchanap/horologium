@@ -81,7 +81,7 @@ MiningSave _progressedState(DateTime now) {
     ],
   );
   sites[MiningSiteId.carbonRidge] = sites[MiningSiteId.carbonRidge]!.copyWith(
-    unlocked: true,
+    stage: MiningSiteStage.built,
     commissioned: false,
     storedAmount: 40,
     rigPlacements: [
@@ -89,7 +89,7 @@ MiningSave _progressedState(DateTime now) {
     ],
   );
   sites[MiningSiteId.frozenBasin] = sites[MiningSiteId.frozenBasin]!.copyWith(
-    unlocked: true,
+    stage: MiningSiteStage.built,
     commissioned: false,
     storedAmount: 60,
     rigPlacements: [
@@ -882,13 +882,13 @@ void main() {
     }
 
     SiteProgress landing({
-      bool unlocked = true,
+      MiningSiteStage stage = MiningSiteStage.built,
       bool commissioned = false,
       double storedAmount = 0,
       List<MiningRigPlacement> rigs = const [],
       List<MineProgress>? mines,
     }) => SiteProgress(
-      unlocked: unlocked,
+      stage: stage,
       commissioned: commissioned,
       storedAmount: storedAmount,
       rigPlacements: rigs,
@@ -1220,6 +1220,48 @@ void main() {
       expect(loaded.wasMissing, isFalse);
     });
 
+    test('round-trips a prospect, a surveyed and a built site', () async {
+      final repository = MiningSaveRepository();
+      final initial = MiningSave.initial(nowUtc: now);
+      final expected = initial.copyWith(
+        sites: {
+          ...initial.sites,
+          MiningSiteId.carbonRidge: initial.sites[MiningSiteId.carbonRidge]!
+              .copyWith(stage: MiningSiteStage.surveyed),
+        },
+      );
+      expect(
+        expected.sites[MiningSiteId.landingBasin]!.stage,
+        MiningSiteStage.built,
+      );
+      expect(
+        expected.sites[MiningSiteId.carbonRidge]!.stage,
+        MiningSiteStage.surveyed,
+      );
+      expect(
+        expected.sites[MiningSiteId.graniteCrater]!.stage,
+        MiningSiteStage.prospect,
+      );
+
+      await repository.save(expected);
+      final loaded = await repository.load(nowUtc: now);
+
+      expect(loaded.recoveredFromInvalidSave, isFalse);
+      expect(loaded.state, expected);
+      expect(
+        loaded.state.sites[MiningSiteId.landingBasin]!.stage,
+        MiningSiteStage.built,
+      );
+      expect(
+        loaded.state.sites[MiningSiteId.carbonRidge]!.stage,
+        MiningSiteStage.surveyed,
+      );
+      expect(
+        loaded.state.sites[MiningSiteId.graniteCrater]!.stage,
+        MiningSiteStage.prospect,
+      );
+    });
+
     test('round-trips a five-planet save with frontier progress', () async {
       final repository = MiningSaveRepository();
       final initial = MiningSave.initial(nowUtc: now);
@@ -1241,12 +1283,12 @@ void main() {
         sites: {
           ...initial.sites,
           MiningSiteId.frozenBasin: initial.sites[MiningSiteId.frozenBasin]!
-              .copyWith(unlocked: true),
+              .copyWith(stage: MiningSiteStage.built),
           MiningSiteId.ochreBasin: initial.sites[MiningSiteId.ochreBasin]!
-              .copyWith(unlocked: true),
+              .copyWith(stage: MiningSiteStage.built),
           MiningSiteId.nickelShoals: initial.sites[MiningSiteId.nickelShoals]!
               .copyWith(
-                unlocked: true,
+                stage: MiningSiteStage.built,
                 commissioned: false,
                 storedAmount: 120,
                 rigPlacements: [
@@ -1257,7 +1299,7 @@ void main() {
                 ],
               ),
           MiningSiteId.sulfurFlats: initial.sites[MiningSiteId.sulfurFlats]!
-              .copyWith(unlocked: true),
+              .copyWith(stage: MiningSiteStage.built),
         },
       );
 
@@ -1290,6 +1332,31 @@ void main() {
         'relaunchCount',
         'stockpile',
       });
+    });
+
+    test('saved sites have exactly the current site keys', () async {
+      final repository = MiningSaveRepository();
+      await repository.save(MiningSave.initial(nowUtc: now));
+
+      final prefs = await SharedPreferences.getInstance();
+      final decoded =
+          jsonDecode(prefs.getString(MiningSaveRepository.saveKey)!)
+              as Map<String, Object?>;
+      final sites = decoded['sites']! as Map<String, Object?>;
+      expect(
+        sites.keys.toSet(),
+        MiningSiteId.values.map((id) => id.name).toSet(),
+      );
+      for (final entry in sites.entries) {
+        expect((entry.value! as Map<String, Object?>).keys.toSet(), const {
+          'stage',
+          'commissioned',
+          'storedAmount',
+          'rigPlacements',
+          'mines',
+          'accrualRemainders',
+        }, reason: entry.key);
+      }
     });
 
     test('retired sector schema resets through recovery', () async {
@@ -2123,7 +2190,7 @@ void main() {
     Map<String, Object?> lockedMineDocument(
       String siteId,
       Map<String, Object?> mine, {
-      bool unlocked = false,
+      MiningSiteStage stage = MiningSiteStage.prospect,
     }) {
       final raw = _rawDocument(nowUtc: now);
       final sites = Map<String, Object?>.from(
@@ -2131,7 +2198,7 @@ void main() {
       );
       final site = Map<String, Object?>.from(
         sites[siteId]! as Map<String, Object?>,
-      )..['unlocked'] = unlocked;
+      )..['stage'] = stage.name;
       site['mines'] = [mine, ..._pristineMineJsonList().skip(1)];
       sites[siteId] = site;
       raw['sites'] = sites;
@@ -2197,7 +2264,7 @@ void main() {
           'remainingHp': 80.0,
           'refillAtUtc': null,
           'everExhausted': false,
-        }, unlocked: true),
+        }, stage: MiningSiteStage.built),
       );
     });
   });
@@ -2214,6 +2281,31 @@ void main() {
       expect(result.recoveredFromInvalidSave, isTrue);
       expect(result.wasMissing, isFalse);
     }
+
+    /// Edits one field of one site on a complete, exact-key document so the
+    /// decoder reaches the rule under test instead of the site-key check.
+    Map<String, Object?> withSite(
+      Map<String, Object?> raw,
+      String siteId,
+      void Function(Map<String, Object?> site) mutate,
+    ) {
+      final sites = Map<String, Object?>.from(
+        raw['sites']! as Map<String, Object?>,
+      );
+      final site = Map<String, Object?>.from(
+        sites[siteId]! as Map<String, Object?>,
+      );
+      mutate(site);
+      sites[siteId] = site;
+      raw['sites'] = sites;
+      return raw;
+    }
+
+    Map<String, Object?> withSiteStage(
+      Map<String, Object?> raw,
+      String siteId,
+      String stage,
+    ) => withSite(raw, siteId, (site) => site['stage'] = stage);
 
     test('root keys must be exact', () async {
       final missing = _rawDocument(nowUtc: now)..remove('sites');
@@ -2391,98 +2483,165 @@ void main() {
           ...(_rawDocument(nowUtc: now)['docks']! as Map<String, Object?>),
           'ceresFrontier': {'b1': 't1', 'b2': null, 'b3': null, 'b4': null},
         },
-      'locked Ceres has an unlocked site': _rawDocument(nowUtc: now)
-        ..['sites'] = {
-          ...(_rawDocument(nowUtc: now)['sites']! as Map<String, Object?>),
-          'nickelShoals': {
-            'unlocked': true,
-            'commissioned': false,
-            'storedAmount': 0,
-            'rigPlacements': <Object?>[],
-          },
-        },
+      'locked Ceres has a built site': withSiteStage(
+        _rawDocument(nowUtc: now),
+        'nickelShoals',
+        'built',
+      ),
       'locked Io has a docked rig': _rawDocument(nowUtc: now)
         ..['docks'] = {
           ...(_rawDocument(nowUtc: now)['docks']! as Map<String, Object?>),
           'ioFrontier': {'b1': 't1', 'b2': null, 'b3': null, 'b4': null},
         },
-      'locked Io has an unlocked site': _rawDocument(nowUtc: now)
-        ..['sites'] = {
-          ...(_rawDocument(nowUtc: now)['sites']! as Map<String, Object?>),
-          'sulfurFlats': {
-            'unlocked': true,
-            'commissioned': false,
-            'storedAmount': 0,
-            'rigPlacements': <Object?>[],
-          },
-        },
-      'locked planet has non-pristine site': _rawDocument(nowUtc: now)
-        ..['sites'] = {
-          ...(_rawDocument(nowUtc: now)['sites']! as Map<String, Object?>),
-          'frozenBasin': {
-            'unlocked': false,
-            'commissioned': false,
-            'storedAmount': 1,
-            'rigPlacements': <Object?>[],
-          },
-        },
-      'locked site is commissioned': _rawDocument(nowUtc: now)
-        ..['sites'] = {
-          ...(_rawDocument(nowUtc: now)['sites']! as Map<String, Object?>),
-          'carbonRidge': {
-            'unlocked': false,
-            'commissioned': true,
-            'storedAmount': 0,
-            'rigPlacements': <Object?>[],
-          },
-        },
-      'commissioned site is locked': _rawDocument(nowUtc: now)
-        ..['sites'] = {
-          ...(_rawDocument(nowUtc: now)['sites']! as Map<String, Object?>),
-          'landingBasin': {
-            'unlocked': false,
-            'commissioned': true,
-            'storedAmount': 0,
-            'rigPlacements': <Object?>[],
-          },
-        },
-      'later site unlocked before prerequisite': _rawDocument(nowUtc: now)
-        ..['sites'] = {
-          ...(_rawDocument(nowUtc: now)['sites']! as Map<String, Object?>),
-          'graniteCrater': {
-            'unlocked': true,
-            'commissioned': false,
-            'storedAmount': 0,
-            'rigPlacements': <Object?>[],
-          },
-        },
-      'unlocked planet first site is locked': _rawDocument(nowUtc: now)
+      'locked Io has a built site': withSiteStage(
+        _rawDocument(nowUtc: now),
+        'sulfurFlats',
+        'built',
+      ),
+      'locked planet has non-pristine site': withSite(
+        _rawDocument(nowUtc: now),
+        'frozenBasin',
+        (site) => site['storedAmount'] = 1,
+      ),
+      'locked site is commissioned': withSite(
+        _rawDocument(nowUtc: now),
+        'carbonRidge',
+        (site) => site['commissioned'] = true,
+      ),
+      'commissioned site is not built': withSite(
+        _rawDocument(nowUtc: now),
+        'carbonRidge',
+        (site) => site
+          ..['stage'] = 'surveyed'
+          ..['commissioned'] = true,
+      ),
+      'later site surveyed before prerequisite': withSiteStage(
+        _rawDocument(nowUtc: now),
+        'graniteCrater',
+        'surveyed',
+      ),
+      'unlocked planet first site is not built': _rawDocument(nowUtc: now)
         ..['unlockedPlanetIds'] = ['homeworld', 'lunarFrontier']
         ..['activePlanetId'] = 'lunarFrontier',
-      'negative cargo': _rawDocument(nowUtc: now)
-        ..['sites'] = {
-          ...(_rawDocument(nowUtc: now)['sites']! as Map<String, Object?>),
-          'landingBasin': {
-            'unlocked': true,
-            'commissioned': false,
-            'storedAmount': -1,
-            'rigPlacements': <Object?>[],
-          },
-        },
-      'non-numeric cargo': _rawDocument(nowUtc: now)
-        ..['sites'] = {
-          ...(_rawDocument(nowUtc: now)['sites']! as Map<String, Object?>),
-          'landingBasin': {
-            'unlocked': true,
-            'commissioned': false,
-            'storedAmount': 'abc',
-            'rigPlacements': <Object?>[],
-          },
-        },
+      'negative cargo': withSite(
+        _rawDocument(nowUtc: now),
+        'landingBasin',
+        (site) => site['storedAmount'] = -1,
+      ),
+      'non-numeric cargo': withSite(
+        _rawDocument(nowUtc: now),
+        'landingBasin',
+        (site) => site['storedAmount'] = 'abc',
+      ),
     };
 
     cases.forEach((name, raw) {
       test(name, () => expectRecovered(raw));
+    });
+
+    test('the old unlocked key clean-resets', () async {
+      final raw = withSite(_rawDocument(nowUtc: now), 'landingBasin', (site) {
+        site.remove('stage');
+        site['unlocked'] = true;
+      });
+      await expectRecovered(raw);
+    });
+
+    test('an unknown stage string clean-resets', () async {
+      await expectRecovered(
+        withSiteStage(_rawDocument(nowUtc: now), 'carbonRidge', 'locked'),
+      );
+    });
+
+    test('a non-string stage clean-resets', () async {
+      await expectRecovered(
+        withSite(
+          _rawDocument(nowUtc: now),
+          'carbonRidge',
+          (site) => site['stage'] = 1,
+        ),
+      );
+    });
+
+    test('a surveyed site with cargo clean-resets', () async {
+      await expectRecovered(
+        withSite(
+          _rawDocument(nowUtc: now),
+          'carbonRidge',
+          (site) => site
+            ..['stage'] = 'surveyed'
+            ..['storedAmount'] = 1,
+        ),
+      );
+    });
+
+    test('a surveyed site with rigs clean-resets', () async {
+      await expectRecovered(
+        withSite(
+          _rawDocument(nowUtc: now),
+          'carbonRidge',
+          (site) => site
+            ..['stage'] = 'surveyed'
+            ..['rigPlacements'] = [
+              {
+                'tier': 't1',
+                'x': _carbonRidgeRigCell.x,
+                'y': _carbonRidgeRigCell.y,
+              },
+            ],
+        ),
+      );
+    });
+
+    test('a surveyed site on a locked planet clean-resets', () async {
+      await expectRecovered(
+        withSiteStage(_rawDocument(nowUtc: now), 'nickelShoals', 'surveyed'),
+      );
+    });
+
+    test('a commissioned site that is not built clean-resets', () async {
+      await expectRecovered(
+        withSite(
+          _rawDocument(nowUtc: now),
+          'carbonRidge',
+          (site) => site
+            ..['stage'] = 'surveyed'
+            ..['commissioned'] = true,
+        ),
+      );
+    });
+
+    test('a surveyed or built site requires its previous site built', () async {
+      for (final graniteStage in ['surveyed', 'built']) {
+        await expectRecovered(
+          withSiteStage(
+            _rawDocument(nowUtc: now),
+            'graniteCrater',
+            graniteStage,
+          ),
+        );
+      }
+    });
+
+    test('a built previous site satisfies the prerequisite', () async {
+      for (final graniteStage in ['surveyed', 'built']) {
+        final raw = withSiteStage(
+          withSiteStage(_rawDocument(nowUtc: now), 'carbonRidge', 'built'),
+          'graniteCrater',
+          graniteStage,
+        );
+        SharedPreferences.setMockInitialValues({
+          MiningSaveRepository.saveKey: jsonEncode(raw),
+        });
+
+        final result = await MiningSaveRepository().load(nowUtc: now);
+
+        expect(result.recoveredFromInvalidSave, isFalse, reason: graniteStage);
+        expect(
+          result.state.sites[MiningSiteId.graniteCrater]!.stage.name,
+          graniteStage,
+        );
+      }
     });
   });
 
@@ -2502,7 +2661,7 @@ void main() {
           Map<String, Object?>.from(
               sites[MiningSiteId.landingBasin.name]! as Map<String, Object?>,
             )
-            ..['unlocked'] = true
+            ..['stage'] = 'built'
             ..['commissioned'] = false
             ..['rigPlacements'] = placements;
       sites[MiningSiteId.landingBasin.name] = landing;

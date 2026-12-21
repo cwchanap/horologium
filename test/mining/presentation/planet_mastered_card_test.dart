@@ -39,7 +39,7 @@ PlanetMasteredCard _nonfinalCard({
   final sites = <MiningSiteId, SiteProgress>{...initial.sites};
   for (final site in _content.planet(MiningPlanetId.homeworld).sites) {
     sites[site.id] = SiteProgress(
-      unlocked: true,
+      stage: MiningSiteStage.built,
       commissioned: true,
       storedAmount: 0,
       rigPlacements: const [],
@@ -91,7 +91,7 @@ PlanetMasteredCard _projectedLaterCard({
   ]) {
     for (final site in _content.planet(planet).sites) {
       sites[site.id] = SiteProgress(
-        unlocked: true,
+        stage: MiningSiteStage.built,
         commissioned: true,
         storedAmount: 0,
         rigPlacements: const [],
@@ -136,7 +136,7 @@ PlanetMasteredCard _projectedCeresCard({
   ]) {
     for (final site in _content.planet(planet).sites) {
       sites[site.id] = SiteProgress(
-        unlocked: true,
+        stage: MiningSiteStage.built,
         commissioned: true,
         storedAmount: 0,
         rigPlacements: const [],

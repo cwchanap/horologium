@@ -15,7 +15,11 @@ void main() {
       sites: {
         ...base.sites,
         for (final site in MiningSiteId.values)
-          site: base.sites[site]!.copyWith(unlocked: unlocked.contains(site)),
+          site: base.sites[site]!.copyWith(
+            stage: unlocked.contains(site)
+                ? MiningSiteStage.built
+                : MiningSiteStage.prospect,
+          ),
       },
     );
   }
@@ -38,6 +42,19 @@ void main() {
       ResourceType.coal,
       ResourceType.stone,
     ]);
+  });
+
+  test('a surveyed site is not discovered', () {
+    final base = MiningSave.initial(nowUtc: now);
+    final state = base.copyWith(
+      sites: {
+        ...base.sites,
+        MiningSiteId.carbonRidge: base.sites[MiningSiteId.carbonRidge]!
+            .copyWith(stage: MiningSiteStage.surveyed),
+      },
+    );
+
+    expect(discoveredResources(content, state.sites), [ResourceType.gold]);
   });
 
   test('includes unlocked sites across planets and skips locked sites', () {
@@ -83,7 +100,7 @@ void main() {
         ...base.sites,
         for (final entry in cargo.entries)
           entry.key: base.sites[entry.key]!.copyWith(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             storedAmount: entry.value,
           ),
       },

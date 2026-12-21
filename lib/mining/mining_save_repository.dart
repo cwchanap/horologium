@@ -461,7 +461,7 @@ class MiningSaveRepository {
         throw FormatException('site ${id.name} must be an object');
       }
       if (!hasExactKeys(siteRaw, const {
-        'unlocked',
+        'stage',
         'commissioned',
         'storedAmount',
         'rigPlacements',
@@ -469,14 +469,19 @@ class MiningSaveRepository {
         'accrualRemainders',
       })) {
         throw FormatException(
-          'site ${id.name} keys must be exactly unlocked, commissioned, '
+          'site ${id.name} keys must be exactly stage, commissioned, '
           'storedAmount, rigPlacements, mines, accrualRemainders',
         );
       }
-      final unlocked = siteRaw['unlocked'];
-      if (unlocked is! bool) {
-        throw FormatException('site ${id.name} unlocked must be a bool');
+      final stageRaw = siteRaw['stage'];
+      if (stageRaw is! String) {
+        throw FormatException('site ${id.name} stage must be a string');
       }
+      final stage = MiningSiteStage.values.asNameMap()[stageRaw];
+      if (stage == null) {
+        throw FormatException('site ${id.name} has unknown stage $stageRaw');
+      }
+      final isBuilt = stage == MiningSiteStage.built;
       final commissioned = siteRaw['commissioned'];
       if (commissioned is! bool) {
         throw FormatException('site ${id.name} commissioned must be a bool');
@@ -492,10 +497,10 @@ class MiningSaveRepository {
         content.planetForSite(id),
       );
       final remaindersRaw = siteRaw['accrualRemainders'];
-      // A locked site is pristine by contract, so any remainder payload is
+      // A non-built site is pristine by contract, so any remainder payload is
       // already invalid: reject it before parsing the exact rationals.
-      if (remaindersRaw != null && (!unlocked || !planetUnlocked)) {
-        throw FormatException('locked site ${id.name} cannot have remainders');
+      if (remaindersRaw != null && (!isBuilt || !planetUnlocked)) {
+        throw FormatException('unbuilt site ${id.name} cannot have remainders');
       }
       final decodedPlacements = _decodeRigPlacements(
         siteRaw['rigPlacements'],
@@ -516,16 +521,16 @@ class MiningSaveRepository {
       final decodedMines = _decodeMines(
         siteRaw['mines'],
         definition,
-        mustBePristine: !unlocked || !planetUnlocked,
+        mustBePristine: !isBuilt || !planetUnlocked,
         hpRemainders: remainders?.hp,
       );
       final mines = decodedMines.mines;
-      if (!unlocked &&
+      if (!isBuilt &&
           (commissioned ||
               storedAmount != 0 ||
               rigPlacements.isNotEmpty ||
               mines.any((mine) => !mine.isPristine))) {
-        throw FormatException('locked site ${id.name} must be pristine');
+        throw FormatException('unbuilt site ${id.name} must be pristine');
       }
 
       final normalizedStored = math.min(storedAmount.toDouble(), capacity);
@@ -542,7 +547,7 @@ class MiningSaveRepository {
         }
       }
       final progress = SiteProgress(
-        unlocked: unlocked,
+        stage: stage,
         commissioned: commissioned,
         storedAmount: normalizedStored,
         rigPlacements: rigPlacements,
@@ -683,7 +688,7 @@ class MiningSaveRepository {
       if (mustBePristine && !mine.isPristine) {
         throw FormatException(
           'site ${definition.id.name} mine $index must be pristine while '
-          'locked',
+          'not built',
         );
       }
       // Captured before normalization: closed bands accept only the canonical
@@ -958,9 +963,9 @@ class MiningSaveRepository {
         );
       }
       final firstSite = planet.sites.first;
-      if (planetUnlocked && !sites[firstSite.id]!.unlocked) {
+      if (planetUnlocked && !sites[firstSite.id]!.isBuilt) {
         throw FormatException(
-          '${firstSite.name} must be unlocked with ${planet.name}',
+          '${firstSite.name} must be built with ${planet.name}',
         );
       }
       final requiredPlanet = planet.unlockRequiredMasteryPlanetId;
@@ -975,24 +980,25 @@ class MiningSaveRepository {
       for (final definition in planet.sites) {
         final progress = sites[definition.id]!;
         if (!planetUnlocked &&
-            (progress.unlocked ||
+            (progress.stage != MiningSiteStage.prospect ||
                 progress.commissioned ||
                 progress.storedAmount != 0 ||
                 progress.rigPlacements.isNotEmpty ||
                 progress.mines.any((mine) => !mine.isPristine))) {
           throw FormatException(
-            '${planet.name} sites must be pristine while the planet is locked',
+            '${planet.name} sites must be prospect and pristine while the '
+            'planet is locked',
           );
         }
-        if (progress.commissioned && !progress.unlocked) {
+        if (progress.commissioned && !progress.isBuilt) {
           throw FormatException(
-            '${definition.name} cannot be commissioned while locked',
+            '${definition.name} cannot be commissioned while not built',
           );
         }
         final requiredSite = definition.requiredSite;
-        if (progress.unlocked &&
+        if (progress.stage != MiningSiteStage.prospect &&
             requiredSite != null &&
-            !sites[requiredSite]!.unlocked) {
+            !sites[requiredSite]!.isBuilt) {
           throw FormatException(
             '${definition.name} requires ${content.site(requiredSite).name}',
           );

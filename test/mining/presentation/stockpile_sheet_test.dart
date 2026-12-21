@@ -15,7 +15,7 @@ final _content = MiningContentRegistry.stellarMining();
 final _now = DateTime.utc(2026, 8, 26, 12);
 
 MiningSave _state({
-  Set<MiningSiteId> unlocked = const {MiningSiteId.landingBasin},
+  Set<MiningSiteId> built = const {MiningSiteId.landingBasin},
   Set<MiningPlanetId> unlockedPlanets = const {MiningPlanetId.homeworld},
   Map<ResourceType, int> stock = const {},
   Map<ResourceType, int?> keep = const {},
@@ -37,9 +37,11 @@ MiningSave _state({
     sites: {
       ...base.sites,
       for (final site in MiningSiteId.values)
-        if (unlocked.contains(site) || cargo.containsKey(site))
+        if (built.contains(site) || cargo.containsKey(site))
           site: base.sites[site]!.copyWith(
-            unlocked: unlocked.contains(site),
+            stage: built.contains(site)
+                ? MiningSiteStage.built
+                : MiningSiteStage.prospect,
             storedAmount: cargo[site] ?? 0,
           ),
     },
@@ -54,7 +56,7 @@ MiningSave _allResourcesState() {
     keep[resource] = index.isEven ? null : 100;
   }
   return _state(
-    unlocked: MiningSiteId.values.toSet(),
+    built: MiningSiteId.values.toSet(),
     unlockedPlanets: MiningPlanetId.values.toSet(),
     stock: stock,
     keep: keep,
@@ -181,7 +183,7 @@ void main() {
     'view derives rows, prices, bar fractions, sale and undiscovered count',
     () {
       final state = _state(
-        unlocked: const {MiningSiteId.landingBasin, MiningSiteId.carbonRidge},
+        built: const {MiningSiteId.landingBasin, MiningSiteId.carbonRidge},
         cargo: const {MiningSiteId.landingBasin: 12.5},
         stock: const {ResourceType.gold: 50, ResourceType.coal: 250},
         keep: const {ResourceType.gold: null, ResourceType.coal: 100},
@@ -491,7 +493,7 @@ void main() {
 
   testWidgets('the unit price shows only on the open row', (tester) async {
     final state = _state(
-      unlocked: const {MiningSiteId.landingBasin, MiningSiteId.carbonRidge},
+      built: const {MiningSiteId.landingBasin, MiningSiteId.carbonRidge},
       relaunchCount: 1,
     );
     await _pumpSheet(tester, viewport: const Size(360, 640), state: state);

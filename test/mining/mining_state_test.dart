@@ -51,14 +51,17 @@ MiningGridCell firstCell(MiningSiteId id) {
   return site.perimeterCellsByDeposit[site.deposits.first]!.first;
 }
 
-SiteMiningLayout layoutFor(Set<int> exhaustedIndices, {bool unlocked = true}) {
+SiteMiningLayout layoutFor(
+  Set<int> exhaustedIndices, {
+  MiningSiteStage stage = MiningSiteStage.built,
+}) {
   final content = MiningContentRegistry.stellarMining();
   final site = content.site(MiningSiteId.landingBasin);
   return SiteMiningLayout.of(
     content: content,
     site: site,
     progress: SiteProgress(
-      unlocked: unlocked,
+      stage: stage,
       commissioned: false,
       storedAmount: 0,
       rigPlacements: const [],
@@ -151,7 +154,7 @@ void main() {
       cell: MiningGridCell(3, 2),
     );
     final progress = SiteProgress(
-      unlocked: true,
+      stage: MiningSiteStage.built,
       commissioned: true,
       storedAmount: 12.5,
       rigPlacements: const [placement],
@@ -171,9 +174,44 @@ void main() {
     );
   });
 
+  test('site stage serializes and drives isBuilt', () {
+    final prospect = SiteProgress(
+      stage: MiningSiteStage.prospect,
+      commissioned: false,
+      storedAmount: 0,
+      rigPlacements: const [],
+    );
+    final surveyed = prospect.copyWith(stage: MiningSiteStage.surveyed);
+    final built = prospect.copyWith(stage: MiningSiteStage.built);
+
+    expect(prospect.toJson()['stage'], 'prospect');
+    expect(prospect.isBuilt, isFalse);
+    expect(surveyed.toJson()['stage'], 'surveyed');
+    expect(surveyed.isBuilt, isFalse);
+    expect(built.toJson()['stage'], 'built');
+    expect(built.isBuilt, isTrue);
+    expect(prospect == surveyed, isFalse);
+    expect(surveyed == built, isFalse);
+    expect(prospect.copyWith(), prospect);
+    expect(prospect.hashCode, isNot(surveyed.hashCode));
+  });
+
+  test('fresh save builds only Landing Basin', () {
+    final state = MiningSave.initial(nowUtc: DateTime.utc(2026, 8, 26, 12));
+    for (final id in MiningSiteId.values) {
+      expect(
+        state.sites[id]!.stage,
+        id == MiningSiteId.landingBasin
+            ? MiningSiteStage.built
+            : MiningSiteStage.prospect,
+        reason: id.name,
+      );
+    }
+  });
+
   test('site progress defaults to pristine mines and defends the list', () {
     final defaults = SiteProgress(
-      unlocked: true,
+      stage: MiningSiteStage.built,
       commissioned: false,
       storedAmount: 0,
       rigPlacements: const [],
@@ -194,7 +232,7 @@ void main() {
     );
     source[2] = const MineProgress(remainingHp: 0.5, everExhausted: true);
     final progress = SiteProgress(
-      unlocked: true,
+      stage: MiningSiteStage.built,
       commissioned: true,
       storedAmount: 4,
       rigPlacements: const [],
@@ -239,7 +277,7 @@ void main() {
     for (final length in [0, 1, other - 1, other + 1]) {
       expect(
         () => SiteProgress(
-          unlocked: true,
+          stage: MiningSiteStage.built,
           commissioned: false,
           storedAmount: 0,
           rigPlacements: const [],
@@ -250,7 +288,7 @@ void main() {
       );
     }
     final progress = SiteProgress(
-      unlocked: true,
+      stage: MiningSiteStage.built,
       commissioned: false,
       storedAmount: 0,
       rigPlacements: const [],
@@ -284,7 +322,7 @@ void main() {
     );
 
     final custom = SiteProgress(
-      unlocked: true,
+      stage: MiningSiteStage.built,
       commissioned: true,
       storedAmount: 0,
       rigPlacements: const [],
@@ -310,7 +348,7 @@ void main() {
     final now = DateTime.utc(2026, 8, 26, 12);
     final base = MiningSave.initial(nowUtc: now);
     final partial = SiteProgress(
-      unlocked: true,
+      stage: MiningSiteStage.built,
       commissioned: false,
       storedAmount: 0,
       rigPlacements: const [],
@@ -354,7 +392,7 @@ void main() {
       DockBayId.b3: null,
       DockBayId.b4: null,
     });
-    expect(state.sites[MiningSiteId.landingBasin]!.unlocked, isTrue);
+    expect(state.sites[MiningSiteId.landingBasin]!.isBuilt, isTrue);
     expect(state.sites[MiningSiteId.landingBasin]!.commissioned, isFalse);
     expect(state.sites[MiningSiteId.landingBasin]!.storedAmount, 0);
     expect(state.sites[MiningSiteId.landingBasin]!.rigPlacements, isEmpty);
@@ -396,7 +434,7 @@ void main() {
       MiningSiteId.osmiumCaldera,
     ]) {
       final progress = state.sites[id]!;
-      expect(progress.unlocked, isFalse);
+      expect(progress.isBuilt, isFalse);
       expect(progress.commissioned, isFalse);
       expect(progress.storedAmount, 0);
       expect(progress.rigPlacements, isEmpty);
@@ -415,7 +453,9 @@ void main() {
     final sites = <MiningSiteId, SiteProgress>{
       for (final site in MiningSiteId.values)
         site: SiteProgress(
-          unlocked: site == MiningSiteId.landingBasin,
+          stage: site == MiningSiteId.landingBasin
+              ? MiningSiteStage.built
+              : MiningSiteStage.prospect,
           commissioned: false,
           storedAmount: 0,
           rigPlacements: placements,
@@ -439,7 +479,7 @@ void main() {
     );
     mineValues[0] = const MineProgress(remainingHp: 99);
     sites[MiningSiteId.landingBasin] = SiteProgress(
-      unlocked: false,
+      stage: MiningSiteStage.prospect,
       commissioned: false,
       storedAmount: 20,
       rigPlacements: const [],
@@ -458,7 +498,7 @@ void main() {
     final copy = state.copyWith(docks: copiedDocks, sites: copiedSites);
     copiedDocks[MiningPlanetId.homeworld]![DockBayId.b1] = RigTier.t4;
     copiedSites[MiningSiteId.landingBasin] = SiteProgress(
-      unlocked: true,
+      stage: MiningSiteStage.built,
       commissioned: true,
       storedAmount: 40,
       rigPlacements: const [],
@@ -493,7 +533,7 @@ void main() {
   test('SiteProgress copyWith snapshots its placement list', () {
     final placements = <MiningRigPlacement>[];
     final progress = SiteProgress(
-      unlocked: true,
+      stage: MiningSiteStage.built,
       commissioned: false,
       storedAmount: 0,
       rigPlacements: placements,
@@ -635,9 +675,9 @@ void main() {
       sites: {
         ...base.sites,
         MiningSiteId.landingBasin: base.sites[MiningSiteId.landingBasin]!
-            .copyWith(unlocked: true, storedAmount: 0.375),
+            .copyWith(stage: MiningSiteStage.built, storedAmount: 0.375),
         MiningSiteId.carbonRidge: base.sites[MiningSiteId.carbonRidge]!
-            .copyWith(unlocked: true, storedAmount: 0.25),
+            .copyWith(stage: MiningSiteStage.built, storedAmount: 0.25),
       },
     );
 
@@ -663,11 +703,11 @@ void main() {
       sites: {
         ...base.sites,
         MiningSiteId.landingBasin: base.sites[MiningSiteId.landingBasin]!
-            .copyWith(unlocked: true, storedAmount: 10),
+            .copyWith(stage: MiningSiteStage.built, storedAmount: 10),
         MiningSiteId.carbonRidge: base.sites[MiningSiteId.carbonRidge]!
-            .copyWith(unlocked: true, storedAmount: 5.5),
+            .copyWith(stage: MiningSiteStage.built, storedAmount: 5.5),
         MiningSiteId.frozenBasin: base.sites[MiningSiteId.frozenBasin]!
-            .copyWith(unlocked: true, storedAmount: 7.25),
+            .copyWith(stage: MiningSiteStage.built, storedAmount: 7.25),
       },
     );
 
@@ -688,9 +728,9 @@ void main() {
       sites: {
         ...base.sites,
         MiningSiteId.landingBasin: base.sites[MiningSiteId.landingBasin]!
-            .copyWith(unlocked: true, storedAmount: 0.375),
+            .copyWith(stage: MiningSiteStage.built, storedAmount: 0.375),
         MiningSiteId.frozenBasin: base.sites[MiningSiteId.frozenBasin]!
-            .copyWith(unlocked: true, storedAmount: 0.25),
+            .copyWith(stage: MiningSiteStage.built, storedAmount: 0.25),
       },
     );
 
@@ -759,9 +799,9 @@ void main() {
           // iteration a save the decoder would accept.
           if (id == MiningSiteId.graniteCrater)
             MiningSiteId.carbonRidge: base.sites[MiningSiteId.carbonRidge]!
-                .copyWith(unlocked: true),
+                .copyWith(stage: MiningSiteStage.built),
           id: base.sites[id]!.copyWith(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             rigPlacements: [
               MiningRigPlacement(tier: RigTier.t5, cell: firstCell(id)),
             ],
@@ -781,7 +821,7 @@ void main() {
         ...base.sites,
         MiningSiteId.landingBasin: base.sites[MiningSiteId.landingBasin]!
             .copyWith(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               rigPlacements: [
                 MiningRigPlacement(
                   tier: RigTier.t5,
@@ -809,7 +849,7 @@ void main() {
         ...base.sites,
         MiningSiteId.frozenBasin: base.sites[MiningSiteId.frozenBasin]!
             .copyWith(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               rigPlacements: [
                 MiningRigPlacement(
                   tier: RigTier.t5,
@@ -826,7 +866,7 @@ void main() {
   });
 
   test('layout opens bands only after two distinct exhausted mines', () {
-    expect(layoutFor(const {}, unlocked: false).openBands, 0);
+    expect(layoutFor(const {}, stage: MiningSiteStage.prospect).openBands, 0);
     expect(layoutFor(const {}).openBands, 1);
     // Repeated history on one pocket is still one distinct mine.
     expect(layoutFor(const {0}).openBands, 1);
@@ -854,7 +894,7 @@ void main() {
       {0, 1, 6, 7, 10, 11},
     ]) {
       final progress = SiteProgress(
-        unlocked: true,
+        stage: MiningSiteStage.built,
         commissioned: false,
         storedAmount: 0,
         rigPlacements: const [],
@@ -886,7 +926,7 @@ void main() {
     final content = MiningContentRegistry.stellarMining();
     final site = content.site(MiningSiteId.landingBasin);
     final progress = SiteProgress(
-      unlocked: true,
+      stage: MiningSiteStage.built,
       commissioned: false,
       storedAmount: 0,
       rigPlacements: const [],
@@ -907,7 +947,7 @@ void main() {
   });
 
   test('band lock copy names the preceding band and clamps progress', () {
-    final locked = layoutFor(const {}, unlocked: false);
+    final locked = layoutFor(const {}, stage: MiningSiteStage.prospect);
     for (final band in MiningBand.values) {
       expect(locked.bandLockMessage(band), 'Unlock this site first.');
     }
@@ -958,7 +998,7 @@ void main() {
       content: content,
       site: site,
       progress: SiteProgress(
-        unlocked: true,
+        stage: MiningSiteStage.built,
         commissioned: true,
         storedAmount: 0,
         mines: openMotherlodeHistory(site),
@@ -998,7 +1038,7 @@ void main() {
     final dryCell = site.perimeterCellsByDeposit[site.deposits[0]]!.first;
     final liveCell = site.perimeterCellsByDeposit[site.deposits[1]]!.first;
     final progress = SiteProgress(
-      unlocked: true,
+      stage: MiningSiteStage.built,
       commissioned: true,
       storedAmount: 0,
       rigPlacements: [
@@ -1032,7 +1072,7 @@ void main() {
     final content = MiningContentRegistry.stellarMining();
     final site = content.site(MiningSiteId.landingBasin);
     final progress = SiteProgress(
-      unlocked: true,
+      stage: MiningSiteStage.built,
       commissioned: false,
       storedAmount: 0,
       rigPlacements: const [],

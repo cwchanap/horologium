@@ -18,7 +18,7 @@ const _commissionGoal = MiningNextGoalView(
 );
 
 const _unlockGoal = MiningNextGoalView(
-  kind: MiningGoalKind.unlockSite,
+  kind: MiningGoalKind.surveySite,
   title: 'Unlock Carbon Ridge',
   detail: 'Unlock it on its site card.',
   target: MiningGoalTarget.none(),
@@ -270,7 +270,7 @@ void main() {
     tester,
   ) async {
     const goal = MiningNextGoalView(
-      kind: MiningGoalKind.unlockSite,
+      kind: MiningGoalKind.surveySite,
       title: 'Unlock Cobalt Chasm',
       detail: 'Unlock it on its site card.',
       target: MiningGoalTarget.none(),

@@ -56,19 +56,19 @@ List<MineProgress> _exhausted(Iterable<int> indices) => [
 
 /// A staffed [siteId] progress: one T1 on the site's first pocket cell.
 SiteProgress _staffed(MiningSiteId siteId, {List<MineProgress>? mines}) =>
-    _progress(unlocked: true, mines: mines).copyWith(
+    _progress(stage: MiningSiteStage.built, mines: mines).copyWith(
       rigPlacements: [
         MiningRigPlacement(tier: RigTier.t1, cell: _pocketCell(siteId)),
       ],
     );
 
 SiteProgress _progress({
-  bool unlocked = false,
+  MiningSiteStage stage = MiningSiteStage.prospect,
   bool commissioned = false,
   double storedAmount = 0,
   List<MineProgress>? mines,
 }) => SiteProgress(
-  unlocked: unlocked,
+  stage: stage,
   commissioned: commissioned,
   storedAmount: storedAmount,
   rigPlacements: const [],
@@ -76,7 +76,7 @@ SiteProgress _progress({
 );
 
 SiteProgress _commissioned() => _progress(
-  unlocked: true,
+  stage: MiningSiteStage.built,
   commissioned: true,
   mines: openMotherlodeHistory(_landingSite),
 );
@@ -176,7 +176,7 @@ void main() {
           docks: {MiningPlanetId.homeworld: _dock()},
           sites: {
             MiningSiteId.landingBasin: _progress(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               mines: _exhausted({0, 1}),
             ).copyWith(rigPlacements: [_rig(6)]),
           },
@@ -198,7 +198,7 @@ void main() {
           docks: {MiningPlanetId.homeworld: _dock()},
           sites: {
             MiningSiteId.landingBasin: _progress(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               mines: _exhausted({0, 1}),
             ).copyWith(rigPlacements: [_rig(0)]),
           },
@@ -220,7 +220,7 @@ void main() {
           docks: {MiningPlanetId.homeworld: _dock(RigTier.t1)},
           sites: {
             MiningSiteId.landingBasin: _progress(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               mines: [
                 MineProgress(
                   remainingHp: 0,
@@ -249,7 +249,7 @@ void main() {
           docks: {MiningPlanetId.homeworld: _dock(RigTier.t1)},
           sites: {
             MiningSiteId.landingBasin: _progress(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               mines: _exhausted({0, 1}),
             ).copyWith(rigPlacements: [_rig(0), _rig(1), _rig(2), _rig(3)]),
           },
@@ -291,7 +291,10 @@ void main() {
           docks: {MiningPlanetId.homeworld: _dock(RigTier.t1)},
           sites: {
             MiningSiteId.landingBasin:
-                _progress(unlocked: true, mines: _exhausted({0, 1})).copyWith(
+                _progress(
+                  stage: MiningSiteStage.built,
+                  mines: _exhausted({0, 1}),
+                ).copyWith(
                   rigPlacements: [for (final cell in seamCells) _rigAt(cell)],
                 ),
           },
@@ -308,7 +311,7 @@ void main() {
           docks: {MiningPlanetId.homeworld: _dock()},
           sites: {
             MiningSiteId.landingBasin: _progress(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               mines: _exhausted({0, 1}),
             ).copyWith(storedAmount: 0, rigPlacements: [_rig(0)]),
           },
@@ -331,7 +334,7 @@ void main() {
           docks: {MiningPlanetId.homeworld: _dock()},
           sites: {
             MiningSiteId.landingBasin: _progress(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               mines: _exhausted({0, 1}),
             ).copyWith(storedAmount: 900, rigPlacements: [_rig(0)]),
           },
@@ -360,7 +363,7 @@ void main() {
           docks: {MiningPlanetId.homeworld: _dock()},
           sites: {
             MiningSiteId.landingBasin: _progress(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               mines: mines,
             ).copyWith(storedAmount: 900, rigPlacements: [_rig(0)]),
           },
@@ -381,7 +384,7 @@ void main() {
         _stateWith(
           docks: {MiningPlanetId.homeworld: _dock()},
           sites: {
-            MiningSiteId.landingBasin: _progress(unlocked: true),
+            MiningSiteId.landingBasin: _progress(stage: MiningSiteStage.built),
             MiningSiteId.carbonRidge: _staffed(
               MiningSiteId.carbonRidge,
             ).copyWith(storedAmount: 5),
@@ -403,7 +406,7 @@ void main() {
         _stateWith(
           docks: {MiningPlanetId.homeworld: _dock()},
           sites: {
-            MiningSiteId.landingBasin: _progress(unlocked: true),
+            MiningSiteId.landingBasin: _progress(stage: MiningSiteStage.built),
             MiningSiteId.carbonRidge: _staffed(
               MiningSiteId.carbonRidge,
             ).copyWith(storedAmount: 1350),
@@ -427,7 +430,7 @@ void main() {
           docks: {MiningPlanetId.homeworld: _dock(RigTier.t1)},
           sites: {
             MiningSiteId.landingBasin: _progress(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               mines: openMotherlodeHistory(_landingSite),
             ).copyWith(rigPlacements: [_rig(6), _rig(7), _rig(10), _rig(11)]),
           },
@@ -444,7 +447,7 @@ void main() {
           docks: {MiningPlanetId.homeworld: _dock(RigTier.t1)},
           sites: {
             MiningSiteId.landingBasin: _progress(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               mines: openMotherlodeHistory(_landingSite),
             ).copyWith(rigPlacements: [_rig(6), _rig(7), _rig(10), _rig(11)]),
           },
@@ -467,7 +470,7 @@ void main() {
           sites: {
             MiningSiteId.landingBasin:
                 _progress(
-                  unlocked: true,
+                  stage: MiningSiteStage.built,
                   mines: openMotherlodeHistory(_landingSite),
                 ).copyWith(
                   storedAmount: 3000,
@@ -488,7 +491,7 @@ void main() {
         docks: {MiningPlanetId.homeworld: _dock(RigTier.t1)},
         sites: {
           MiningSiteId.landingBasin: _progress(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             mines: _exhausted({0, 1, 6}),
           ),
         },
@@ -521,23 +524,28 @@ void main() {
           docks: {MiningPlanetId.homeworld: _fullDock(RigTier.t5)},
           sites: {
             MiningSiteId.landingBasin:
-                _progress(unlocked: true, mines: _exhausted({0, 1})).copyWith(
+                _progress(
+                  stage: MiningSiteStage.built,
+                  mines: _exhausted({0, 1}),
+                ).copyWith(
                   rigPlacements: [
                     for (final cell in landingCells) _rigAt(cell),
                   ],
                 ),
-            MiningSiteId.carbonRidge: _progress(unlocked: true).copyWith(
-              rigPlacements: [
-                for (var index = 0; index < 4; index++)
-                  _rig(index, siteId: MiningSiteId.carbonRidge),
-              ],
-            ),
-            MiningSiteId.graniteCrater: _progress(unlocked: true).copyWith(
-              rigPlacements: [
-                for (var index = 0; index < 4; index++)
-                  _rig(index, siteId: MiningSiteId.graniteCrater),
-              ],
-            ),
+            MiningSiteId.carbonRidge: _progress(stage: MiningSiteStage.built)
+                .copyWith(
+                  rigPlacements: [
+                    for (var index = 0; index < 4; index++)
+                      _rig(index, siteId: MiningSiteId.carbonRidge),
+                  ],
+                ),
+            MiningSiteId.graniteCrater: _progress(stage: MiningSiteStage.built)
+                .copyWith(
+                  rigPlacements: [
+                    for (var index = 0; index < 4; index++)
+                      _rig(index, siteId: MiningSiteId.graniteCrater),
+                  ],
+                ),
           },
         ),
       );
@@ -557,7 +565,7 @@ void main() {
           docks: {MiningPlanetId.homeworld: _dock()},
           sites: {
             MiningSiteId.landingBasin: _progress(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               mines: _exhausted({0, 1}),
               storedAmount: 1800,
             ).copyWith(rigPlacements: [_rig(6)]),
@@ -579,7 +587,7 @@ void main() {
         _stateWith(
           docks: {MiningPlanetId.homeworld: _dock()},
           sites: {
-            MiningSiteId.landingBasin: _progress(unlocked: true),
+            MiningSiteId.landingBasin: _progress(stage: MiningSiteStage.built),
             MiningSiteId.carbonRidge: _staffed(MiningSiteId.carbonRidge),
           },
         ),
@@ -612,7 +620,7 @@ void main() {
                 storedAmount: 0,
                 rigPlacements: [_rig(13)],
               ),
-              MiningSiteId.carbonRidge: _progress(unlocked: true),
+              MiningSiteId.carbonRidge: _progress(stage: MiningSiteStage.built),
             },
           ),
         );
@@ -680,7 +688,7 @@ void main() {
             docks: {MiningPlanetId.homeworld: _dock()},
             sites: {
               MiningSiteId.landingBasin: _commissioned(),
-              MiningSiteId.carbonRidge: _progress(unlocked: true),
+              MiningSiteId.carbonRidge: _progress(stage: MiningSiteStage.built),
             },
           ),
         );
@@ -708,7 +716,7 @@ void main() {
           docks: {MiningPlanetId.homeworld: _dock()},
           sites: {
             MiningSiteId.landingBasin: _commissioned(),
-            MiningSiteId.carbonRidge: _progress(unlocked: true),
+            MiningSiteId.carbonRidge: _progress(stage: MiningSiteStage.built),
           },
         ),
       );
@@ -743,7 +751,7 @@ void main() {
             storedAmount: 10,
             rigPlacements: [_rigAt(_mineCell(4))],
           ),
-          MiningSiteId.ochreBasin: _progress(unlocked: true),
+          MiningSiteId.ochreBasin: _progress(stage: MiningSiteStage.built),
         },
       );
       expect(mars.rigSpawnCost, 1_000_000);
@@ -793,7 +801,7 @@ void main() {
             ],
           ),
           MiningSiteId.carbonRidge: _progress(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             mines: openMotherlodeHistory(_landingSite),
           ),
           // A higher-planet T5 must not raise the homeworld price.
@@ -851,7 +859,7 @@ void main() {
             rigPlacements: [_rigAt(_motherlodeCell(MiningSiteId.landingBasin))],
           ),
           MiningSiteId.carbonRidge: _progress(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             mines: openMotherlodeHistory(_landingSite),
           ),
           MiningSiteId.frozenBasin: _commissioned().copyWith(
@@ -898,7 +906,7 @@ void main() {
               ),
             ],
           ),
-          MiningSiteId.carbonRidge: _progress(unlocked: true),
+          MiningSiteId.carbonRidge: _progress(stage: MiningSiteStage.built),
         },
       );
 
@@ -919,28 +927,28 @@ void main() {
       );
     });
 
-    group('unlock site', () {
+    group('survey and build site', () {
       MiningSave landingOnly(int cash) => _stateWith(
         cash: cash,
         sites: {MiningSiteId.landingBasin: _commissioned()},
       );
 
       test('short of cash shows progress and the card instruction', () {
-        final goal = _goal(landingOnly(100));
+        final goal = _goal(landingOnly(20));
 
-        expect(goal.kind, MiningGoalKind.unlockSite);
-        expect(goal.title, 'Unlock Carbon Ridge');
-        expect(goal.detail, 'Unlock it on its site card.');
-        expect(goal.cashCost, 250);
-        expect(goal.progress, closeTo(0.4, 1e-9));
-        expect(goal.cashLabel, '100 / 250');
+        expect(goal.kind, MiningGoalKind.surveySite);
+        expect(goal.title, 'Survey Carbon Ridge');
+        expect(goal.detail, 'Survey it on its site card.');
+        expect(goal.cashCost, 40);
+        expect(goal.progress, closeTo(0.5, 1e-9));
+        expect(goal.cashLabel, '20 / 40');
         expect(goal.sellWouldAfford, isFalse);
         expect(goal.target, const MiningGoalTarget.none());
         expect(goal.target.isNavigable, isFalse);
       });
 
       test('says to sell when active cargo would cover the cost', () {
-        final goal = _goal(landingOnly(100), sellableValue: 150);
+        final goal = _goal(landingOnly(20), sellableValue: 20);
 
         expect(goal.detail, 'Sell cargo to afford it.');
         expect(goal.sellWouldAfford, isTrue);
@@ -948,24 +956,70 @@ void main() {
       });
 
       test('cargo short of the cost keeps the default detail', () {
-        final goal = _goal(landingOnly(100), sellableValue: 149);
+        final goal = _goal(landingOnly(20), sellableValue: 19);
 
-        expect(goal.detail, 'Unlock it on its site card.');
+        expect(goal.detail, 'Survey it on its site card.');
         expect(goal.sellWouldAfford, isFalse);
       });
 
-      test('affordable unlock is ready', () {
-        final goal = _goal(landingOnly(250), sellableValue: 500);
+      test('affordable survey is ready', () {
+        final goal = _goal(landingOnly(40), sellableValue: 500);
 
-        expect(goal.detail, 'Ready: unlock it on its site card.');
+        expect(goal.detail, 'Ready: survey it on its site card.');
         expect(goal.isReady, isTrue);
         expect(goal.sellWouldAfford, isFalse);
         expect(goal.progress, 1);
       });
 
+      test('a surveyed site asks to build before Surveying', () {
+        final goal = _goal(
+          _stateWith(
+            cash: 0,
+            technology: const TechnologyLevels(surveying: 3),
+            unlockedPlanetIds: const {
+              MiningPlanetId.homeworld,
+              MiningPlanetId.lunarFrontier,
+            },
+            activePlanetId: MiningPlanetId.lunarFrontier,
+            sites: {
+              ..._commissionedSites(_homeworldSites),
+              MiningSiteId.frozenBasin: _commissioned(),
+              MiningSiteId.titaniumHighlands: _progress(
+                stage: MiningSiteStage.surveyed,
+              ),
+            },
+          ),
+        );
+
+        expect(goal.kind, MiningGoalKind.buildSite);
+        expect(goal.title, 'Build Titanium Highlands');
+        expect(goal.detail, 'Build it on its site card.');
+        expect(goal.cashCost, 210000);
+      });
+
+      test('a surveyed Carbon Ridge asks to build at its build price', () {
+        final goal = _goal(
+          _stateWith(
+            cash: 60,
+            sites: {
+              MiningSiteId.landingBasin: _commissioned(),
+              MiningSiteId.carbonRidge: _progress(
+                stage: MiningSiteStage.surveyed,
+              ),
+            },
+          ),
+        );
+
+        expect(goal.kind, MiningGoalKind.buildSite);
+        expect(goal.title, 'Build Carbon Ridge');
+        expect(goal.detail, 'Build it on its site card.');
+        expect(goal.cashCost, 210);
+        expect(goal.cashLabel, '60 / 210');
+      });
+
       test('progress clamps above the cost', () {
         expect(_goal(landingOnly(1_000)).progress, 1);
-        expect(_goal(landingOnly(1_000)).cashLabel, '1,000 / 250');
+        expect(_goal(landingOnly(1_000)).cashLabel, '1,000 / 40');
       });
     });
 
@@ -1096,7 +1150,7 @@ void main() {
             MiningSiteId.ochreBasin: _commissioned(),
             MiningSiteId.silicaDunes: _commissioned(),
             MiningSiteId.cobaltChasm: _progress(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               mines: openMotherlodeHistory(_landingSite),
             ),
           },
@@ -1184,19 +1238,21 @@ void main() {
           );
 
       expect(
-        ceresGoal({MiningSiteId.nickelShoals: _progress(unlocked: true)}).title,
+        ceresGoal({
+          MiningSiteId.nickelShoals: _progress(stage: MiningSiteStage.built),
+        }).title,
         'Reach the Nickel Shoals Motherlode',
       );
       expect(
         ceresGoal({MiningSiteId.nickelShoals: _commissioned()}).title,
-        'Unlock Platinum Rift',
+        'Survey Platinum Rift',
       );
       expect(
         ceresGoal({
           MiningSiteId.nickelShoals: _commissioned(),
           MiningSiteId.platinumRift: _commissioned(),
         }).title,
-        'Unlock Iridium Spire',
+        'Survey Iridium Spire',
       );
     });
 
@@ -1218,19 +1274,21 @@ void main() {
       );
 
       expect(
-        ioGoal({MiningSiteId.sulfurFlats: _progress(unlocked: true)}).title,
+        ioGoal({
+          MiningSiteId.sulfurFlats: _progress(stage: MiningSiteStage.built),
+        }).title,
         'Reach the Sulfur Flats Motherlode',
       );
       expect(
         ioGoal({MiningSiteId.sulfurFlats: _commissioned()}).title,
-        'Unlock Cinnabar Vents',
+        'Survey Cinnabar Vents',
       );
       expect(
         ioGoal({
           MiningSiteId.sulfurFlats: _commissioned(),
           MiningSiteId.cinnabarVents: _commissioned(),
         }).title,
-        'Unlock Osmium Caldera',
+        'Survey Osmium Caldera',
       );
     });
 
@@ -1248,7 +1306,7 @@ void main() {
             MiningSiteId.nickelShoals: _commissioned(),
             MiningSiteId.platinumRift: _commissioned(),
             MiningSiteId.iridiumSpire: _progress(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               mines: openMotherlodeHistory(_landingSite),
             ),
           },
@@ -1276,7 +1334,7 @@ void main() {
             MiningSiteId.sulfurFlats: _commissioned(),
             MiningSiteId.cinnabarVents: _commissioned(),
             MiningSiteId.osmiumCaldera: _progress(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               mines: openMotherlodeHistory(_landingSite),
             ),
           },
@@ -1305,7 +1363,7 @@ void main() {
             MiningSiteId.sulfurFlats: _commissioned(),
             MiningSiteId.cinnabarVents: _commissioned(),
             MiningSiteId.osmiumCaldera: _progress(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               mines: openMotherlodeHistory(_landingSite),
             ),
           },
@@ -1377,9 +1435,9 @@ void main() {
         ),
       );
 
-      expect(goal.kind, MiningGoalKind.unlockSite);
-      expect(goal.title, 'Unlock Landing Basin');
-      expect(goal.detail, 'Ready: unlock it on its site card.');
+      expect(goal.kind, MiningGoalKind.surveySite);
+      expect(goal.title, 'Survey Landing Basin');
+      expect(goal.detail, 'Ready: survey it on its site card.');
       expect(goal.target, const MiningGoalTarget.none());
     });
 
@@ -1393,8 +1451,8 @@ void main() {
 
       expect(
         goal.semanticsLabel,
-        'Next goal: Unlock Carbon Ridge. Unlock it on its site card. '
-        '100 of 250 cash.',
+        'Next goal: Survey Carbon Ridge. Ready: survey it on its site card. '
+        '100 of 40 cash.',
       );
       expect(
         _goal(MiningSave.initial(nowUtc: _now)).semanticsLabel,

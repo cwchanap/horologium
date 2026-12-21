@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:horologium/mining/mining_content.dart';
+import 'package:horologium/mining/mining_state.dart';
 import 'package:horologium/mining/next_goal_view.dart';
 import 'package:horologium/mining/presentation/mining_dashed_border.dart';
 import 'package:horologium/mining/presentation/mining_hex.dart';
@@ -17,7 +18,8 @@ class SiteDeckScreen extends StatelessWidget {
     super.key,
     required this.view,
     required this.onEnterSite,
-    required this.onUnlockSite,
+    required this.onSurveySite,
+    required this.onBuildSite,
     required this.onSellCargo,
     required this.onDestinationSelected,
     this.cash = 0,
@@ -28,7 +30,8 @@ class SiteDeckScreen extends StatelessWidget {
 
   final SiteDeckView view;
   final ValueChanged<MiningSiteId> onEnterSite;
-  final ValueChanged<MiningSiteId> onUnlockSite;
+  final ValueChanged<MiningSiteId> onSurveySite;
+  final ValueChanged<MiningSiteId> onBuildSite;
   final VoidCallback onSellCargo;
   final ValueChanged<MiningNavigationDestination> onDestinationSelected;
   final int cash;
@@ -48,7 +51,8 @@ class SiteDeckScreen extends StatelessWidget {
         cash: cash,
         selectedDestination: selectedDestination,
         onEnterSite: onEnterSite,
-        onUnlockSite: onUnlockSite,
+        onSurveySite: onSurveySite,
+        onBuildSite: onBuildSite,
         onSellCargo: onSellCargo,
         onDestinationSelected: onDestinationSelected,
         nextGoal: nextGoal,
@@ -104,7 +108,8 @@ class SiteDeckScreen extends StatelessWidget {
                 itemBuilder: (context, index) => _SiteCard(
                   card: view.sites[index],
                   onEnter: () => onEnterSite(view.sites[index].id),
-                  onUnlock: () => onUnlockSite(view.sites[index].id),
+                  onSurvey: () => onSurveySite(view.sites[index].id),
+                  onBuild: () => onBuildSite(view.sites[index].id),
                 ),
               ),
             ),
@@ -125,7 +130,8 @@ class _PortraitSiteDeck extends StatelessWidget {
     required this.cash,
     required this.selectedDestination,
     required this.onEnterSite,
-    required this.onUnlockSite,
+    required this.onSurveySite,
+    required this.onBuildSite,
     required this.onSellCargo,
     required this.onDestinationSelected,
     required this.nextGoal,
@@ -136,7 +142,8 @@ class _PortraitSiteDeck extends StatelessWidget {
   final int cash;
   final MiningNavigationDestination selectedDestination;
   final ValueChanged<MiningSiteId> onEnterSite;
-  final ValueChanged<MiningSiteId> onUnlockSite;
+  final ValueChanged<MiningSiteId> onSurveySite;
+  final ValueChanged<MiningSiteId> onBuildSite;
   final VoidCallback onSellCargo;
   final ValueChanged<MiningNavigationDestination> onDestinationSelected;
   final MiningNextGoalView? nextGoal;
@@ -247,7 +254,8 @@ class _PortraitSiteDeck extends StatelessWidget {
                         _ => 104,
                       },
                       onEnter: () => onEnterSite(view.sites[index].id),
-                      onUnlock: () => onUnlockSite(view.sites[index].id),
+                      onSurvey: () => onSurveySite(view.sites[index].id),
+                      onBuild: () => onBuildSite(view.sites[index].id),
                     ),
                     if (index != view.sites.length - 1)
                       const SizedBox(height: 11),
@@ -368,19 +376,21 @@ class _PrototypeSiteCard extends StatelessWidget {
     required this.card,
     required this.height,
     required this.onEnter,
-    required this.onUnlock,
+    required this.onSurvey,
+    required this.onBuild,
   });
 
   final MiningSiteCardView card;
   final double height;
   final VoidCallback onEnter;
-  final VoidCallback onUnlock;
+  final VoidCallback onSurvey;
+  final VoidCallback onBuild;
 
   @override
   Widget build(BuildContext context) {
     final silhouette =
         MiningContentRegistry.resourceSilhouettes[card.definition.resource];
-    final locked = !card.isUnlocked && !card.canUnlock;
+    final locked = !card.isBuilt && !card.canStep;
     final warning = _siteCardWarning(card);
     final textScaler = MediaQuery.textScalerOf(context);
     final baseStyle = Theme.of(context).textTheme.bodyMedium;
@@ -398,7 +408,7 @@ class _PrototypeSiteCard extends StatelessWidget {
                 28 -
                 26 -
                 10 -
-                (card.isUnlocked ? 54 : 96),
+                (card.isBuilt ? 54 : 96),
           );
     return Semantics(
       container: true,
@@ -475,7 +485,7 @@ class _PrototypeSiteCard extends StatelessWidget {
                     left: 12,
                     // Step clear of the rig-slot pips; a long resource name
                     // plus the tag scales down instead of overflowing.
-                    right: card.isUnlocked ? 12 + _rigSlotPipsWidth + 8 : 12,
+                    right: card.isBuilt ? 12 + _rigSlotPipsWidth + 8 : 12,
                     top: 11,
                     child: Align(
                       alignment: Alignment.centerLeft,
@@ -529,7 +539,7 @@ class _PrototypeSiteCard extends StatelessWidget {
                       ),
                     ),
                   ),
-                  if (card.isUnlocked)
+                  if (card.isBuilt)
                     Positioned(
                       top: 14,
                       right: 12,
@@ -575,7 +585,7 @@ class _PrototypeSiteCard extends StatelessWidget {
                                 ),
                               ),
                               const SizedBox(height: 10),
-                              if (card.isUnlocked)
+                              if (card.isBuilt)
                                 _SiteProgress(card: card)
                               else
                                 const _AvailableSiteMetrics(),
@@ -601,7 +611,7 @@ class _PrototypeSiteCard extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(width: 10),
-                        if (card.isUnlocked)
+                        if (card.isBuilt)
                           SizedBox(
                             width: 54,
                             height: 60,
@@ -620,7 +630,13 @@ class _PrototypeSiteCard extends StatelessWidget {
                             child: Center(
                               child: OutlinedButton(
                                 key: Key('site-card-${card.id.name}-unlock'),
-                                onPressed: card.canUnlock ? onUnlock : null,
+                                onPressed: card.canStep
+                                    ? _stepAction(
+                                        card,
+                                        onSurvey: onSurvey,
+                                        onBuild: onBuild,
+                                      )
+                                    : null,
                                 style: OutlinedButton.styleFrom(
                                   foregroundColor: MiningTheme.warning,
                                   padding: const EdgeInsets.fromLTRB(
@@ -649,7 +665,7 @@ class _PrototypeSiteCard extends StatelessWidget {
                                         height: 18,
                                       ),
                                       const SizedBox(width: 7),
-                                      Text(formatMiningCash(card.unlockCost)),
+                                      Text(formatMiningCash(card.stepCost)),
                                     ],
                                   ),
                                 ),
@@ -774,16 +790,13 @@ class _LockedSite extends StatelessWidget {
   final MiningSiteCardView card;
 
   /// The prerequisite-site gate copy when a previous site (not Surveying or
-  /// cash) is the active unlock blocker. The LV and cash rows already convey
+  /// cash) is the active step blocker. The LV and cash rows already convey
   /// the Surveying and cash requirements; this restores the prerequisite-site
   /// feedback that the landscape `_SiteCard` surfaces via
-  /// `unlockDisabledReason`.
+  /// `stepBlockedReason`.
   String? get _prerequisiteGate {
-    final reason = card.unlockDisabledReason;
-    if (reason != null && reason.startsWith('Unlock ')) {
-      return reason;
-    }
-    return null;
+    if (card.waitsForSite == null) return null;
+    return card.stepBlockedReason;
   }
 
   @override
@@ -881,7 +894,7 @@ class _LockedSite extends StatelessWidget {
                           ),
                           const SizedBox(width: 8),
                           Text(
-                            formatMiningCash(card.unlockCost),
+                            formatMiningCash(card.stepCost),
                             style: const TextStyle(
                               color: MiningTheme.gate,
                               fontSize: 13,
@@ -1268,7 +1281,7 @@ String _siteCardSemantics(MiningSiteCardView card) {
       '${timeToFull == null ? '' : ', full in ${formatMiningDuration(timeToFull)}'}'
       '${warning.isEmpty ? '' : ', ${warning.toLowerCase()}'}'
       '${_siteDepthSemantics(card)}'
-      '${card.isUnlocked ? ', ${card.deployedRigs.length} of ${MiningContentRegistry.maxDeployedRigsPerSite} rigs deployed' : ''}'
+      '${card.isBuilt ? ', ${card.deployedRigs.length} of ${MiningContentRegistry.maxDeployedRigsPerSite} rigs deployed' : ''}'
       '${card.isCommissioned ? ', commissioned' : ''}';
 }
 
@@ -1346,12 +1359,14 @@ class _SiteCard extends StatelessWidget {
   const _SiteCard({
     required this.card,
     required this.onEnter,
-    required this.onUnlock,
+    required this.onSurvey,
+    required this.onBuild,
   });
 
   final MiningSiteCardView card;
   final VoidCallback onEnter;
-  final VoidCallback onUnlock;
+  final VoidCallback onSurvey;
+  final VoidCallback onBuild;
 
   @override
   Widget build(BuildContext context) {
@@ -1361,13 +1376,13 @@ class _SiteCard extends StatelessWidget {
     final warningBaseStyle = Theme.of(context).textTheme.bodyMedium;
     final artBaseHeight = MediaQuery.sizeOf(context).height < 500
         ? 148.0
-        : card.isUnlocked
+        : card.isBuilt
         ? 196.0
         : 128.0;
     final silhouette =
         MiningContentRegistry.resourceSilhouettes[card.definition.resource];
-    final status = !card.isUnlocked
-        ? card.unlockDisabledReason ??
+    final status = !card.isBuilt
+        ? card.stepBlockedReason ??
               (card.requiredSite == null
                   ? 'Surveying ${card.requiredSurveyingLevel} required'
                   : 'Previous site required')
@@ -1443,7 +1458,7 @@ class _SiteCard extends StatelessWidget {
                 right: 10,
                 child: _StateChip(label: stateLabel, state: card.state),
               ),
-              if (card.isUnlocked)
+              if (card.isBuilt)
                 Positioned(
                   top: 12,
                   left: 12,
@@ -1464,7 +1479,7 @@ class _SiteCard extends StatelessWidget {
                 ),
               Positioned(
                 left: 12,
-                right: card.isUnlocked ? 74 : 12,
+                right: card.isBuilt ? 74 : 12,
                 bottom: 58 + warningReserve + depthReserve,
                 child: Row(
                   children: [
@@ -1520,7 +1535,7 @@ class _SiteCard extends StatelessWidget {
                   ],
                 ),
               ),
-              if (card.isUnlocked)
+              if (card.isBuilt)
                 Positioned(
                   right: 10,
                   bottom: 54 + warningReserve + depthReserve,
@@ -1576,7 +1591,7 @@ class _SiteCard extends StatelessWidget {
                     SizedBox(
                       width: 132,
                       height: 48,
-                      child: card.isUnlocked
+                      child: card.isBuilt
                           ? OutlinedButton(
                               key: Key('site-card-${card.id.name}-enter'),
                               onPressed: card.canEnter && !card.isBusy
@@ -1597,7 +1612,13 @@ class _SiteCard extends StatelessWidget {
                             )
                           : OutlinedButton(
                               key: Key('site-card-${card.id.name}-unlock'),
-                              onPressed: card.canUnlock ? onUnlock : null,
+                              onPressed: card.canStep
+                                  ? _stepAction(
+                                      card,
+                                      onSurvey: onSurvey,
+                                      onBuild: onBuild,
+                                    )
+                                  : null,
                               style: OutlinedButton.styleFrom(
                                 minimumSize: const Size(48, 48),
                                 foregroundColor: MiningTheme.warning,
@@ -1612,7 +1633,7 @@ class _SiteCard extends StatelessWidget {
                               child: FittedBox(
                                 fit: BoxFit.scaleDown,
                                 child: Text(
-                                  'UNLOCK · ${formatMiningCash(card.unlockCost)}',
+                                  'UNLOCK · ${formatMiningCash(card.stepCost)}',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                 ),
@@ -1642,6 +1663,16 @@ class _SiteCard extends StatelessWidget {
     }
   }
 }
+
+VoidCallback? _stepAction(
+  MiningSiteCardView card, {
+  required VoidCallback onSurvey,
+  required VoidCallback onBuild,
+}) => switch (card.stage) {
+  MiningSiteStage.prospect => onSurvey,
+  MiningSiteStage.surveyed => onBuild,
+  MiningSiteStage.built => null,
+};
 
 class _StateChip extends StatelessWidget {
   const _StateChip({required this.label, required this.state});

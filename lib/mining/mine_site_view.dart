@@ -133,7 +133,7 @@ class MineSiteView {
     required this.siteId,
     required this.planetId,
     required this.definition,
-    required this.isUnlocked,
+    required this.isBuilt,
     required this.layout,
     required this.deposits,
     required this.rigs,
@@ -172,7 +172,7 @@ class MineSiteView {
   final MiningSiteId siteId;
   final MiningPlanetId planetId;
   final MiningSiteDefinition definition;
-  final bool isUnlocked;
+  final bool isBuilt;
   final SiteMiningLayout layout;
   final List<MineSiteDepositView> deposits;
   final List<MineSiteRigView> rigs;
@@ -282,7 +282,7 @@ class MineSiteView {
 
   /// Band-progress copy for a locked deposit or perimeter cell.
   String bandLockMessage(MiningBand band) =>
-      isUnlocked ? layout.bandLockMessage(band) : 'Unlock this site first.';
+      isBuilt ? layout.bandLockMessage(band) : 'Unlock this site first.';
 
   MineSiteRigView? rigAt(MiningGridCell cell) {
     for (final rig in rigs) {
@@ -323,7 +323,7 @@ class MineSiteView {
     if (isBusy) {
       return const MineSiteMoveOutcome.blocked('Finishing previous action…');
     }
-    if (!isUnlocked) {
+    if (!isBuilt) {
       return const MineSiteMoveOutcome.blocked('Unlock this site first.');
     }
     if (!isActivePlanet) {
@@ -392,7 +392,7 @@ class MineSiteView {
     if (isBusy) {
       return const MineSiteGridTapOutcome.blocked('Finishing previous action…');
     }
-    if (!isUnlocked) {
+    if (!isBuilt) {
       return const MineSiteGridTapOutcome.blocked('Unlock this site first.');
     }
 
@@ -581,7 +581,7 @@ class MineSiteView {
     ]);
 
     final canDeployAnywhere =
-        !isBusy && progress.unlocked && active && selectedRig != null;
+        !isBusy && progress.isBuilt && active && selectedRig != null;
     final candidateCells = canDeployAnywhere
         ? <MiningGridCell>{
             for (final deposit in definition.deposits)
@@ -686,13 +686,13 @@ class MineSiteView {
       siteId: siteId,
       planetId: planetId,
       definition: definition,
-      isUnlocked: progress.unlocked,
+      isBuilt: progress.isBuilt,
       layout: layout,
       deposits: deposits,
       rigs: rigViews,
       deployableCells: deployableCells,
       upgradeableCells: upgradeableCells,
-      movesAvailable: !isBusy && progress.unlocked && active,
+      movesAvailable: !isBusy && progress.isBuilt && active,
       moveTargets: moveTargets,
       evaluateMove: evaluateMove,
       evaluateMerge: evaluateMerge,

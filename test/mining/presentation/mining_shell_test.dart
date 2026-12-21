@@ -180,7 +180,7 @@ MiningSave unlimitedLandingState(DateTime now, {double cargo = 0}) {
       ...base.sites,
       MiningSiteId.landingBasin: base.sites[MiningSiteId.landingBasin]!
           .copyWith(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             storedAmount: cargo,
             rigPlacements: [
               MiningRigPlacement(tier: RigTier.t1, cell: landingRigCell),
@@ -216,7 +216,7 @@ MiningSave mixedKeepSellStockpileState(DateTime now) {
   final base = deployedLandingState(now, cargo: 510);
   final sites = <MiningSiteId, SiteProgress>{...base.sites};
   for (final id in const [MiningSiteId.frozenBasin, MiningSiteId.ochreBasin]) {
-    sites[id] = sites[id]!.copyWith(unlocked: true);
+    sites[id] = sites[id]!.copyWith(stage: MiningSiteStage.built);
   }
   return base.copyWith(
     unlockedPlanetIds: const {
@@ -306,7 +306,7 @@ MiningSave idleBelowMotherlodeState(
     sites: {
       ...base.sites,
       MiningSiteId.landingBasin: landing.copyWith(
-        unlocked: true,
+        stage: MiningSiteStage.built,
         mines: mines,
         rigPlacements: rigs,
       ),
@@ -345,7 +345,7 @@ MiningSave deployedFrozenBasinState(
     sites: {
       ...base.sites,
       MiningSiteId.frozenBasin: base.sites[MiningSiteId.frozenBasin]!.copyWith(
-        unlocked: true,
+        stage: MiningSiteStage.built,
         commissioned: true,
         mines: openMotherlodeHistory(_historySite),
         storedAmount: cargo,
@@ -399,7 +399,7 @@ MiningSave deployedCarbonRidgeState(DateTime now) {
     sites: {
       ...base.sites,
       MiningSiteId.carbonRidge: base.sites[MiningSiteId.carbonRidge]!.copyWith(
-        unlocked: true,
+        stage: MiningSiteStage.built,
         commissioned: true,
         mines: openMotherlodeHistory(_historySite),
         rigPlacements: [
@@ -426,7 +426,7 @@ MiningSave multiProducerState(DateTime now) {
             ],
           ),
       MiningSiteId.frozenBasin: base.sites[MiningSiteId.frozenBasin]!.copyWith(
-        unlocked: true,
+        stage: MiningSiteStage.built,
         commissioned: true,
         mines: openMotherlodeHistory(_historySite),
         storedAmount: 600,
@@ -733,7 +733,7 @@ void main() {
           ...base.sites,
           MiningSiteId.frozenBasin: base.sites[MiningSiteId.frozenBasin]!
               .copyWith(
-                unlocked: true,
+                stage: MiningSiteStage.built,
                 commissioned: true,
                 mines: openMotherlodeHistory(_historySite),
                 storedAmount: 600,
@@ -1095,7 +1095,7 @@ void main() {
               .planet(MiningPlanetId.homeworld)
               .sites) {
         sites[site.id] = sites[site.id]!.copyWith(
-          unlocked: true,
+          stage: MiningSiteStage.built,
           commissioned: true,
           mines: openMotherlodeHistory(_historySite),
         );
@@ -1298,7 +1298,7 @@ void main() {
       final repository = CountingMiningSaveRepository();
       final sites = <MiningSiteId, SiteProgress>{...initial.sites};
       sites[MiningSiteId.frozenBasin] = sites[MiningSiteId.frozenBasin]!
-          .copyWith(unlocked: true);
+          .copyWith(stage: MiningSiteStage.built);
       final lunarDock = <DockBayId, RigTier?>{
         ...initial.docks[MiningPlanetId.lunarFrontier]!,
         DockBayId.b1: RigTier.t1,
@@ -1353,7 +1353,7 @@ void main() {
             .planet(MiningPlanetId.homeworld)
             .sites) {
       sites[site.id] = sites[site.id]!.copyWith(
-        unlocked: true,
+        stage: MiningSiteStage.built,
         commissioned: true,
         mines: openMotherlodeHistory(_historySite),
       );
@@ -1411,7 +1411,7 @@ void main() {
             ...initial.sites,
             MiningSiteId.landingBasin: initial.sites[MiningSiteId.landingBasin]!
                 .copyWith(
-                  unlocked: true,
+                  stage: MiningSiteStage.built,
                   mines: openMotherlodeHistory(_historySite),
                 ),
           },
@@ -1475,7 +1475,7 @@ void main() {
               MiningSiteId.landingBasin: initial
                   .sites[MiningSiteId.landingBasin]!
                   .copyWith(
-                    unlocked: true,
+                    stage: MiningSiteStage.built,
                     mines: openMotherlodeHistory(_historySite),
                   ),
             },
@@ -1575,7 +1575,7 @@ void main() {
               MiningSiteId.landingBasin: initial
                   .sites[MiningSiteId.landingBasin]!
                   .copyWith(
-                    unlocked: true,
+                    stage: MiningSiteStage.built,
                     mines: openMotherlodeHistory(_historySite),
                   ),
             },
@@ -2181,7 +2181,7 @@ void main() {
           ...base.sites,
           MiningSiteId.carbonRidge: base.sites[MiningSiteId.carbonRidge]!
               .copyWith(
-                unlocked: true,
+                stage: MiningSiteStage.built,
                 commissioned: true,
                 mines: openMotherlodeHistory(_historySite),
                 rigPlacements: [
@@ -2539,7 +2539,7 @@ void main() {
         sites: {
           ...initial.sites,
           MiningSiteId.carbonRidge: initial.sites[MiningSiteId.carbonRidge]!
-              .copyWith(unlocked: true),
+              .copyWith(stage: MiningSiteStage.built),
         },
       ),
     );
@@ -2580,7 +2580,7 @@ void main() {
           sites: {
             ...initial.sites,
             MiningSiteId.carbonRidge: initial.sites[MiningSiteId.carbonRidge]!
-                .copyWith(unlocked: true),
+                .copyWith(stage: MiningSiteStage.built),
           },
         ),
       );
@@ -2638,7 +2638,7 @@ void main() {
           sites: {
             ...initial.sites,
             MiningSiteId.carbonRidge: initial.sites[MiningSiteId.carbonRidge]!
-                .copyWith(unlocked: true),
+                .copyWith(stage: MiningSiteStage.built),
           },
         ),
       );
@@ -2750,7 +2750,7 @@ void main() {
     var state = handles.controller.state;
     final content = MiningContentRegistry.stellarMining();
     final landing = state.sites[MiningSiteId.landingBasin]!;
-    expect(landing.unlocked, isTrue);
+    expect(landing.isBuilt, isTrue);
     expect(landing.commissioned, isFalse);
     expect(landing.rigPlacements, isEmpty);
 
@@ -4393,9 +4393,7 @@ void main() {
     });
   });
 
-  testWidgets('Site Deck unlocks an eligible site through the controller', (
-    tester,
-  ) async {
+  testWidgets('Site Deck surveys then builds an eligible site', (tester) async {
     final initial = MiningSave.initial(nowUtc: _start);
     final repository = CountingMiningSaveRepository();
     await repository.save(
@@ -4404,7 +4402,7 @@ void main() {
         sites: {
           ...initial.sites,
           MiningSiteId.landingBasin: initial.sites[MiningSiteId.landingBasin]!
-              .copyWith(unlocked: true),
+              .copyWith(stage: MiningSiteStage.built),
         },
       ),
     );
@@ -4422,7 +4420,21 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
 
     final controller = shellHandles(tester).controller;
-    expect(controller.state.sites[MiningSiteId.carbonRidge]!.unlocked, isTrue);
+    expect(
+      controller.state.sites[MiningSiteId.carbonRidge]!.stage,
+      MiningSiteStage.surveyed,
+    );
+    expect(controller.state.sites[MiningSiteId.carbonRidge]!.isBuilt, isFalse);
+    expect(controller.state.cash, 260);
+
+    await tester.tap(find.byKey(const Key('site-card-carbonRidge-unlock')));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(
+      controller.state.sites[MiningSiteId.carbonRidge]!.stage,
+      MiningSiteStage.built,
+    );
+    expect(controller.state.sites[MiningSiteId.carbonRidge]!.isBuilt, isTrue);
     expect(controller.state.cash, 50);
   });
 
@@ -4601,7 +4613,7 @@ void main() {
           ...initial.sites,
           MiningSiteId.carbonRidge: initial.sites[MiningSiteId.carbonRidge]!
               .copyWith(
-                unlocked: true,
+                stage: MiningSiteStage.built,
                 commissioned: true,
                 mines: openMotherlodeHistory(_historySite),
               ),
@@ -5528,7 +5540,13 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('offline-return-sheet')), findsNothing);
-      expect(find.text('Finishing previous action…'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: _resultPanel,
+          matching: find.text('Finishing previous action…'),
+        ),
+        findsOneWidget,
+      );
       expect(find.text('Sold 85 cash.'), findsNothing);
 
       repository.allowSave.complete();
@@ -6029,7 +6047,7 @@ void main() {
             MiningSiteId.titaniumHighlands: initial
                 .sites[MiningSiteId.titaniumHighlands]!
                 .copyWith(
-                  unlocked: true,
+                  stage: MiningSiteStage.built,
                   commissioned: true,
                   mines: openMotherlodeHistory(_historySite),
                 ),
@@ -6980,18 +6998,18 @@ void main() {
       tester,
     ) async {
       final repository = CountingMiningSaveRepository();
-      await repository.save(deployedLandingState(_start).copyWith(cash: 220));
+      await repository.save(deployedLandingState(_start).copyWith(cash: 20));
       final clock = TestClock(_start);
       await pumpShell(tester, repository: repository, clock: clock);
 
       expect(
-        _inGoalStrip(find.text('Unlock it on its site card.')),
+        _inGoalStrip(find.text('Survey it on its site card.')),
         findsOneWidget,
       );
 
       // The pocket produces 0.125/s and dries at 60 s (600 HP at 10 per
-      // second): 7.5 gold is worth 30 cash, and 220 + 30 covers the 250
-      // Carbon Ridge unlock.
+      // second): 7.5 gold is worth 30 cash, and 20 + 30 covers the 40
+      // Carbon Ridge survey.
       await pumpMiningTick(tester, clock, elapsed: const Duration(seconds: 60));
       expect(
         _inGoalStrip(find.text('Sell cargo to afford it.')),
@@ -7001,30 +7019,30 @@ void main() {
       await tester.tap(find.byKey(const Key('site-deck-sell')));
       await tester.pump(const Duration(milliseconds: 300));
       expect(
-        _inGoalStrip(find.text('Ready: unlock it on its site card.')),
+        _inGoalStrip(find.text('Ready: survey it on its site card.')),
         findsOneWidget,
       );
-      expect(shellHandles(tester).controller.state.cash, 250);
+      expect(shellHandles(tester).controller.state.cash, 50);
     });
 
     testWidgets('kept cargo does not count toward sell-would-afford', (
       tester,
     ) async {
       final repository = CountingMiningSaveRepository();
-      final base = deployedLandingState(_start).copyWith(cash: 220);
+      final base = deployedLandingState(_start).copyWith(cash: 20);
       await repository.save(
         base.copyWith(keep: {...base.keep, ResourceType.gold: 7}),
       );
       final clock = TestClock(_start);
       await pumpShell(tester, repository: repository, clock: clock);
 
-      // 60 s produces 7.5 Gold (30 cash), which with 220 cash would cover the
-      // 250 Carbon Ridge unlock. Keeping 7 Gold sells only 0.5 Gold (2 cash),
+      // 60 s produces 7.5 Gold (30 cash), which with 20 cash would cover the
+      // 40 Carbon Ridge survey. Keeping 7 Gold sells only 0.5 Gold (2 cash),
       // so the kept-adjusted sale value cannot afford it.
       await pumpMiningTick(tester, clock, elapsed: const Duration(seconds: 60));
       expect(_inGoalStrip(find.text('Sell cargo to afford it.')), findsNothing);
       expect(
-        _inGoalStrip(find.text('Unlock it on its site card.')),
+        _inGoalStrip(find.text('Survey it on its site card.')),
         findsOneWidget,
       );
     });
@@ -7153,7 +7171,7 @@ void main() {
               MiningSiteId.landingBasin: initial
                   .sites[MiningSiteId.landingBasin]!
                   .copyWith(
-                    unlocked: true,
+                    stage: MiningSiteStage.built,
                     mines: openMotherlodeHistory(_historySite),
                   ),
             },
