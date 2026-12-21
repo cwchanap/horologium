@@ -189,6 +189,63 @@ void main() {
     expect(titanium.stepBlockedReason, 'Requires Surveying 4.');
   });
 
+  test('a surveyed card is gated only by busy and cash', () {
+    MiningSiteCardView surveyedCard({
+      required int cash,
+      required bool isBusy,
+      MiningSiteId siteId = MiningSiteId.carbonRidge,
+    }) => SiteDeckView.from(
+      state: stateWith(
+        sites: {siteId: progress(stage: MiningSiteStage.surveyed)},
+      ).copyWith(cash: cash),
+      content: content,
+      isBusy: isBusy,
+    ).cards[siteId]!;
+
+    final busy = surveyedCard(cash: 1000, isBusy: true);
+    expect(busy.waitsForSite, isNull);
+    expect(busy.waitsForSurveyingLevel, isNull);
+    expect(busy.stepBlockedReason, 'Finishing previous action…');
+    expect(busy.canStep, isFalse);
+
+    final short = surveyedCard(cash: 209, isBusy: false);
+    expect(short.waitsForSite, isNull);
+    expect(short.waitsForSurveyingLevel, isNull);
+    expect(short.stepBlockedReason, 'Need 210 cash.');
+    expect(short.canStep, isFalse);
+  });
+
+  test('a surveyed Titanium Highlands ignores its Surveying requirement', () {
+    final card = SiteDeckView.from(
+      state:
+          stateWith(
+            unlockedPlanetIds: {
+              MiningPlanetId.homeworld,
+              MiningPlanetId.lunarFrontier,
+            },
+            activePlanetId: MiningPlanetId.lunarFrontier,
+            sites: {
+              MiningSiteId.frozenBasin: progress(stage: MiningSiteStage.built),
+              MiningSiteId.titaniumHighlands: progress(
+                stage: MiningSiteStage.surveyed,
+              ),
+            },
+          ).copyWith(
+            technology: const TechnologyLevels(surveying: 3),
+            cash: 500000,
+          ),
+      content: content,
+      isBusy: false,
+    ).cards[MiningSiteId.titaniumHighlands]!;
+
+    expect(card.stage, MiningSiteStage.surveyed);
+    expect(card.stepCost, 210000);
+    expect(card.waitsForSite, isNull);
+    expect(card.waitsForSurveyingLevel, isNull);
+    expect(card.stepBlockedReason, isNull);
+    expect(card.canStep, isTrue);
+  });
+
   test('shows the busy reason only on non-built cards', () {
     final view = SiteDeckView.from(
       state: stateWith(),

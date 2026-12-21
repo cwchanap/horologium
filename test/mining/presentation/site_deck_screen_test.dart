@@ -1252,6 +1252,52 @@ void main() {
     expect(built, <MiningSiteId>[MiningSiteId.carbonRidge]);
   });
 
+  testWidgets(
+    'a surveyed Titanium Highlands builds at Surveying 3 with enough cash',
+    (tester) async {
+      final state = _stateWith(
+        cash: 500_000,
+        technology: const TechnologyLevels(surveying: 3),
+        unlockedPlanetIds: const {
+          MiningPlanetId.homeworld,
+          MiningPlanetId.lunarFrontier,
+        },
+        activePlanetId: MiningPlanetId.lunarFrontier,
+        sites: {
+          MiningSiteId.frozenBasin: _progress(stage: MiningSiteStage.built),
+          MiningSiteId.titaniumHighlands: _progress(
+            stage: MiningSiteStage.surveyed,
+          ),
+        },
+      );
+      final built = <MiningSiteId>[];
+      await _pumpDeck(tester, view: _deckView(state), onBuildSite: built.add);
+
+      final card = find.byKey(const Key('site-card-titaniumHighlands'));
+      final button = find.byKey(
+        const Key('site-card-titaniumHighlands-unlock'),
+      );
+      expect(card, findsOneWidget);
+      expect(button, findsOneWidget);
+      await tester.ensureVisible(button);
+      await tester.pump();
+      expect(
+        find.descendant(of: card, matching: find.text('Requires Surveying 4.')),
+        findsNothing,
+      );
+      expect(tester.widget<OutlinedButton>(button).onPressed, isNotNull);
+      expect(
+        find.descendant(of: card, matching: find.text('210,000')),
+        findsOneWidget,
+      );
+
+      await tester.tap(button);
+      await tester.pump();
+
+      expect(built, <MiningSiteId>[MiningSiteId.titaniumHighlands]);
+    },
+  );
+
   testWidgets('keeps interactive targets accessible', (tester) async {
     final initial = MiningSave.initial(nowUtc: _start);
     final state = initial.copyWith(

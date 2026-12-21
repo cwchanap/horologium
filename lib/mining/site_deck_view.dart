@@ -379,14 +379,17 @@ class SiteDeckView {
         MiningSiteStage.built => 0,
       };
       final requiredSite = definition.requiredSite;
+      // Build is cash-only: only a prospect is gated by its previous site and
+      // Surveying. A surveyed card waits for busy and then cash.
+      final isProspect = stage == MiningSiteStage.prospect;
       final waitsForSite =
-          !isBuilt &&
+          isProspect &&
               requiredSite != null &&
               !state.sites[requiredSite]!.isBuilt
           ? requiredSite
           : null;
       final waitsForSurveyingLevel =
-          !isBuilt &&
+          isProspect &&
               waitsForSite == null &&
               state.technology.surveying < definition.requiredSurveyingLevel
           ? definition.requiredSurveyingLevel
