@@ -1174,7 +1174,7 @@ void main() {
           carbonCell,
         );
         expect(deploy.isSuccess, isFalse);
-        expect(deploy.message, 'Unlock this site first.');
+        expect(deploy.message, 'Build this site first.');
       },
     );
 
@@ -1658,7 +1658,7 @@ void main() {
           MiningSiteId.carbonRidge,
           n1Cell,
         )).message,
-        'Unlock this site first.',
+        'Build this site first.',
       );
     });
 
@@ -4789,7 +4789,7 @@ void main() {
         MiningSiteId.graniteCrater,
         n1Cell,
         n2Cell,
-        'Unlock this site first.',
+        'Build this site first.',
       );
 
       expect(controller.state.lastAccruedAtUtc, before.lastAccruedAtUtc);
@@ -5589,7 +5589,7 @@ void main() {
         MiningSiteId.graniteCrater,
         pocket,
         secondPocket,
-        'Unlock this site first.',
+        'Build this site first.',
       );
       await expectRejected(
         MiningSiteId.landingBasin,

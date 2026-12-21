@@ -3028,6 +3028,71 @@ void main() {
       },
     );
 
+    testWidgets(
+      '360dp at 1.1 and 1.6 text scales keep the Io build price unellipsized',
+      (tester) async {
+        for (final textScale in const [1.1, 1.6]) {
+          final state = _stateWith(
+            cash: 200000000,
+            technology: const TechnologyLevels(surveying: 5),
+            unlockedPlanetIds: MiningPlanetId.values.toSet(),
+            activePlanetId: MiningPlanetId.ioFrontier,
+            sites: {
+              MiningSiteId.sulfurFlats: _progress(stage: MiningSiteStage.built),
+              MiningSiteId.cinnabarVents: _progress(
+                stage: MiningSiteStage.built,
+              ),
+              MiningSiteId.osmiumCaldera: _progress(
+                stage: MiningSiteStage.surveyed,
+              ),
+            },
+          ).copyWith(relaunchCount: 1);
+          await _pumpDeck(
+            tester,
+            view: _deckView(state),
+            size: const Size(360, 640),
+            textScale: textScale,
+          );
+          await reveal(tester, MiningSiteId.osmiumCaldera, landscape: false);
+          expect(tester.takeException(), isNull, reason: '$textScale');
+
+          final card = find.byKey(const Key('site-card-osmiumCaldera'));
+          final yieldChip = find.byKey(
+            const Key('site-card-osmiumCaldera-yield'),
+          );
+          final saleChip = find.byKey(
+            const Key('site-card-osmiumCaldera-sale'),
+          );
+          final pill = find.byKey(const Key('site-card-osmiumCaldera-build'));
+          final priceText = find.descendant(
+            of: pill,
+            matching: find.text('115.00M'),
+          );
+          expect(priceText, findsOneWidget, reason: '$textScale');
+          expect(
+            tester.renderObject<RenderParagraph>(priceText).didExceedMaxLines,
+            isFalse,
+            reason: 'the scaled build price must not ellipsize at $textScale',
+          );
+          final cardRect = tester.getRect(card);
+          for (final finder in [yieldChip, saleChip, pill]) {
+            final rect = tester.getRect(finder);
+            expect(
+              cardRect.contains(rect.topLeft),
+              isTrue,
+              reason: '$finder inside $cardRect at $textScale',
+            );
+            expect(
+              cardRect.contains(rect.bottomRight - const Offset(.01, .01)),
+              isTrue,
+              reason: '$finder inside $cardRect at $textScale',
+            );
+          }
+          expect(tester.takeException(), isNull, reason: '$textScale');
+        }
+      },
+    );
+
     testWidgets('360dp at 2.0 text scale reflows chips and keeps the pill', (
       tester,
     ) async {

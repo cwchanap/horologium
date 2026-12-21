@@ -282,7 +282,7 @@ class MineSiteView {
 
   /// Band-progress copy for a locked deposit or perimeter cell.
   String bandLockMessage(MiningBand band) =>
-      isBuilt ? layout.bandLockMessage(band) : 'Unlock this site first.';
+      isBuilt ? layout.bandLockMessage(band) : 'Build this site first.';
 
   MineSiteRigView? rigAt(MiningGridCell cell) {
     for (final rig in rigs) {
@@ -324,7 +324,7 @@ class MineSiteView {
       return const MineSiteMoveOutcome.blocked('Finishing previous action…');
     }
     if (!isBuilt) {
-      return const MineSiteMoveOutcome.blocked('Unlock this site first.');
+      return const MineSiteMoveOutcome.blocked('Build this site first.');
     }
     if (!isActivePlanet) {
       return const MineSiteMoveOutcome.blocked('Travel to this planet first.');
@@ -393,7 +393,7 @@ class MineSiteView {
       return const MineSiteGridTapOutcome.blocked('Finishing previous action…');
     }
     if (!isBuilt) {
-      return const MineSiteGridTapOutcome.blocked('Unlock this site first.');
+      return const MineSiteGridTapOutcome.blocked('Build this site first.');
     }
 
     final containing = definition.deposits
