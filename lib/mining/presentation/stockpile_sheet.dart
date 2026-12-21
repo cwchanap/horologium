@@ -19,6 +19,20 @@ const _headerStyle = TextStyle(
   color: Colors.white54,
 );
 
+const _heldStyle = TextStyle(
+  fontFamily: 'IBM Plex Mono',
+  color: Colors.white70,
+  fontSize: 12,
+  fontWeight: FontWeight.w700,
+);
+
+const _keepPillStyle = TextStyle(
+  fontFamily: 'IBM Plex Mono',
+  color: MiningTheme.accent,
+  fontSize: 11,
+  fontWeight: FontWeight.w700,
+);
+
 final int _maxKeep = kIsWeb
     ? 0x1fffffffffffff
     : int.parse('9223372036854775807');
@@ -73,6 +87,19 @@ class _StockpileSheetState extends State<StockpileSheet> {
   Widget _sellCard() {
     final sale = widget.view.sale;
     final kept = sale.kept.entries.toList(growable: false);
+    const icon = Icon(
+      Icons.inventory_2_outlined,
+      color: MiningTheme.accent,
+      size: 22,
+      semanticLabel: 'Keep',
+    );
+    final tiles = SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [for (final entry in kept) _keptTile(entry.key, entry.value)],
+      ),
+    );
+    final pill = _sellPill(sale);
     return Container(
       key: const Key('stockpile-sell-card'),
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
@@ -81,34 +108,89 @@ class _StockpileSheetState extends State<StockpileSheet> {
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: MiningTheme.accent.withAlpha(72)),
       ),
-      child: Row(
-        children: [
-          const Icon(
-            Icons.inventory_2_outlined,
-            color: MiningTheme.accent,
-            size: 22,
-            semanticLabel: 'Keep',
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: kept.isEmpty
-                ? const SizedBox.shrink()
-                : SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        for (final entry in kept)
-                          _keptTile(entry.key, entry.value),
-                      ],
-                    ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final inlineWidth =
+              22 +
+              6 +
+              (kept.isEmpty ? 0 : 44) +
+              6 +
+              _sellPillWidth(context, sale);
+          if (constraints.maxWidth >= inlineWidth) {
+            return Row(
+              children: [
+                icon,
+                const SizedBox(width: 6),
+                Expanded(child: kept.isEmpty ? const SizedBox.shrink() : tiles),
+                const SizedBox(width: 6),
+                pill,
+              ],
+            );
+          }
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  icon,
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Align(alignment: Alignment.centerRight, child: pill),
                   ),
-          ),
-          const SizedBox(width: 6),
-          _sellPill(sale),
-        ],
+                ],
+              ),
+              if (kept.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                SizedBox(height: 44, child: tiles),
+              ],
+            ],
+          );
+        },
       ),
     );
   }
+
+  double _sellPillWidth(BuildContext context, MiningSaleAffordance sale) {
+    final textWidth = _textWidth(
+      context,
+      '+${formatMiningCash(sale.projectedValue)}',
+      _sellPillTextStyle(sale.canSell),
+    );
+    return math.max(44.0, textWidth + 16 + 5 + 24);
+  }
+
+  double _textWidth(BuildContext context, String text, TextStyle style) {
+    var effectiveStyle = DefaultTextStyle.of(context).style.merge(style);
+    if (MediaQuery.boldTextOf(context)) {
+      effectiveStyle = effectiveStyle.merge(
+        const TextStyle(fontWeight: FontWeight.bold),
+      );
+    }
+    effectiveStyle = effectiveStyle.merge(
+      TextStyle(
+        letterSpacing: MediaQuery.maybeLetterSpacingOverrideOf(context),
+        wordSpacing: MediaQuery.maybeWordSpacingOverrideOf(context),
+      ),
+    );
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: effectiveStyle),
+      maxLines: 1,
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout();
+    final width = painter.width;
+    painter.dispose();
+    return width;
+  }
+
+  TextStyle _sellPillTextStyle(bool canSell) => TextStyle(
+    fontFamily: 'Orbitron',
+    fontSize: 14,
+    fontWeight: FontWeight.w900,
+    color: canSell
+        ? const Color(0xFF04121A)
+        : const Color(0xFF04121A).withAlpha(120),
+  );
 
   Widget _keptTile(ResourceType resource, int units) {
     final name = MiningContentRegistry.resourceSilhouettes[resource]!.name;
@@ -167,34 +249,30 @@ class _StockpileSheetState extends State<StockpileSheet> {
                 borderRadius: BorderRadius.circular(22),
                 border: Border.all(color: MiningTheme.warning.withAlpha(200)),
               ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Image.asset(
-                    MiningVisuals.cashIcon,
-                    width: 16,
-                    height: 16,
-                    semanticLabel: 'Cash',
-                    errorBuilder: (_, _, _) => const Icon(
-                      Icons.monetization_on_rounded,
-                      size: 16,
-                      color: Color(0xFF04121A),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Image.asset(
+                      MiningVisuals.cashIcon,
+                      width: 16,
+                      height: 16,
                       semanticLabel: 'Cash',
+                      errorBuilder: (_, _, _) => const Icon(
+                        Icons.monetization_on_rounded,
+                        size: 16,
+                        color: Color(0xFF04121A),
+                        semanticLabel: 'Cash',
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 5),
-                  Text(
-                    '+${formatMiningCash(sale.projectedValue)}',
-                    style: TextStyle(
-                      fontFamily: 'Orbitron',
-                      fontSize: 14,
-                      fontWeight: FontWeight.w900,
-                      color: sale.canSell
-                          ? const Color(0xFF04121A)
-                          : const Color(0xFF04121A).withAlpha(120),
+                    const SizedBox(width: 5),
+                    Text(
+                      '+${formatMiningCash(sale.projectedValue)}',
+                      style: _sellPillTextStyle(sale.canSell),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -285,50 +363,7 @@ class _StockpileSheetState extends State<StockpileSheet> {
                               ],
                             ),
                             const SizedBox(height: 5),
-                            Row(
-                              children: [
-                                Text(
-                                  formatMiningCash(row.held),
-                                  key: Key(
-                                    'stockpile-held-${row.resource.name}',
-                                  ),
-                                  style: const TextStyle(
-                                    fontFamily: 'IBM Plex Mono',
-                                    color: Colors.white70,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(child: _bar(row)),
-                                const SizedBox(width: 8),
-                                Container(
-                                  key: Key(
-                                    'stockpile-keep-pill-${row.resource.name}',
-                                  ),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 3,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: MiningTheme.accent.withAlpha(22),
-                                    borderRadius: BorderRadius.circular(10),
-                                    border: Border.all(
-                                      color: MiningTheme.accent.withAlpha(110),
-                                    ),
-                                  ),
-                                  child: Text(
-                                    keepLabel,
-                                    style: const TextStyle(
-                                      fontFamily: 'IBM Plex Mono',
-                                      color: MiningTheme.accent,
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
+                            _heldBarKeep(row, keepLabel),
                           ],
                         ),
                       ),
@@ -343,6 +378,68 @@ class _StockpileSheetState extends State<StockpileSheet> {
       ),
     );
   }
+
+  Widget _heldBarKeep(StockpileRowView row, String keepLabel) {
+    final heldLabel = formatMiningCash(row.held);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final heldWidth = _textWidth(context, heldLabel, _heldStyle);
+        final keepWidth = _textWidth(context, keepLabel, _keepPillStyle) + 16;
+        const gap = 8.0;
+        const minimumBarWidth = 24.0;
+        final inlineWidth = heldWidth + gap + minimumBarWidth + gap + keepWidth;
+        if (constraints.maxWidth >= inlineWidth) {
+          return Row(
+            children: [
+              _heldText(row, heldLabel),
+              const SizedBox(width: gap),
+              Expanded(child: _bar(row)),
+              const SizedBox(width: gap),
+              _keepPill(row, keepLabel),
+            ],
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Align(
+              alignment: Alignment.centerLeft,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _heldText(row, heldLabel),
+                    const SizedBox(width: gap),
+                    _keepPill(row, keepLabel),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 5),
+            _bar(row),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _heldText(StockpileRowView row, String heldLabel) => Text(
+    heldLabel,
+    key: Key('stockpile-held-${row.resource.name}'),
+    style: _heldStyle,
+  );
+
+  Widget _keepPill(StockpileRowView row, String keepLabel) => Container(
+    key: Key('stockpile-keep-pill-${row.resource.name}'),
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+    decoration: BoxDecoration(
+      color: MiningTheme.accent.withAlpha(22),
+      borderRadius: BorderRadius.circular(10),
+      border: Border.all(color: MiningTheme.accent.withAlpha(110)),
+    ),
+    child: Text(keepLabel, style: _keepPillStyle),
+  );
 
   Widget _priceChip(StockpileRowView row) {
     final price = '+${formatMiningUnits(row.unitPrice, hpPrecision: true)}';
