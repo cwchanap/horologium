@@ -11,13 +11,13 @@ import '../support/mining_content_fixtures.dart';
 import '../support/mining_grid_fixtures.dart';
 
 SiteProgress progress({
-  bool unlocked = false,
+  MiningSiteStage stage = MiningSiteStage.prospect,
   bool commissioned = false,
   double storedAmount = 0,
   List<MiningRigPlacement> rigs = const [],
   List<MineProgress>? mines,
 }) => SiteProgress(
-  unlocked: unlocked,
+  stage: stage,
   commissioned: commissioned,
   storedAmount: storedAmount,
   rigPlacements: rigs,
@@ -57,13 +57,13 @@ void main() {
     final view = SiteDeckView.from(
       state: stateWith(
         sites: {
-          MiningSiteId.landingBasin: progress(unlocked: true),
+          MiningSiteId.landingBasin: progress(stage: MiningSiteStage.built),
           MiningSiteId.carbonRidge: progress(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             commissioned: true,
           ),
           MiningSiteId.graniteCrater: progress(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             commissioned: true,
             storedAmount: 3,
             rigs: [MiningRigPlacement(tier: RigTier.t1, cell: graniteCell)],
@@ -105,8 +105,127 @@ void main() {
 
     final card = view.cards[MiningSiteId.carbonRidge]!;
     expect(card.state, MiningSiteCardState.locked);
-    expect(card.isUnlocked, isFalse);
-    expect(card.unlockDisabledReason, 'Need 250 cash.');
+    expect(card.isBuilt, isFalse);
+    expect(card.stage, MiningSiteStage.prospect);
+    expect(card.stepCost, 40);
+    expect(card.canStep, isTrue);
+    expect(card.stepBlockedReason, isNull);
+  });
+
+  test('surfaces and builds site steps from the fresh save', () {
+    final card = SiteDeckView.from(
+      state: stateWith(),
+      content: content,
+      isBusy: false,
+    ).cards[MiningSiteId.carbonRidge]!;
+    expect(card.stage, MiningSiteStage.prospect);
+    expect(card.stepCost, 40);
+    expect(card.canStep, isTrue);
+    expect(card.stepBlockedReason, isNull);
+    expect(card.waitsForSite, isNull);
+    expect(card.waitsForSurveyingLevel, isNull);
+    expect(card.revealedYield, isNull);
+    expect(card.unitSaleValue, 3);
+  });
+
+  test('shows the prerequisite gate and its cost on Granite Crater', () {
+    final card = SiteDeckView.from(
+      state: stateWith(),
+      content: content,
+      isBusy: false,
+    ).cards[MiningSiteId.graniteCrater]!;
+    expect(card.stage, MiningSiteStage.prospect);
+    expect(card.stepCost, 100);
+    expect(card.waitsForSite, MiningSiteId.carbonRidge);
+    expect(card.waitsForSurveyingLevel, isNull);
+    expect(card.stepBlockedReason, 'Build Carbon Ridge first.');
+    expect(card.canStep, isFalse);
+  });
+
+  test('shows the build price and yield once Carbon Ridge is surveyed', () {
+    final card = SiteDeckView.from(
+      state: stateWith(
+        sites: {
+          MiningSiteId.carbonRidge: progress(stage: MiningSiteStage.surveyed),
+        },
+      ).copyWith(cash: 60),
+      content: content,
+      isBusy: false,
+    ).cards[MiningSiteId.carbonRidge]!;
+    expect(card.stage, MiningSiteStage.surveyed);
+    expect(card.isBuilt, isFalse);
+    expect(card.stepCost, 210);
+    expect(card.revealedYield, 0.75);
+    expect(card.waitsForSite, isNull);
+    expect(card.waitsForSurveyingLevel, isNull);
+    expect(card.stepBlockedReason, 'Need 210 cash.');
+    expect(card.canStep, isFalse);
+  });
+
+  test('shows the first failing gate on a fresh Lunar Frontier', () {
+    final view = SiteDeckView.from(
+      state: stateWith(
+        unlockedPlanetIds: {
+          MiningPlanetId.homeworld,
+          MiningPlanetId.lunarFrontier,
+        },
+        activePlanetId: MiningPlanetId.lunarFrontier,
+        sites: {
+          MiningSiteId.frozenBasin: progress(stage: MiningSiteStage.built),
+        },
+      ).copyWith(technology: const TechnologyLevels(surveying: 3), cash: 0),
+      content: content,
+      isBusy: false,
+    );
+
+    final helium = view.cards[MiningSiteId.heliumMare]!;
+    expect(helium.waitsForSite, MiningSiteId.titaniumHighlands);
+    expect(helium.waitsForSurveyingLevel, isNull);
+    expect(helium.stepBlockedReason, 'Build Titanium Highlands first.');
+
+    final titanium = view.cards[MiningSiteId.titaniumHighlands]!;
+    expect(titanium.waitsForSite, isNull);
+    expect(titanium.waitsForSurveyingLevel, 4);
+    expect(titanium.stepBlockedReason, 'Requires Surveying 4.');
+  });
+
+  test('shows the busy reason only on non-built cards', () {
+    final view = SiteDeckView.from(
+      state: stateWith(),
+      content: content,
+      isBusy: true,
+    );
+
+    for (final card in view.cards.values) {
+      if (card.isBuilt) {
+        expect(card.stepBlockedReason, isNull, reason: card.name);
+        expect(card.canStep, isFalse, reason: card.name);
+        expect(card.canEnter, isTrue, reason: card.name);
+      } else {
+        expect(card.canStep, isFalse, reason: card.name);
+        expect(card.stepBlockedReason, 'Finishing previous action…');
+      }
+    }
+  });
+
+  test('scales the unit sale value by the relaunch multiplier', () {
+    final card = SiteDeckView.from(
+      state: stateWith().copyWith(relaunchCount: 1),
+      content: content,
+      isBusy: false,
+    ).cards[MiningSiteId.carbonRidge]!;
+    expect(card.unitSaleValue, 4.5);
+  });
+
+  test('reports a short cash reason for a survey below its price', () {
+    final card = SiteDeckView.from(
+      state: stateWith().copyWith(cash: 20),
+      content: content,
+      isBusy: false,
+    ).cards[MiningSiteId.carbonRidge]!;
+    expect(card.stepCost, 40);
+    expect(card.stepBlockedReason, 'Need 40 cash.');
+    expect(card.canStep, isFalse);
   });
 
   test('keeps card and site outputs immutable and busy', () {
@@ -133,7 +252,7 @@ void main() {
         state: stateWith(
           sites: {
             MiningSiteId.landingBasin: progress(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
               storedAmount: 900,
               rigs: [MiningRigPlacement(tier: RigTier.t1, cell: landingCell)],
@@ -156,7 +275,7 @@ void main() {
         state: stateWith(
           sites: {
             MiningSiteId.landingBasin: progress(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
               storedAmount: 899,
               rigs: [MiningRigPlacement(tier: RigTier.t1, cell: landingCell)],
@@ -177,7 +296,7 @@ void main() {
         state: stateWith(
           sites: {
             MiningSiteId.landingBasin: progress(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
             ),
           },
@@ -225,7 +344,7 @@ void main() {
     test('is exact for a partially filled operational card', () {
       final card = landingBasin(
         progress(
-          unlocked: true,
+          stage: MiningSiteStage.built,
           commissioned: true,
           storedAmount: 45,
           rigs: rig,
@@ -241,7 +360,7 @@ void main() {
       expect(
         landingBasin(
           progress(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             commissioned: true,
             storedAmount: 900,
             rigs: rig,
@@ -250,7 +369,9 @@ void main() {
         isNull,
       );
       expect(
-        landingBasin(progress(unlocked: true, commissioned: true)).timeToFull,
+        landingBasin(
+          progress(stage: MiningSiteStage.built, commissioned: true),
+        ).timeToFull,
         isNull,
       );
       final view = SiteDeckView.from(
@@ -274,7 +395,7 @@ void main() {
 
     test('is null when no fill lands inside the 24h horizon', () {
       final card = landingBasin(
-        progress(unlocked: true, commissioned: true, rigs: rig),
+        progress(stage: MiningSiteStage.built, commissioned: true, rigs: rig),
         registry: eventMineContent,
       );
       expect(card.state, MiningSiteCardState.operational);
@@ -284,7 +405,9 @@ void main() {
 
     test('is null for a commissioned site with no rig', () {
       expect(
-        landingBasin(progress(unlocked: true, commissioned: true)).timeToFull,
+        landingBasin(
+          progress(stage: MiningSiteStage.built, commissioned: true),
+        ).timeToFull,
         isNull,
       );
     });
@@ -292,7 +415,7 @@ void main() {
     test('keeps an all-dry staffed card operational at zero rate', () {
       final state = saveFor(
         progress(
-          unlocked: true,
+          stage: MiningSiteStage.built,
           commissioned: true,
           storedAmount: 899,
           rigs: rig,
@@ -328,7 +451,7 @@ void main() {
     test('keeps an all-dry full card full and sellable', () {
       final state = saveFor(
         progress(
-          unlocked: true,
+          stage: MiningSiteStage.built,
           commissioned: true,
           storedAmount: 900,
           rigs: rig,
@@ -355,7 +478,7 @@ void main() {
     test('counts dry mines that have no rig and keeps sale', () {
       final state = saveFor(
         progress(
-          unlocked: true,
+          stage: MiningSiteStage.built,
           commissioned: true,
           storedAmount: 5,
           mines: dryMines(
@@ -383,7 +506,7 @@ void main() {
     test('caps the hourly projection at the 24h offline horizon', () {
       final state = saveFor(
         progress(
-          unlocked: true,
+          stage: MiningSiteStage.built,
           commissioned: true,
           storedAmount: 899,
           rigs: rig,
@@ -406,7 +529,7 @@ void main() {
     test('does not mutate the save while projecting', () {
       final state = saveFor(
         progress(
-          unlocked: true,
+          stage: MiningSiteStage.built,
           commissioned: true,
           storedAmount: 899,
           rigs: rig,
@@ -442,7 +565,7 @@ void main() {
     ).copyWith(lastAccruedAtUtc: anchor, unlockedPlanetIds: unlockedPlanets);
 
     SiteProgress producing(double storedAmount) => progress(
-      unlocked: true,
+      stage: MiningSiteStage.built,
       commissioned: true,
       storedAmount: storedAmount,
       rigs: t1,
@@ -513,24 +636,24 @@ void main() {
         // is the only projection and wins every time.
         final excludedCarbonRidge = [
           progress(
-            unlocked: false,
+            stage: MiningSiteStage.prospect,
             commissioned: true,
             storedAmount: 3000,
             rigs: t1,
           ), // locked site
           progress(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             commissioned: false,
             storedAmount: 3000,
             rigs: t1,
           ), // not commissioned
           progress(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             commissioned: true,
             storedAmount: 3000,
           ), // idle: no rigs
           progress(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             commissioned: true,
             storedAmount: 1350,
             rigs: t1,
@@ -572,13 +695,13 @@ void main() {
       final state = stateWith(
         sites: {
           MiningSiteId.landingBasin: progress(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             commissioned: true,
             storedAmount: 10,
             rigs: [MiningRigPlacement(tier: RigTier.t1, cell: landingCell)],
           ),
           MiningSiteId.carbonRidge: progress(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             commissioned: true,
             storedAmount: 5,
           ),
@@ -612,12 +735,12 @@ void main() {
       stateWith(
         sites: {
           MiningSiteId.landingBasin: progress(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             commissioned: true,
             storedAmount: gold,
           ),
           MiningSiteId.carbonRidge: progress(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             commissioned: true,
             storedAmount: coal,
           ),
@@ -746,12 +869,12 @@ void main() {
         state: stateWith(
           sites: {
             MiningSiteId.landingBasin: progress(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
               storedAmount: 10,
             ),
             MiningSiteId.carbonRidge: progress(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
               storedAmount: 5,
             ),
@@ -775,12 +898,12 @@ void main() {
         state: stateWith(
           sites: {
             MiningSiteId.landingBasin: progress(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
               storedAmount: 0.1,
             ),
             MiningSiteId.carbonRidge: progress(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
               storedAmount: 0.1,
             ),
@@ -801,7 +924,7 @@ void main() {
         state: stateWith(
           sites: {
             MiningSiteId.landingBasin: progress(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
               storedAmount: 10,
             ),
@@ -824,12 +947,12 @@ void main() {
           },
           sites: {
             MiningSiteId.landingBasin: progress(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
               storedAmount: 10,
             ),
             MiningSiteId.frozenBasin: progress(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
               storedAmount: 20,
             ),
@@ -857,7 +980,7 @@ void main() {
             },
             sites: {
               MiningSiteId.frozenBasin: progress(
-                unlocked: true,
+                stage: MiningSiteStage.built,
                 commissioned: true,
                 storedAmount: 20,
               ),
@@ -879,7 +1002,7 @@ void main() {
       final state = stateWith(
         sites: {
           MiningSiteId.landingBasin: progress(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             commissioned: true,
             storedAmount: 10,
           ),
@@ -917,7 +1040,7 @@ void main() {
         sites: {
           ...base.sites,
           MiningSiteId.landingBasin: progress(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             commissioned: true,
             rigs: [MiningRigPlacement(tier: RigTier.t1, cell: landingCell)],
           ),
@@ -966,7 +1089,7 @@ void main() {
 
     test('capacity uses every placement and rate only working ones', () {
       final mixed = progress(
-        unlocked: true,
+        stage: MiningSiteStage.built,
         rigs: [pocketRig, seamRig],
         mines: [history, history, ...MineProgress.pristineList.skip(2)],
       );
@@ -986,7 +1109,7 @@ void main() {
         everExhausted: true,
       );
       final drySeam = progress(
-        unlocked: true,
+        stage: MiningSiteStage.built,
         rigs: [pocketRig, seamRig],
         mines: drySeamMines,
       );
@@ -1002,7 +1125,7 @@ void main() {
       final view = SiteDeckView.from(
         state: saveFor(
           progress(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             rigs: [pocketRig],
             mines: [history, history, ...MineProgress.pristineList.skip(2)],
           ),
@@ -1024,15 +1147,15 @@ void main() {
         state: stateWith(
           sites: {
             MiningSiteId.landingBasin: progress(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               rigs: [pocketRig],
             ),
             MiningSiteId.carbonRidge: progress(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
             ),
             MiningSiteId.graniteCrater: progress(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               rigs: [MiningRigPlacement(tier: RigTier.t1, cell: graniteCell)],
               mines: [
                 MineProgress(
@@ -1069,7 +1192,11 @@ void main() {
         maxMineHp: const {},
       );
       final state = saveFor(
-        progress(unlocked: true, storedAmount: 45, rigs: [pocketRig]),
+        progress(
+          stage: MiningSiteStage.built,
+          storedAmount: 45,
+          rigs: [pocketRig],
+        ),
       );
 
       final view = SiteDeckView.from(

@@ -414,7 +414,7 @@ class OfflineReturnSheet extends StatelessWidget {
       if (!state.unlockedPlanetIds.contains(planet.key)) continue;
       for (final site in planet.value.sites) {
         final progress = state.sites[site.id]!;
-        if (!progress.unlocked) continue;
+        if (!progress.isBuilt) continue;
         final need = _SiteNeed.of(
           site: site,
           metrics: SiteMetrics.of(
@@ -504,7 +504,7 @@ class OfflineReturnSheet extends StatelessWidget {
         .where((site) => summary.fullSites.contains(site.id))
         .toList();
     final unlockedSites = planet.sites
-        .where((site) => state.sites[site.id]!.unlocked)
+        .where((site) => state.sites[site.id]!.isBuilt)
         .length;
     return Container(
       key: Key('offline-return-planet-${id.name}'),

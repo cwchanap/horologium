@@ -213,7 +213,7 @@ class SiteMiningLayout {
   static ({Map<MiningBand, int> counts, int openBands}) _depthOf({
     required List<MiningDepositDefinition> deposits,
     required List<MineProgress> mines,
-    required bool unlocked,
+    required bool built,
   }) {
     final exhaustedCounts = <MiningBand, int>{
       for (final band in MiningBand.values) band: 0,
@@ -223,11 +223,11 @@ class SiteMiningLayout {
       final band = bandForDeposit(deposits[index]);
       exhaustedCounts[band] = exhaustedCounts[band]! + 1;
     }
-    // A locked site has no depth; an unlocked one exposes pockets, and each
+    // An unbuilt site has no depth; a built one exposes pockets, and each
     // next band needs two distinct exhausted mines in the band immediately
     // before it. Refill clears HP but keeps everExhausted, so this never
     // relocks.
-    var openBands = unlocked ? 1 : 0;
+    var openBands = built ? 1 : 0;
     while (openBands > 0 &&
         openBands < MiningBand.values.length &&
         exhaustedCounts[MiningBand.values[openBands - 1]]! >= 2) {
@@ -245,7 +245,7 @@ class SiteMiningLayout {
   }) => _depthOf(
     deposits: site.deposits,
     mines: progress.mines,
-    unlocked: progress.unlocked,
+    built: progress.isBuilt,
   ).openBands;
 
   factory SiteMiningLayout.of({
@@ -282,7 +282,7 @@ class SiteMiningLayout {
     final depth = _depthOf(
       deposits: deposits,
       mines: progress.mines,
-      unlocked: progress.unlocked,
+      built: progress.isBuilt,
     );
     return SiteMiningLayout._(
       rigMineIndex: rigMineIndex,

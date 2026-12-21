@@ -19,12 +19,12 @@ final _content = MiningContentRegistry.stellarMining();
 final _start = DateTime.utc(2026, 8, 27, 12);
 
 SiteProgress _progress({
-  bool unlocked = false,
+  MiningSiteStage stage = MiningSiteStage.prospect,
   bool commissioned = false,
   double storedAmount = 0,
   List<MiningRigPlacement> rigs = const [],
 }) => SiteProgress(
-  unlocked: unlocked,
+  stage: stage,
   commissioned: commissioned,
   storedAmount: storedAmount,
   rigPlacements: rigs,
@@ -55,7 +55,7 @@ MiningSave _masteredSave() => _stateWith(
   sites: {
     for (final planet in MiningPlanetId.values)
       for (final site in _content.planet(planet).sites)
-        site.id: _progress(unlocked: true, commissioned: true),
+        site.id: _progress(stage: MiningSiteStage.built, commissioned: true),
   },
 );
 
@@ -385,10 +385,16 @@ void main() {
         },
         sites: {
           for (final site in _content.planet(MiningPlanetId.homeworld).sites)
-            site.id: _progress(unlocked: true, commissioned: true),
+            site.id: _progress(
+              stage: MiningSiteStage.built,
+              commissioned: true,
+            ),
           for (final site
               in _content.planet(MiningPlanetId.lunarFrontier).sites)
-            site.id: _progress(unlocked: true, commissioned: true),
+            site.id: _progress(
+              stage: MiningSiteStage.built,
+              commissioned: true,
+            ),
         },
       ),
       content: _content,
@@ -475,7 +481,10 @@ void main() {
       MiningPlanetId.lunarFrontier,
     ]) {
       for (final site in _content.planet(planet).sites) {
-        sites[site.id] = _progress(unlocked: true, commissioned: true);
+        sites[site.id] = _progress(
+          stage: MiningSiteStage.built,
+          commissioned: true,
+        );
       }
     }
     final view = StellarMapView.from(
@@ -939,7 +948,10 @@ void main() {
               MiningPlanetId.marsFrontier,
             ])
               for (final site in _content.planet(planet).sites)
-                site.id: _progress(unlocked: true, commissioned: true),
+                site.id: _progress(
+                  stage: MiningSiteStage.built,
+                  commissioned: true,
+                ),
           },
         ),
         content: _content,
@@ -1030,7 +1042,10 @@ void main() {
               MiningPlanetId.ceresFrontier,
             ])
               for (final site in _content.planet(planet).sites)
-                site.id: _progress(unlocked: true, commissioned: true),
+                site.id: _progress(
+                  stage: MiningSiteStage.built,
+                  commissioned: true,
+                ),
           },
         ),
         content: _content,

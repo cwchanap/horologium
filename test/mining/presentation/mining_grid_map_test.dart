@@ -88,7 +88,7 @@ MineSiteView _view(
     sites: {
       ...initial.sites,
       siteId: initial.sites[siteId]!.copyWith(
-        unlocked: true,
+        stage: MiningSiteStage.built,
         storedAmount: storedAmount,
         rigPlacements: rigs,
         mines: mines,

@@ -394,10 +394,11 @@ class JourneyPlayer {
     if (!mastered) {
       for (final site in planet.sites) {
         final progress = state.sites[site.id]!;
-        if (!progress.unlocked) {
+        if (!progress.isBuilt) {
           final cost =
               _missingSurveyingCost(site.requiredSurveyingLevel) +
-              site.unlockCost +
+              site.surveyCost +
+              site.buildCost +
               planet.rigSpawnCost;
           return (
             label: '${planet.name} ${site.name} entry',
@@ -482,7 +483,8 @@ class JourneyPlayer {
     while (state.technology.surveying < site.requiredSurveyingLevel) {
       await _researchSurveying();
     }
-    await expectAction('unlock ${site.name}', controller.unlockSite(site.id));
+    await expectAction('survey ${site.name}', controller.surveySite(site.id));
+    await expectAction('build ${site.name}', controller.buildSite(site.id));
     purchases.add('run=$run visit=$visits unlock ${site.name}');
     await _provision(site);
     return site.id;
@@ -530,7 +532,7 @@ class JourneyPlayer {
       DockBayId.b3: null,
       DockBayId.b4: null,
     });
-    expect(state.sites[firstSite.id]!.unlocked, isTrue);
+    expect(state.sites[firstSite.id]!.isBuilt, isTrue);
     await expectAction(
       'merge the fresh ${planet.name} rigs',
       controller.mergeDockRigs(DockBayId.b1, DockBayId.b2),
@@ -970,7 +972,7 @@ class JourneyPlayer {
       await travel(planet);
       for (final site in content.planet(planet).sites) {
         final progress = state.sites[site.id]!;
-        if (!progress.unlocked || progress.rigPlacements.isEmpty) continue;
+        if (!progress.isBuilt || progress.rigPlacements.isEmpty) continue;
         await _realize(site);
       }
     }
@@ -1070,7 +1072,7 @@ class JourneyPlayer {
       final hasEmptyBay = docks.values.any((tier) => tier == null);
       for (final site in content.planet(planet).sites) {
         final progress = state.sites[site.id]!;
-        if (!progress.unlocked) continue;
+        if (!progress.isBuilt) continue;
         final rigs = progress.rigPlacements;
         if (rigs.isEmpty) continue;
         final tiers = [for (final rig in rigs) rig.tier];
@@ -1280,7 +1282,7 @@ SiteProgress _staffedSite(
   bool openMotherlode = false,
   int pockets = 1,
 }) => SiteProgress(
-  unlocked: true,
+  stage: MiningSiteStage.built,
   commissioned: commissioned,
   storedAmount: 0,
   rigPlacements: [
@@ -1613,7 +1615,7 @@ Future<void> _journey(
     DockBayId.b3: null,
     DockBayId.b4: null,
   });
-  expect(controller.state.sites[MiningSiteId.landingBasin]!.unlocked, isTrue);
+  expect(controller.state.sites[MiningSiteId.landingBasin]!.isBuilt, isTrue);
   _expectGoal(
     player,
     MiningGoalKind.commissionSite,
@@ -1845,7 +1847,7 @@ void main() {
         everExhausted: true,
       );
       final progress = SiteProgress(
-        unlocked: true,
+        stage: MiningSiteStage.built,
         commissioned: false,
         storedAmount: 0,
         rigPlacements: [
@@ -1902,7 +1904,7 @@ void main() {
             technology: const TechnologyLevels(),
             sites: {
               MiningSiteId.landingBasin: SiteProgress(
-                unlocked: true,
+                stage: MiningSiteStage.built,
                 commissioned: false,
                 storedAmount: 0,
                 rigPlacements: rigs,
@@ -2063,7 +2065,7 @@ void main() {
         technology: const TechnologyLevels(),
         sites: {
           MiningSiteId.landingBasin: SiteProgress(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             commissioned: false,
             storedAmount: 0,
             rigPlacements: [
@@ -2134,7 +2136,7 @@ void main() {
           const MineProgress(),
     ];
     final progress = SiteProgress(
-      unlocked: true,
+      stage: MiningSiteStage.built,
       commissioned: false,
       storedAmount: 0,
       rigPlacements: [
@@ -2237,7 +2239,7 @@ void main() {
           const MineProgress(),
     ];
     final progress = SiteProgress(
-      unlocked: true,
+      stage: MiningSiteStage.built,
       commissioned: false,
       storedAmount: 0,
       rigPlacements: [
@@ -2385,7 +2387,7 @@ void main() {
     final firstPocketOther = _perimeterCell(landing, 0, 1);
     final secondPocketCanonical = _perimeterCell(landing, 1, 0);
     final progress = SiteProgress(
-      unlocked: true,
+      stage: MiningSiteStage.built,
       commissioned: false,
       storedAmount: 0,
       rigPlacements: [
@@ -2448,7 +2450,7 @@ void main() {
     // All four site slots are occupied, so the target cell is free but its
     // cap-one deposit is full.
     final progress = SiteProgress(
-      unlocked: true,
+      stage: MiningSiteStage.built,
       commissioned: false,
       storedAmount: 0,
       rigPlacements: [
@@ -2519,7 +2521,7 @@ void main() {
       expect(cells.length, greaterThanOrEqualTo(4));
       final reversed = [RigTier.t1, RigTier.t2, RigTier.t3, RigTier.t4];
       final progress = SiteProgress(
-        unlocked: true,
+        stage: MiningSiteStage.built,
         commissioned: true,
         storedAmount: 0,
         rigPlacements: [
@@ -2592,7 +2594,7 @@ void main() {
       // One dry pocket T1 produces 45 cash over the 2h visit, crossing the
       // 200,000 Lunar unlock from 199,980 without flooding the buy log.
       SiteProgress emptyCommissioned() => SiteProgress(
-        unlocked: true,
+        stage: MiningSiteStage.built,
         commissioned: true,
         storedAmount: 0,
         rigPlacements: const [],

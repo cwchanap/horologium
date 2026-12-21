@@ -197,7 +197,7 @@ MineSiteView _view({
       ...initial.sites,
       MiningSiteId.landingBasin: initial.sites[MiningSiteId.landingBasin]!
           .copyWith(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             commissioned: false,
             storedAmount: storedAmount,
             rigPlacements: placements,
@@ -371,7 +371,7 @@ void main() {
           content: _content,
           site: _landing,
           progress: SiteProgress(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             commissioned: false,
             storedAmount: 0,
             rigPlacements: const [],
@@ -721,7 +721,7 @@ void main() {
             ...initial.sites,
             MiningSiteId.frozenBasin: initial.sites[MiningSiteId.frozenBasin]!
                 .copyWith(
-                  unlocked: true,
+                  stage: MiningSiteStage.built,
                   mines: mines,
                   rigPlacements: [
                     MiningRigPlacement(tier: RigTier.t1, cell: cells[0]),
@@ -2094,7 +2094,7 @@ void main() {
           sites: {
             ...initial.sites,
             siteId: initial.sites[siteId]!.copyWith(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
               rigPlacements: [MiningRigPlacement(tier: RigTier.t1, cell: cell)],
               mines: mines,

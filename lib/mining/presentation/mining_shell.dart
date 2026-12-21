@@ -746,10 +746,18 @@ class _MiningShellState extends State<MiningShell>
     _showPrimarySurface(MiningNavigationDestination.siteDeck);
   }
 
-  void _unlockSite(MiningSiteId id) {
+  void _surveySite(MiningSiteId id) {
     _runSheetAction(
-      () => _controller.unlockSite(id),
-      successMessage: 'Site unlocked.',
+      () => _controller.surveySite(id),
+      successMessage: 'Site surveyed.',
+      sound: GameSound.upgrade,
+    );
+  }
+
+  void _buildSite(MiningSiteId id) {
+    _runSheetAction(
+      () => _controller.buildSite(id),
+      successMessage: 'Site built.',
       sound: GameSound.upgrade,
     );
   }
@@ -2241,7 +2249,8 @@ class _MiningShellState extends State<MiningShell>
           view: siteDeck,
           cash: _displayState.cash,
           onEnterSite: _enterSite,
-          onUnlockSite: _unlockSite,
+          onSurveySite: _surveySite,
+          onBuildSite: _buildSite,
           onSellCargo: _sellCargo,
           onDestinationSelected: _handleNavigation,
           nextGoal: MiningNextGoalView.from(

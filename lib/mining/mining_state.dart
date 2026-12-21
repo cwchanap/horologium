@@ -154,16 +154,18 @@ class MineProgress {
       Object.hash(remainingHp, refillAtUtc, everExhausted, hpRemainder);
 }
 
+enum MiningSiteStage { prospect, surveyed, built }
+
 class SiteProgress {
   factory SiteProgress({
-    required bool unlocked,
+    required MiningSiteStage stage,
     required bool commissioned,
     required double storedAmount,
     required List<MiningRigPlacement> rigPlacements,
     List<MineProgress>? mines,
     MiningAmount? cargoRemainder,
   }) => SiteProgress._(
-    unlocked: unlocked,
+    stage: stage,
     commissioned: commissioned,
     storedAmount: storedAmount,
     rigPlacements: rigPlacements,
@@ -172,7 +174,7 @@ class SiteProgress {
   );
 
   SiteProgress._({
-    required this.unlocked,
+    required this.stage,
     required this.commissioned,
     required this.storedAmount,
     required List<MiningRigPlacement> rigPlacements,
@@ -196,9 +198,11 @@ class SiteProgress {
     return List<MineProgress>.unmodifiable(mines);
   }
 
-  final bool unlocked;
+  final MiningSiteStage stage;
   final bool commissioned;
   final double storedAmount;
+
+  bool get isBuilt => stage == MiningSiteStage.built;
   final List<MiningRigPlacement> rigPlacements;
   final List<MineProgress> mines;
   final MiningAmount? cargoRemainder;
@@ -225,14 +229,14 @@ class SiteProgress {
   }
 
   SiteProgress copyWith({
-    bool? unlocked,
+    MiningSiteStage? stage,
     bool? commissioned,
     double? storedAmount,
     List<MiningRigPlacement>? rigPlacements,
     List<MineProgress>? mines,
     MiningAmount? cargoRemainder,
   }) => SiteProgress._(
-    unlocked: unlocked ?? this.unlocked,
+    stage: stage ?? this.stage,
     commissioned: commissioned ?? this.commissioned,
     storedAmount: storedAmount ?? this.storedAmount,
     rigPlacements: rigPlacements ?? this.rigPlacements,
@@ -255,7 +259,7 @@ class SiteProgress {
   }
 
   Map<String, Object?> toJson() => {
-    'unlocked': unlocked,
+    'stage': stage.name,
     'commissioned': commissioned,
     'storedAmount': storedAmount,
     'rigPlacements': rigPlacements
@@ -268,7 +272,7 @@ class SiteProgress {
   @override
   bool operator ==(Object other) =>
       other is SiteProgress &&
-      unlocked == other.unlocked &&
+      stage == other.stage &&
       commissioned == other.commissioned &&
       storedAmount == other.storedAmount &&
       cargoRemainder == other.cargoRemainder &&
@@ -277,7 +281,7 @@ class SiteProgress {
 
   @override
   int get hashCode => Object.hash(
-    unlocked,
+    stage,
     commissioned,
     storedAmount,
     cargoRemainder,
@@ -370,7 +374,9 @@ class MiningSave {
     sites: {
       for (final id in MiningSiteId.values)
         id: SiteProgress(
-          unlocked: id == MiningSiteId.landingBasin,
+          stage: id == MiningSiteId.landingBasin
+              ? MiningSiteStage.built
+              : MiningSiteStage.prospect,
           commissioned: false,
           storedAmount: 0,
           rigPlacements: const [],
@@ -542,7 +548,7 @@ Map<MiningSiteId, SiteProgress> _copySites(
 ) => Map<MiningSiteId, SiteProgress>.unmodifiable({
   for (final entry in source.entries)
     entry.key: SiteProgress._(
-      unlocked: entry.value.unlocked,
+      stage: entry.value.stage,
       commissioned: entry.value.commissioned,
       storedAmount: entry.value.storedAmount,
       rigPlacements: entry.value.rigPlacements,

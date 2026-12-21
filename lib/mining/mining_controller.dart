@@ -164,45 +164,78 @@ class MiningController {
       .map((entry) => entry.key)
       .toSet();
 
-  Future<MiningActionResult> unlockSite(MiningSiteId id) => _enqueueMutation(
-    () async {
-      final candidate = simulation.accrue(_state, _nowUtc().toUtc());
-      final activePlanetFailure = _activePlanetSiteFailure(id, candidate.state);
-      if (activePlanetFailure != null) return activePlanetFailure;
-
-      final definition = content.site(id);
-      final progress = candidate.state.sites[id]!;
-      if (progress.unlocked) {
-        return const MiningActionResult.failure('Site already unlocked.');
+  Future<MiningActionResult> surveySite(MiningSiteId id) => _advanceSite(
+    id,
+    targetStage: MiningSiteStage.surveyed,
+    advance: (state, definition, progress) {
+      if (progress.stage != MiningSiteStage.prospect) {
+        return const MiningActionResult.failure('Site already surveyed.');
       }
       final requiredSite = definition.requiredSite;
-      if (requiredSite != null &&
-          !candidate.state.sites[requiredSite]!.unlocked) {
+      if (requiredSite != null && !state.sites[requiredSite]!.isBuilt) {
         return const MiningActionResult.failure(
-          'Unlock the previous site first.',
+          'Build the previous site first.',
         );
       }
-      if (candidate.state.technology.surveying <
-          definition.requiredSurveyingLevel) {
+      if (state.technology.surveying < definition.requiredSurveyingLevel) {
         return MiningActionResult.failure(
           'Requires Surveying ${definition.requiredSurveyingLevel}.',
         );
       }
-      if (candidate.state.cash < definition.unlockCost) {
-        return const MiningActionResult.failure('Not enough cash.');
-      }
-
-      final sites = <MiningSiteId, SiteProgress>{...candidate.state.sites};
-      sites[id] = progress.copyWith(unlocked: true);
-      final next = candidate.state.copyWith(
-        cash: candidate.state.cash - definition.unlockCost,
-        sites: sites,
-      );
-      await repository.save(next);
-      _state = next;
-      return const MiningActionResult.success();
+      return null;
     },
+    cost: (definition) => definition.surveyCost,
   );
+
+  Future<MiningActionResult> buildSite(MiningSiteId id) => _advanceSite(
+    id,
+    targetStage: MiningSiteStage.built,
+    advance: (_, _, progress) {
+      if (progress.stage == MiningSiteStage.prospect) {
+        return const MiningActionResult.failure('Survey the site first.');
+      }
+      if (progress.stage == MiningSiteStage.built) {
+        return const MiningActionResult.failure('Site already built.');
+      }
+      return null;
+    },
+    cost: (definition) => definition.buildCost,
+  );
+
+  Future<MiningActionResult> _advanceSite(
+    MiningSiteId id, {
+    required MiningSiteStage targetStage,
+    required MiningActionResult? Function(
+      MiningSave state,
+      MiningSiteDefinition definition,
+      SiteProgress progress,
+    )
+    advance,
+    required int Function(MiningSiteDefinition definition) cost,
+  }) => _enqueueMutation(() async {
+    final candidate = simulation.accrue(_state, _nowUtc().toUtc());
+    final activePlanetFailure = _activePlanetSiteFailure(id, candidate.state);
+    if (activePlanetFailure != null) return activePlanetFailure;
+
+    final definition = content.site(id);
+    final progress = candidate.state.sites[id]!;
+    final guardFailure = advance(candidate.state, definition, progress);
+    if (guardFailure != null) return guardFailure;
+    final price = cost(definition);
+    if (candidate.state.cash < price) {
+      return const MiningActionResult.failure('Not enough cash.');
+    }
+
+    final sites = <MiningSiteId, SiteProgress>{...candidate.state.sites};
+    sites[id] = progress.copyWith(stage: targetStage);
+    final next = candidate.state.copyWith(
+      cash: candidate.state.cash - price,
+      sites: sites,
+    );
+    await repository.save(next);
+    _state = next;
+    return const MiningActionResult.success();
+  });
 
   Future<MiningActionResult> spawnRig({RigTier? tier}) =>
       _enqueueMutation(() async {
@@ -355,7 +388,7 @@ class MiningController {
     }
     final definition = content.site(siteId);
     final progress = candidate.state.sites[siteId]!;
-    if (!progress.unlocked) {
+    if (!progress.isBuilt) {
       return const MiningActionResult.failure('Unlock this site first.');
     }
     final layout = SiteMiningLayout.of(
@@ -415,7 +448,7 @@ class MiningController {
 
     final definition = content.site(siteId);
     final progress = candidate.state.sites[siteId]!;
-    if (!progress.unlocked) {
+    if (!progress.isBuilt) {
       return const MiningActionResult.failure('Unlock this site first.');
     }
     final evaluation = evaluateRigMove(
@@ -475,7 +508,7 @@ class MiningController {
 
     final definition = content.site(siteId);
     final progress = candidate.state.sites[siteId]!;
-    if (!progress.unlocked) {
+    if (!progress.isBuilt) {
       return const MiningActionResult.failure('Unlock this site first.');
     }
     final evaluation = evaluateRigMerge(
@@ -640,7 +673,7 @@ class MiningController {
       return const MiningActionResult.failure('Technology is at max level.');
     }
     final gateSite = MiningContentRegistry.technologySiteGates[currentLevel];
-    if (!candidate.state.sites[gateSite]!.unlocked) {
+    if (!candidate.state.sites[gateSite]!.isBuilt) {
       return MiningActionResult.failure(
         technologyGateUnlockMessage(
           content,
@@ -735,7 +768,9 @@ class MiningController {
         };
         final sites = <MiningSiteId, SiteProgress>{...candidate.state.sites};
         final firstSite = definition.sites.first;
-        sites[firstSite.id] = sites[firstSite.id]!.copyWith(unlocked: true);
+        sites[firstSite.id] = sites[firstSite.id]!.copyWith(
+          stage: MiningSiteStage.built,
+        );
         final next = candidate.state.copyWith(
           cash: candidate.state.cash - definition.unlockCashCost,
           unlockedPlanetIds: {...candidate.state.unlockedPlanetIds, id},

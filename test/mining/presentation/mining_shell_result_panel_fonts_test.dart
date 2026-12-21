@@ -799,7 +799,7 @@ void main() {
                 MiningSiteId.landingBasin: initial
                     .sites[MiningSiteId.landingBasin]!
                     .copyWith(
-                      unlocked: true,
+                      stage: MiningSiteStage.built,
                       mines: openMotherlodeHistory(_historySite),
                     ),
               },

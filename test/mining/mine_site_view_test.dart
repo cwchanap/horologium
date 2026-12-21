@@ -55,13 +55,13 @@ final _landingClearCell = () {
 }();
 
 SiteProgress progress({
-  bool unlocked = true,
+  MiningSiteStage stage = MiningSiteStage.built,
   bool commissioned = false,
   double storedAmount = 0,
   List<MiningRigPlacement> rigs = const [],
   List<MineProgress>? mines,
 }) => SiteProgress(
-  unlocked: unlocked,
+  stage: stage,
   commissioned: commissioned,
   storedAmount: storedAmount,
   rigPlacements: rigs,
@@ -127,7 +127,7 @@ void main() {
       selectedBayId: DockBayId.b1,
     );
 
-    expect(view.isUnlocked, isTrue);
+    expect(view.isBuilt, isTrue);
     expect(view.openBands, 1);
     expect(view.deployableCells, deployableMiningCells(site).toSet());
 
@@ -229,7 +229,11 @@ void main() {
     final view = viewFor(
       stateWith(
         landing: progress(commissioned: true, storedAmount: 1.125),
-        carbon: progress(unlocked: true, commissioned: true, storedAmount: 0.5),
+        carbon: progress(
+          stage: MiningSiteStage.built,
+          commissioned: true,
+          storedAmount: 0.5,
+        ),
       ),
     );
 
@@ -256,7 +260,11 @@ void main() {
   test('enables the sale when only an inactive unlocked planet has cargo', () {
     final view = viewFor(
       stateWith(
-        frozen: progress(unlocked: true, commissioned: true, storedAmount: 20),
+        frozen: progress(
+          stage: MiningSiteStage.built,
+          commissioned: true,
+          storedAmount: 20,
+        ),
       ).copyWith(
         unlockedPlanetIds: {
           MiningPlanetId.homeworld,
@@ -312,11 +320,11 @@ void main() {
 
   test('locked site blocks every tap with the unlock copy', () {
     final view = viewFor(
-      stateWith(landing: progress(unlocked: false)),
+      stateWith(landing: progress(stage: MiningSiteStage.prospect)),
       selectedBayId: DockBayId.b1,
     );
 
-    expect(view.isUnlocked, isFalse);
+    expect(view.isBuilt, isFalse);
     expect(
       view.gridTapOutcome(_landingRigCell).message,
       'Unlock this site first.',
@@ -325,7 +333,9 @@ void main() {
 
   test('inactive planet blocks free cells with the travel copy', () {
     final viewSurveyed = viewFor(
-      stateWith(frozen: progress(unlocked: true, commissioned: true)).copyWith(
+      stateWith(
+        frozen: progress(stage: MiningSiteStage.built, commissioned: true),
+      ).copyWith(
         technology: const TechnologyLevels(surveying: 3),
         unlockedPlanetIds: {
           MiningPlanetId.homeworld,
@@ -345,7 +355,9 @@ void main() {
 
   test('locked deposit tap reports the band requirement first', () {
     final view = viewFor(
-      stateWith(frozen: progress(unlocked: true, commissioned: true)).copyWith(
+      stateWith(
+        frozen: progress(stage: MiningSiteStage.built, commissioned: true),
+      ).copyWith(
         unlockedPlanetIds: {
           MiningPlanetId.homeworld,
           MiningPlanetId.lunarFrontier,
@@ -1063,7 +1075,9 @@ void main() {
       expect(busy.movableCellsByRig, isEmpty);
 
       final locked = viewFor(
-        stateWith(landing: progress(unlocked: false, rigs: rigs)),
+        stateWith(
+          landing: progress(stage: MiningSiteStage.prospect, rigs: rigs),
+        ),
       );
       expect(
         locked.moveOutcome(_landingRigCell, _landingClearCell).message,
@@ -1071,7 +1085,9 @@ void main() {
       );
 
       final inactive = viewFor(
-        stateWith(frozen: progress(unlocked: true, rigs: rigs)).copyWith(
+        stateWith(
+          frozen: progress(stage: MiningSiteStage.built, rigs: rigs),
+        ).copyWith(
           unlockedPlanetIds: {
             MiningPlanetId.homeworld,
             MiningPlanetId.lunarFrontier,
@@ -1262,7 +1278,9 @@ void main() {
       expect(busyOutcome.message, 'Finishing previous action…');
 
       final locked = viewFor(
-        stateWith(landing: progress(unlocked: false, rigs: rigs)),
+        stateWith(
+          landing: progress(stage: MiningSiteStage.prospect, rigs: rigs),
+        ),
       );
       final lockedOutcome = locked.moveOutcome(pocketCell, secondPocketCell);
       expect(lockedOutcome.action, MineSiteMoveAction.blocked);
@@ -1274,7 +1292,7 @@ void main() {
       final inactive = viewFor(
         stateWith(
           frozen: progress(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             commissioned: true,
             rigs: [
               MiningRigPlacement(tier: RigTier.t1, cell: frozenPocket),
@@ -1370,7 +1388,7 @@ void main() {
       final inactive = viewFor(
         stateWith(
           frozen: progress(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             commissioned: true,
             rigs: [
               MiningRigPlacement(tier: RigTier.t1, cell: frozenPocket),

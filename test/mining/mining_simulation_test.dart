@@ -18,12 +18,12 @@ List<MiningRigPlacement> placements(List<(MiningGridCell, RigTier)> rigs) => [
 ];
 
 SiteProgress progress({
-  bool unlocked = true,
+  MiningSiteStage stage = MiningSiteStage.built,
   bool commissioned = false,
   double storedAmount = 0,
   List<MiningRigPlacement> rigs = const [],
 }) => SiteProgress(
-  unlocked: unlocked,
+  stage: stage,
   commissioned: commissioned,
   storedAmount: storedAmount,
   rigPlacements: rigs,
@@ -485,7 +485,7 @@ void main() {
       sites: {
         ...base.sites,
         MiningSiteId.carbonRidge: progress(
-          unlocked: false,
+          stage: MiningSiteStage.prospect,
           storedAmount: 4,
           rigs: placements([(carbonRidgeCell, RigTier.t5)]),
         ),
@@ -499,6 +499,32 @@ void main() {
 
     expect(result.state.sites[MiningSiteId.carbonRidge]!.storedAmount, 4);
     expect(result.state.sites[MiningSiteId.graniteCrater]!.storedAmount, 8);
+    expect(result.summary.productionByPlanet[MiningPlanetId.homeworld], {
+      ResourceType.gold: 1.25,
+    });
+  });
+
+  test('a surveyed site does not accrue', () {
+    final base = stateWithLandingRigs(
+      now: start,
+      rigs: placements([(landingCells[0], RigTier.t1)]),
+    );
+    final state = base.copyWith(
+      sites: {
+        ...base.sites,
+        MiningSiteId.carbonRidge: progress(
+          stage: MiningSiteStage.surveyed,
+          storedAmount: 4,
+          rigs: placements([(carbonRidgeCell, RigTier.t5)]),
+        ),
+      },
+    );
+    final result = simulation.accrue(
+      state,
+      start.add(const Duration(seconds: 10)),
+    );
+
+    expect(result.state.sites[MiningSiteId.carbonRidge]!.storedAmount, 4);
     expect(result.summary.productionByPlanet[MiningPlanetId.homeworld], {
       ResourceType.gold: 1.25,
     });
@@ -1457,7 +1483,7 @@ void main() {
         // T2 at Extraction 1 drains 594,000 HP in 10 h; the weighted
         // Logistics 3 capacity, including the dry T5, fills in the same 10 h.
         SiteProgress landing(List<MiningRigPlacement> rigs) => SiteProgress(
-          unlocked: true,
+          stage: MiningSiteStage.built,
           commissioned: false,
           storedAmount: 0,
           rigPlacements: rigs,
@@ -2323,7 +2349,20 @@ void main() {
               ...staffed.sites,
               MiningSiteId.landingBasin: eventSite(
                 staffed,
-              ).copyWith(unlocked: false),
+              ).copyWith(stage: MiningSiteStage.prospect),
+            },
+          ),
+        ),
+        isNull,
+      );
+      expect(
+        project(
+          staffed.copyWith(
+            sites: {
+              ...staffed.sites,
+              MiningSiteId.landingBasin: eventSite(
+                staffed,
+              ).copyWith(stage: MiningSiteStage.surveyed),
             },
           ),
         ),
@@ -2623,7 +2662,7 @@ void main() {
       () async {
         final base = eventState(now: start, rigs: [eventRig(0, RigTier.t1)]);
         final frozen = base.sites[MiningSiteId.frozenBasin]!.copyWith(
-          unlocked: true,
+          stage: MiningSiteStage.built,
           mines: [
             MineProgress(
               remainingHp: 0,
@@ -2964,7 +3003,7 @@ void main() {
         ...MineProgress.pristineList.skip(1),
       ];
       final siteProgress = SiteProgress(
-        unlocked: true,
+        stage: MiningSiteStage.built,
         commissioned: true,
         storedAmount: 0,
         rigPlacements: [

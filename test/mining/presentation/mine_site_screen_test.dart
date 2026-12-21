@@ -134,13 +134,13 @@ List<MineProgress> _midPocketMines({required bool dry}) =>
 final _seamsHistory = _mineStates({}, exhausted: {0, 1});
 
 SiteProgress _progress({
-  bool unlocked = true,
+  MiningSiteStage stage = MiningSiteStage.built,
   bool commissioned = false,
   double storedAmount = 0,
   List<MiningRigPlacement> rigs = const [],
   List<MineProgress>? mines,
 }) => SiteProgress(
-  unlocked: unlocked,
+  stage: stage,
   commissioned: commissioned,
   storedAmount: storedAmount,
   rigPlacements: rigs,
@@ -169,11 +169,11 @@ MiningSave _stateWithTwoSites({
     sites: {
       ...initial.sites,
       MiningSiteId.landingBasin: _progress(
-        unlocked: true,
+        stage: MiningSiteStage.built,
         storedAmount: landingCargo,
       ),
       MiningSiteId.carbonRidge: _progress(
-        unlocked: true,
+        stage: MiningSiteStage.built,
         storedAmount: carbonCargo,
       ),
     },
@@ -193,12 +193,12 @@ MiningSave _stateWithLunarCargo({
     sites: {
       ...initial.sites,
       MiningSiteId.landingBasin: _progress(
-        unlocked: true,
+        stage: MiningSiteStage.built,
         commissioned: true,
         storedAmount: landingCargo,
       ),
       MiningSiteId.frozenBasin: _progress(
-        unlocked: true,
+        stage: MiningSiteStage.built,
         commissioned: true,
         storedAmount: lunarCargo,
       ),
@@ -1527,7 +1527,7 @@ void main() {
       sites: {
         ...initial.sites,
         staticMiningSiteId: _progress(
-          unlocked: true,
+          stage: MiningSiteStage.built,
           commissioned: true,
           rigs: [
             MiningRigPlacement(
@@ -2437,7 +2437,7 @@ void main() {
         sites: {
           ...initial.sites,
           MiningSiteId.nickelShoals: _progress(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             commissioned: true,
             rigs: [
               MiningRigPlacement(
@@ -2495,7 +2495,7 @@ void main() {
         sites: {
           ...initial.sites,
           MiningSiteId.sulfurFlats: _progress(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             commissioned: true,
             rigs: [
               MiningRigPlacement(
@@ -2686,7 +2686,7 @@ void main() {
         },
         sites: {
           ...initial.sites,
-          site: _progress(unlocked: true, commissioned: true),
+          site: _progress(stage: MiningSiteStage.built, commissioned: true),
         },
       );
       final dock = _dockView(state);
@@ -2951,7 +2951,7 @@ void main() {
         sites: {
           ...initial.sites,
           MiningSiteId.landingBasin: _progress(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             commissioned: true,
           ),
         },
@@ -3022,7 +3022,10 @@ void main() {
       activePlanetId: MiningPlanetId.lunarFrontier,
       sites: {
         ...initial.sites,
-        MiningSiteId.frozenBasin: _progress(unlocked: true, commissioned: true),
+        MiningSiteId.frozenBasin: _progress(
+          stage: MiningSiteStage.built,
+          commissioned: true,
+        ),
       },
     );
     // Rect widths are measured through every ancestor transform, so a
@@ -6848,7 +6851,7 @@ void main() {
         sites: {
           ...initial.sites,
           MiningSiteId.landingBasin: _progress(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             commissioned: true,
             rigs: const [
               MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(4, 1)),
@@ -6937,7 +6940,7 @@ void main() {
         sites: {
           ...initial.sites,
           MiningSiteId.landingBasin: _progress(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             commissioned: true,
             rigs: const [
               MiningRigPlacement(tier: RigTier.t1, cell: MiningGridCell(4, 1)),
@@ -10484,7 +10487,7 @@ void main() {
   testWidgets('Sell is a drop blocker only, not in hudHitKeys for rail jumps', (
     tester,
   ) async {
-    final state = _stateWith(landing: _progress(unlocked: true));
+    final state = _stateWith(landing: _progress(stage: MiningSiteStage.built));
     await _pumpMineSite(
       tester,
       view: _siteView(state),
@@ -10634,7 +10637,7 @@ void main() {
 
   testWidgets('a real release over HUD, disabled Sell, or the rail is '
       'excluded in map space', (tester) async {
-    final state = _stateWith(landing: _progress(unlocked: true));
+    final state = _stateWith(landing: _progress(stage: MiningSiteStage.built));
     final view = _siteView(state);
     MiningRigDragSource? owner;
     final dropped = <MiningGridCell>[];
@@ -10688,7 +10691,7 @@ void main() {
   testWidgets('a non-owner move or leave cannot clear the owner hover', (
     tester,
   ) async {
-    final state = _stateWith(landing: _progress(unlocked: true));
+    final state = _stateWith(landing: _progress(stage: MiningSiteStage.built));
     final view = _siteView(state);
     final owner = _screenDockSource(view);
     await _pumpMineSite(

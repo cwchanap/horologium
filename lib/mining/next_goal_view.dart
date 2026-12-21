@@ -5,7 +5,8 @@ import 'package:horologium/mining/site_mining_layout.dart';
 
 enum MiningGoalKind {
   commissionSite,
-  unlockSite,
+  surveySite,
+  buildSite,
   researchSurveying,
   unlockPlanet,
   returnToFrontier,
@@ -188,11 +189,15 @@ class _GoalLadder {
     final site = planet.sites.firstWhere(
       (site) => !commissioned.contains(site.id),
     );
-    if (state.sites[site.id]!.unlocked) return _motherlode(site);
+    final progress = state.sites[site.id]!;
+    if (progress.isBuilt) return _motherlode(site);
+    if (progress.stage == MiningSiteStage.surveyed) {
+      return _stepGoal(site, progress.stage);
+    }
     if (state.technology.surveying < site.requiredSurveyingLevel) {
       return _surveying(neededFor: site.name);
     }
-    return _unlockSite(site);
+    return _stepGoal(site, progress.stage);
   }
 
   MiningNextGoalView nextPlanet(MiningPlanetId planetId) {
@@ -220,16 +225,32 @@ class _GoalLadder {
     target: const MiningGoalTarget.stellarMap(),
   );
 
-  /// The existing unlock-site step, shared by the ladder and by the defensive
-  /// Surveying-gate fallback.
-  MiningNextGoalView _unlockSite(MiningSiteDefinition site) => _cashGoal(
-    kind: MiningGoalKind.unlockSite,
-    title: 'Unlock ${site.name}',
-    cost: site.unlockCost,
-    defaultDetail: 'Unlock it on its site card.',
-    readyDetail: 'Ready: unlock it on its site card.',
-    target: const MiningGoalTarget.none(),
-  );
+  /// The next non-built step for [site], shared by the ladder and by the
+  /// defensive Surveying-gate fallback. Build is cash-only, so a surveyed site
+  /// always asks to build, even before the Surveying check.
+  MiningNextGoalView _stepGoal(
+    MiningSiteDefinition site,
+    MiningSiteStage stage,
+  ) {
+    if (stage == MiningSiteStage.surveyed) {
+      return _cashGoal(
+        kind: MiningGoalKind.buildSite,
+        title: 'Build ${site.name}',
+        cost: site.buildCost,
+        defaultDetail: 'Build it on its site card.',
+        readyDetail: 'Ready: build it on its site card.',
+        target: const MiningGoalTarget.none(),
+      );
+    }
+    return _cashGoal(
+      kind: MiningGoalKind.surveySite,
+      title: 'Survey ${site.name}',
+      cost: site.surveyCost,
+      defaultDetail: 'Survey it on its site card.',
+      readyDetail: 'Ready: survey it on its site card.',
+      target: const MiningGoalTarget.none(),
+    );
+  }
 
   /// The next step toward [site]'s Motherlode. A site advances only while a
   /// rig works a still-unexhausted finite mine in the prerequisite band; a
@@ -784,9 +805,13 @@ class _GoalLadder {
     final gate = MiningContentRegistry.technologySiteGates[level];
     // Unreachable with authored content (every gate precedes what it
     // unlocks); kept so an inconsistent state still names a valid step. A
-    // locked gate must never navigate to a locked Mine Site.
-    if (state.sites[gate]?.unlocked != true) {
-      return _unlockSite(content.site(gate));
+    // non-built gate must never navigate to an unbuilt Mine Site.
+    final gateProgress = state.sites[gate];
+    if (gateProgress == null || !gateProgress.isBuilt) {
+      return _stepGoal(
+        content.site(gate),
+        gateProgress?.stage ?? MiningSiteStage.prospect,
+      );
     }
     return _cashGoal(
       kind: MiningGoalKind.researchSurveying,

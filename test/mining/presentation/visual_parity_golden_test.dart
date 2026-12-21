@@ -157,7 +157,7 @@ MiningSave _finiteState({
     sites: {
       ...initial.sites,
       siteId: initial.sites[siteId]!.copyWith(
-        unlocked: true,
+        stage: MiningSiteStage.built,
         commissioned: commissioned,
         storedAmount: cargo,
         mines: mines,
@@ -787,7 +787,8 @@ void main() {
         ),
         cash: state.cash,
         onEnterSite: (_) {},
-        onUnlockSite: (_) {},
+        onSurveySite: (_) {},
+        onBuildSite: (_) {},
         onSellCargo: () {},
         onDestinationSelected: (_) {},
       ),

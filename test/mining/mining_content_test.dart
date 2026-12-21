@@ -655,7 +655,7 @@ void main() {
       expect(site.resource, values['resource']);
       expect(site.requiredSite, values['requiredSite']);
       expect(site.requiredSurveyingLevel, values['surveying']);
-      expect(site.unlockCost, values['unlock']);
+      expect(site.surveyCost + site.buildCost, values['unlock']);
       expect(site.baseRatePerSecond, values['rate']);
       expect(site.baseCapacity, values['capacity']);
       expect(
@@ -665,6 +665,62 @@ void main() {
       expect(site.cavernAsset, startsWith('assets/images/mining/caverns/'));
       expect(site.depositAsset, startsWith('assets/images/mining/nodes/'));
       expect(site.cardAsset, startsWith('assets/images/mining/'));
+    }
+  });
+
+  test('splits each unlock total into a 15% survey and the rest build', () {
+    final content = MiningContentRegistry.stellarMining();
+    const unlockTotals = <MiningSiteId, int>{
+      MiningSiteId.landingBasin: 0,
+      MiningSiteId.carbonRidge: 250,
+      MiningSiteId.graniteCrater: 700,
+      MiningSiteId.frozenBasin: 0,
+      MiningSiteId.titaniumHighlands: 250000,
+      MiningSiteId.heliumMare: 650000,
+      MiningSiteId.ochreBasin: 0,
+      MiningSiteId.silicaDunes: 6000000,
+      MiningSiteId.cobaltChasm: 15000000,
+      MiningSiteId.nickelShoals: 0,
+      MiningSiteId.platinumRift: 18000000,
+      MiningSiteId.iridiumSpire: 45000000,
+      MiningSiteId.sulfurFlats: 0,
+      MiningSiteId.cinnabarVents: 55000000,
+      MiningSiteId.osmiumCaldera: 135000000,
+    };
+    int roundOneSignificant(double value) {
+      var magnitude = 1.0;
+      while (value / magnitude >= 10) {
+        magnitude *= 10;
+      }
+      while (value / magnitude < 1) {
+        magnitude /= 10;
+      }
+      return ((value / magnitude).round() * magnitude).round();
+    }
+
+    expect(unlockTotals.keys, MiningSiteId.values);
+    for (final entry in unlockTotals.entries) {
+      final site = content.site(entry.key);
+      expect(
+        site.surveyCost + site.buildCost,
+        entry.value,
+        reason: '${site.name} keeps today\'s unlock total',
+      );
+      if (site.requiredSite == null) {
+        expect(site.surveyCost, 0, reason: '${site.name} is a starter');
+        expect(site.buildCost, 0, reason: '${site.name} is a starter');
+      } else {
+        expect(
+          site.surveyCost,
+          roundOneSignificant(entry.value * 0.15),
+          reason: '${site.name} survey is 15% rounded to one sig fig',
+        );
+        expect(
+          site.buildCost,
+          entry.value - site.surveyCost,
+          reason: '${site.name} build pays the rest',
+        );
+      }
     }
   });
 
@@ -777,8 +833,10 @@ void main() {
       content.planet(MiningPlanetId.marsFrontier).unlockCashCost,
       10000000,
     );
-    expect(content.site(MiningSiteId.silicaDunes).unlockCost, 6000000);
-    expect(content.site(MiningSiteId.cobaltChasm).unlockCost, 15000000);
+    final silica = content.site(MiningSiteId.silicaDunes);
+    final cobalt = content.site(MiningSiteId.cobaltChasm);
+    expect(silica.surveyCost + silica.buildCost, 6000000);
+    expect(cobalt.surveyCost + cobalt.buildCost, 15000000);
     expect(content.rigCost(MiningPlanetId.marsFrontier, RigTier.t1), 1000000);
     expect(content.rigCost(MiningPlanetId.ceresFrontier, RigTier.t1), 3000000);
     expect(content.rigCost(MiningPlanetId.ioFrontier, RigTier.t1), 4000000);

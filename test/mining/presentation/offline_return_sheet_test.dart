@@ -20,7 +20,7 @@ import '../../support/mining_grid_fixtures.dart';
 final _now = DateTime.utc(2026, 8, 26, 12);
 
 SiteProgress _site({double stored = 0}) => SiteProgress(
-  unlocked: true,
+  stage: MiningSiteStage.built,
   commissioned: true,
   storedAmount: stored,
   rigPlacements: const [],
@@ -973,7 +973,7 @@ void main() {
     final state = _state(
       sites: {
         MiningSiteId.landingBasin: SiteProgress(
-          unlocked: true,
+          stage: MiningSiteStage.built,
           commissioned: false,
           storedAmount: 0,
           rigPlacements: [MiningRigPlacement(tier: RigTier.t1, cell: rigCell)],
@@ -1628,14 +1628,14 @@ void main() {
     MiningSave idleState() => _state(
       sites: {
         MiningSiteId.landingBasin: SiteProgress(
-          unlocked: true,
+          stage: MiningSiteStage.built,
           commissioned: false,
           storedAmount: 4,
           rigPlacements: [rigOn(landing, 0), rigOn(landing, 1)],
           mines: dryPockets([0, 1]),
         ),
         MiningSiteId.carbonRidge: SiteProgress(
-          unlocked: true,
+          stage: MiningSiteStage.built,
           commissioned: false,
           storedAmount: 0,
           rigPlacements: const [],
@@ -1739,6 +1739,34 @@ void main() {
         expect(tester.takeException(), isNull);
       });
     }
+
+    testWidgets('counts only built sites in the planet header', (tester) async {
+      final base = idleState();
+      final surveyed = base.copyWith(
+        sites: {
+          ...base.sites,
+          MiningSiteId.carbonRidge: base.sites[MiningSiteId.carbonRidge]!
+              .copyWith(stage: MiningSiteStage.surveyed),
+        },
+      );
+
+      await pumpSheet(
+        tester,
+        const Size(360, 640),
+        summary: idleSummary,
+        state: surveyed,
+      );
+      await tester.ensureVisible(
+        find.byKey(const Key('offline-return-needs-you')),
+      );
+      await tester.pump();
+
+      expect(find.text('1 OF 3 SITES'), findsOneWidget);
+      expect(
+        find.byKey(const Key('offline-return-needs-carbonRidge')),
+        findsNothing,
+      );
+    });
 
     testWidgets('keeps every row inside the block at 360x640 and scale 1.3', (
       tester,
@@ -1859,7 +1887,7 @@ void main() {
         state: _state(
           sites: {
             MiningSiteId.carbonRidge: SiteProgress(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: false,
               storedAmount: 0,
               rigPlacements: const [],

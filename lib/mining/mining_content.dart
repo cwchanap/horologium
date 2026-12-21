@@ -81,7 +81,8 @@ class MiningSiteDefinition {
     required this.id,
     required this.name,
     required this.resource,
-    required this.unlockCost,
+    required this.surveyCost,
+    required this.buildCost,
     required this.requiredSite,
     required this.requiredSurveyingLevel,
     required this.baseRatePerSecond,
@@ -104,7 +105,8 @@ class MiningSiteDefinition {
   final MiningSiteId id;
   final String name;
   final ResourceType resource;
-  final int unlockCost;
+  final int surveyCost;
+  final int buildCost;
   final MiningSiteId? requiredSite;
   final int requiredSurveyingLevel;
   final double baseRatePerSecond;
@@ -194,7 +196,7 @@ String formatMiningUnits(
   return ((amount * 10 + 1e-9).floorToDouble() / 10).toStringAsFixed(1);
 }
 
-({String label, bool namesPlanet}) _technologyGateTarget(
+({String label, String message}) _technologyGateTarget(
   MiningContentRegistry content,
   MiningSiteId gateSite,
   Set<MiningPlanetId> unlockedPlanetIds,
@@ -204,16 +206,20 @@ String formatMiningUnits(
   final namesPlanet =
       planet.sites.first.id == gateSite &&
       !unlockedPlanetIds.contains(planetId);
-  return (
-    label: namesPlanet ? planet.name : content.site(gateSite).name,
-    namesPlanet: namesPlanet,
-  );
+  if (namesPlanet) {
+    return (
+      label: 'Unlock ${planet.name}',
+      message: 'Unlock ${planet.name} first.',
+    );
+  }
+  final siteName = content.site(gateSite).name;
+  return (label: 'Build $siteName', message: 'Build the $siteName site first.');
 }
 
-/// Short unlock target for a locked technology site gate. A planet's starter
-/// site has no separate unlock step while its planet is locked, so this names
-/// the planet instead.
-String technologyGateUnlockLabel(
+/// Short target for a locked technology site gate, with its verb: a planet's
+/// starter site has no separate step while its planet is locked, so this
+/// names the planet instead.
+String technologyGateLabel(
   MiningContentRegistry content,
   MiningSiteId gateSite,
   Set<MiningPlanetId> unlockedPlanetIds,
@@ -224,11 +230,7 @@ String technologyGateUnlockMessage(
   MiningContentRegistry content,
   MiningSiteId gateSite,
   Set<MiningPlanetId> unlockedPlanetIds,
-) {
-  final target = _technologyGateTarget(content, gateSite, unlockedPlanetIds);
-  if (target.namesPlanet) return 'Unlock ${target.label} first.';
-  return 'Unlock the ${target.label} site first.';
-}
+) => _technologyGateTarget(content, gateSite, unlockedPlanetIds).message;
 
 /// Formats a wait in whole minutes, rounding up so a nonzero wait never
 /// reads as finished: `<1m`, `14m`, `1h 52m`, `24h 00m`.
@@ -578,7 +580,8 @@ class MiningContentRegistry {
           id: MiningSiteId.landingBasin,
           name: 'Landing Basin',
           resource: ResourceType.gold,
-          unlockCost: 0,
+          surveyCost: 0,
+          buildCost: 0,
           requiredSite: null,
           requiredSurveyingLevel: 0,
           baseRatePerSecond: 0.50,
@@ -594,7 +597,8 @@ class MiningContentRegistry {
           id: MiningSiteId.carbonRidge,
           name: 'Carbon Ridge',
           resource: ResourceType.coal,
-          unlockCost: 250,
+          surveyCost: 40,
+          buildCost: 210,
           requiredSite: MiningSiteId.landingBasin,
           requiredSurveyingLevel: 0,
           baseRatePerSecond: 0.75,
@@ -610,7 +614,8 @@ class MiningContentRegistry {
           id: MiningSiteId.graniteCrater,
           name: 'Granite Crater',
           resource: ResourceType.stone,
-          unlockCost: 700,
+          surveyCost: 100,
+          buildCost: 600,
           requiredSite: MiningSiteId.carbonRidge,
           requiredSurveyingLevel: 0,
           baseRatePerSecond: 0.60,
@@ -640,7 +645,8 @@ class MiningContentRegistry {
           id: MiningSiteId.frozenBasin,
           name: 'Frozen Basin',
           resource: ResourceType.waterIce,
-          unlockCost: 0,
+          surveyCost: 0,
+          buildCost: 0,
           requiredSite: null,
           requiredSurveyingLevel: 3,
           baseRatePerSecond: 1.00,
@@ -656,7 +662,8 @@ class MiningContentRegistry {
           id: MiningSiteId.titaniumHighlands,
           name: 'Titanium Highlands',
           resource: ResourceType.titaniumOre,
-          unlockCost: 250000,
+          surveyCost: 40000,
+          buildCost: 210000,
           requiredSite: MiningSiteId.frozenBasin,
           requiredSurveyingLevel: 4,
           baseRatePerSecond: 0.80,
@@ -672,7 +679,8 @@ class MiningContentRegistry {
           id: MiningSiteId.heliumMare,
           name: 'Helium Mare',
           resource: ResourceType.helium3,
-          unlockCost: 650000,
+          surveyCost: 100000,
+          buildCost: 550000,
           requiredSite: MiningSiteId.titaniumHighlands,
           requiredSurveyingLevel: 5,
           baseRatePerSecond: 0.55,
@@ -702,7 +710,8 @@ class MiningContentRegistry {
           id: MiningSiteId.ochreBasin,
           name: 'Ochre Basin',
           resource: ResourceType.ironOre,
-          unlockCost: 0,
+          surveyCost: 0,
+          buildCost: 0,
           requiredSite: null,
           requiredSurveyingLevel: 5,
           baseRatePerSecond: 0.75,
@@ -721,7 +730,8 @@ class MiningContentRegistry {
           id: MiningSiteId.silicaDunes,
           name: 'Silica Dunes',
           resource: ResourceType.silica,
-          unlockCost: 6000000,
+          surveyCost: 900000,
+          buildCost: 5100000,
           requiredSite: MiningSiteId.ochreBasin,
           requiredSurveyingLevel: 5,
           baseRatePerSecond: 0.55,
@@ -740,7 +750,8 @@ class MiningContentRegistry {
           id: MiningSiteId.cobaltChasm,
           name: 'Cobalt Chasm',
           resource: ResourceType.cobaltOre,
-          unlockCost: 15000000,
+          surveyCost: 2000000,
+          buildCost: 13000000,
           requiredSite: MiningSiteId.silicaDunes,
           requiredSurveyingLevel: 5,
           baseRatePerSecond: 0.35,
@@ -773,7 +784,8 @@ class MiningContentRegistry {
           id: MiningSiteId.nickelShoals,
           name: 'Nickel Shoals',
           resource: ResourceType.nickelOre,
-          unlockCost: 0,
+          surveyCost: 0,
+          buildCost: 0,
           requiredSite: null,
           requiredSurveyingLevel: 5,
           baseRatePerSecond: 0.60,
@@ -791,7 +803,8 @@ class MiningContentRegistry {
           id: MiningSiteId.platinumRift,
           name: 'Platinum Rift',
           resource: ResourceType.platinum,
-          unlockCost: 18000000,
+          surveyCost: 3000000,
+          buildCost: 15000000,
           requiredSite: MiningSiteId.nickelShoals,
           requiredSurveyingLevel: 5,
           baseRatePerSecond: 0.45,
@@ -810,7 +823,8 @@ class MiningContentRegistry {
           id: MiningSiteId.iridiumSpire,
           name: 'Iridium Spire',
           resource: ResourceType.iridium,
-          unlockCost: 45000000,
+          surveyCost: 7000000,
+          buildCost: 38000000,
           requiredSite: MiningSiteId.platinumRift,
           requiredSurveyingLevel: 5,
           baseRatePerSecond: 0.30,
@@ -843,7 +857,8 @@ class MiningContentRegistry {
           id: MiningSiteId.sulfurFlats,
           name: 'Sulfur Flats',
           resource: ResourceType.sulfur,
-          unlockCost: 0,
+          surveyCost: 0,
+          buildCost: 0,
           requiredSite: null,
           requiredSurveyingLevel: 5,
           baseRatePerSecond: 0.60,
@@ -861,7 +876,8 @@ class MiningContentRegistry {
           id: MiningSiteId.cinnabarVents,
           name: 'Cinnabar Vents',
           resource: ResourceType.cinnabar,
-          unlockCost: 55000000,
+          surveyCost: 8000000,
+          buildCost: 47000000,
           requiredSite: MiningSiteId.sulfurFlats,
           requiredSurveyingLevel: 5,
           baseRatePerSecond: 0.45,
@@ -879,7 +895,8 @@ class MiningContentRegistry {
           id: MiningSiteId.osmiumCaldera,
           name: 'Osmium Caldera',
           resource: ResourceType.osmium,
-          unlockCost: 135000000,
+          surveyCost: 20000000,
+          buildCost: 115000000,
           requiredSite: MiningSiteId.cinnabarVents,
           requiredSurveyingLevel: 5,
           baseRatePerSecond: 0.30,

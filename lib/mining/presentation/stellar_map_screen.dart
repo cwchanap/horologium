@@ -758,7 +758,7 @@ class _SiteIndicator extends StatelessWidget {
       container: true,
       label: '${indicator.name}, ${_stateLabel(indicator.state).toLowerCase()}',
       child: CustomPaint(
-        foregroundPainter: !indicator.isUnlocked
+        foregroundPainter: !indicator.isBuilt
             ? const MiningDashedRoundedBorderPainter(
                 color: Color.fromRGBO(255, 255, 255, .24),
                 radius: 13,
@@ -771,12 +771,12 @@ class _SiteIndicator extends StatelessWidget {
             color: Colors.black26,
             borderRadius: BorderRadius.circular(13),
             border: Border.all(
-              color: !indicator.isUnlocked
+              color: !indicator.isBuilt
                   ? Colors.transparent
                   : color.withAlpha(120),
             ),
           ),
-          child: !indicator.isUnlocked
+          child: !indicator.isBuilt
               ? Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
@@ -814,7 +814,7 @@ class _SiteIndicator extends StatelessWidget {
                       site.depositAsset,
                       width: 30,
                       height: 30,
-                      opacity: indicator.isUnlocked
+                      opacity: indicator.isBuilt
                           ? null
                           : const AlwaysStoppedAnimation(.45),
                     ),

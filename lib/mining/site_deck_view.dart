@@ -1,4 +1,5 @@
 import 'package:horologium/game/resources/resource_type.dart';
+import 'package:horologium/mining/mining_amount.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_simulation.dart';
 import 'package:horologium/mining/mining_state.dart';
@@ -12,14 +13,18 @@ class MiningSiteCardView {
     required this.id,
     required this.definition,
     required this.metrics,
-    required this.isUnlocked,
+    required this.stage,
     required this.isCommissioned,
     required this.cargo,
     required this.projectedValue,
     required this.canEnter,
-    required this.canUnlock,
-    required this.unlockCost,
-    required this.unlockDisabledReason,
+    required this.stepCost,
+    required this.canStep,
+    required this.stepBlockedReason,
+    required this.waitsForSite,
+    required this.waitsForSurveyingLevel,
+    required this.revealedYield,
+    required this.unitSaleValue,
     required this.isBusy,
     required this.timeToFull,
   });
@@ -27,14 +32,18 @@ class MiningSiteCardView {
   final MiningSiteId id;
   final MiningSiteDefinition definition;
   final SiteMetrics metrics;
-  final bool isUnlocked;
+  final MiningSiteStage stage;
   final bool isCommissioned;
   final double cargo;
   final int projectedValue;
   final bool canEnter;
-  final bool canUnlock;
-  final int unlockCost;
-  final String? unlockDisabledReason;
+  final int stepCost;
+  final bool canStep;
+  final String? stepBlockedReason;
+  final MiningSiteId? waitsForSite;
+  final int? waitsForSurveyingLevel;
+  final double? revealedYield;
+  final double unitSaleValue;
   final bool isBusy;
 
   /// One forward projection per card, computed from the saved anchor. Null
@@ -42,6 +51,7 @@ class MiningSiteCardView {
   /// lands inside the shared 24h horizon.
   final Duration? timeToFull;
 
+  bool get isBuilt => stage == MiningSiteStage.built;
   MiningSiteCardState get state => metrics.cardState;
   List<RigTier> get deployedRigs => metrics.deployedRigs;
   double get capacity => metrics.capacity;
@@ -137,7 +147,7 @@ class SiteMetrics {
           );
     // Staffed sites produce regardless of commissioning; a site only idles
     // once it is commissioned and every rig is gone.
-    final cardState = !progress.unlocked
+    final cardState = !progress.isBuilt
         ? MiningSiteCardState.locked
         : hasRigs
         ? MiningSiteCardState.operational
@@ -361,14 +371,37 @@ class SiteDeckView {
             state.relaunchCount,
           )
           .floor();
-      final unlockDisabledReason = isBusy
+      final isBuilt = progress.isBuilt;
+      final stage = progress.stage;
+      final stepCost = switch (stage) {
+        MiningSiteStage.prospect => definition.surveyCost,
+        MiningSiteStage.surveyed => definition.buildCost,
+        MiningSiteStage.built => 0,
+      };
+      final requiredSite = definition.requiredSite;
+      final waitsForSite =
+          !isBuilt &&
+              requiredSite != null &&
+              !state.sites[requiredSite]!.isBuilt
+          ? requiredSite
+          : null;
+      final waitsForSurveyingLevel =
+          !isBuilt &&
+              waitsForSite == null &&
+              state.technology.surveying < definition.requiredSurveyingLevel
+          ? definition.requiredSurveyingLevel
+          : null;
+      final stepBlockedReason = isBuilt
+          ? null
+          : isBusy
           ? 'Finishing previous action…'
-          : _unlockDisabledReason(
-              state,
-              content,
-              definition,
-              progress.unlocked,
-            );
+          : waitsForSite != null
+          ? 'Build ${content.site(waitsForSite).name} first.'
+          : waitsForSurveyingLevel != null
+          ? 'Requires Surveying $waitsForSurveyingLevel.'
+          : state.cash < stepCost
+          ? 'Need ${formatMiningCash(stepCost)} cash.'
+          : null;
       if (progress.commissioned) commissionedCount++;
       totalCapacity += metrics.capacity;
       totalRate += metrics.rate;
@@ -377,15 +410,24 @@ class SiteDeckView {
           id: definition.id,
           definition: definition,
           metrics: metrics,
-          isUnlocked: progress.unlocked,
+          stage: stage,
           isCommissioned: progress.commissioned,
           cargo: progress.storedAmount,
           projectedValue: siteProjectedValue,
-          canEnter: progress.unlocked,
-          canUnlock:
-              !isBusy && !progress.unlocked && unlockDisabledReason == null,
-          unlockCost: definition.unlockCost,
-          unlockDisabledReason: unlockDisabledReason,
+          canEnter: isBuilt,
+          stepCost: stepCost,
+          canStep: !isBuilt && stepBlockedReason == null,
+          stepBlockedReason: stepBlockedReason,
+          waitsForSite: waitsForSite,
+          waitsForSurveyingLevel: waitsForSurveyingLevel,
+          revealedYield: stage == MiningSiteStage.prospect
+              ? null
+              : definition.baseRatePerSecond,
+          unitSaleValue: MiningContentRegistry.resourceValue(
+            definition.resource,
+            MiningAmount.integer(1),
+            state.relaunchCount,
+          ).toDouble(),
           isBusy: isBusy,
           timeToFull: timeToFull,
         ),
@@ -413,25 +455,5 @@ class SiteDeckView {
       ),
       isBusy: isBusy,
     );
-  }
-
-  static String? _unlockDisabledReason(
-    MiningSave state,
-    MiningContentRegistry content,
-    MiningSiteDefinition definition,
-    bool isUnlocked,
-  ) {
-    if (isUnlocked) return null;
-    final requiredSite = definition.requiredSite;
-    if (requiredSite != null && !state.sites[requiredSite]!.unlocked) {
-      return 'Unlock ${content.site(requiredSite).name} first.';
-    }
-    if (state.technology.surveying < definition.requiredSurveyingLevel) {
-      return 'Requires Surveying ${definition.requiredSurveyingLevel}.';
-    }
-    if (state.cash < definition.unlockCost) {
-      return 'Need ${formatMiningCash(definition.unlockCost)} cash.';
-    }
-    return null;
   }
 }

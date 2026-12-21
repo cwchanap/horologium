@@ -47,13 +47,13 @@ MiningSave _stateWith({
 }
 
 SiteProgress _progress({
-  bool unlocked = false,
+  MiningSiteStage stage = MiningSiteStage.prospect,
   bool commissioned = false,
   double storedAmount = 0,
   List<MiningRigPlacement> rigs = const [],
   List<MineProgress>? mines,
 }) => SiteProgress(
-  unlocked: unlocked,
+  stage: stage,
   commissioned: commissioned,
   storedAmount: storedAmount,
   rigPlacements: rigs,
@@ -172,7 +172,7 @@ MiningSave _lunarState() => _stateWith(
   activePlanetId: MiningPlanetId.lunarFrontier,
   sites: {
     MiningSiteId.frozenBasin: _progress(
-      unlocked: true,
+      stage: MiningSiteStage.built,
       commissioned: true,
       storedAmount: 10,
     ),
@@ -182,7 +182,7 @@ MiningSave _lunarState() => _stateWith(
 /// Landing Basin with one T1 rig on the Motherlode: rate 0.50/s, capacity
 /// 3,600. Stored at capacity makes the card cargo-full.
 SiteProgress _fullLandingBasin() => _progress(
-  unlocked: true,
+  stage: MiningSiteStage.built,
   commissioned: true,
   storedAmount: 3600,
   mines: openMotherlodeHistory(_content.site(MiningSiteId.landingBasin)),
@@ -190,7 +190,7 @@ SiteProgress _fullLandingBasin() => _progress(
 );
 
 SiteProgress _legalCommissioned() => _progress(
-  unlocked: true,
+  stage: MiningSiteStage.built,
   commissioned: true,
   mines: openMotherlodeHistory(_content.site(MiningSiteId.landingBasin)),
 );
@@ -211,7 +211,7 @@ MiningSave _ioRewardState() {
             site.id: _legalCommissioned(),
       MiningSiteId.osmiumCaldera:
           _progress(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             mines: openMotherlodeHistory(
               _content.site(MiningSiteId.landingBasin),
             ),
@@ -233,7 +233,8 @@ Future<void> _pumpDeck(
   AssetBundle? assetBundle,
   VoidCallback? onSellCargo,
   ValueChanged<MiningSiteId>? onEnterSite,
-  ValueChanged<MiningSiteId>? onUnlockSite,
+  ValueChanged<MiningSiteId>? onSurveySite,
+  ValueChanged<MiningSiteId>? onBuildSite,
   ValueChanged<MiningNavigationDestination>? onDestinationSelected,
   MiningNextGoalView? nextGoal,
   ValueChanged<MiningGoalTarget>? onGoalSelected,
@@ -249,7 +250,8 @@ Future<void> _pumpDeck(
   Widget home = SiteDeckScreen(
     view: view,
     onEnterSite: onEnterSite ?? (_) {},
-    onUnlockSite: onUnlockSite ?? (_) {},
+    onSurveySite: onSurveySite ?? (_) {},
+    onBuildSite: onBuildSite ?? (_) {},
     onSellCargo: onSellCargo ?? () {},
     onDestinationSelected: onDestinationSelected ?? (_) {},
     nextGoal: nextGoal,
@@ -306,7 +308,7 @@ void main() {
       cash: 412,
       sites: {
         MiningSiteId.landingBasin: _progress(
-          unlocked: true,
+          stage: MiningSiteStage.built,
           commissioned: true,
           rigs: [
             MiningRigPlacement(tier: RigTier.t1, cell: _landingCells[0]),
@@ -375,7 +377,7 @@ void main() {
     final state = _stateWith(
       sites: {
         MiningSiteId.landingBasin: _progress(
-          unlocked: true,
+          stage: MiningSiteStage.built,
           mines: _history({0, 1, 6}),
           rigs: [
             MiningRigPlacement(
@@ -384,7 +386,7 @@ void main() {
             ),
           ],
         ),
-        MiningSiteId.carbonRidge: _progress(unlocked: true),
+        MiningSiteId.carbonRidge: _progress(stage: MiningSiteStage.built),
       },
     );
     final view = _deckView(state);
@@ -432,7 +434,7 @@ void main() {
     final state = _stateWith(
       sites: {
         MiningSiteId.landingBasin: _progress(
-          unlocked: true,
+          stage: MiningSiteStage.built,
           mines: _history({0, 1, 6, 7, 10}),
         ),
       },
@@ -494,10 +496,10 @@ void main() {
       );
       final state = _stateWith(
         sites: {
-          MiningSiteId.landingBasin: _progress(unlocked: true),
-          MiningSiteId.carbonRidge: _progress(unlocked: true),
+          MiningSiteId.landingBasin: _progress(stage: MiningSiteStage.built),
+          MiningSiteId.carbonRidge: _progress(stage: MiningSiteStage.built),
           MiningSiteId.graniteCrater: _progress(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             mines: mines,
             rigs: [MiningRigPlacement(tier: RigTier.t1, cell: cell)],
           ),
@@ -558,7 +560,7 @@ void main() {
       final state = _stateWith(
         sites: {
           MiningSiteId.landingBasin: _progress(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             storedAmount: 100,
             mines: mines,
             rigs: [MiningRigPlacement(tier: RigTier.t1, cell: cell)],
@@ -603,7 +605,7 @@ void main() {
         // Depth 4 is exhaustion history, not commissioning: this rig is
         // still on a lower band and the site remains uncommissioned.
         MiningSiteId.landingBasin: _progress(
-          unlocked: true,
+          stage: MiningSiteStage.built,
           mines: openMotherlodeHistory(landing),
           rigs: [
             MiningRigPlacement(
@@ -613,7 +615,7 @@ void main() {
           ],
         ),
         MiningSiteId.carbonRidge: _progress(
-          unlocked: true,
+          stage: MiningSiteStage.built,
           mines: _history({0, 1}),
           rigs: [
             MiningRigPlacement(
@@ -628,7 +630,7 @@ void main() {
         // A separate commissioned site keeps the count non-zero, so the
         // uncommissioned depth-4 card proves it does not add to commissioning.
         MiningSiteId.graniteCrater: _progress(
-          unlocked: true,
+          stage: MiningSiteStage.built,
           commissioned: true,
           mines: openMotherlodeHistory(
             _content.site(MiningSiteId.graniteCrater),
@@ -681,7 +683,7 @@ void main() {
       final state = _stateWith(
         sites: {
           MiningSiteId.landingBasin: _progress(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             mines: _history({0, 1, 4}),
             rigs: [
               MiningRigPlacement(
@@ -760,14 +762,14 @@ void main() {
         activePlanetId: MiningPlanetId.lunarFrontier,
         sites: {
           MiningSiteId.frozenBasin: _progress(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             commissioned: true,
             mines: openMotherlodeHistory(
               _content.site(MiningSiteId.landingBasin),
             ),
           ),
           MiningSiteId.titaniumHighlands: _progress(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             commissioned: true,
             mines: openMotherlodeHistory(
               _content.site(MiningSiteId.landingBasin),
@@ -779,7 +781,7 @@ void main() {
                 MiningRigPlacement(tier: RigTier.t2, cell: cell),
             ],
           ),
-          MiningSiteId.heliumMare: _progress(unlocked: true),
+          MiningSiteId.heliumMare: _progress(stage: MiningSiteStage.built),
         },
       );
     }
@@ -916,7 +918,11 @@ void main() {
     tester,
   ) async {
     final fresh = _deckView(
-      _stateWith(sites: {MiningSiteId.landingBasin: _progress(unlocked: true)}),
+      _stateWith(
+        sites: {
+          MiningSiteId.landingBasin: _progress(stage: MiningSiteStage.built),
+        },
+      ),
     );
     await _pumpDeck(tester, view: fresh);
     expect(_litPips(tester, MiningSiteId.landingBasin), 0);
@@ -947,12 +953,14 @@ void main() {
               cash: 2_000,
               sites: {
                 MiningSiteId.landingBasin: _progress(
-                  unlocked: true,
+                  stage: MiningSiteStage.built,
                   commissioned: true,
                 ),
-                MiningSiteId.carbonRidge: _progress(unlocked: true),
+                MiningSiteId.carbonRidge: _progress(
+                  stage: MiningSiteStage.built,
+                ),
                 MiningSiteId.graniteCrater: _progress(
-                  unlocked: true,
+                  stage: MiningSiteStage.built,
                   commissioned: true,
                   rigs: [
                     MiningRigPlacement(tier: RigTier.t1, cell: _graniteCell),
@@ -962,7 +970,8 @@ void main() {
             ),
           ),
           onEnterSite: (_) {},
-          onUnlockSite: (_) {},
+          onSurveySite: (_) {},
+          onBuildSite: (_) {},
           onSellCargo: () {},
           onDestinationSelected: (_) {},
         ),
@@ -992,10 +1001,10 @@ void main() {
         unlockedPlanetIds: MiningPlanetId.values.toSet(),
         activePlanetId: MiningPlanetId.ceresFrontier,
         sites: {
-          MiningSiteId.frozenBasin: _progress(unlocked: true),
-          MiningSiteId.ochreBasin: _progress(unlocked: true),
+          MiningSiteId.frozenBasin: _progress(stage: MiningSiteStage.built),
+          MiningSiteId.ochreBasin: _progress(stage: MiningSiteStage.built),
           MiningSiteId.nickelShoals: _progress(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             commissioned: true,
             storedAmount: 1200,
             rigs: [
@@ -1041,11 +1050,11 @@ void main() {
         unlockedPlanetIds: MiningPlanetId.values.toSet(),
         activePlanetId: MiningPlanetId.ioFrontier,
         sites: {
-          MiningSiteId.frozenBasin: _progress(unlocked: true),
-          MiningSiteId.ochreBasin: _progress(unlocked: true),
-          MiningSiteId.nickelShoals: _progress(unlocked: true),
+          MiningSiteId.frozenBasin: _progress(stage: MiningSiteStage.built),
+          MiningSiteId.ochreBasin: _progress(stage: MiningSiteStage.built),
+          MiningSiteId.nickelShoals: _progress(stage: MiningSiteStage.built),
           MiningSiteId.sulfurFlats: _progress(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             commissioned: true,
             storedAmount: 1200,
             rigs: [
@@ -1093,11 +1102,11 @@ void main() {
           unlockedPlanetIds: MiningPlanetId.values.toSet(),
           activePlanetId: MiningPlanetId.ioFrontier,
           sites: {
-            MiningSiteId.frozenBasin: _progress(unlocked: true),
-            MiningSiteId.ochreBasin: _progress(unlocked: true),
-            MiningSiteId.nickelShoals: _progress(unlocked: true),
+            MiningSiteId.frozenBasin: _progress(stage: MiningSiteStage.built),
+            MiningSiteId.ochreBasin: _progress(stage: MiningSiteStage.built),
+            MiningSiteId.nickelShoals: _progress(stage: MiningSiteStage.built),
             MiningSiteId.sulfurFlats: _progress(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
               storedAmount: 1200,
               rigs: [
@@ -1134,7 +1143,7 @@ void main() {
       cash: 2_000,
       sites: {
         MiningSiteId.landingBasin: _progress(
-          unlocked: true,
+          stage: MiningSiteStage.built,
           commissioned: true,
           rigs: [MiningRigPlacement(tier: RigTier.t2, cell: _landingCells[0])],
         ),
@@ -1173,24 +1182,28 @@ void main() {
       const Offset(0, -220),
     );
     await tester.pump();
-    expect(find.text('250'), findsOneWidget);
+    expect(find.text('40'), findsOneWidget);
   });
 
-  testWidgets('emits site entry, unlock, and bottom navigation callbacks', (
+  testWidgets('emits site entry, survey, and bottom navigation callbacks', (
     tester,
   ) async {
     final state = _stateWith(
       cash: 2_000,
-      sites: {MiningSiteId.landingBasin: _progress(unlocked: true)},
+      sites: {
+        MiningSiteId.landingBasin: _progress(stage: MiningSiteStage.built),
+      },
     );
     final entered = <MiningSiteId>[];
-    final unlocked = <MiningSiteId>[];
+    final surveyed = <MiningSiteId>[];
+    final built = <MiningSiteId>[];
     final destinations = <MiningNavigationDestination>[];
     await _pumpDeck(
       tester,
       view: _deckView(state),
       onEnterSite: entered.add,
-      onUnlockSite: unlocked.add,
+      onSurveySite: surveyed.add,
+      onBuildSite: built.add,
       onDestinationSelected: destinations.add,
     );
 
@@ -1204,10 +1217,39 @@ void main() {
     await tester.tap(find.byKey(const Key('mining-nav-technology')));
 
     expect(entered, <MiningSiteId>[MiningSiteId.landingBasin]);
-    expect(unlocked, <MiningSiteId>[MiningSiteId.carbonRidge]);
+    expect(surveyed, <MiningSiteId>[MiningSiteId.carbonRidge]);
+    expect(built, isEmpty);
     expect(destinations, <MiningNavigationDestination>[
       MiningNavigationDestination.technology,
     ]);
+  });
+
+  testWidgets('emits the build callback from a surveyed card', (tester) async {
+    final state = _stateWith(
+      cash: 2_000,
+      sites: {
+        MiningSiteId.landingBasin: _progress(stage: MiningSiteStage.built),
+        MiningSiteId.carbonRidge: _progress(stage: MiningSiteStage.surveyed),
+      },
+    );
+    final surveyed = <MiningSiteId>[];
+    final built = <MiningSiteId>[];
+    await _pumpDeck(
+      tester,
+      view: _deckView(state),
+      onSurveySite: surveyed.add,
+      onBuildSite: built.add,
+    );
+
+    await tester.drag(
+      find.byKey(const Key('site-deck-scroll')),
+      const Offset(0, -240),
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('site-card-carbonRidge-unlock')));
+
+    expect(surveyed, isEmpty);
+    expect(built, <MiningSiteId>[MiningSiteId.carbonRidge]);
   });
 
   testWidgets('keeps interactive targets accessible', (tester) async {
@@ -1216,7 +1258,7 @@ void main() {
       cash: 2_000,
       sites: {
         for (final entry in initial.sites.entries)
-          entry.key: entry.value.copyWith(unlocked: true),
+          entry.key: entry.value.copyWith(stage: MiningSiteStage.built),
       },
     );
     await _pumpDeck(tester, view: _deckView(state));
@@ -1256,7 +1298,7 @@ void main() {
       sites: {
         MiningSiteId.landingBasin: _fullLandingBasin(),
         MiningSiteId.graniteCrater: _progress(
-          unlocked: true,
+          stage: MiningSiteStage.built,
           commissioned: true,
           rigs: [MiningRigPlacement(tier: RigTier.t1, cell: _graniteCell)],
         ),
@@ -1304,7 +1346,7 @@ void main() {
       cash: 16_000_000,
       sites: {
         MiningSiteId.landingBasin: _progress(
-          unlocked: true,
+          stage: MiningSiteStage.built,
           commissioned: true,
           storedAmount: 1800,
           mines: openMotherlodeHistory(
@@ -1342,7 +1384,7 @@ void main() {
     final state = _stateWith(
       sites: {
         MiningSiteId.landingBasin: _progress(
-          unlocked: true,
+          stage: MiningSiteStage.built,
           commissioned: true,
           storedAmount: 1800,
           mines: openMotherlodeHistory(
@@ -1368,7 +1410,7 @@ void main() {
       final state = _stateWith(
         sites: {
           MiningSiteId.landingBasin: _progress(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             commissioned: true,
             storedAmount: stored,
             mines: openMotherlodeHistory(
@@ -1423,12 +1465,12 @@ void main() {
     final uncommissioned = _stateWith(
       sites: {
         MiningSiteId.landingBasin: _progress(
-          unlocked: true,
+          stage: MiningSiteStage.built,
           rigs: [
             MiningRigPlacement(tier: RigTier.t1, cell: _landingCells.first),
           ],
         ),
-        MiningSiteId.carbonRidge: _progress(unlocked: true),
+        MiningSiteId.carbonRidge: _progress(stage: MiningSiteStage.built),
       },
     );
     final uncommissionedView = _deckView(uncommissioned);
@@ -1462,18 +1504,18 @@ void main() {
     final commissioned = _stateWith(
       sites: {
         MiningSiteId.landingBasin: _progress(
-          unlocked: true,
+          stage: MiningSiteStage.built,
           rigs: [
             MiningRigPlacement(tier: RigTier.t1, cell: _landingCells.first),
           ],
         ),
         MiningSiteId.carbonRidge: _progress(
-          unlocked: true,
+          stage: MiningSiteStage.built,
           commissioned: true,
           mines: openMotherlodeHistory(_content.site(MiningSiteId.carbonRidge)),
         ),
         MiningSiteId.graniteCrater: _progress(
-          unlocked: true,
+          stage: MiningSiteStage.built,
           commissioned: true,
           mines: openMotherlodeHistory(
             _content.site(MiningSiteId.graniteCrater),
@@ -1511,7 +1553,7 @@ void main() {
       cash: 2_000,
       sites: {
         MiningSiteId.landingBasin: _progress(
-          unlocked: true,
+          stage: MiningSiteStage.built,
           commissioned: true,
           storedAmount: 10,
         ),
@@ -1582,12 +1624,12 @@ void main() {
             },
             sites: {
               MiningSiteId.landingBasin: _progress(
-                unlocked: true,
+                stage: MiningSiteStage.built,
                 commissioned: true,
                 storedAmount: 10,
               ),
               MiningSiteId.frozenBasin: _progress(
-                unlocked: true,
+                stage: MiningSiteStage.built,
                 commissioned: true,
                 storedAmount: 20,
               ),
@@ -1625,7 +1667,7 @@ void main() {
             },
             sites: {
               MiningSiteId.frozenBasin: _progress(
-                unlocked: true,
+                stage: MiningSiteStage.built,
                 commissioned: true,
                 storedAmount: 20,
               ),
@@ -1661,7 +1703,7 @@ void main() {
     final sellable = _stateWith(
       sites: {
         MiningSiteId.landingBasin: _progress(
-          unlocked: true,
+          stage: MiningSiteStage.built,
           commissioned: true,
           storedAmount: 10,
         ),
@@ -1684,7 +1726,7 @@ void main() {
     final tinySale = _stateWith(
       sites: {
         MiningSiteId.landingBasin: _progress(
-          unlocked: true,
+          stage: MiningSiteStage.built,
           commissioned: true,
           storedAmount: 0.1,
         ),
@@ -1719,7 +1761,7 @@ void main() {
               // `FULL · SELL TO RESUME` copy under structural checks at 1.3.
               MiningSiteId.landingBasin: _fullLandingBasin(),
               MiningSiteId.carbonRidge: _progress(
-                unlocked: true,
+                stage: MiningSiteStage.built,
                 commissioned: true,
               ),
             },
@@ -1805,14 +1847,17 @@ void main() {
       });
       final state = _stateWith(
         cash: 2_000,
-        sites: {MiningSiteId.landingBasin: _progress(unlocked: true)},
+        sites: {
+          MiningSiteId.landingBasin: _progress(stage: MiningSiteStage.built),
+        },
       );
       await tester.pumpWidget(
         MaterialApp(
           home: SiteDeckScreen(
             view: _deckView(state),
             onEnterSite: (_) {},
-            onUnlockSite: (_) {},
+            onSurveySite: (_) {},
+            onBuildSite: (_) {},
             onSellCargo: () {},
             onDestinationSelected: (_) {},
           ),
@@ -1863,7 +1908,9 @@ void main() {
     // cash), so the portrait _LockedSite must surface that gate alongside the
     // authored LV 0 / 700 requirements rather than looking cash/Surveying-only.
     final state = _stateWith(
-      sites: {MiningSiteId.landingBasin: _progress(unlocked: true)},
+      sites: {
+        MiningSiteId.landingBasin: _progress(stage: MiningSiteStage.built),
+      },
     );
     await _pumpDeck(tester, view: _deckView(state));
 
@@ -1874,13 +1921,13 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.descendant(of: granite, matching: find.text('700')),
+      find.descendant(of: granite, matching: find.text('100')),
       findsOneWidget,
     );
     expect(
       find.descendant(
         of: granite,
-        matching: find.text('Unlock Carbon Ridge first.'),
+        matching: find.text('Build Carbon Ridge first.'),
       ),
       findsOneWidget,
     );
@@ -1892,18 +1939,18 @@ void main() {
     final state = _stateWith(
       sites: {
         MiningSiteId.landingBasin: _progress(
-          unlocked: true,
+          stage: MiningSiteStage.built,
           commissioned: true,
         ),
       },
-    );
+    ).copyWith(cash: 0);
     await _pumpDeck(tester, view: _deckView(state), nextGoal: _goalFor(state));
 
     final strip = find.byKey(const Key('site-deck-next-goal'));
     expect(
       find.descendant(
         of: strip,
-        matching: find.textContaining('Unlock Carbon Ridge'),
+        matching: find.textContaining('Survey Carbon Ridge'),
       ),
       findsOneWidget,
     );
@@ -1999,7 +2046,7 @@ void main() {
       cash: 2_000,
       sites: {
         MiningSiteId.landingBasin: _progress(
-          unlocked: true,
+          stage: MiningSiteStage.built,
           commissioned: true,
           rigs: [MiningRigPlacement(tier: RigTier.t1, cell: _landingCells[0])],
         ),
@@ -2011,7 +2058,8 @@ void main() {
         home: SiteDeckScreen(
           view: _deckView(state),
           onEnterSite: (_) {},
-          onUnlockSite: (_) {},
+          onSurveySite: (_) {},
+          onBuildSite: (_) {},
           onSellCargo: () {},
           onDestinationSelected: (_) {},
         ),
@@ -2036,7 +2084,7 @@ void main() {
         final state = _stateWith(
           sites: {
             MiningSiteId.landingBasin: _progress(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
             ),
           },
@@ -2069,12 +2117,12 @@ void main() {
         expect(
           find.descendant(
             of: stripFinder,
-            matching: find.textContaining('Unlock Carbon Ridge'),
+            matching: find.textContaining('Survey Carbon Ridge'),
           ),
           findsOneWidget,
         );
         expect(
-          find.descendant(of: stripFinder, matching: find.text('100 / 250')),
+          find.descendant(of: stripFinder, matching: find.text('100 / 40')),
           findsOneWidget,
         );
       },
@@ -2275,7 +2323,7 @@ void main() {
       final state = _stateWith(
         sites: {
           MiningSiteId.landingBasin: _progress(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             commissioned: true,
             storedAmount: 100,
             mines: _mineStates({
@@ -2327,7 +2375,7 @@ void main() {
       final state = _stateWith(
         sites: {
           MiningSiteId.landingBasin: _progress(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             commissioned: true,
             storedAmount: 900,
             mines: _mineStates({
@@ -2374,7 +2422,7 @@ void main() {
         sites: {
           // Third card: dry authored mine with no rig at all.
           MiningSiteId.graniteCrater: _progress(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             commissioned: true,
             mines: _mineStates({
               _leftPocketIndex: 0,
@@ -2382,7 +2430,7 @@ void main() {
           ),
           // Second card: dry and staffed.
           MiningSiteId.carbonRidge: _progress(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             commissioned: true,
             mines: _mineStates({
               _leftPocketIndex: 0,

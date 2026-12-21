@@ -39,7 +39,7 @@ void main() {
         SiteMiningLayout.openBandsOf(
           site: site,
           progress: SiteProgress(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             commissioned: false,
             storedAmount: 0,
             rigPlacements: const [],

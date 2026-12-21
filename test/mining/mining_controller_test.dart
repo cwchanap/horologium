@@ -164,13 +164,13 @@ MiningGridCell motherlodeCell(MiningSiteId id) {
 }
 
 SiteProgress site({
-  bool unlocked = false,
+  MiningSiteStage stage = MiningSiteStage.prospect,
   bool commissioned = false,
   double storedAmount = 0,
   List<MiningRigPlacement> rigs = const [],
   List<MineProgress>? mines,
 }) => SiteProgress(
-  unlocked: unlocked,
+  stage: stage,
   commissioned: commissioned,
   storedAmount: storedAmount,
   rigPlacements: rigs,
@@ -257,7 +257,7 @@ MiningSave deployedLandingBasinState(
   docks: docksFor(homeworld: dock()),
   sites: sitesFor(
     landing: site(
-      unlocked: true,
+      stage: MiningSiteStage.built,
       commissioned: true,
       storedAmount: storedAmount,
       rigs: rigs ?? placements(n1: RigTier.t1),
@@ -288,9 +288,9 @@ MiningSave homeworldMasteredState(
   activePlanet: activePlanet,
   docks: docksFor(homeworld: dock()),
   sites: sitesFor(
-    landing: site(unlocked: true, commissioned: true),
-    carbon: site(unlocked: true, commissioned: true),
-    granite: site(unlocked: true, commissioned: true),
+    landing: site(stage: MiningSiteStage.built, commissioned: true),
+    carbon: site(stage: MiningSiteStage.built, commissioned: true),
+    granite: site(stage: MiningSiteStage.built, commissioned: true),
   ),
 );
 
@@ -311,12 +311,12 @@ MiningSave lunarMasteredState(
   activePlanet: activePlanet,
   docks: docksFor(homeworld: dock(), lunar: dock()),
   sites: sitesFor(
-    landing: site(unlocked: true, commissioned: true),
-    carbon: site(unlocked: true, commissioned: true),
-    granite: site(unlocked: true, commissioned: true),
-    frozen: site(unlocked: true, commissioned: true),
-    titanium: site(unlocked: true, commissioned: true),
-    helium: site(unlocked: true, commissioned: true),
+    landing: site(stage: MiningSiteStage.built, commissioned: true),
+    carbon: site(stage: MiningSiteStage.built, commissioned: true),
+    granite: site(stage: MiningSiteStage.built, commissioned: true),
+    frozen: site(stage: MiningSiteStage.built, commissioned: true),
+    titanium: site(stage: MiningSiteStage.built, commissioned: true),
+    helium: site(stage: MiningSiteStage.built, commissioned: true),
   ),
 );
 
@@ -587,7 +587,7 @@ void main() {
             homeworld: dock(b1: RigTier.t1, b2: RigTier.t1),
             lunar: dock(b1: RigTier.t1, b2: RigTier.t1),
           ),
-          sites: sitesFor(frozen: site(unlocked: true)),
+          sites: sitesFor(frozen: site(stage: MiningSiteStage.built)),
         ),
       );
       final before = controller.state.toJson();
@@ -720,11 +720,11 @@ void main() {
                 unlockedPlanets: MiningPlanetId.values.toSet(),
                 activePlanet: planet,
                 sites: sitesFor(
-                  landing: site(unlocked: true),
-                  frozen: site(unlocked: true),
-                  ochre: site(unlocked: true),
-                  nickel: site(unlocked: true),
-                  sulfur: site(unlocked: true),
+                  landing: site(stage: MiningSiteStage.built),
+                  frozen: site(stage: MiningSiteStage.built),
+                  ochre: site(stage: MiningSiteStage.built),
+                  nickel: site(stage: MiningSiteStage.built),
+                  sulfur: site(stage: MiningSiteStage.built),
                 ),
               ),
             );
@@ -789,7 +789,7 @@ void main() {
             docks: docksFor(homeworld: dock()),
             sites: sitesFor(
               landing: site(
-                unlocked: true,
+                stage: MiningSiteStage.built,
                 commissioned: true,
                 storedAmount: 50,
                 rigs: placements(n1: RigTier.t1),
@@ -851,12 +851,15 @@ void main() {
           'at 50, dry mine included', () async {
         final cases = {
           MiningSiteId.carbonRidge: sitesFor(
-            carbon: site(unlocked: true, rigs: siteRig(carbonCell, RigTier.t5)),
+            carbon: site(
+              stage: MiningSiteStage.built,
+              rigs: siteRig(carbonCell, RigTier.t5),
+            ),
           ),
           MiningSiteId.graniteCrater: sitesFor(
-            carbon: site(unlocked: true),
+            carbon: site(stage: MiningSiteStage.built),
             granite: site(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               rigs: siteRig(graniteCell, RigTier.t5),
               mines: dryPockets(const {0}),
             ),
@@ -977,7 +980,7 @@ void main() {
               homeworld: dock(b1: RigTier.t5),
               lunar: dock(),
             ),
-            sites: sitesFor(frozen: site(unlocked: true)),
+            sites: sitesFor(frozen: site(stage: MiningSiteStage.built)),
           ),
         );
 
@@ -1100,24 +1103,274 @@ void main() {
 
   group('site unlock, deployment, and recall', () {
     test(
-      'unlockSite enforces active planet, prerequisite, Surveying, and cash',
+      'surveySite enforces active planet, previous site, Surveying and cash, '
+      'then leaves the site surveyed and not deployable',
       () async {
         final controller = await controllerOver(
           MiningSaveRepository(),
-          seed: seededSave(clock.now, cash: 900),
+          seed: seededSave(
+            clock.now,
+            cash: 300,
+            technology: const TechnologyLevels(surveying: 3),
+            unlockedPlanets: {
+              MiningPlanetId.homeworld,
+              MiningPlanetId.lunarFrontier,
+            },
+            activePlanet: MiningPlanetId.homeworld,
+            docks: docksFor(
+              homeworld: dock(b1: RigTier.t1, b2: RigTier.t1),
+              lunar: dock(b1: RigTier.t1, b2: RigTier.t1),
+            ),
+            sites: sitesFor(frozen: site(stage: MiningSiteStage.built)),
+          ),
         );
 
-        final prerequisite = await controller.unlockSite(
+        final otherPlanet = await controller.surveySite(
+          MiningSiteId.titaniumHighlands,
+        );
+        expect(otherPlanet.message, 'Site is not on the active planet.');
+
+        final prerequisite = await controller.surveySite(
           MiningSiteId.graniteCrater,
         );
-        expect(prerequisite.message, 'Unlock the previous site first.');
+        expect(prerequisite.message, 'Build the previous site first.');
 
-        final carbon = await controller.unlockSite(MiningSiteId.carbonRidge);
+        // Surveying: Titanium Highlands needs level 4 on the active planet.
+        final lunar = await controller.switchPlanet(
+          MiningPlanetId.lunarFrontier,
+        );
+        expect(lunar.isSuccess, isTrue);
+        final surveying = await controller.surveySite(
+          MiningSiteId.titaniumHighlands,
+        );
+        expect(surveying.message, 'Requires Surveying 4.');
+        expect(
+          (await controller.switchPlanet(MiningPlanetId.homeworld)).isSuccess,
+          isTrue,
+        );
+
+        final poor = await controllerOver(
+          MiningSaveRepository(),
+          seed: seededSave(clock.now, cash: 39),
+        );
+        final unaffordable = await poor.surveySite(MiningSiteId.carbonRidge);
+        expect(unaffordable.message, 'Not enough cash.');
+        expect(
+          poor.state.sites[MiningSiteId.carbonRidge]!.stage,
+          MiningSiteStage.prospect,
+        );
+        expect(poor.state.cash, 39);
+
+        final carbon = await controller.surveySite(MiningSiteId.carbonRidge);
         expect(carbon.isSuccess, isTrue);
-        expect(controller.state.cash, 650);
+        expect(controller.state.cash, 260);
+        expect(
+          controller.state.sites[MiningSiteId.carbonRidge]!.stage,
+          MiningSiteStage.surveyed,
+        );
+        final deploy = await controller.deployRig(
+          DockBayId.b1,
+          MiningSiteId.carbonRidge,
+          carbonCell,
+        );
+        expect(deploy.isSuccess, isFalse);
+        expect(deploy.message, 'Unlock this site first.');
+      },
+    );
 
-        final poor = await controller.unlockSite(MiningSiteId.graniteCrater);
-        expect(poor.message, 'Not enough cash.');
+    test('buildSite rejects a prospect, charges 210, makes the site built and '
+        'deployable, and rejects a second build', () async {
+      final controller = await controllerOver(
+        MiningSaveRepository(),
+        seed: seededSave(clock.now, cash: 300),
+      );
+
+      final prospect = await controller.buildSite(MiningSiteId.carbonRidge);
+      expect(prospect.isSuccess, isFalse);
+      expect(prospect.message, 'Survey the site first.');
+      expect(
+        controller.state.sites[MiningSiteId.carbonRidge]!.stage,
+        MiningSiteStage.prospect,
+      );
+
+      expect(
+        (await controller.surveySite(MiningSiteId.carbonRidge)).isSuccess,
+        isTrue,
+      );
+      final built = await controller.buildSite(MiningSiteId.carbonRidge);
+      expect(built.isSuccess, isTrue);
+      expect(controller.state.cash, 50);
+      expect(
+        controller.state.sites[MiningSiteId.carbonRidge]!.stage,
+        MiningSiteStage.built,
+      );
+
+      final deployed = await controller.deployRig(
+        DockBayId.b1,
+        MiningSiteId.carbonRidge,
+        carbonCell,
+      );
+      expect(deployed.isSuccess, isTrue);
+
+      final second = await controller.buildSite(MiningSiteId.carbonRidge);
+      expect(second.isSuccess, isFalse);
+      expect(second.message, 'Site already built.');
+    });
+
+    test('a queued repeat survey is rejected inside the queue', () async {
+      final repository = DelayedMiningSaveRepository();
+      final controller = await controllerOver(
+        repository,
+        seed: seededSave(clock.now, cash: 300),
+      );
+
+      final first = controller.surveySite(MiningSiteId.carbonRidge);
+      await repository.saveStarted.future;
+      final second = controller.surveySite(MiningSiteId.carbonRidge);
+      repository.allowFirstSave.complete();
+
+      expect((await first).isSuccess, isTrue);
+      final secondResult = await second;
+      expect(secondResult.isSuccess, isFalse);
+      expect(secondResult.message, 'Site already surveyed.');
+      expect(repository.saveCount, 1);
+      expect(controller.state.cash, 260);
+      expect(
+        controller.state.sites[MiningSiteId.carbonRidge]!.stage,
+        MiningSiteStage.surveyed,
+      );
+    });
+
+    test('an unaffordable build writes nothing', () async {
+      final repository = CountingMiningSaveRepository();
+      final controller = await controllerOver(
+        repository,
+        seed: seededSave(clock.now, cash: 249),
+      );
+
+      expect(
+        (await controller.surveySite(MiningSiteId.carbonRidge)).isSuccess,
+        isTrue,
+      );
+      expect(controller.state.cash, 209);
+      final savesBefore = repository.saveCount;
+
+      final result = await controller.buildSite(MiningSiteId.carbonRidge);
+
+      expect(result.isSuccess, isFalse);
+      expect(result.message, 'Not enough cash.');
+      expect(repository.saveCount, savesBefore);
+      expect(
+        controller.state.sites[MiningSiteId.carbonRidge]!.stage,
+        MiningSiteStage.surveyed,
+      );
+      expect(controller.state.cash, 209);
+    });
+
+    test('survey and build stages and cash survive reloads', () async {
+      final controller = await controllerOver(
+        MiningSaveRepository(),
+        seed: seededSave(clock.now, cash: 300),
+      );
+
+      expect(
+        (await controller.surveySite(MiningSiteId.carbonRidge)).isSuccess,
+        isTrue,
+      );
+      final afterSurvey = MiningController(
+        content: _content,
+        repository: MiningSaveRepository(),
+        nowUtc: clock.call,
+      );
+      await afterSurvey.initialize();
+      expect(
+        afterSurvey.state.sites[MiningSiteId.carbonRidge]!.stage,
+        MiningSiteStage.surveyed,
+      );
+      expect(
+        afterSurvey.state.sites[MiningSiteId.carbonRidge]!.isBuilt,
+        isFalse,
+      );
+      expect(afterSurvey.state.cash, 260);
+
+      expect(
+        (await afterSurvey.buildSite(MiningSiteId.carbonRidge)).isSuccess,
+        isTrue,
+      );
+      final afterBuild = MiningController(
+        content: _content,
+        repository: MiningSaveRepository(),
+        nowUtc: clock.call,
+      );
+      await afterBuild.initialize();
+      expect(
+        afterBuild.state.sites[MiningSiteId.carbonRidge]!.stage,
+        MiningSiteStage.built,
+      );
+      expect(afterBuild.state.sites[MiningSiteId.carbonRidge]!.isBuilt, isTrue);
+      expect(afterBuild.state.cash, 50);
+    });
+
+    test('survey on another planet\'s site fails without writing', () async {
+      final repository = CountingMiningSaveRepository();
+      final controller = await controllerOver(
+        repository,
+        seed: seededSave(
+          clock.now,
+          cash: 300,
+          technology: const TechnologyLevels(surveying: 3),
+          unlockedPlanets: {
+            MiningPlanetId.homeworld,
+            MiningPlanetId.lunarFrontier,
+          },
+          activePlanet: MiningPlanetId.homeworld,
+          sites: sitesFor(frozen: site(stage: MiningSiteStage.built)),
+        ),
+      );
+      final before = controller.state.toJson();
+
+      final result = await controller.surveySite(
+        MiningSiteId.titaniumHighlands,
+      );
+
+      expect(result.isSuccess, isFalse);
+      expect(result.message, 'Site is not on the active planet.');
+      expect(repository.saveCount, 0);
+      expect(controller.state.toJson(), before);
+    });
+
+    test(
+      'a technology purchase gated on Carbon Ridge needs it built',
+      () async {
+        final controller = await controllerOver(
+          MiningSaveRepository(),
+          seed: seededSave(
+            clock.now,
+            cash: 1000,
+            technology: const TechnologyLevels(extraction: 1),
+          ),
+        );
+
+        expect(
+          (await controller.surveySite(MiningSiteId.carbonRidge)).isSuccess,
+          isTrue,
+        );
+        final blocked = await controller.purchaseTechnology(
+          TechnologyTrack.extraction,
+        );
+        expect(blocked.isSuccess, isFalse);
+        expect(blocked.message, 'Build the Carbon Ridge site first.');
+        expect(controller.state.technology.extraction, 1);
+
+        expect(
+          (await controller.buildSite(MiningSiteId.carbonRidge)).isSuccess,
+          isTrue,
+        );
+        final purchased = await controller.purchaseTechnology(
+          TechnologyTrack.extraction,
+        );
+        expect(purchased.isSuccess, isTrue);
+        expect(controller.state.technology.extraction, 2);
       },
     );
 
@@ -1129,7 +1382,7 @@ void main() {
           docks: docksFor(
             homeworld: dock(b1: RigTier.t1, b2: RigTier.t1),
           ),
-          sites: sitesFor(landing: site(unlocked: true)),
+          sites: sitesFor(landing: site(stage: MiningSiteStage.built)),
         ),
       );
 
@@ -1162,7 +1415,10 @@ void main() {
             homeworld: dock(b1: RigTier.t1, b2: RigTier.t1),
           ),
           sites: sitesFor(
-            landing: site(unlocked: true, mines: commissionedMines()),
+            landing: site(
+              stage: MiningSiteStage.built,
+              mines: commissionedMines(),
+            ),
           ),
         ),
       );
@@ -1222,7 +1478,7 @@ void main() {
             clock.now,
             cash: 100,
             docks: docksFor(homeworld: dock(b1: RigTier.t1)),
-            sites: sitesFor(landing: site(unlocked: true)),
+            sites: sitesFor(landing: site(stage: MiningSiteStage.built)),
           ),
         );
         final savesBefore = repository.saveCount;
@@ -1280,7 +1536,9 @@ void main() {
             docks: docksFor(
               homeworld: dock(b1: RigTier.t1, b2: RigTier.t1),
             ),
-            sites: sitesFor(landing: site(unlocked: true, commissioned: true)),
+            sites: sitesFor(
+              landing: site(stage: MiningSiteStage.built, commissioned: true),
+            ),
           ),
         );
 
@@ -1344,8 +1602,11 @@ void main() {
               lunar: dock(b1: RigTier.t1, b2: RigTier.t1),
             ),
             sites: sitesFor(
-              frozen: site(unlocked: true),
-              landing: site(unlocked: true, rigs: placements(n1: RigTier.t1)),
+              frozen: site(stage: MiningSiteStage.built),
+              landing: site(
+                stage: MiningSiteStage.built,
+                rigs: placements(n1: RigTier.t1),
+              ),
             ),
           ),
         );
@@ -1504,7 +1765,7 @@ void main() {
           ),
           sites: sitesFor(
             landing: site(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
               rigs: placements(n1: RigTier.t1),
             ),
@@ -1532,7 +1793,7 @@ void main() {
           ),
           sites: sitesFor(
             landing: site(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
               rigs: placements(n1: RigTier.t1),
             ),
@@ -1557,8 +1818,8 @@ void main() {
               homeworld: dock(b1: RigTier.t1, b2: RigTier.t1),
             ),
             sites: sitesFor(
-              landing: site(unlocked: true),
-              carbon: site(unlocked: true),
+              landing: site(stage: MiningSiteStage.built),
+              carbon: site(stage: MiningSiteStage.built),
             ),
           ),
         );
@@ -1631,7 +1892,7 @@ void main() {
             ),
             sites: sitesFor(
               landing: SiteProgress(
-                unlocked: true,
+                stage: MiningSiteStage.built,
                 commissioned: false,
                 storedAmount: 901,
                 rigPlacements: [
@@ -1686,7 +1947,10 @@ void main() {
             clock.now,
             docks: docksFor(homeworld: dock(b1: RigTier.t1)),
             sites: sitesFor(
-              landing: site(unlocked: true, rigs: placements(n1: RigTier.t1)),
+              landing: site(
+                stage: MiningSiteStage.built,
+                rigs: placements(n1: RigTier.t1),
+              ),
             ),
           ),
         );
@@ -1747,7 +2011,7 @@ void main() {
             docks: docksFor(
               homeworld: dock(b1: RigTier.t1, b2: RigTier.t1),
             ),
-            sites: sitesFor(landing: site(unlocked: true)),
+            sites: sitesFor(landing: site(stage: MiningSiteStage.built)),
           ),
         );
         MineSiteView view() => MineSiteView.from(
@@ -1866,7 +2130,7 @@ void main() {
           ),
           sites: sitesFor(
             landing: site(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
               storedAmount: 1000,
               rigs: placements(n1: RigTier.t2),
@@ -1965,7 +2229,7 @@ void main() {
           ),
           sites: sitesFor(
             landing: site(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
               rigs: placements(n1: RigTier.t1, n2: RigTier.t5),
             ),
@@ -2010,12 +2274,12 @@ void main() {
             docks: docksFor(homeworld: dock(b1: RigTier.t1)),
             sites: sitesFor(
               landing: site(
-                unlocked: true,
+                stage: MiningSiteStage.built,
                 commissioned: true,
                 rigs: placements(n1: RigTier.t1),
               ),
               frozen: site(
-                unlocked: true,
+                stage: MiningSiteStage.built,
                 commissioned: true,
                 rigs: siteRig(frozenCell, RigTier.t1),
               ),
@@ -2117,7 +2381,7 @@ void main() {
       final blocked = await locked.purchaseTechnology(
         TechnologyTrack.extraction,
       );
-      expect(blocked.message, 'Unlock the Carbon Ridge site first.');
+      expect(blocked.message, 'Build the Carbon Ridge site first.');
       expect(locked.state.cash, 500);
       expect(locked.state.technology.extraction, 1);
     });
@@ -2161,7 +2425,7 @@ void main() {
           DockBayId.b4: null,
         });
         expect(
-          controller.state.sites[MiningSiteId.frozenBasin]!.unlocked,
+          controller.state.sites[MiningSiteId.frozenBasin]!.isBuilt,
           isTrue,
         );
       },
@@ -2183,11 +2447,11 @@ void main() {
         },
         activePlanet: MiningPlanetId.marsFrontier,
         sites: sitesFor(
-          landing: site(unlocked: true),
-          frozen: site(unlocked: true),
-          ochre: site(unlocked: true, commissioned: true),
-          silica: site(unlocked: true, commissioned: true),
-          cobalt: site(unlocked: true, commissioned: mastered),
+          landing: site(stage: MiningSiteStage.built),
+          frozen: site(stage: MiningSiteStage.built),
+          ochre: site(stage: MiningSiteStage.built, commissioned: true),
+          silica: site(stage: MiningSiteStage.built, commissioned: true),
+          cobalt: site(stage: MiningSiteStage.built, commissioned: mastered),
         ),
       );
 
@@ -2239,11 +2503,11 @@ void main() {
         DockBayId.b4: null,
       });
       expect(
-        controller.state.sites[MiningSiteId.nickelShoals]!.unlocked,
+        controller.state.sites[MiningSiteId.nickelShoals]!.isBuilt,
         isTrue,
       );
       expect(
-        controller.state.sites[MiningSiteId.platinumRift]!.unlocked,
+        controller.state.sites[MiningSiteId.platinumRift]!.isBuilt,
         isFalse,
       );
     });
@@ -2268,12 +2532,12 @@ void main() {
             ),
             sites: sitesFor(
               landing: site(
-                unlocked: true,
+                stage: MiningSiteStage.built,
                 commissioned: true,
                 rigs: placements(n1: RigTier.t1),
               ),
               frozen: site(
-                unlocked: true,
+                stage: MiningSiteStage.built,
                 commissioned: true,
                 rigs: siteRig(frozenCell, RigTier.t1),
               ),
@@ -2308,12 +2572,12 @@ void main() {
           unlockedPlanets: MiningPlanetId.values.take(4).toSet(),
           activePlanet: MiningPlanetId.ceresFrontier,
           sites: sitesFor(
-            landing: site(unlocked: true),
-            frozen: site(unlocked: true),
-            ochre: site(unlocked: true),
-            nickel: site(unlocked: true),
+            landing: site(stage: MiningSiteStage.built),
+            frozen: site(stage: MiningSiteStage.built),
+            ochre: site(stage: MiningSiteStage.built),
+            nickel: site(stage: MiningSiteStage.built),
             platinum: site(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
               rigs: siteRig(
                 firstPerimeterCell(MiningSiteId.platinumRift),
@@ -2343,10 +2607,10 @@ void main() {
           clock.now,
           cash: 1000,
           sites: sitesFor(
-            landing: site(unlocked: true),
+            landing: site(stage: MiningSiteStage.built),
             carbon:
                 site(
-                  unlocked: true,
+                  stage: MiningSiteStage.built,
                   commissioned: true,
                   storedAmount: 0.3333333333333333,
                   rigs: siteRig(carbonCell, RigTier.t1),
@@ -2380,33 +2644,33 @@ void main() {
             activePlanet: MiningPlanetId.homeworld,
             sites: sitesFor(
               landing: site(
-                unlocked: true,
+                stage: MiningSiteStage.built,
                 commissioned: true,
                 storedAmount: 0.9,
                 rigs: placements(n1: RigTier.t1),
               ),
               carbon: site(
-                unlocked: true,
+                stage: MiningSiteStage.built,
                 commissioned: true,
                 storedAmount: 0.9,
                 rigs: siteRig(carbonCell, RigTier.t1),
               ),
               granite: site(
-                unlocked: true,
+                stage: MiningSiteStage.built,
                 commissioned: true,
                 storedAmount: 0.9,
                 rigs: siteRig(graniteCell, RigTier.t1),
               ),
               frozen: site(
-                unlocked: true,
+                stage: MiningSiteStage.built,
                 commissioned: true,
                 storedAmount: 10,
                 rigs: siteRig(frozenCell, RigTier.t1),
               ),
-              ochre: site(unlocked: true),
-              nickel: site(unlocked: true),
+              ochre: site(stage: MiningSiteStage.built),
+              nickel: site(stage: MiningSiteStage.built),
               sulfur: site(
-                unlocked: true,
+                stage: MiningSiteStage.built,
                 commissioned: true,
                 storedAmount: 42,
                 rigs: siteRig(
@@ -2464,17 +2728,17 @@ void main() {
           unlockedPlanets: MiningPlanetId.values.toSet(),
           activePlanet: MiningPlanetId.marsFrontier,
           sites: sitesFor(
-            landing: site(unlocked: true, commissioned: true),
+            landing: site(stage: MiningSiteStage.built, commissioned: true),
             frozen: site(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
               storedAmount: 10,
               rigs: siteRig(frozenCell, RigTier.t1),
             ),
-            ochre: site(unlocked: true, commissioned: true),
-            nickel: site(unlocked: true),
+            ochre: site(stage: MiningSiteStage.built, commissioned: true),
+            nickel: site(stage: MiningSiteStage.built),
             sulfur: site(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
               storedAmount: 42,
               rigs: siteRig(
@@ -2511,13 +2775,13 @@ void main() {
           },
           sites: sitesFor(
             landing: site(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
               storedAmount: 0.1,
               rigs: placements(n1: RigTier.t1),
             ),
             frozen: site(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
               storedAmount: 0.1,
               rigs: siteRig(frozenCell, RigTier.t1),
@@ -2598,19 +2862,19 @@ void main() {
           },
           sites: sitesFor(
             landing: site(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
               storedAmount: 0.375,
               rigs: placements(n1: RigTier.t1),
             ),
             carbon: site(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
               storedAmount: 0.25,
               rigs: siteRig(carbonCell, RigTier.t1),
             ),
             frozen: site(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
               storedAmount: 0.25,
               rigs: siteRig(frozenCell, RigTier.t1),
@@ -2682,13 +2946,13 @@ void main() {
         },
         sites: sitesFor(
           landing: site(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             commissioned: true,
             storedAmount: 2.7,
             rigs: placements(n1: RigTier.t1),
           ),
           frozen: site(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             commissioned: true,
             storedAmount: 1.4,
             rigs: siteRig(frozenCell, RigTier.t1),
@@ -2727,9 +2991,9 @@ void main() {
             clock.now,
             cash: 1000,
             sites: sitesFor(
-              landing: site(unlocked: true),
-              carbon: site(unlocked: true),
-              granite: site(unlocked: true),
+              landing: site(stage: MiningSiteStage.built),
+              carbon: site(stage: MiningSiteStage.built),
+              granite: site(stage: MiningSiteStage.built),
             ),
           ).copyWith(
             relaunchCount: 1,
@@ -2772,12 +3036,12 @@ void main() {
             cash: 1000,
             sites: sitesFor(
               landing: site(
-                unlocked: true,
+                stage: MiningSiteStage.built,
                 commissioned: true,
                 storedAmount: 0.125,
                 rigs: placements(n1: RigTier.t1),
               ),
-              carbon: site(unlocked: true),
+              carbon: site(stage: MiningSiteStage.built),
             ),
           ).copyWith(
             relaunchCount: 1,
@@ -2844,7 +3108,7 @@ void main() {
           cash: 1000,
           sites: sitesFor(
             landing: site(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
               storedAmount: 0.95,
               rigs: placements(n1: RigTier.t1),
@@ -2887,7 +3151,7 @@ void main() {
             cash: 1000,
             sites: sitesFor(
               landing: site(
-                unlocked: true,
+                stage: MiningSiteStage.built,
                 commissioned: true,
                 storedAmount: 12.5,
                 rigs: placements(n1: RigTier.t1),
@@ -3036,7 +3300,7 @@ void main() {
             cash: 0,
             sites: sitesFor(
               landing: site(
-                unlocked: true,
+                stage: MiningSiteStage.built,
                 commissioned: true,
                 storedAmount: 1,
                 rigs: placements(n1: RigTier.t1),
@@ -3079,7 +3343,7 @@ void main() {
               cash: 0,
               sites: sitesFor(
                 landing: site(
-                  unlocked: true,
+                  stage: MiningSiteStage.built,
                   commissioned: true,
                   storedAmount: 1,
                   rigs: placements(n1: RigTier.t1),
@@ -3113,7 +3377,7 @@ void main() {
           cash: 1000,
           sites: sitesFor(
             landing: site(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
               storedAmount: 12.5,
               rigs: placements(n1: RigTier.t1),
@@ -3176,7 +3440,7 @@ void main() {
         cash: 1000,
         sites: sitesFor(
           landing: site(
-            unlocked: true,
+            stage: MiningSiteStage.built,
             commissioned: true,
             storedAmount: 5,
             rigs: placements(n1: RigTier.t1),
@@ -3241,12 +3505,18 @@ void main() {
                 for (final id in priorPlanets.map(
                   (id) => _content.planet(id).sites.first.id,
                 ))
-                  id: site(unlocked: true),
+                  id: site(stage: MiningSiteStage.built),
                 for (final definition in planetDefinition.sites.take(
                   planetDefinition.sites.length - 1,
                 ))
-                  definition.id: site(unlocked: true, commissioned: true),
-                lastSite: site(unlocked: true, mines: commissionedMines()),
+                  definition.id: site(
+                    stage: MiningSiteStage.built,
+                    commissioned: true,
+                  ),
+                lastSite: site(
+                  stage: MiningSiteStage.built,
+                  mines: commissionedMines(),
+                ),
               },
             ),
           );
@@ -3296,13 +3566,16 @@ void main() {
               MiningPlanetId.ioFrontier: dock(b1: RigTier.t1, b2: RigTier.t1),
             },
             sites: sitesFor(
-              landing: site(unlocked: true),
-              frozen: site(unlocked: true),
-              ochre: site(unlocked: true),
-              nickel: site(unlocked: true),
-              sulfur: site(unlocked: true, commissioned: true),
-              cinnabar: site(unlocked: true, commissioned: true),
-              osmium: site(unlocked: true, mines: commissionedMines()),
+              landing: site(stage: MiningSiteStage.built),
+              frozen: site(stage: MiningSiteStage.built),
+              ochre: site(stage: MiningSiteStage.built),
+              nickel: site(stage: MiningSiteStage.built),
+              sulfur: site(stage: MiningSiteStage.built, commissioned: true),
+              cinnabar: site(stage: MiningSiteStage.built, commissioned: true),
+              osmium: site(
+                stage: MiningSiteStage.built,
+                mines: commissionedMines(),
+              ),
             ),
           ),
         );
@@ -3464,7 +3737,10 @@ void main() {
       sites: {
         for (final planetId in MiningPlanetId.values)
           for (final definition in _content.planet(planetId).sites)
-            definition.id: site(unlocked: true, commissioned: true),
+            definition.id: site(
+              stage: MiningSiteStage.built,
+              commissioned: true,
+            ),
       },
     );
 
@@ -3603,13 +3879,16 @@ void main() {
               MiningPlanetId.ioFrontier: dock(b1: RigTier.t1, b2: RigTier.t1),
             },
             sites: sitesFor(
-              landing: site(unlocked: true, commissioned: true),
-              frozen: site(unlocked: true, commissioned: true),
-              ochre: site(unlocked: true, commissioned: true),
-              nickel: site(unlocked: true, commissioned: true),
-              sulfur: site(unlocked: true, commissioned: true),
-              cinnabar: site(unlocked: true, commissioned: true),
-              osmium: site(unlocked: true, mines: commissionedMines()),
+              landing: site(stage: MiningSiteStage.built, commissioned: true),
+              frozen: site(stage: MiningSiteStage.built, commissioned: true),
+              ochre: site(stage: MiningSiteStage.built, commissioned: true),
+              nickel: site(stage: MiningSiteStage.built, commissioned: true),
+              sulfur: site(stage: MiningSiteStage.built, commissioned: true),
+              cinnabar: site(stage: MiningSiteStage.built, commissioned: true),
+              osmium: site(
+                stage: MiningSiteStage.built,
+                mines: commissionedMines(),
+              ),
             ),
           ).copyWith(relaunchCount: 1),
         );
@@ -3754,8 +4033,8 @@ void main() {
         isEmpty,
       );
       expect(state.unlockedPlanetIds, {MiningPlanetId.homeworld});
-      expect(state.sites[MiningSiteId.carbonRidge]!.unlocked, isFalse);
-      expect(state.sites[MiningSiteId.graniteCrater]!.unlocked, isFalse);
+      expect(state.sites[MiningSiteId.carbonRidge]!.isBuilt, isFalse);
+      expect(state.sites[MiningSiteId.graniteCrater]!.isBuilt, isFalse);
     });
   });
 
@@ -3782,7 +4061,7 @@ void main() {
             ),
             sites: sitesFor(
               landing: SiteProgress(
-                unlocked: true,
+                stage: MiningSiteStage.built,
                 commissioned: true,
                 storedAmount: 50,
                 rigPlacements: [
@@ -3847,7 +4126,10 @@ void main() {
         sites: {
           for (final planetId in MiningPlanetId.values)
             for (final definition in _content.planet(planetId).sites)
-              definition.id: site(unlocked: true, commissioned: true),
+              definition.id: site(
+                stage: MiningSiteStage.built,
+                commissioned: true,
+              ),
         },
       );
       final seed = mastery.copyWith(
@@ -3888,7 +4170,10 @@ void main() {
           clock.now,
           docks: docksFor(homeworld: dock()),
           sites: sitesFor(
-            landing: site(unlocked: true, mines: commissionedMines()),
+            landing: site(
+              stage: MiningSiteStage.built,
+              mines: commissionedMines(),
+            ),
           ),
         ),
       );
@@ -4036,7 +4321,7 @@ void main() {
             docks: docksFor(homeworld: dock()),
             sites: sitesFor(
               landing: site(
-                unlocked: true,
+                stage: MiningSiteStage.built,
                 commissioned: true,
                 rigs: [MiningRigPlacement(tier: RigTier.t1, cell: n3Cell)],
               ),
@@ -4077,7 +4362,7 @@ void main() {
           docks: docksFor(homeworld: dock(b1: RigTier.t1)),
           sites: sitesFor(
             landing: SiteProgress(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: false,
               storedAmount: 0,
               rigPlacements: [
@@ -4121,7 +4406,7 @@ void main() {
       final seed = seededSave(
         clock.now,
         docks: docksFor(homeworld: dock(b1: RigTier.t5)),
-        sites: sitesFor(landing: site(unlocked: true)),
+        sites: sitesFor(landing: site(stage: MiningSiteStage.built)),
       );
       await MiningSaveRepository(content: finiteMineContent).save(seed);
       final repository = AlwaysFailingSaveRepository(
@@ -4162,7 +4447,10 @@ void main() {
             cash: 100,
             docks: docksFor(homeworld: dock(b1: RigTier.t1)),
             sites: sitesFor(
-              landing: site(unlocked: true, mines: commissionedMines()),
+              landing: site(
+                stage: MiningSiteStage.built,
+                mines: commissionedMines(),
+              ),
             ),
           ),
         );
@@ -4337,7 +4625,11 @@ void main() {
           clock.now,
           docks: docksFor(),
           sites: sitesFor(
-            landing: site(unlocked: true, commissioned: true, rigs: rigs),
+            landing: site(
+              stage: MiningSiteStage.built,
+              commissioned: true,
+              rigs: rigs,
+            ),
           ),
         ),
       );
@@ -4391,7 +4683,7 @@ void main() {
           },
           sites: sitesFor(
             landing: site(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
               rigs: [
                 MiningRigPlacement(tier: RigTier.t1, cell: seam[0]),
@@ -4401,11 +4693,11 @@ void main() {
               ],
             ),
             carbon: site(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               rigs: [MiningRigPlacement(tier: RigTier.t1, cell: carbonPocket)],
             ),
             frozen: site(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
               rigs: [MiningRigPlacement(tier: RigTier.t1, cell: frozenCell)],
             ),
@@ -4516,7 +4808,7 @@ void main() {
           docks: docksFor(homeworld: fullDock),
           sites: sitesFor(
             landing: site(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
               rigs: [MiningRigPlacement(tier: RigTier.t1, cell: n1Cell)],
             ),
@@ -4543,7 +4835,7 @@ void main() {
 
         // Seeded at the lode rig's 2,700 capacity; the move target holds 1,800.
         SiteProgress withExact(MiningAmount exact) => site(
-          unlocked: true,
+          stage: MiningSiteStage.built,
           commissioned: true,
           rigs: lodeRig,
         ).withAccruedCargo(exact, 2700);
@@ -4651,7 +4943,7 @@ void main() {
       final exact =
           MiningAmount.decimal(1799) + MiningAmount.readRemainder('23/27');
       final progress = site(
-        unlocked: true,
+        stage: MiningSiteStage.built,
         commissioned: true,
         rigs: [MiningRigPlacement(tier: RigTier.t1, cell: seam[0])],
       ).withAccruedCargo(exact, 1800);
@@ -4694,7 +4986,7 @@ void main() {
           docks: docksFor(),
           sites: sitesFor(
             landing: site(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
               rigs: [
                 MiningRigPlacement(tier: RigTier.t1, cell: cellsOn(1).first),
@@ -4799,14 +5091,14 @@ void main() {
           activePlanet: MiningPlanetId.ioFrontier,
           docks: docksFor(),
           sites: sitesFor(
-            landing: site(unlocked: true),
-            frozen: site(unlocked: true),
-            ochre: site(unlocked: true),
-            nickel: site(unlocked: true),
-            sulfur: site(unlocked: true, commissioned: true),
-            cinnabar: site(unlocked: true, commissioned: true),
+            landing: site(stage: MiningSiteStage.built),
+            frozen: site(stage: MiningSiteStage.built),
+            ochre: site(stage: MiningSiteStage.built),
+            nickel: site(stage: MiningSiteStage.built),
+            sulfur: site(stage: MiningSiteStage.built, commissioned: true),
+            cinnabar: site(stage: MiningSiteStage.built, commissioned: true),
             osmium: site(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               mines: commissionedMines(),
               rigs: [MiningRigPlacement(tier: RigTier.t1, cell: osmiumCell)],
             ),
@@ -4858,7 +5150,7 @@ void main() {
             docks: docksFor(),
             sites: sitesFor(
               landing: site(
-                unlocked: true,
+                stage: MiningSiteStage.built,
                 commissioned: true,
                 storedAmount: 2000,
                 rigs: [MiningRigPlacement(tier: RigTier.t1, cell: lode[0])],
@@ -4930,7 +5222,7 @@ void main() {
     );
 
     SiteProgress directionFixture() => site(
-      unlocked: true,
+      stage: MiningSiteStage.built,
       commissioned: true,
       rigs: [
         MiningRigPlacement(tier: RigTier.t2, cell: pocket),
@@ -4948,7 +5240,7 @@ void main() {
           docks: docksFor(homeworld: dock(b1: RigTier.t2)),
           sites: sitesFor(
             landing: site(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: false,
               rigs: [
                 MiningRigPlacement(tier: RigTier.t2, cell: pocket),
@@ -5027,7 +5319,7 @@ void main() {
             ),
             sites: sitesFor(
               landing: site(
-                unlocked: true,
+                stage: MiningSiteStage.built,
                 commissioned: true,
                 rigs: [
                   MiningRigPlacement(tier: RigTier.t1, cell: pocket),
@@ -5150,7 +5442,7 @@ void main() {
           docks: docksFor(),
           sites: sitesFor(
             landing: site(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
               rigs: [
                 MiningRigPlacement(tier: RigTier.t1, cell: pocket),
@@ -5200,7 +5492,7 @@ void main() {
             docks: docksFor(homeworld: dock()),
             sites: sitesFor(
               landing: site(
-                unlocked: true,
+                stage: MiningSiteStage.built,
                 commissioned: true,
                 rigs: [
                   MiningRigPlacement(tier: RigTier.t4, cell: pocket),
@@ -5252,7 +5544,7 @@ void main() {
           },
           sites: sitesFor(
             landing: site(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
               // Pre-merge capacity is 9,000; merging the T1 pocket pair leaves
               // 8,550, so 8,700 fits the seed but not the post-merge layout.
@@ -5265,7 +5557,7 @@ void main() {
               ],
             ),
             frozen: site(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
               rigs: [
                 MiningRigPlacement(tier: RigTier.t1, cell: frozenPocket),
@@ -5349,7 +5641,7 @@ void main() {
       final pocketTarget = await controllerForDirection(
         pocketTargetRepository,
         site(
-          unlocked: true,
+          stage: MiningSiteStage.built,
           commissioned: true,
           storedAmount: 1800,
           rigs: [
@@ -5387,7 +5679,7 @@ void main() {
       final motherlodeSource = await controllerForDirection(
         motherlodeSourceRepository,
         site(
-          unlocked: true,
+          stage: MiningSiteStage.built,
           commissioned: true,
           storedAmount: 1800,
           rigs: [

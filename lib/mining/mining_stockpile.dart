@@ -19,7 +19,7 @@ List<ResourceType> discoveredResources(
   final seen = <ResourceType>{};
   for (final planet in content.planets.values) {
     for (final site in planet.sites) {
-      if ((sites[site.id]?.unlocked ?? false) && seen.add(site.resource)) {
+      if ((sites[site.id]?.isBuilt ?? false) && seen.add(site.resource)) {
         discovered.add(site.resource);
       }
     }

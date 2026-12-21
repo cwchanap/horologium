@@ -358,7 +358,7 @@ class MiningSimulation {
       debugProjectionCount++;
       return true;
     }());
-    if (!progress.unlocked || progress.rigPlacements.isEmpty) return null;
+    if (!progress.isBuilt || progress.rigPlacements.isEmpty) return null;
     final anchor = anchorUtc.toUtc();
     final firstFullAtUtc = advanceSite(
       site: site,
@@ -410,7 +410,7 @@ class MiningSimulation {
       final planetId = entry.key;
       for (final definition in content.planet(planetId).sites) {
         final progress = sites[definition.id]!;
-        if (!progress.unlocked) continue;
+        if (!progress.isBuilt) continue;
         final advance = advanceSite(
           site: definition,
           progress: progress,

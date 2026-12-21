@@ -9,13 +9,13 @@ import '../support/mining_content_fixtures.dart';
 import '../support/mining_grid_fixtures.dart';
 
 SiteProgress progress({
-  bool unlocked = false,
+  MiningSiteStage stage = MiningSiteStage.prospect,
   bool commissioned = false,
   double storedAmount = 0,
   List<MiningRigPlacement> rigs = const [],
   List<MineProgress>? mines,
 }) => SiteProgress(
-  unlocked: unlocked,
+  stage: stage,
   commissioned: commissioned,
   storedAmount: storedAmount,
   rigPlacements: rigs,
@@ -58,7 +58,7 @@ void main() {
       expect(extraction.nextEffect, 'Mining rate ×1.10');
       expect(extraction.cost, 300);
       expect(extraction.gateSiteName, 'Landing Basin');
-      expect(extraction.gateUnlockLabel, 'Landing Basin');
+      expect(extraction.gateLabel, 'Build Landing Basin');
       // A fresh Landing Basin is unlocked but never commissioned.
       expect(extraction.isGateSatisfied, isTrue);
       expect(extraction.isAffordable, isTrue);
@@ -78,8 +78,8 @@ void main() {
       final extraction = view.track(TechnologyTrack.extraction);
       expect(extraction.isGateSatisfied, isFalse);
       expect(extraction.canPurchase, isFalse);
-      expect(extraction.gateUnlockLabel, 'Carbon Ridge');
-      expect(extraction.disabledReason, 'Unlock the Carbon Ridge site first.');
+      expect(extraction.gateLabel, 'Build Carbon Ridge');
+      expect(extraction.disabledReason, 'Build the Carbon Ridge site first.');
     });
 
     test('a planet-locked starter-site gate names the planet', () {
@@ -93,8 +93,26 @@ void main() {
       );
 
       final extraction = view.track(TechnologyTrack.extraction);
-      expect(extraction.gateUnlockLabel, 'Lunar Frontier');
+      expect(extraction.gateLabel, 'Unlock Lunar Frontier');
       expect(extraction.disabledReason, 'Unlock Lunar Frontier first.');
+    });
+
+    test('a surveyed gate site stays unsatisfied', () {
+      final view = TechnologySheetView.from(
+        state: stateWith(
+          now: now,
+          cash: 800,
+          technology: const TechnologyLevels(extraction: 1),
+          sites: {
+            MiningSiteId.carbonRidge: progress(stage: MiningSiteStage.surveyed),
+          },
+        ),
+        content: content,
+      );
+      final extraction = view.track(TechnologyTrack.extraction);
+      expect(extraction.isGateSatisfied, isFalse);
+      expect(extraction.canPurchase, isFalse);
+      expect(extraction.disabledReason, 'Build the Carbon Ridge site first.');
     });
 
     test('insufficient cash blocks purchase when the gate is unlocked', () {
@@ -114,7 +132,9 @@ void main() {
           now: now,
           cash: 800,
           technology: const TechnologyLevels(extraction: 1),
-          sites: {MiningSiteId.carbonRidge: progress(unlocked: true)},
+          sites: {
+            MiningSiteId.carbonRidge: progress(stage: MiningSiteStage.built),
+          },
         ),
         content: content,
       );
@@ -135,7 +155,7 @@ void main() {
           technology: const TechnologyLevels(extraction: 5),
           sites: {
             MiningSiteId.landingBasin: progress(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
             ),
           },
@@ -226,7 +246,7 @@ void main() {
           state: lunar.copyWith(
             sites: {
               ...lunar.sites,
-              MiningSiteId.frozenBasin: progress(unlocked: true),
+              MiningSiteId.frozenBasin: progress(stage: MiningSiteStage.built),
             },
           ),
           content: content,
@@ -280,7 +300,7 @@ void main() {
           activePlanetId: MiningPlanetId.ioFrontier,
           sites: {
             for (final id in MiningSiteId.values)
-              id: progress(unlocked: true, commissioned: true),
+              id: progress(stage: MiningSiteStage.built, commissioned: true),
           },
         ),
         content: content,
@@ -307,7 +327,10 @@ void main() {
     Map<MiningSiteId, SiteProgress> commissionedSites(MiningPlanetId planetId) {
       final sites = <MiningSiteId, SiteProgress>{};
       for (final definition in content.planet(planetId).sites) {
-        sites[definition.id] = progress(unlocked: true, commissioned: true);
+        sites[definition.id] = progress(
+          stage: MiningSiteStage.built,
+          commissioned: true,
+        );
       }
       return sites;
     }
@@ -482,19 +505,19 @@ void main() {
           },
           sites: {
             MiningSiteId.landingBasin: progress(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
             ),
             MiningSiteId.frozenBasin: progress(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
             ),
             MiningSiteId.titaniumHighlands: progress(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
             ),
             MiningSiteId.ochreBasin: progress(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
             ),
           },
@@ -618,7 +641,7 @@ void main() {
           cash: 200,
           sites: {
             MiningSiteId.landingBasin: progress(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
             ),
           },
@@ -656,7 +679,7 @@ void main() {
           now: now,
           sites: {
             MiningSiteId.landingBasin: progress(
-              unlocked: true,
+              stage: MiningSiteStage.built,
               commissioned: true,
               storedAmount: 10,
               rigs: [MiningRigPlacement(tier: RigTier.t1, cell: cell)],
@@ -846,7 +869,7 @@ void main() {
         unlockedPlanets: MiningPlanetId.values.toSet(),
         sites: {
           for (final id in MiningSiteId.values)
-            id: progress(unlocked: true, commissioned: true),
+            id: progress(stage: MiningSiteStage.built, commissioned: true),
         },
       ).copyWith(relaunchCount: relaunchCount);
 
@@ -855,7 +878,7 @@ void main() {
         state: masteredSave().copyWith(
           sites: {
             ...masteredSave().sites,
-            MiningSiteId.osmiumCaldera: progress(unlocked: true),
+            MiningSiteId.osmiumCaldera: progress(stage: MiningSiteStage.built),
           },
         ),
         content: content,

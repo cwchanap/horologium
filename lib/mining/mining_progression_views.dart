@@ -11,7 +11,7 @@ class TechnologyTrackView {
     required this.nextEffect,
     required this.cost,
     required this.gateSiteName,
-    required this.gateUnlockLabel,
+    required this.gateLabel,
     required this.isGateSatisfied,
     required this.isAffordable,
     required this.isMaxLevel,
@@ -26,7 +26,7 @@ class TechnologyTrackView {
   final String? nextEffect;
   final int? cost;
   final String? gateSiteName;
-  final String? gateUnlockLabel;
+  final String? gateLabel;
   final bool isGateSatisfied;
   final bool isAffordable;
   final bool isMaxLevel;
@@ -74,7 +74,7 @@ class TechnologySheetView {
         nextEffect: null,
         cost: null,
         gateSiteName: null,
-        gateUnlockLabel: null,
+        gateLabel: null,
         isGateSatisfied: true,
         isAffordable: true,
         isMaxLevel: true,
@@ -86,7 +86,7 @@ class TechnologySheetView {
     final gateSite = MiningContentRegistry.technologySiteGates[level];
     // Digging starts production before commissioning: the gate is unlocking
     // the site, not mastering it.
-    final gateSatisfied = state.sites[gateSite]?.unlocked == true;
+    final gateSatisfied = state.sites[gateSite]?.isBuilt == true;
     final cost = MiningContentRegistry.technologyCosts[level];
     final affordable = state.cash >= cost;
 
@@ -98,7 +98,7 @@ class TechnologySheetView {
       nextEffect: _effect(state, content, track, level + 1, isNext: true),
       cost: cost,
       gateSiteName: content.site(gateSite).name,
-      gateUnlockLabel: technologyGateUnlockLabel(
+      gateLabel: technologyGateLabel(
         content,
         gateSite,
         state.unlockedPlanetIds,
@@ -154,7 +154,7 @@ class TechnologySheetView {
         final sites = <String>[
           for (final site in planet.sites)
             if (site.requiredSurveyingLevel == level &&
-                state.sites[site.id]?.unlocked != true)
+                state.sites[site.id]?.isBuilt != true)
               site.name,
         ];
         MiningPlanetDefinition? frontier;
@@ -209,7 +209,7 @@ class StellarMapSiteIndicatorView {
     required this.id,
     required this.name,
     required this.state,
-    required this.isUnlocked,
+    required this.isBuilt,
     required this.isCommissioned,
     required this.cargo,
     required this.capacity,
@@ -220,7 +220,7 @@ class StellarMapSiteIndicatorView {
   final MiningSiteId id;
   final String name;
   final MiningSiteCardState state;
-  final bool isUnlocked;
+  final bool isBuilt;
   final bool isCommissioned;
   final double cargo;
   final double capacity;
@@ -394,7 +394,7 @@ class StellarMapView {
           id: site.id,
           name: site.name,
           state: metrics.cardState,
-          isUnlocked: progress.unlocked,
+          isBuilt: progress.isBuilt,
           isCommissioned: progress.commissioned,
           cargo: progress.storedAmount,
           capacity: metrics.capacity,
