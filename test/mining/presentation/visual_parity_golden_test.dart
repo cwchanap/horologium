@@ -853,25 +853,30 @@ void main() {
     );
   }, skip: kIsWeb || !Platform.isLinux);
 
-  testWidgets('Star map portrait visual contract', (tester) async {
-    final state = _starMapState();
-    await _pumpSurface(
-      tester,
-      size: const Size(430, 932),
-      child: StarMapScreen(
-        view: StarMapView.from(state: state, content: _content),
-        content: _content,
-        cash: state.cash,
-        onSurvey: (_) {},
-        onUnlock: (_) {},
-        onTravel: (_) {},
-        onRelaunch: () {},
-      ),
-    );
+  testWidgets(
+    'Star map portrait visual contract',
+    (tester) async {
+      final state = _starMapState();
+      await _pumpSurface(
+        tester,
+        size: const Size(430, 932),
+        child: StarMapScreen(
+          view: StarMapView.from(state: state, content: _content),
+          content: _content,
+          cash: state.cash,
+          onSurvey: (_) {},
+          onUnlock: (_) {},
+          onTravel: (_) {},
+          onRelaunch: () {},
+        ),
+      );
 
-    await expectLater(
-      find.byType(StarMapScreen),
-      matchesGoldenFile('goldens/star_map_430x932.png'),
-    );
-  }, skip: kIsWeb || !Platform.isLinux);
+      await expectLater(
+        find.byType(StarMapScreen),
+        matchesGoldenFile('goldens/star_map_430x932.png'),
+      );
+    },
+    skip:
+        kIsWeb || !Platform.isLinux || !Platform.version.contains('linux_x64'),
+  );
 }

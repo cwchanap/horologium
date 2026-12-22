@@ -2,6 +2,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_state.dart';
@@ -180,6 +181,49 @@ String _pipsKey(MiningPlanetId id) => 'star-map-pips-${id.name}';
 
 void _expectNoOverlap(Rect first, Rect second, String reason) {
   expect(first.overlaps(second), isFalse, reason: '$reason: $first vs $second');
+}
+
+FocusNode _buttonFocusNode(WidgetTester tester, Finder button) {
+  final gesture = find.descendant(
+    of: button,
+    matching: find.byType(GestureDetector),
+  );
+  expect(gesture, findsOneWidget);
+  final node = Focus.maybeOf(tester.element(gesture));
+  expect(node, isNotNull);
+  return node!;
+}
+
+Future<void> _tabToFocus(
+  WidgetTester tester,
+  FocusNode node, {
+  int maxTabs = 20,
+}) async {
+  expect(node.canRequestFocus, isTrue);
+  var focused = false;
+  for (var tab = 0; tab < maxTabs && !focused; tab++) {
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    focused = node.hasFocus;
+  }
+  expect(focused, isTrue, reason: 'Tab traversal must reach the action');
+}
+
+Future<void> _expectDisabledAction(
+  WidgetTester tester,
+  Finder button, {
+  required void Function() expectNoAction,
+}) async {
+  final node = _buttonFocusNode(tester, button);
+  expect(node.canRequestFocus, isFalse);
+  node.requestFocus();
+  await tester.pump();
+  expect(node.hasFocus, isFalse);
+  await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+  await tester.pump();
+  await tester.sendKeyEvent(LogicalKeyboardKey.space);
+  await tester.pump();
+  expectNoAction();
 }
 
 void main() {
@@ -532,6 +576,266 @@ void main() {
     });
   });
 
+  group('StarMapScreen keyboard', () {
+    testWidgets('known node takes Tab focus and selects with Enter or Space', (
+      tester,
+    ) async {
+      await _pumpMap(
+        tester,
+        view: StarMapView.from(
+          state: _stateWith(cash: 20000),
+          content: _content,
+        ),
+      );
+      expect(
+        tester.widget<Text>(find.byKey(const Key('star-map-sheet-title'))).data,
+        'Lunar Frontier',
+      );
+
+      final homeworld = find.byKey(Key(_nodeKey(MiningPlanetId.homeworld)));
+      final homeworldFocus = _buttonFocusNode(tester, homeworld);
+      expect(homeworldFocus.canRequestFocus, isTrue);
+      await _tabToFocus(tester, homeworldFocus, maxTabs: 4);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(
+        tester.widget<Text>(find.byKey(const Key('star-map-sheet-title'))).data,
+        'Homeworld',
+      );
+
+      final lunar = find.byKey(Key(_nodeKey(MiningPlanetId.lunarFrontier)));
+      await _tabToFocus(tester, _buttonFocusNode(tester, lunar), maxTabs: 8);
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pump();
+      expect(
+        tester.widget<Text>(find.byKey(const Key('star-map-sheet-title'))).data,
+        'Lunar Frontier',
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('survey takes Tab focus and activates with Enter or Space', (
+      tester,
+    ) async {
+      final surveyed = <MiningPlanetId>[];
+      await _pumpMap(
+        tester,
+        view: StarMapView.from(
+          state: _stateWith(cash: 20000),
+          content: _content,
+        ),
+        onSurvey: surveyed.add,
+      );
+      final survey = find.byKey(
+        const Key('mining-star-map-survey-lunarFrontier'),
+      );
+      final focus = _buttonFocusNode(tester, survey);
+      expect(focus.canRequestFocus, isTrue);
+      await _tabToFocus(tester, focus, maxTabs: 8);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(surveyed, [MiningPlanetId.lunarFrontier]);
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pump();
+      expect(surveyed, [
+        MiningPlanetId.lunarFrontier,
+        MiningPlanetId.lunarFrontier,
+      ]);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('unlock takes Tab focus and activates with Enter or Space', (
+      tester,
+    ) async {
+      final unlocked = <MiningPlanetId>[];
+      await _pumpMap(
+        tester,
+        view: StarMapView.from(
+          state: _lunarHeldMarsSurveyed(cash: 9500000, lunarCommissioned: 3),
+          content: _content,
+        ),
+        onUnlock: unlocked.add,
+      );
+      final unlock = find.byKey(
+        const Key('mining-star-map-unlock-marsFrontier'),
+      );
+      final focus = _buttonFocusNode(tester, unlock);
+      expect(focus.canRequestFocus, isTrue);
+      await _tabToFocus(tester, focus, maxTabs: 12);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(unlocked, [MiningPlanetId.marsFrontier]);
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pump();
+      expect(unlocked, [
+        MiningPlanetId.marsFrontier,
+        MiningPlanetId.marsFrontier,
+      ]);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('travel takes Tab focus and activates with Enter or Space', (
+      tester,
+    ) async {
+      final traveled = <MiningPlanetId>[];
+      await _pumpMap(
+        tester,
+        view: StarMapView.from(state: _allMastered(), content: _content),
+        onTravel: traveled.add,
+      );
+      await tester.tap(find.byKey(Key(_nodeKey(MiningPlanetId.homeworld))));
+      await tester.pump();
+      final travel = find.byKey(const Key('mining-star-map-travel-homeworld'));
+      final focus = _buttonFocusNode(tester, travel);
+      expect(focus.canRequestFocus, isTrue);
+      await _tabToFocus(tester, focus, maxTabs: 12);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(traveled, [MiningPlanetId.homeworld]);
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pump();
+      expect(traveled, [MiningPlanetId.homeworld, MiningPlanetId.homeworld]);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('relaunch takes Tab focus and activates with Enter or Space', (
+      tester,
+    ) async {
+      var relaunches = 0;
+      await _pumpMap(
+        tester,
+        view: StarMapView.from(
+          state: _allMastered(relaunchCount: 0),
+          content: _content,
+        ),
+        onRelaunch: () => relaunches++,
+      );
+      final relaunch = find.byKey(const Key('star-map-relaunch-action'));
+      final focus = _buttonFocusNode(tester, relaunch);
+      expect(focus.canRequestFocus, isTrue);
+      await _tabToFocus(tester, focus, maxTabs: 12);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(relaunches, 1);
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pump();
+      expect(relaunches, 2);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('busy actions cannot take keyboard focus or activate', (
+      tester,
+    ) async {
+      final surveys = <MiningPlanetId>[];
+      final unlocks = <MiningPlanetId>[];
+      final travels = <MiningPlanetId>[];
+      var relaunches = 0;
+
+      await _pumpMap(
+        tester,
+        view: StarMapView.from(
+          state: _stateWith(cash: 20000),
+          content: _content,
+          isBusy: true,
+        ),
+        onSurvey: surveys.add,
+      );
+      await _expectDisabledAction(
+        tester,
+        find.byKey(const Key('mining-star-map-survey-lunarFrontier')),
+        expectNoAction: () => expect(surveys, isEmpty),
+      );
+
+      await _pumpMap(
+        tester,
+        view: StarMapView.from(
+          state: _lunarHeldMarsSurveyed(cash: 9500000, lunarCommissioned: 3),
+          content: _content,
+          isBusy: true,
+        ),
+        onUnlock: unlocks.add,
+      );
+      await _expectDisabledAction(
+        tester,
+        find.byKey(const Key('mining-star-map-unlock-marsFrontier')),
+        expectNoAction: () => expect(unlocks, isEmpty),
+      );
+
+      await _pumpMap(
+        tester,
+        view: StarMapView.from(
+          state: _allMastered(),
+          content: _content,
+          isBusy: true,
+        ),
+        onTravel: travels.add,
+        onRelaunch: () => relaunches++,
+      );
+      await tester.tap(find.byKey(Key(_nodeKey(MiningPlanetId.homeworld))));
+      await tester.pump();
+      await _expectDisabledAction(
+        tester,
+        find.byKey(const Key('mining-star-map-travel-homeworld')),
+        expectNoAction: () => expect(travels, isEmpty),
+      );
+      await _expectDisabledAction(
+        tester,
+        find.byKey(const Key('star-map-relaunch-action')),
+        expectNoAction: () => expect(relaunches, 0),
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('blocked actions and unknown nodes cannot take keyboard focus '
+        'or activate', (tester) async {
+      final surveys = <MiningPlanetId>[];
+      final unlocks = <MiningPlanetId>[];
+
+      await _pumpMap(
+        tester,
+        view: StarMapView.from(state: _stateWith(cash: 0), content: _content),
+        onSurvey: surveys.add,
+      );
+      await _expectDisabledAction(
+        tester,
+        find.byKey(const Key('mining-star-map-survey-lunarFrontier')),
+        expectNoAction: () => expect(surveys, isEmpty),
+      );
+
+      await _pumpMap(
+        tester,
+        view: StarMapView.from(
+          state: _lunarHeldMarsSurveyed(cash: 9499999, lunarCommissioned: 3),
+          content: _content,
+        ),
+        onUnlock: unlocks.add,
+      );
+      await _expectDisabledAction(
+        tester,
+        find.byKey(const Key('mining-star-map-unlock-marsFrontier')),
+        expectNoAction: () => expect(unlocks, isEmpty),
+      );
+
+      await _pumpMap(
+        tester,
+        view: StarMapView.from(
+          state: _stateWith(cash: 20000),
+          content: _content,
+        ),
+      );
+      final unknown = find.byKey(Key(_nodeKey(MiningPlanetId.marsFrontier)));
+      expect(
+        find.descendant(of: unknown, matching: find.byType(Focus)),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: unknown, matching: find.byType(InkWell)),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    });
+  });
+
   group('StarMapScreen selection and requirements', () {
     testWidgets('selection falls back to the suggestion when its body becomes '
         'unknown', (tester) async {
@@ -609,9 +913,9 @@ void main() {
         find.byKey(const Key('star-map-bar-marsFrontier-cash')),
         findsOneWidget,
       );
-      expect(tester.getSemantics(cashChip).label, '9,499,999 / 9,500,000');
-      expect(tester.getSemantics(masteryChip).label, '3 / 3');
-      expect(tester.getSemantics(surveyingChip).label, '5 / 5');
+      expect(tester.getSemantics(cashChip).label, 'Cash 9,499,999 / 9,500,000');
+      expect(tester.getSemantics(masteryChip).label, 'Mastery 3 / 3');
+      expect(tester.getSemantics(surveyingChip).label, 'Surveying 5 / 5');
 
       await tester.tap(cashChip);
       await tester.pump();
@@ -668,6 +972,19 @@ void main() {
           reason: kind,
         );
       }
+      final surveyingChip = find.byKey(
+        const Key('star-map-requirement-marsFrontier-surveying'),
+      );
+      final cashChip = find.byKey(
+        const Key('star-map-requirement-marsFrontier-cash'),
+      );
+      expect(tester.getSemantics(masteryChip).label, 'Mastery 1 / 3');
+      expect(tester.getSemantics(surveyingChip).label, 'Surveying 5 / 5');
+      expect(tester.getSemantics(cashChip).label, 'Cash 9,500,000 / 9,500,000');
+      await tester.tap(masteryChip);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('1 / 3'), findsOneWidget);
       final rocket = find.byKey(
         const Key('mining-star-map-unlock-marsFrontier'),
       );

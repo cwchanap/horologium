@@ -1079,12 +1079,18 @@ class _BodySheet extends StatelessWidget {
         MiningTheme.warning,
       ),
     };
-    final tooltip = switch (requirement.kind) {
+    final numbers = switch (requirement.kind) {
       StarMapRequirementKind.mastery || StarMapRequirementKind.surveying =>
         '${requirement.have} / ${requirement.need}',
       StarMapRequirementKind.cash || StarMapRequirementKind.survey =>
         '${groupMiningThousands(requirement.have)} / '
             '${groupMiningThousands(requirement.need)}',
+    };
+    final name = switch (requirement.kind) {
+      StarMapRequirementKind.mastery => 'Mastery',
+      StarMapRequirementKind.surveying => 'Surveying',
+      StarMapRequirementKind.cash => 'Cash',
+      StarMapRequirementKind.survey => 'Survey',
     };
     final Widget content;
     if (requirement.met) {
@@ -1134,7 +1140,8 @@ class _BodySheet extends StatelessWidget {
     }
     return MiningTapChip(
       key: Key('star-map-requirement-${body.id.name}-${requirement.kind.name}'),
-      tooltip: tooltip,
+      tooltip: numbers,
+      semanticLabel: '$name $numbers',
       borderColor: color,
       child: SizedBox(height: 24, child: content),
     );
