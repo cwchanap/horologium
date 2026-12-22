@@ -98,11 +98,16 @@ class MiningTapChip extends StatelessWidget {
     required this.child,
     required this.tooltip,
     required this.borderColor,
+    this.semanticLabel,
   });
 
   final Widget child;
   final String tooltip;
   final Color borderColor;
+
+  /// Accessible label; defaults to the tooltip for chips whose tooltip already
+  /// names the value.
+  final String? semanticLabel;
 
   static const double _horizontalPadding = 5;
   static const double _borderWidth = 1;
@@ -112,7 +117,7 @@ class MiningTapChip extends StatelessWidget {
     return Semantics(
       container: true,
       excludeSemantics: true,
-      label: tooltip,
+      label: semanticLabel ?? tooltip,
       child: Tooltip(
         triggerMode: TooltipTriggerMode.tap,
         message: tooltip,
