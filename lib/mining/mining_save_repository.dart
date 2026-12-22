@@ -995,11 +995,6 @@ class MiningSaveRepository {
             'planet is locked',
           );
         }
-        if (progress.commissioned && !progress.isBuilt) {
-          throw FormatException(
-            '${definition.name} cannot be commissioned while not built',
-          );
-        }
         final requiredSite = definition.requiredSite;
         if (progress.stage != MiningSiteStage.prospect &&
             requiredSite != null &&

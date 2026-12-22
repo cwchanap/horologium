@@ -3469,6 +3469,96 @@ void main() {
       },
     );
 
+    testWidgets('a planet switch does not carry the survey guard to a site', (
+      tester,
+    ) async {
+      final homeworld = _stateWith(
+        cash: 10000000,
+        technology: const TechnologyLevels(surveying: 5),
+      );
+      final lunar = _stateWith(
+        cash: 10000000,
+        technology: const TechnologyLevels(surveying: 5),
+        unlockedPlanetIds: const {
+          MiningPlanetId.homeworld,
+          MiningPlanetId.lunarFrontier,
+        },
+        activePlanetId: MiningPlanetId.lunarFrontier,
+        sites: {
+          MiningSiteId.frozenBasin: _progress(stage: MiningSiteStage.built),
+          MiningSiteId.titaniumHighlands: _progress(
+            stage: MiningSiteStage.surveyed,
+          ),
+        },
+      );
+      final built = <MiningSiteId>[];
+      await _pumpDeck(
+        tester,
+        view: _deckView(homeworld),
+        onBuildSite: built.add,
+      );
+      await reveal(tester, MiningSiteId.carbonRidge, landscape: false);
+
+      // A planet switch hands slot 1 from a prospect site to a surveyed one.
+      // The card's keyed container must remount the row, or the guard would
+      // block this build.
+      await _pumpDeck(tester, view: _deckView(lunar), onBuildSite: built.add);
+      await reveal(tester, MiningSiteId.titaniumHighlands, landscape: false);
+      await tester.tap(
+        find.byKey(const Key('site-card-titaniumHighlands-build')),
+      );
+      await tester.pump();
+      expect(built, <MiningSiteId>[MiningSiteId.titaniumHighlands]);
+    });
+
+    testWidgets(
+      'an affordable post-survey build pill keeps its enabled style',
+      (tester) async {
+        final prospect = _stateWith(
+          cash: 300,
+          sites: {
+            MiningSiteId.landingBasin: _progress(stage: MiningSiteStage.built),
+            MiningSiteId.carbonRidge: _progress(),
+          },
+        );
+        final surveyed = _stateWith(
+          cash: 300,
+          sites: {
+            MiningSiteId.landingBasin: _progress(stage: MiningSiteStage.built),
+            MiningSiteId.carbonRidge: _progress(
+              stage: MiningSiteStage.surveyed,
+            ),
+          },
+        );
+        await _pumpDeck(tester, view: _deckView(prospect));
+        await reveal(tester, MiningSiteId.carbonRidge, landscape: false);
+        await _pumpDeck(tester, view: _deckView(surveyed));
+        await reveal(tester, MiningSiteId.carbonRidge, landscape: false);
+
+        // The tap guard holds for 300 ms, but the pill must not look disabled.
+        final buildPill = find.byKey(const Key('site-card-carbonRidge-build'));
+        final body = tester.widget<Container>(
+          find.descendant(
+            of: buildPill,
+            matching: find.byWidgetPredicate(
+              (widget) =>
+                  widget is Container && widget.decoration is BoxDecoration,
+            ),
+          ),
+        );
+        expect((body.decoration! as BoxDecoration).color, MiningTheme.warning);
+        expect(
+          tester
+              .widget<Text>(
+                find.descendant(of: buildPill, matching: find.text('210')),
+              )
+              .style
+              ?.color,
+          const Color(0xFF04121A),
+        );
+      },
+    );
+
     testWidgets('chip taps show their exact tooltip bubble text', (
       tester,
     ) async {

@@ -857,8 +857,9 @@ class _SiteStepRowState extends State<_SiteStepRow> {
       'site-card-${card.id.name}-${isSurvey ? 'survey' : 'build'}',
     );
     // Disabled pills keep the dimmed background but need a light muted
-    // foreground to stay legible over the dark card art.
-    final pillForeground = canTapStep
+    // foreground to stay legible over the dark card art. The double-tap guard
+    // only drops the tap, so styling follows affordability alone.
+    final pillForeground = card.canStep
         ? _pillForeground
         : MiningTheme.secondaryText;
     const iconSize = 15.0;
@@ -949,7 +950,7 @@ class _SiteStepRowState extends State<_SiteStepRow> {
         container: true,
         excludeSemantics: true,
         button: true,
-        enabled: canTapStep,
+        enabled: card.canStep,
         onTap: action,
         label: pillLabel,
         child: Material(
@@ -962,7 +963,7 @@ class _SiteStepRowState extends State<_SiteStepRow> {
               constraints: const BoxConstraints(minHeight: 44),
               padding: const EdgeInsets.symmetric(horizontal: pillPadding),
               decoration: BoxDecoration(
-                color: canTapStep
+                color: card.canStep
                     ? MiningTheme.warning
                     : MiningTheme.warning.withAlpha(48),
                 borderRadius: BorderRadius.circular(22),
@@ -1810,10 +1811,7 @@ class _SiteCard extends StatelessWidget {
         decoration: BoxDecoration(
           color: MiningTheme.panel,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: _borderColor(card.state),
-            width: card.isOperational ? 1.5 : 1,
-          ),
+          border: Border.all(color: _borderColor(card.state)),
           boxShadow: const [
             BoxShadow(
               color: Colors.black38,
@@ -1830,9 +1828,7 @@ class _SiteCard extends StatelessWidget {
                 card.cardAsset,
                 key: Key('site-card-${card.id.name}-art'),
                 fit: BoxFit.cover,
-                opacity: card.state == MiningSiteCardState.locked
-                    ? const AlwaysStoppedAnimation(0.48)
-                    : null,
+                opacity: const AlwaysStoppedAnimation(0.48),
                 errorBuilder: (context, error, stackTrace) => const SizedBox(),
               ),
             ),
