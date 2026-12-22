@@ -290,6 +290,24 @@ class SiteProgress {
   );
 }
 
+enum PlanetBodyState { unknown, detected, surveyed, reached }
+
+/// Derives a body's map state from the saved sets: reached first, then
+/// surveyed, then detected by an authored route to a held body, else unknown.
+PlanetBodyState planetBodyState(
+  MiningContentRegistry content,
+  Set<MiningPlanetId> unlockedPlanetIds,
+  Set<MiningPlanetId> surveyedPlanetIds,
+  MiningPlanetId id,
+) {
+  if (unlockedPlanetIds.contains(id)) return PlanetBodyState.reached;
+  if (surveyedPlanetIds.contains(id)) return PlanetBodyState.surveyed;
+  if (content.hasRouteToAny(id, unlockedPlanetIds)) {
+    return PlanetBodyState.detected;
+  }
+  return PlanetBodyState.unknown;
+}
+
 class MiningSave {
   /// One shared all-zero stockpile and threshold per resource.
   static final Map<ResourceType, int> _zeroStock = Map.unmodifiable({
@@ -304,6 +322,7 @@ class MiningSave {
     required this.lastAccruedAtUtc,
     required this.technology,
     required Set<MiningPlanetId> unlockedPlanetIds,
+    Set<MiningPlanetId> surveyedPlanetIds = const {},
     required this.activePlanetId,
     required Map<MiningPlanetId, Map<DockBayId, RigTier?>> docks,
     required Map<MiningSiteId, SiteProgress> sites,
@@ -311,6 +330,7 @@ class MiningSave {
     Map<ResourceType, int>? stock,
     Map<ResourceType, int?>? keep,
   }) : unlockedPlanetIds = Set.unmodifiable(unlockedPlanetIds),
+       surveyedPlanetIds = Set.unmodifiable(surveyedPlanetIds),
        docks = _copyDocks(docks),
        sites = _copySites(sites),
        stock = _snapshotStock(stock),
@@ -344,6 +364,7 @@ class MiningSave {
   final DateTime lastAccruedAtUtc;
   final TechnologyLevels technology;
   final Set<MiningPlanetId> unlockedPlanetIds;
+  final Set<MiningPlanetId> surveyedPlanetIds;
   final MiningPlanetId activePlanetId;
   final Map<MiningPlanetId, Map<DockBayId, RigTier?>> docks;
   final Map<MiningSiteId, SiteProgress> sites;
@@ -439,6 +460,7 @@ class MiningSave {
     DateTime? lastAccruedAtUtc,
     TechnologyLevels? technology,
     Set<MiningPlanetId>? unlockedPlanetIds,
+    Set<MiningPlanetId>? surveyedPlanetIds,
     MiningPlanetId? activePlanetId,
     Map<MiningPlanetId, Map<DockBayId, RigTier?>>? docks,
     Map<MiningSiteId, SiteProgress>? sites,
@@ -450,6 +472,7 @@ class MiningSave {
     lastAccruedAtUtc: lastAccruedAtUtc ?? this.lastAccruedAtUtc,
     technology: technology ?? this.technology,
     unlockedPlanetIds: unlockedPlanetIds ?? this.unlockedPlanetIds,
+    surveyedPlanetIds: surveyedPlanetIds ?? this.surveyedPlanetIds,
     activePlanetId: activePlanetId ?? this.activePlanetId,
     docks: docks ?? this.docks,
     sites: sites ?? this.sites,
@@ -464,6 +487,10 @@ class MiningSave {
     'technology': technology.toJson(),
     'unlockedPlanetIds': MiningPlanetId.values
         .where(unlockedPlanetIds.contains)
+        .map((id) => id.name)
+        .toList(),
+    'surveyedPlanetIds': MiningPlanetId.values
+        .where(surveyedPlanetIds.contains)
         .map((id) => id.name)
         .toList(),
     'activePlanetId': activePlanetId.name,
@@ -492,11 +519,13 @@ class MiningSave {
         activePlanetId != other.activePlanetId ||
         relaunchCount != other.relaunchCount ||
         unlockedPlanetIds.length != other.unlockedPlanetIds.length ||
+        surveyedPlanetIds.length != other.surveyedPlanetIds.length ||
         docks.length != other.docks.length ||
         sites.length != other.sites.length) {
       return false;
     }
     if (!unlockedPlanetIds.containsAll(other.unlockedPlanetIds) ||
+        !surveyedPlanetIds.containsAll(other.surveyedPlanetIds) ||
         !_nestedMapsEqual(docks, other.docks) ||
         !_mapsEqual(sites, other.sites) ||
         !_mapsEqual(stock, other.stock) ||
@@ -514,6 +543,7 @@ class MiningSave {
     activePlanetId,
     relaunchCount,
     Object.hashAllUnordered(unlockedPlanetIds),
+    Object.hashAllUnordered(surveyedPlanetIds),
     Object.hashAllUnordered(
       docks.entries.map(
         (entry) => Object.hash(

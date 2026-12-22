@@ -58,11 +58,13 @@ MiningSave homeworldMasteredState(
   DateTime now, {
   int surveying = 0,
   int cash = 0,
+  Set<MiningPlanetId> surveyedPlanets = const {},
 }) {
   final base = MiningSave.initial(nowUtc: now);
   return base.copyWith(
     cash: cash,
     technology: TechnologyLevels(surveying: surveying),
+    surveyedPlanetIds: surveyedPlanets,
     sites: {
       ...base.sites,
       for (final site

@@ -433,7 +433,7 @@ class JourneyPlayer {
     }
     return (
       label: 'Unlock ${next.name}',
-      cost: next.unlockCashCost,
+      cost: next.surveyCost + next.unlockCashCost,
       run: () => _unlockPlanet(next),
     );
   }
@@ -519,6 +519,10 @@ class JourneyPlayer {
   }
 
   Future<MiningSiteId?> _unlockPlanet(MiningPlanetDefinition planet) async {
+    await expectAction(
+      'survey ${planet.name}',
+      controller.surveyPlanet(planet.id),
+    );
     onBeforePlanetUnlock?.call(planet);
     await expectAction(
       'unlock ${planet.name}',
@@ -1404,8 +1408,8 @@ _playRun(JourneyPlayer player, Duration cadence) async {
   )) {
     _expectGoal(
       player,
-      MiningGoalKind.unlockPlanet,
-      'Unlock Lunar Frontier',
+      MiningGoalKind.surveyPlanet,
+      'Survey Lunar Frontier',
       'opening complete',
     );
   }
@@ -1459,8 +1463,8 @@ _playRun(JourneyPlayer player, Duration cadence) async {
   )) {
     _expectGoal(
       player,
-      MiningGoalKind.unlockPlanet,
-      'Unlock Mars Frontier',
+      MiningGoalKind.surveyPlanet,
+      'Survey Mars Frontier',
       'Lunar mastery',
     );
   }
@@ -1483,8 +1487,8 @@ _playRun(JourneyPlayer player, Duration cadence) async {
   )) {
     _expectGoal(
       player,
-      MiningGoalKind.unlockPlanet,
-      'Unlock Ceres Frontier',
+      MiningGoalKind.surveyPlanet,
+      'Survey Ceres Frontier',
       'Mars mastery',
     );
   }
@@ -1505,8 +1509,8 @@ _playRun(JourneyPlayer player, Duration cadence) async {
   if (!controller.state.unlockedPlanetIds.contains(MiningPlanetId.ioFrontier)) {
     _expectGoal(
       player,
-      MiningGoalKind.unlockPlanet,
-      'Unlock Io Frontier',
+      MiningGoalKind.surveyPlanet,
+      'Survey Io Frontier',
       'Ceres mastery',
     );
   }

@@ -759,50 +759,61 @@ void main() {
     expect(homeworld.rigSpawnCost, 25);
     expect(homeworld.unlockRequiredMasteryPlanetId, isNull);
     expect(homeworld.unlockRequiredSurveyingLevel, 0);
+    expect(homeworld.surveyCost, 0);
     expect(homeworld.unlockCashCost, 0);
     expect(homeworld.masteryRewardCash, 0);
     expect(homeworld.planetAsset, 'assets/images/mining/planets/homeworld.png');
+    expect(homeworld.mapPosition, const Offset(0, .92));
 
     final lunar = content.planet(MiningPlanetId.lunarFrontier);
     expect(lunar.rigSpawnCost, 40000);
     expect(lunar.unlockRequiredMasteryPlanetId, MiningPlanetId.homeworld);
     expect(lunar.unlockRequiredSurveyingLevel, 3);
-    expect(lunar.unlockCashCost, 200000);
+    expect(lunar.surveyCost, 10000);
+    expect(lunar.unlockCashCost, 190000);
     expect(lunar.masteryRewardCash, 0);
     expect(
       lunar.planetAsset,
       'assets/images/mining/planets/lunar_frontier.png',
     );
+    expect(lunar.mapPosition, const Offset(.32, .36));
 
     final mars = content.planet(MiningPlanetId.marsFrontier);
     expect(mars.name, 'Mars Frontier');
     expect(mars.rigSpawnCost, 1000000);
     expect(mars.unlockRequiredMasteryPlanetId, MiningPlanetId.lunarFrontier);
     expect(mars.unlockRequiredSurveyingLevel, 5);
-    expect(mars.unlockCashCost, 10000000);
+    expect(mars.surveyCost, 500000);
+    expect(mars.unlockCashCost, 9500000);
     expect(mars.masteryRewardCash, 0);
     expect(mars.planetAsset, 'assets/images/mining/planets/mars_frontier.png');
+    expect(mars.mapPosition, const Offset(.66, .92));
 
     final ceres = content.planet(MiningPlanetId.ceresFrontier);
     expect(ceres.name, 'Ceres Frontier');
     expect(ceres.rigSpawnCost, 3000000);
     expect(ceres.unlockRequiredMasteryPlanetId, MiningPlanetId.marsFrontier);
     expect(ceres.unlockRequiredSurveyingLevel, 5);
-    expect(ceres.unlockCashCost, 30000000);
+    expect(ceres.surveyCost, 1500000);
+    expect(ceres.unlockCashCost, 28500000);
     expect(ceres.masteryRewardCash, 0);
     expect(
       ceres.planetAsset,
       'assets/images/mining/planets/ceres_frontier.png',
     );
+    expect(ceres.mapPosition, const Offset(1, .40));
 
     final io = content.planet(MiningPlanetId.ioFrontier);
     expect(io.name, 'Io Frontier');
     expect(io.rigSpawnCost, 4000000);
     expect(io.unlockRequiredMasteryPlanetId, MiningPlanetId.ceresFrontier);
     expect(io.unlockRequiredSurveyingLevel, 5);
-    expect(io.unlockCashCost, 90000000);
-    expect(io.masteryRewardCash, io.unlockCashCost);
+    expect(io.surveyCost, 4500000);
+    expect(io.unlockCashCost, 85500000);
+    expect(io.masteryRewardCash, 90000000);
+    expect(io.masteryRewardCash, io.surveyCost + io.unlockCashCost);
     expect(io.planetAsset, 'assets/images/mining/planets/io_frontier.png');
+    expect(io.mapPosition, const Offset(.68, 0));
 
     expect(
       content.planets.values
@@ -824,15 +835,99 @@ void main() {
     }
   });
 
+  test('authors body surveys as 5% of the former unlock prices', () {
+    final content = MiningContentRegistry.stellarMining();
+    const formerUnlockPrices = <MiningPlanetId, int>{
+      MiningPlanetId.lunarFrontier: 200000,
+      MiningPlanetId.marsFrontier: 10000000,
+      MiningPlanetId.ceresFrontier: 30000000,
+      MiningPlanetId.ioFrontier: 90000000,
+    };
+    for (final entry in formerUnlockPrices.entries) {
+      final planet = content.planet(entry.key);
+      expect(
+        planet.surveyCost + planet.unlockCashCost,
+        entry.value,
+        reason: '${planet.name} survey plus unlock equals the former price',
+      );
+      expect(
+        planet.surveyCost * 20,
+        entry.value,
+        reason: '${planet.name} survey is exactly 5% of the former price',
+      );
+    }
+  });
+
+  test(
+    'authored routes join each mastery prerequisite and reach every body',
+    () {
+      final content = MiningContentRegistry.stellarMining();
+      expect(content.routes, [
+        (MiningPlanetId.homeworld, MiningPlanetId.lunarFrontier),
+        (MiningPlanetId.lunarFrontier, MiningPlanetId.marsFrontier),
+        (MiningPlanetId.marsFrontier, MiningPlanetId.ceresFrontier),
+        (MiningPlanetId.ceresFrontier, MiningPlanetId.ioFrontier),
+      ]);
+      for (final planet in content.planets.values) {
+        final prerequisite = planet.unlockRequiredMasteryPlanetId;
+        if (prerequisite == null) continue;
+        expect(
+          content.hasRouteToAny(planet.id, [prerequisite]),
+          isTrue,
+          reason: '${planet.name} is joined to its mastery prerequisite',
+        );
+      }
+      final reached = <MiningPlanetId>{MiningPlanetId.homeworld};
+      var changed = true;
+      while (changed) {
+        changed = false;
+        for (final id in MiningPlanetId.values) {
+          if (!reached.contains(id) && content.hasRouteToAny(id, reached)) {
+            reached.add(id);
+            changed = true;
+          }
+        }
+      }
+      expect(reached, MiningPlanetId.values.toSet());
+    },
+  );
+
+  test('hasRouteToAny checks both directions and one route only', () {
+    final content = MiningContentRegistry.stellarMining();
+    expect(
+      content.hasRouteToAny(MiningPlanetId.homeworld, {
+        MiningPlanetId.lunarFrontier,
+      }),
+      isTrue,
+    );
+    expect(
+      content.hasRouteToAny(MiningPlanetId.lunarFrontier, {
+        MiningPlanetId.homeworld,
+      }),
+      isTrue,
+    );
+    expect(
+      content.hasRouteToAny(MiningPlanetId.marsFrontier, {
+        MiningPlanetId.homeworld,
+      }),
+      isFalse,
+      reason: 'Mars is two routes away from Homeworld',
+    );
+    expect(
+      content.hasRouteToAny(MiningPlanetId.homeworld, {
+        MiningPlanetId.marsFrontier,
+      }),
+      isFalse,
+      reason: 'the pair rule is symmetric',
+    );
+  });
+
   // Section 5 measured tuning: Io T1 8M -> 4M and Mars pocket HP 9M -> 6.75M
   // (asserted with the other planet HP values above).
   test('applies the authored price changes and the measured rig tuning', () {
     final content = MiningContentRegistry.stellarMining();
 
-    expect(
-      content.planet(MiningPlanetId.marsFrontier).unlockCashCost,
-      10000000,
-    );
+    expect(content.planet(MiningPlanetId.marsFrontier).unlockCashCost, 9500000);
     final silica = content.site(MiningSiteId.silicaDunes);
     final cobalt = content.site(MiningSiteId.cobaltChasm);
     expect(silica.surveyCost + silica.buildCost, 6000000);

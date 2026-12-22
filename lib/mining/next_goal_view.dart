@@ -8,6 +8,7 @@ enum MiningGoalKind {
   surveySite,
   buildSite,
   researchSurveying,
+  surveyPlanet,
   unlockPlanet,
   returnToFrontier,
   relaunch,
@@ -202,6 +203,16 @@ class _GoalLadder {
 
   MiningNextGoalView nextPlanet(MiningPlanetId planetId) {
     final planet = content.planet(planetId);
+    if (!state.surveyedPlanetIds.contains(planetId)) {
+      return _cashGoal(
+        kind: MiningGoalKind.surveyPlanet,
+        title: 'Survey ${planet.name}',
+        cost: planet.surveyCost,
+        defaultDetail: 'Survey it from the Star map.',
+        readyDetail: 'Ready on the Star map.',
+        target: const MiningGoalTarget.starMap(),
+      );
+    }
     if (state.technology.surveying < planet.unlockRequiredSurveyingLevel) {
       return _surveying(neededFor: planet.name);
     }

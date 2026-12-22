@@ -256,7 +256,8 @@ String groupMiningThousands(int amount) => amount.toString().replaceAllMapped(
   (_) => ',',
 );
 
-const _ioUnlockCashCost = 90000000;
+const _ioUnlockCashCost = 85500000;
+const _ioMasteryRewardCash = 90000000;
 
 /// The one authored 12x22 layout shared by all fifteen sites.
 const _mineBandGeometry = <MiningBand, List<({int x, int y, int size})>>{
@@ -334,10 +335,12 @@ class MiningPlanetDefinition {
     required List<MiningSiteDefinition> sites,
     required this.unlockRequiredMasteryPlanetId,
     required this.unlockRequiredSurveyingLevel,
+    required this.surveyCost,
     required this.unlockCashCost,
     required this.masteryRewardCash,
     required this.rigSpawnCost,
     required this.planetAsset,
+    required this.mapPosition,
     required this.minePocketHp,
     required this.t1DamagePerSecond,
   }) : sites = List.unmodifiable(sites);
@@ -347,10 +350,14 @@ class MiningPlanetDefinition {
   final List<MiningSiteDefinition> sites;
   final MiningPlanetId? unlockRequiredMasteryPlanetId;
   final int unlockRequiredSurveyingLevel;
+  final int surveyCost;
   final int unlockCashCost;
   final int masteryRewardCash;
   final int rigSpawnCost;
   final String planetAsset;
+
+  /// Normalized map coordinates in the unit square, origin top-left.
+  final Offset mapPosition;
 
   /// Authored pocket HP in the player-visible damage unit. Seams are x4.5
   /// and lodes x16; Motherlodes are unlimited.
@@ -467,8 +474,18 @@ class MiningContentRegistry {
     2.0,
   ];
 
+  static const _routes = <(MiningPlanetId, MiningPlanetId)>[
+    (MiningPlanetId.homeworld, MiningPlanetId.lunarFrontier),
+    (MiningPlanetId.lunarFrontier, MiningPlanetId.marsFrontier),
+    (MiningPlanetId.marsFrontier, MiningPlanetId.ceresFrontier),
+    (MiningPlanetId.ceresFrontier, MiningPlanetId.ioFrontier),
+  ];
+
   final Map<MiningPlanetId, MiningPlanetDefinition> planets;
   final Map<MiningSiteId, Map<int, double>> _maxMineHp;
+
+  /// Authored undirected routes between Sol bodies.
+  final List<(MiningPlanetId, MiningPlanetId)> routes = _routes;
 
   static const Map<ResourceType, ResourceSilhouette> resourceSilhouettes = {
     ResourceType.gold: ResourceSilhouette(
@@ -569,10 +586,12 @@ class MiningContentRegistry {
       name: 'Homeworld',
       unlockRequiredMasteryPlanetId: null,
       unlockRequiredSurveyingLevel: 0,
+      surveyCost: 0,
       unlockCashCost: 0,
       masteryRewardCash: 0,
       rigSpawnCost: 25,
       planetAsset: 'assets/images/mining/planets/homeworld.png',
+      mapPosition: Offset(0, .92),
       minePocketHp: 600,
       t1DamagePerSecond: 10,
       sites: [
@@ -634,10 +653,12 @@ class MiningContentRegistry {
       name: 'Lunar Frontier',
       unlockRequiredMasteryPlanetId: MiningPlanetId.homeworld,
       unlockRequiredSurveyingLevel: 3,
-      unlockCashCost: 200000,
+      surveyCost: 10000,
+      unlockCashCost: 190000,
       masteryRewardCash: 0,
       rigSpawnCost: 40000,
       planetAsset: 'assets/images/mining/planets/lunar_frontier.png',
+      mapPosition: Offset(.32, .36),
       minePocketHp: 480000,
       t1DamagePerSecond: 100,
       sites: [
@@ -699,10 +720,12 @@ class MiningContentRegistry {
       name: 'Mars Frontier',
       unlockRequiredMasteryPlanetId: MiningPlanetId.lunarFrontier,
       unlockRequiredSurveyingLevel: 5,
-      unlockCashCost: 10000000,
+      surveyCost: 500000,
+      unlockCashCost: 9500000,
       masteryRewardCash: 0,
       rigSpawnCost: 1000000,
       planetAsset: 'assets/images/mining/planets/mars_frontier.png',
+      mapPosition: Offset(.66, .92),
       minePocketHp: 4500000,
       t1DamagePerSecond: 1000,
       sites: [
@@ -773,10 +796,12 @@ class MiningContentRegistry {
       name: 'Ceres Frontier',
       unlockRequiredMasteryPlanetId: MiningPlanetId.marsFrontier,
       unlockRequiredSurveyingLevel: 5,
-      unlockCashCost: 30000000,
+      surveyCost: 1500000,
+      unlockCashCost: 28500000,
       masteryRewardCash: 0,
       rigSpawnCost: 3000000,
       planetAsset: 'assets/images/mining/planets/ceres_frontier.png',
+      mapPosition: Offset(1, .40),
       minePocketHp: 96000000,
       t1DamagePerSecond: 10000,
       sites: [
@@ -846,10 +871,12 @@ class MiningContentRegistry {
       name: 'Io Frontier',
       unlockRequiredMasteryPlanetId: MiningPlanetId.ceresFrontier,
       unlockRequiredSurveyingLevel: 5,
+      surveyCost: 4500000,
       unlockCashCost: _ioUnlockCashCost,
-      masteryRewardCash: _ioUnlockCashCost,
+      masteryRewardCash: _ioMasteryRewardCash,
       rigSpawnCost: 4000000,
       planetAsset: 'assets/images/mining/planets/io_frontier.png',
+      mapPosition: Offset(.68, 0),
       minePocketHp: 2400000000,
       t1DamagePerSecond: 100000,
       sites: [
@@ -1032,5 +1059,16 @@ class MiningContentRegistry {
     return planet(
       planetId,
     ).sites.every((site) => commissioned.contains(site.id));
+  }
+
+  /// Whether [id] has an authored route to any body in [held]. Takes only
+  /// ids so content never imports mining state.
+  bool hasRouteToAny(MiningPlanetId id, Iterable<MiningPlanetId> held) {
+    final heldIds = held.toSet();
+    return routes.any(
+      (route) =>
+          (route.$1 == id && heldIds.contains(route.$2)) ||
+          (route.$2 == id && heldIds.contains(route.$1)),
+    );
   }
 }

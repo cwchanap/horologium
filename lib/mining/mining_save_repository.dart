@@ -227,6 +227,7 @@ class MiningSaveRepository {
       'lastAccruedAtUtc',
       'technology',
       'unlockedPlanetIds',
+      'surveyedPlanetIds',
       'activePlanetId',
       'docks',
       'sites',
@@ -236,7 +237,8 @@ class MiningSaveRepository {
       throw const FormatException(
         'root keys must be exactly '
         'cash, lastAccruedAtUtc, technology, unlockedPlanetIds, '
-        'activePlanetId, docks, sites, relaunchCount, stockpile',
+        'surveyedPlanetIds, activePlanetId, docks, sites, relaunchCount, '
+        'stockpile',
       );
     }
 
@@ -265,6 +267,9 @@ class MiningSaveRepository {
     final unlockedPlanetIds = Set.unmodifiable(
       _decodeUnlockedPlanets(raw['unlockedPlanetIds']),
     );
+    final surveyedPlanetIds = Set.unmodifiable(
+      _decodeSurveyedPlanets(raw['surveyedPlanetIds']),
+    );
     final activePlanetId = _decodePlanetId(raw['activePlanetId']);
     final docks = _decodeDocks(raw['docks']);
     final sites = _decodeSites(raw['sites'], technology, unlockedPlanetIds);
@@ -275,6 +280,7 @@ class MiningSaveRepository {
     _validateInvariants(
       activePlanetId: activePlanetId,
       unlockedPlanetIds: unlockedPlanetIds,
+      surveyedPlanetIds: surveyedPlanetIds,
       technology: technology,
       docks: docks,
       sites: sites,
@@ -285,6 +291,7 @@ class MiningSaveRepository {
       lastAccruedAtUtc: timestamp,
       technology: technology,
       unlockedPlanetIds: unlockedPlanetIds,
+      surveyedPlanetIds: surveyedPlanetIds,
       activePlanetId: activePlanetId,
       docks: docks,
       sites: sites,
@@ -342,6 +349,22 @@ class MiningSaveRepository {
       if (!ids.add(id)) {
         throw const FormatException(
           'unlockedPlanetIds must not contain duplicates',
+        );
+      }
+    }
+    return ids;
+  }
+
+  Set<MiningPlanetId> _decodeSurveyedPlanets(Object? raw) {
+    if (raw is! List<Object?>) {
+      throw const FormatException('surveyedPlanetIds must be a list');
+    }
+    final ids = <MiningPlanetId>{};
+    for (final item in raw) {
+      final id = _decodePlanetId(item);
+      if (!ids.add(id)) {
+        throw const FormatException(
+          'surveyedPlanetIds must not contain duplicates',
         );
       }
     }
@@ -946,6 +969,7 @@ class MiningSaveRepository {
   void _validateInvariants({
     required MiningPlanetId activePlanetId,
     required Set<MiningPlanetId> unlockedPlanetIds,
+    required Set<MiningPlanetId> surveyedPlanetIds,
     required TechnologyLevels technology,
     required Map<MiningPlanetId, Map<DockBayId, RigTier?>> docks,
     required Map<MiningSiteId, SiteProgress> sites,
@@ -957,6 +981,18 @@ class MiningSaveRepository {
     }
     if (!unlockedPlanetIds.contains(MiningPlanetId.homeworld)) {
       throw const FormatException('Homeworld must always be unlocked');
+    }
+    for (final id in surveyedPlanetIds) {
+      if (unlockedPlanetIds.contains(id)) {
+        throw FormatException(
+          '${content.planet(id).name} cannot be both unlocked and surveyed',
+        );
+      }
+      if (!content.hasRouteToAny(id, unlockedPlanetIds)) {
+        throw FormatException(
+          '${content.planet(id).name} must have a route to a held planet',
+        );
+      }
     }
 
     for (final planet in content.planets.values) {

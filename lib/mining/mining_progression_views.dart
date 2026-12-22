@@ -168,14 +168,18 @@ class TechnologySheetView {
         if (isNext) {
           return [
             for (final name in sites) 'Reveals $name',
-            if (frontier != null) 'Needed for ${frontier.name}',
+            if (frontier != null)
+              'Needed for '
+                  '${state.surveyedPlanetIds.contains(frontier.id) ? frontier.name : 'an unsurveyed body'}',
             if (sites.isEmpty && frontier == null)
               'No new site or frontier at this level',
           ].join(' · ');
         }
         return [
           for (final name in sites) '$name revealed',
-          if (frontier != null) 'Permits ${frontier.name}',
+          if (frontier != null)
+            'Permits '
+                '${state.surveyedPlanetIds.contains(frontier.id) ? frontier.name : 'an unsurveyed body'}',
           if (sites.isEmpty && frontier == null)
             'No site or frontier at this level',
         ].join(' · ');
@@ -466,9 +470,7 @@ class StarMapView {
       capacity: capacity,
       rate: rate,
       projectedValue: state.saleValue(content, definition.id),
-      siteIndicators: List<StarMapSiteIndicatorView>.unmodifiable(
-        indicators,
-      ),
+      siteIndicators: List<StarMapSiteIndicatorView>.unmodifiable(indicators),
       requirements: List<StarMapRequirementView>.unmodifiable(requirements),
       isBusy: isBusy,
     );

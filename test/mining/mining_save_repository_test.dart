@@ -1326,6 +1326,7 @@ void main() {
         'lastAccruedAtUtc',
         'technology',
         'unlockedPlanetIds',
+        'surveyedPlanetIds',
         'activePlanetId',
         'docks',
         'sites',
@@ -2328,6 +2329,65 @@ void main() {
 
       final extra = _rawDocument(nowUtc: now)..['extra'] = true;
       await expectRecovered(extra);
+    });
+
+    test('surveyed planet ids round-trip empty and non-empty', () async {
+      final repository = MiningSaveRepository();
+      final empty = MiningSave.initial(nowUtc: now);
+      await repository.save(empty);
+      final loadedEmpty = await repository.load(nowUtc: now);
+      expect(loadedEmpty.recoveredFromInvalidSave, isFalse);
+      expect(loadedEmpty.state, empty);
+      expect(loadedEmpty.state.surveyedPlanetIds, isEmpty);
+
+      final surveyed = empty.copyWith(
+        surveyedPlanetIds: {MiningPlanetId.lunarFrontier},
+      );
+      await repository.save(surveyed);
+      final loaded = await repository.load(nowUtc: now);
+      expect(loaded.recoveredFromInvalidSave, isFalse);
+      expect(loaded.state, surveyed);
+      expect(loaded.state.surveyedPlanetIds, {MiningPlanetId.lunarFrontier});
+      expect(loaded.state.toJson()['surveyedPlanetIds'], ['lunarFrontier']);
+    });
+
+    test('surveyed planet ids must be strict', () async {
+      await expectRecovered(
+        _rawDocument(nowUtc: now)..remove('surveyedPlanetIds'),
+        reason: 'surveyedPlanetIds',
+      );
+      await expectRecovered(
+        _rawDocument(nowUtc: now)..['surveyedPlanetIds'] = 'lunarFrontier',
+        reason: 'must be a list',
+      );
+      await expectRecovered(
+        _rawDocument(nowUtc: now)..['surveyedPlanetIds'] = ['venus'],
+        reason: 'unknown planet id',
+      );
+      await expectRecovered(
+        _rawDocument(nowUtc: now)
+          ..['surveyedPlanetIds'] = ['lunarFrontier', 'lunarFrontier'],
+        reason: 'must not contain duplicates',
+      );
+      await expectRecovered(
+        _rawDocument(nowUtc: now)..['surveyedPlanetIds'] = ['homeworld'],
+        reason: 'cannot be both unlocked and surveyed',
+      );
+      await expectRecovered(
+        _rawDocument(nowUtc: now)..['surveyedPlanetIds'] = ['ioFrontier'],
+        reason: 'must have a route to a held planet',
+      );
+    });
+
+    test('a surveyed successor beside a held body loads cleanly', () async {
+      final raw = _rawDocument(nowUtc: now)
+        ..['surveyedPlanetIds'] = ['lunarFrontier'];
+      SharedPreferences.setMockInitialValues({
+        MiningSaveRepository.saveKey: jsonEncode(raw),
+      });
+      final loaded = await MiningSaveRepository().load(nowUtc: now);
+      expect(loaded.recoveredFromInvalidSave, isFalse);
+      expect(loaded.state.surveyedPlanetIds, {MiningPlanetId.lunarFrontier});
     });
 
     test('docks must use exact planet and bay enum names', () async {

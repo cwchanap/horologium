@@ -78,7 +78,7 @@ PlanetMasteredCard _finalCard({
 
 /// The real projected successor gates after mastering Lunar Frontier:
 /// `StarMapView` supplies `Lunar Frontier sites 3/3`, `Surveying 5`, and
-/// `10.00M cash` for the Mars card. No invented short labels.
+/// `9.50M cash` for the Mars card. No invented short labels.
 PlanetMasteredCard _projectedLaterCard({
   VoidCallback? onContinue,
   VoidCallback? onOpenMap,
@@ -121,7 +121,7 @@ PlanetMasteredCard _projectedLaterCard({
 }
 
 /// The longest authored successor gates: mastering Ceres projects Io's
-/// `Ceres Frontier sites 3/3`, `Surveying 5`, and `90.00M cash` rows.
+/// `Ceres Frontier sites 3/3`, `Surveying 5`, and `85.50M cash` rows.
 PlanetMasteredCard _projectedCeresCard({
   VoidCallback? onContinue,
   VoidCallback? onOpenMap,
@@ -718,7 +718,7 @@ void main() {
         _expectGate(
           tester,
           index: 2,
-          label: '200,000 cash',
+          label: '190,000 cash',
           satisfied: false,
           currentValue: '100',
         );
@@ -991,7 +991,7 @@ void main() {
         _expectGate(
           tester,
           index: 2,
-          label: '200,000 cash',
+          label: '190,000 cash',
           satisfied: false,
           currentValue: '100',
         );
@@ -1071,7 +1071,7 @@ void main() {
           _expectGate(
             tester,
             index: 2,
-            label: '200,000 cash',
+            label: '190,000 cash',
             satisfied: false,
             currentValue: '100',
           );
@@ -1305,7 +1305,7 @@ void main() {
       _expectGate(
         tester,
         index: 2,
-        label: '10.00M cash',
+        label: '9.50M cash',
         satisfied: false,
         currentValue: '100',
       );
@@ -1352,7 +1352,7 @@ void main() {
         expect(card.requirements.map((requirement) => requirement.label), [
           'Ceres Frontier sites 3/3',
           'Surveying 5',
-          '90.00M cash',
+          '85.50M cash',
         ]);
         expect(find.text('Ceres Frontier sites 3/3'), findsNothing);
         _expectGate(
@@ -1371,7 +1371,7 @@ void main() {
         _expectGate(
           tester,
           index: 2,
-          label: '90.00M cash',
+          label: '85.50M cash',
           satisfied: false,
           currentValue: '12.35M',
         );
@@ -1428,7 +1428,7 @@ void main() {
       _expectGate(
         tester,
         index: 2,
-        label: '200,000 cash',
+        label: '190,000 cash',
         satisfied: false,
         currentValue: '100',
       );
@@ -1586,7 +1586,7 @@ void main() {
             _expectGate(
               tester,
               index: 2,
-              label: '10.00M cash',
+              label: '9.50M cash',
               satisfied: false,
               currentValue: '100',
             );
@@ -1607,7 +1607,7 @@ void main() {
             _expectGate(
               tester,
               index: 2,
-              label: '90.00M cash',
+              label: '85.50M cash',
               satisfied: false,
               currentValue: '12.35M',
             );
@@ -1794,7 +1794,7 @@ void main() {
       'Ceres Frontier mastered',
       'Surveying 5',
       '· now LV 4',
-      '90.00M cash',
+      '85.50M cash',
       '· 12.35M',
     ]) {
       final finder = find.text(text);
@@ -1932,7 +1932,7 @@ void main() {
       _expectGate(
         tester,
         index: 2,
-        label: '90.00M cash',
+        label: '85.50M cash',
         satisfied: false,
         currentValue: '12.35M',
       );
@@ -2075,7 +2075,7 @@ void main() {
                   [
                     ('Homeworld mastered', null),
                     ('Surveying 3', 'now LV 0'),
-                    ('200,000 cash', '100'),
+                    ('190,000 cash', '100'),
                   ],
                 ),
                 (
@@ -2084,7 +2084,7 @@ void main() {
                   [
                     ('Lunar Frontier mastered', null),
                     ('Surveying 5', 'now LV 3'),
-                    ('10.00M cash', '100'),
+                    ('9.50M cash', '100'),
                   ],
                 ),
                 (
@@ -2093,7 +2093,7 @@ void main() {
                   [
                     ('Ceres Frontier mastered', null),
                     ('Surveying 5', 'now LV 4'),
-                    ('90.00M cash', '12.35M'),
+                    ('85.50M cash', '12.35M'),
                   ],
                 ),
               ];
@@ -2246,11 +2246,7 @@ void main() {
       await tester.pump();
       focused = focusNode.hasFocus;
     }
-    expect(
-      focused,
-      isTrue,
-      reason: 'Tab traversal must reach OPEN STAR MAP',
-    );
+    expect(focused, isTrue, reason: 'Tab traversal must reach OPEN STAR MAP');
 
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pump();
