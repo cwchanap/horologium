@@ -8,7 +8,7 @@ the retired Flame mining world or the pre-release sector/save contracts.
 
 ```text
 MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepository
-                         -> Flutter Site Deck / Mine Site / Stellar Map
+                         -> Flutter Site Deck / Mine Site / Star map
 ```
 
 - `MainMenu` starts the mining flow and does not interpret or migrate saves.
@@ -18,17 +18,25 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
 - Planet mastery feedback is a transient shell card driven by `MiningActionResult.masteredPlanetId`; it is not persisted.
 - `MiningController` is the sole public mutation boundary. Survey, build,
   spawn, merge, deploy, recall, upgrade, move, placed merge, sale,
-  `setKeepThreshold`, technology, planet unlock/travel, and lifecycle
-  checkpoint operations accrue current state, mutate in order, and persist
-  through the repository. `surveySite(id)` and `buildSite(id)` share one
-  mutation shape: accrue, reject a site not on the active planet, apply the
+  `setKeepThreshold`, technology, planet survey (`surveyPlanet`), unlock/travel,
+  and lifecycle checkpoint operations accrue current state, mutate in order,
+  and persist through the repository. `surveySite(id)` and `buildSite(id)` share
+  one mutation shape: accrue, reject a site not on the active planet, apply the
   stage guard (survey: `Site already surveyed.`, `Build the previous site
   first.`, `Requires Surveying n.`; build: `Survey the site first.`, `Site
   already built.`), reject `Not enough cash.`, charge the authored
   `surveyCost` or `buildCost`, set the stage to `surveyed` or `built`, and
   persist. Both read the stage and cash from the accrued state inside the
   mutation queue, so a queued action cannot double-charge or skip a step and
-  a failure writes nothing. Deploy, move, and placed merge require a built
+  a failure writes nothing. `surveyPlanet(id)` accrues, rejects an unlocked
+  body (`Planet already unlocked.`), a surveyed body (`Planet already
+  surveyed.`), a body with no route to a held body (`No route to this planet
+  yet.`), and `Not enough cash.`, charges the authored planet `surveyCost`,
+  adds the body to `surveyedPlanetIds`, and persists. `unlockPlanet` rejects
+  an unlocked body, a body that cannot be unlocked (`Planet cannot be
+  unlocked.`), an unsurveyed body (`Survey the planet first.`), then mastery,
+  Surveying, and cash, and removes the body from `surveyedPlanetIds` on
+  arrival. Deploy, move, and placed merge require a built
   site; recall has no site guard, and `unlockPlanet` sets the planet's starter
   site to `built`. `setKeepThreshold(resource, keep)` accrues, rejects
   an undiscovered resource or a negative threshold, and otherwise replaces
@@ -60,12 +68,16 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
   key, strict decoding, current-save validation, and missing/invalid
   recovery.
 - The active mining presentation is Flutter code: Site Deck, Mine Site, Fleet
-  Dock, Stellar Map, Technology, Stockpile, Settings, and offline-return
+  Dock, Star map, Technology, Stockpile, Settings, and offline-return
   surfaces. There is no Flame runtime in this ownership path. The Stockpile
-  sheet is the fifth navigation destination between Technology and Stellar Map
+  sheet is the fifth navigation destination between Technology and Star map
   (`MiningNavigationDestination.stockpile`, box icon), hosted by the existing
   live sheet scene; `StockpileSheetView` reads `MiningSalePlan` and
   `discoveredResources` without owning state.
+- The Star map screen and the shell share `starMapSheetRect` as the one
+  sheet-slot layout function. On the Star map the pass-through shell message
+  panel ends above the slot in portrait and left of the slot plus above the
+  navigation in landscape; taps still pass through.
 - `MiningShell` owns the one transient drag source beside the tap-selected bay;
   `MineSiteScreen` holds only raw hover geometry. Both views rebuild from live
   display state, so legal targets and release copy come from the existing view
@@ -210,7 +222,7 @@ history.
 and unversioned. Its root keys are exactly:
 
 ```text
-cash, lastAccruedAtUtc, technology, unlockedPlanetIds, activePlanetId, docks, sites, relaunchCount, stockpile
+cash, lastAccruedAtUtc, technology, unlockedPlanetIds, surveyedPlanetIds, activePlanetId, docks, sites, relaunchCount, stockpile
 ```
 
 `technology` has exactly `extraction`, `logistics`, and `surveying`. `sites` is
@@ -227,7 +239,11 @@ nonzero or null HP has no deadline. Each dock stores a `RigTier` or null.
 is an int >= 0, `keep` is an int >= 0 or null meaning ALL. A resource no
 built site produces (undiscovered) must stay `{held: 0, keep: 0}`; a
 missing or malformed `stockpile` invalidates the save and clean-resets through
-the recovery boundary, with no migration.
+the recovery boundary, with no migration. `surveyedPlanetIds` is a list that
+may be empty; it rejects an unknown or repeated id, an id already in
+`unlockedPlanetIds`, and a body with no route to a held body. Reaching a body
+removes it, Relaunch clears it through the fresh state, and there is no
+migration.
 
 - Missing data creates and persists a fresh initial state.
 - Malformed, incompatible, and pre-release mining data clean-reset to a fresh
@@ -302,14 +318,17 @@ the recovery boundary, with no migration.
 `MiningContentRegistry` owns all authored numeric content. Three sites exist on
 each of Homeworld, Lunar Frontier, Mars Frontier, Ceres Frontier, and Io
 Frontier. Commissioning every site on a planet is its mastery condition.
-Homeworld mastery plus Surveying 3 and 200,000 cash unlocks Lunar Frontier;
-Lunar mastery plus Surveying 5 and 10,000,000 cash unlocks Mars Frontier; Mars
-mastery plus Surveying 5 and 30,000,000 cash unlocks Ceres Frontier; Ceres
-mastery plus Surveying 5 and 90,000,000 cash unlocks Io Frontier. Io mastery
-grants the game's single 90,000,000 cash completion reward once per run, always
-equal to its unlock cost; Mars and Ceres grant none. Io Frontier is the final
-authored planet, so mastering it unlocks Relaunch, and mastering it again after
-Relaunch pays the reward again; each relaunch adds +50% sale value through
+Homeworld mastery plus Surveying 3, a 10,000 survey and 190,000 cash unlocks
+Lunar Frontier; Lunar mastery plus Surveying 5, a 500,000 survey and 9,500,000
+cash unlocks Mars Frontier; Mars mastery plus Surveying 5, a 1,500,000 survey
+and 28,500,000 cash unlocks Ceres Frontier; Ceres mastery plus Surveying 5, a
+4,500,000 survey and 85,500,000 cash unlocks Io Frontier. Each survey is 5% of
+the former unlock price, and survey plus unlock equals it (200,000, 10,000,000,
+30,000,000, 90,000,000). Io mastery grants the game's single 90,000,000 cash
+completion reward once per run, equal to its survey plus unlock cost; Mars and
+Ceres grant none. Io Frontier is the final authored planet, so mastering it
+unlocks Relaunch, and mastering it again after Relaunch pays the reward again;
+each relaunch adds +50% sale value through
 `MiningContentRegistry.resourceValue(...)`, whose price comes from
 `saleValuePerUnit(ResourceType)` (the 15 authored unit prices), and
 `MiningSave.saleValue` for floored planet totals; `cargoValue(site, …)`
@@ -328,14 +347,14 @@ Final values:
 | Ceres Frontier | 96,000,000 | 10,000 | 3,000,000 |
 | Io Frontier | 2,400,000,000 | 100,000 | 4,000,000 |
 
-Mars unlock costs 10,000,000; Silica Dunes totals 6,000,000 and Cobalt Chasm
-15,000,000 across survey plus build. Every non-starter site's authored
-`surveyCost` is 15% of its former unlock price rounded to one significant
-figure, and its authored `buildCost` is the remainder, so survey plus build
-equals the former unlock price (Carbon Ridge 40 + 210 = 250; Granite Crater
-100 + 600 = 700); starter sites are 0 + 0. Both prices are authored on
-`MiningSiteDefinition`, and nothing computes them at runtime. The Io T1 rig
-price is the measured tuning. Pocket HP anchor: the
+Mars survey and unlock cost 500,000 and 9,500,000; Silica Dunes totals
+6,000,000 and Cobalt Chasm 15,000,000 across survey plus build. Every
+non-starter site's authored `surveyCost` is 15% of its former unlock price
+rounded to one significant figure, and its authored `buildCost` is the
+remainder, so survey plus build equals the former unlock price (Carbon Ridge
+40 + 210 = 250; Granite Crater 100 + 600 = 700); starter sites are 0 + 0. Both
+prices are authored on `MiningSiteDefinition`, and nothing computes them at
+runtime. The Io T1 rig price is the measured tuning. Pocket HP anchor: the
 previously measured Mars pocket base 6,750,000 became the authored pocket
 4,500,000 (×2/3); future retunes referring to the old base must preserve that
 conversion.
@@ -353,16 +372,17 @@ reduced, not unchanged.
 
 Deploying a rig onto a site's Motherlode commissions that site on the first
 arrival and only then; recall, upgrade, refill, and later Motherlode work do
-not change the flag. Individual commission flags drive Stellar Map progress and
+not change the flag. Individual commission flags drive Star map progress and
 portrait pips, so one pip can light before mastery; commissioning all three
 sites on a planet is its mastery. Built Site Deck cards show four rig-slot
 pips (deployed rigs out of four), and a commissioned card a COMMISSIONED tag.
 Mastery is the prerequisite for the next
-planet's unlock — which still checks that mastery, its Surveying level and
-cash — and for rewards and Relaunch. A staffed, uncommissioned site is
-operational and produces, and landscape Site Deck ONLINE counts those
-operational sites rather than commissioned ones. Technology purchases require
-the gate site's `built` stage in both the controller and the Technology sheet.
+planet's unlock — which requires the survey first, then checks that mastery,
+its Surveying level and cash — and for rewards and Relaunch. A staffed,
+uncommissioned site is operational and produces, and landscape Site Deck
+ONLINE counts those operational sites rather than commissioned ones.
+Technology purchases require the gate site's `built` stage in both the
+controller and the Technology sheet.
 The gate label reads `Build <site>` (or `Unlock <planet>` for a planet-locked
 starter site), and the refusal reason reads `Build the <site> site first.` (or
 `Unlock <planet> first.`).
@@ -557,12 +577,16 @@ active on macOS and Chrome.
 
 The public-action journey is
 `test/integration/merge_mining_journey_test.dart`; it must initialize a fresh
-save and use only controller actions to merge, commission, survey, build,
-sell, research, unlock, travel, reward, and reload through Io Frontier — the
-final authored planet — then relaunch and replay a complete, faster second
-run through Io again. Run both existing visit cadences (2h and 6h) with their
-timing bands unchanged. On the frozen policy, run1 masters Io at 104.22h with
-2h visits and 312.22h with 6h visits; second-run ratios are 0.750 and 0.712.
+save and use only controller actions to merge, commission, survey sites and
+bodies, build, sell, research, unlock, travel, reward, and reload through Io
+Frontier — the final authored planet — then relaunch and replay a complete,
+faster second run through Io again. Each body unlock surveys and then unlocks
+at the same instant as one purchase whose cost is `surveyCost +
+unlockCashCost`; goal checks before the survey expect `Survey <planet>`, and
+the purchase log keeps `Unlock <planet>`. Run both existing visit cadences (2h
+and 6h) with their timing bands unchanged. On the frozen policy, run1 masters
+Io at 104.22h with 2h visits and 312.22h with 6h visits; second-run ratios are
+0.750 and 0.712.
 The Io 4,000,000 T1 rig price and the pocket HP anchor above are the measured
 tuning; do not retune the policy or those values without an approved design
 change. The
