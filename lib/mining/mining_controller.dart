@@ -724,6 +724,34 @@ class MiningController {
           ),
         );
 
+  Future<MiningActionResult> surveyPlanet(MiningPlanetId id) =>
+      _enqueueMutation(() async {
+        final candidate = simulation.accrue(_state, _nowUtc().toUtc());
+        final definition = content.planet(id);
+        if (candidate.state.unlockedPlanetIds.contains(id)) {
+          return const MiningActionResult.failure('Planet already unlocked.');
+        }
+        if (candidate.state.surveyedPlanetIds.contains(id)) {
+          return const MiningActionResult.failure('Planet already surveyed.');
+        }
+        if (!content.hasRouteToAny(id, candidate.state.unlockedPlanetIds)) {
+          return const MiningActionResult.failure(
+            'No route to this planet yet.',
+          );
+        }
+        if (candidate.state.cash < definition.surveyCost) {
+          return const MiningActionResult.failure('Not enough cash.');
+        }
+
+        final next = candidate.state.copyWith(
+          cash: candidate.state.cash - definition.surveyCost,
+          surveyedPlanetIds: {...candidate.state.surveyedPlanetIds, id},
+        );
+        await repository.save(next);
+        _state = next;
+        return const MiningActionResult.success();
+      });
+
   Future<MiningActionResult> unlockPlanet(MiningPlanetId id) =>
       _enqueueMutation(() async {
         final candidate = simulation.accrue(_state, _nowUtc().toUtc());
@@ -736,6 +764,9 @@ class MiningController {
             definition.unlockRequiredMasteryPlanetId;
         if (requiredMasteryPlanetId == null) {
           return const MiningActionResult.failure('Planet cannot be unlocked.');
+        }
+        if (!candidate.state.surveyedPlanetIds.contains(id)) {
+          return const MiningActionResult.failure('Survey the planet first.');
         }
         if (!content.isPlanetMastered(
           requiredMasteryPlanetId,
@@ -774,6 +805,7 @@ class MiningController {
         final next = candidate.state.copyWith(
           cash: candidate.state.cash - definition.unlockCashCost,
           unlockedPlanetIds: {...candidate.state.unlockedPlanetIds, id},
+          surveyedPlanetIds: {...candidate.state.surveyedPlanetIds}..remove(id),
           activePlanetId: id,
           docks: docks,
           sites: sites,

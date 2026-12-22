@@ -1095,57 +1095,55 @@ void main() {
     expect(shellHandles(tester).controller.state.keep[ResourceType.gold], 0);
   });
 
-  testWidgets(
-    'Star map unlock and travel settle through serialized actions',
-    (tester) async {
-      final initial = MiningSave.initial(nowUtc: _start);
-      final sites = <MiningSiteId, SiteProgress>{...initial.sites};
-      for (final site
-          in MiningContentRegistry.stellarMining()
-              .planet(MiningPlanetId.homeworld)
-              .sites) {
-        sites[site.id] = sites[site.id]!.copyWith(
-          stage: MiningSiteStage.built,
-          commissioned: true,
-          mines: openMotherlodeHistory(_historySite),
-        );
-      }
-      final repository = CountingMiningSaveRepository();
-      await repository.save(
-        initial.copyWith(
-          cash: 203_000,
-          technology: const TechnologyLevels(surveying: 3),
-          sites: sites,
-        ),
+  testWidgets('Star map unlock and travel settle through serialized actions', (
+    tester,
+  ) async {
+    final initial = MiningSave.initial(nowUtc: _start);
+    final sites = <MiningSiteId, SiteProgress>{...initial.sites};
+    for (final site
+        in MiningContentRegistry.stellarMining()
+            .planet(MiningPlanetId.homeworld)
+            .sites) {
+      sites[site.id] = sites[site.id]!.copyWith(
+        stage: MiningSiteStage.built,
+        commissioned: true,
+        mines: openMotherlodeHistory(_historySite),
       );
-      await pumpShell(tester, repository: repository);
+    }
+    final repository = CountingMiningSaveRepository();
+    await repository.save(
+      initial.copyWith(
+        cash: 203_000,
+        technology: const TechnologyLevels(surveying: 3),
+        surveyedPlanetIds: const {MiningPlanetId.lunarFrontier},
+        sites: sites,
+      ),
+    );
+    await pumpShell(tester, repository: repository);
 
-      await tester.tap(find.byKey(const Key('mining-nav-starMap')));
-      await tester.pump();
-      final unlock = find.byKey(
-        const Key('mining-star-map-unlock-lunarFrontier'),
-      );
-      await tester.ensureVisible(unlock);
-      await tester.tap(unlock);
-      await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byKey(const Key('mining-nav-starMap')));
+    await tester.pump();
+    final unlock = find.byKey(
+      const Key('mining-star-map-unlock-lunarFrontier'),
+    );
+    await tester.ensureVisible(unlock);
+    await tester.tap(unlock);
+    await tester.pump(const Duration(milliseconds: 300));
 
-      final controller = shellHandles(tester).controller;
-      expect(controller.state.activePlanetId, MiningPlanetId.lunarFrontier);
-      expect(
-        controller.state.unlockedPlanetIds,
-        contains(MiningPlanetId.lunarFrontier),
-      );
+    final controller = shellHandles(tester).controller;
+    expect(controller.state.activePlanetId, MiningPlanetId.lunarFrontier);
+    expect(
+      controller.state.unlockedPlanetIds,
+      contains(MiningPlanetId.lunarFrontier),
+    );
 
-      final travel = find.byKey(
-        const Key('mining-star-map-travel-homeworld'),
-      );
-      await tester.ensureVisible(travel);
-      await tester.tap(travel);
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(controller.state.activePlanetId, MiningPlanetId.homeworld);
-      expect(repository.saveCount, greaterThanOrEqualTo(3));
-    },
-  );
+    final travel = find.byKey(const Key('mining-star-map-travel-homeworld'));
+    await tester.ensureVisible(travel);
+    await tester.tap(travel);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(controller.state.activePlanetId, MiningPlanetId.homeworld);
+    expect(repository.saveCount, greaterThanOrEqualTo(3));
+  });
 
   testWidgets(
     'relaunch cancels cleanly and confirms through the one mutation path',
@@ -1372,6 +1370,7 @@ void main() {
       initial.copyWith(
         cash: 205_000,
         technology: const TechnologyLevels(surveying: 3),
+        surveyedPlanetIds: const {MiningPlanetId.lunarFrontier},
         sites: sites,
       ),
     );
@@ -6695,7 +6694,13 @@ void main() {
 
     testWidgets('a Surveying goal opens the Technology sheet', (tester) async {
       final repository = CountingMiningSaveRepository();
-      await repository.save(homeworldMasteredState(_start, cash: 400));
+      await repository.save(
+        homeworldMasteredState(
+          _start,
+          cash: 400,
+          surveyedPlanets: const {MiningPlanetId.lunarFrontier},
+        ),
+      );
       await pumpShell(tester, repository: repository);
 
       expect(
@@ -6738,7 +6743,13 @@ void main() {
       'consecutive purchases update the open Technology sheet in place',
       (tester) async {
         final repository = CountingMiningSaveRepository();
-        await repository.save(homeworldMasteredState(_start, cash: 1_000));
+        await repository.save(
+          homeworldMasteredState(
+            _start,
+            cash: 1_000,
+            surveyedPlanets: const {MiningPlanetId.lunarFrontier},
+          ),
+        );
         final effects = FakeBackgroundMusicPlayer();
         final audio = AudioManager(
           backgroundMusicPlayer: FakeBackgroundMusicPlayer(),
@@ -7017,7 +7028,7 @@ void main() {
       await pumpShell(tester, repository: repository);
 
       expect(
-        _inGoalStrip(find.textContaining('Unlock Lunar Frontier')),
+        _inGoalStrip(find.textContaining('Survey Lunar Frontier')),
         findsOneWidget,
       );
       await tester.tap(find.byKey(const Key('site-deck-next-goal')));
@@ -7025,6 +7036,24 @@ void main() {
 
       expect(find.byKey(const Key('star-map-screen')), findsOneWidget);
       expect(find.byKey(const Key('site-deck-next-goal')), findsNothing);
+    });
+
+    testWidgets('Technology reads an unsurveyed frontier generically', (
+      tester,
+    ) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(
+        homeworldMasteredState(_start, surveying: 2, cash: 1_000),
+      );
+      await pumpShell(tester, repository: repository);
+
+      shellHandles(
+        tester,
+      ).openTechnology(initialTrack: TechnologyTrack.surveying);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Next: Needed for an unsurveyed body'), findsOneWidget);
+      expect(find.text('Next: Needed for Lunar Frontier'), findsNothing);
     });
 
     testWidgets('the goal follows foreground accrual and sales', (

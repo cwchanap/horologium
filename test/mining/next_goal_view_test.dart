@@ -106,6 +106,7 @@ MiningSave _stateWith({
   int? cash,
   TechnologyLevels? technology,
   Set<MiningPlanetId>? unlockedPlanetIds,
+  Set<MiningPlanetId>? surveyedPlanetIds,
   MiningPlanetId? activePlanetId,
   Map<MiningPlanetId, Map<DockBayId, RigTier?>>? docks,
   Map<MiningSiteId, SiteProgress>? sites,
@@ -116,6 +117,7 @@ MiningSave _stateWith({
     cash: cash,
     technology: technology,
     unlockedPlanetIds: unlockedPlanetIds,
+    surveyedPlanetIds: surveyedPlanetIds,
     activePlanetId: activePlanetId,
     docks: docks == null ? null : {...initial.docks, ...docks},
     sites: sites == null ? null : {...initial.sites, ...sites},
@@ -143,9 +145,14 @@ MiningNextGoalView _goal(MiningSave state, {int sellableValue = 0}) =>
 
 /// Homeworld mastered on a single-planet save, as after the third Homeworld
 /// commission.
-MiningSave _homeworldMastered({int cash = 0, int surveying = 0}) => _stateWith(
+MiningSave _homeworldMastered({
+  int cash = 0,
+  int surveying = 0,
+  Set<MiningPlanetId> surveyedPlanetIds = const {},
+}) => _stateWith(
   cash: cash,
   technology: TechnologyLevels(surveying: surveying),
+  surveyedPlanetIds: surveyedPlanetIds,
   sites: _commissionedSites(_homeworldSites),
 );
 
@@ -1051,7 +1058,11 @@ void main() {
     });
 
     test('a Surveying-gated planet asks for research first', () {
-      final goal = _goal(_homeworldMastered());
+      final goal = _goal(
+        _homeworldMastered(
+          surveyedPlanetIds: const {MiningPlanetId.lunarFrontier},
+        ),
+      );
 
       expect(goal.kind, MiningGoalKind.researchSurveying);
       expect(goal.title, 'Research Surveying 1');
@@ -1059,36 +1070,81 @@ void main() {
       expect(goal.cashCost, 300);
     });
 
+    test('an unsurveyed mastered planet asks for its survey first', () {
+      for (final surveying in const [0, 3]) {
+        for (final (cash, ready) in const [(9999, false), (10000, true)]) {
+          final goal = _goal(
+            _homeworldMastered(cash: cash, surveying: surveying),
+          );
+
+          expect(goal.kind, MiningGoalKind.surveyPlanet);
+          expect(goal.title, 'Survey Lunar Frontier');
+          expect(
+            goal.detail,
+            ready ? 'Ready on the Star map.' : 'Survey it from the Star map.',
+          );
+          expect(goal.cashCost, 10000);
+          expect(goal.isReady, ready);
+          expect(goal.cashLabel, '${formatMiningCash(cash)} / 10,000');
+          expect(goal.target, const MiningGoalTarget.starMap());
+        }
+      }
+    });
+
     test('ready research points at Technology', () {
-      final goal = _goal(_homeworldMastered(cash: 700, surveying: 1));
+      final goal = _goal(
+        _homeworldMastered(
+          cash: 700,
+          surveying: 1,
+          surveyedPlanetIds: const {MiningPlanetId.lunarFrontier},
+        ),
+      );
 
       expect(goal.title, 'Research Surveying 2');
       expect(goal.detail, 'Ready in Technology.');
     });
 
     test('next planet unlock points at the Star map', () {
-      final goal = _goal(_homeworldMastered(cash: 1_000, surveying: 3));
+      final goal = _goal(
+        _homeworldMastered(
+          cash: 1_000,
+          surveying: 3,
+          surveyedPlanetIds: const {MiningPlanetId.lunarFrontier},
+        ),
+      );
 
       expect(goal.kind, MiningGoalKind.unlockPlanet);
       expect(goal.title, 'Unlock Lunar Frontier');
       expect(goal.detail, 'Unlock it from the Star map.');
-      expect(goal.cashCost, 200000);
-      expect(goal.cashLabel, '1,000 / 200,000');
+      expect(goal.cashCost, 190000);
+      expect(goal.cashLabel, '1,000 / 190,000');
       expect(goal.target, const MiningGoalTarget.starMap());
     });
 
     test('ready planet unlock says so', () {
-      final goal = _goal(_homeworldMastered(cash: 200_000, surveying: 3));
+      final goal = _goal(
+        _homeworldMastered(
+          cash: 190_000,
+          surveying: 3,
+          surveyedPlanetIds: const {MiningPlanetId.lunarFrontier},
+        ),
+      );
 
       expect(goal.detail, 'Ready on the Star map.');
     });
 
     test('a cash pair straddling a million reads in one compact family', () {
-      // Cash 150,000 against the 200,000 Lunar unlock stays grouped; against
-      // a 30,000,000 Ceres cost the same cash must not sit beside `30.00M`
+      // Cash 150,000 against the 190,000 Lunar unlock stays grouped; against
+      // a 28,500,000 Ceres cost the same cash must not sit beside `28.50M`
       // as a bare `150,000`.
-      final below = _goal(_homeworldMastered(cash: 150_000, surveying: 3));
-      expect(below.cashLabel, '150,000 / 200,000');
+      final below = _goal(
+        _homeworldMastered(
+          cash: 150_000,
+          surveying: 3,
+          surveyedPlanetIds: const {MiningPlanetId.lunarFrontier},
+        ),
+      );
+      expect(below.cashLabel, '150,000 / 190,000');
 
       final straddling = _goal(
         _stateWith(
@@ -1099,6 +1155,7 @@ void main() {
             MiningPlanetId.lunarFrontier,
             MiningPlanetId.marsFrontier,
           },
+          surveyedPlanetIds: const {MiningPlanetId.ceresFrontier},
           activePlanetId: MiningPlanetId.marsFrontier,
           sites: {
             ..._commissionedSites(_homeworldSites),
@@ -1107,8 +1164,8 @@ void main() {
           },
         ),
       );
-      expect(straddling.cashLabel, '150.00K / 30.00M');
-      expect(straddling.semanticsLabel, contains('150.00K of 30.00M cash.'));
+      expect(straddling.cashLabel, '150.00K / 28.50M');
+      expect(straddling.semanticsLabel, contains('150.00K of 28.50M cash.'));
     });
 
     test('an inactive frontier asks the player to return to it', () {
@@ -1173,6 +1230,7 @@ void main() {
             MiningPlanetId.lunarFrontier,
             MiningPlanetId.marsFrontier,
           },
+          surveyedPlanetIds: const {MiningPlanetId.ceresFrontier},
           activePlanetId: MiningPlanetId.marsFrontier,
           sites: {
             ..._commissionedSites(_homeworldSites),
@@ -1184,8 +1242,8 @@ void main() {
 
       expect(goal.kind, MiningGoalKind.unlockPlanet);
       expect(goal.title, 'Unlock Ceres Frontier');
-      expect(goal.cashCost, 30000000);
-      expect(goal.cashLabel, '1.00M / 30.00M');
+      expect(goal.cashCost, 28500000);
+      expect(goal.cashLabel, '1.00M / 28.50M');
       expect(goal.target, const MiningGoalTarget.starMap());
     });
 
@@ -1200,6 +1258,7 @@ void main() {
             MiningPlanetId.marsFrontier,
             MiningPlanetId.ceresFrontier,
           },
+          surveyedPlanetIds: const {MiningPlanetId.ioFrontier},
           activePlanetId: MiningPlanetId.ceresFrontier,
           sites: {
             ..._commissionedSites(_homeworldSites),
@@ -1216,7 +1275,7 @@ void main() {
         goal.cashCost,
         _content.planet(MiningPlanetId.ioFrontier).unlockCashCost,
       );
-      expect(goal.cashLabel, '1.00M / 90.00M');
+      expect(goal.cashLabel, '1.00M / 85.50M');
       expect(goal.target, const MiningGoalTarget.starMap());
     });
 
@@ -1384,23 +1443,20 @@ void main() {
       expect(goal.semanticsLabel, contains('Mastery pays 90.00M cash.'));
     });
 
-    test(
-      'mastering every frontier points at a relaunch on the Star map',
-      () {
-        final goal = _goal(
-          _stateWith(
-            technology: const TechnologyLevels(surveying: 5),
-            unlockedPlanetIds: MiningPlanetId.values.toSet(),
-            sites: _commissionedSites(MiningSiteId.values),
-          ),
-        );
+    test('mastering every frontier points at a relaunch on the Star map', () {
+      final goal = _goal(
+        _stateWith(
+          technology: const TechnologyLevels(surveying: 5),
+          unlockedPlanetIds: MiningPlanetId.values.toSet(),
+          sites: _commissionedSites(MiningSiteId.values),
+        ),
+      );
 
-        expect(goal.kind, MiningGoalKind.relaunch);
-        expect(goal.title, 'Relaunch');
-        expect(goal.detail, 'Start again with sales ×1.5.');
-        expect(goal.target, const MiningGoalTarget.starMap());
-      },
-    );
+      expect(goal.kind, MiningGoalKind.relaunch);
+      expect(goal.title, 'Relaunch');
+      expect(goal.detail, 'Start again with sales ×1.5.');
+      expect(goal.target, const MiningGoalTarget.starMap());
+    });
 
     test('after one relaunch the next run advertises doubled sales', () {
       final goal = _goal(

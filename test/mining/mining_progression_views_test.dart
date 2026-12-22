@@ -27,6 +27,7 @@ MiningSave stateWith({
   int? cash,
   TechnologyLevels? technology,
   Set<MiningPlanetId>? unlockedPlanets,
+  Set<MiningPlanetId>? surveyedPlanets,
   MiningPlanetId? activePlanetId,
   Map<MiningSiteId, SiteProgress>? sites,
 }) {
@@ -37,6 +38,7 @@ MiningSave stateWith({
   return base.copyWith(
     cash: cash,
     technology: technology,
+    surveyedPlanetIds: surveyedPlanets,
     activePlanetId: activePlanetId,
     sites: sites == null ? null : {...base.sites, ...sites},
   );
@@ -220,7 +222,31 @@ void main() {
       );
       final surveying = view.track(TechnologyTrack.surveying);
       expect(surveying.currentEffect, 'No site or frontier at this level');
+      expect(surveying.nextEffect, 'Needed for an unsurveyed body');
+    });
+
+    test('surveying effect names a frontier only once it is surveyed', () {
+      final view = TechnologySheetView.from(
+        state: stateWith(
+          now: now,
+          technology: const TechnologyLevels(surveying: 2),
+          surveyedPlanets: const {MiningPlanetId.lunarFrontier},
+        ),
+        content: content,
+      );
+      final surveying = view.track(TechnologyTrack.surveying);
+      expect(surveying.currentEffect, 'No site or frontier at this level');
       expect(surveying.nextEffect, 'Needed for Lunar Frontier');
+
+      final current = TechnologySheetView.from(
+        state: stateWith(
+          now: now,
+          technology: const TechnologyLevels(surveying: 3),
+          surveyedPlanets: const {MiningPlanetId.lunarFrontier},
+        ),
+        content: content,
+      ).track(TechnologyTrack.surveying);
+      expect(current.currentEffect, 'Permits Lunar Frontier');
     });
 
     test(
@@ -274,7 +300,7 @@ void main() {
         content: content,
       ).track(TechnologyTrack.surveying);
       expect(levelTwo.currentEffect, 'No site or frontier at this level');
-      expect(levelTwo.nextEffect, 'Needed for Lunar Frontier');
+      expect(levelTwo.nextEffect, 'Needed for an unsurveyed body');
     });
 
     test('surveying effect admits when a level adds nothing on the planet', () {
@@ -420,7 +446,7 @@ void main() {
       expect(ceres.requiredMasteryPlanetId, MiningPlanetId.marsFrontier);
       expect(ceres.hasRequiredMastery, isTrue);
       expect(ceres.requiredSurveyingLevel, 5);
-      expect(ceres.unlockCashCost, 30000000);
+      expect(ceres.unlockCashCost, 28500000);
       expect(ceres.siteTotal, 3);
       expect(ceres.canUnlock, isTrue);
     });
@@ -485,7 +511,7 @@ void main() {
       expect(io.requirements.map((requirement) => requirement.label), [
         'Ceres Frontier sites 3/3',
         'Surveying 5',
-        '90.00M cash',
+        '85.50M cash',
       ]);
       expect(io.requirements.map((requirement) => requirement.isSatisfied), [
         true,
@@ -573,7 +599,7 @@ void main() {
       expect(mars.hasRequiredMastery, isTrue);
       expect(mars.requiredSurveyingLevel, 5);
       expect(mars.hasSurveying, isTrue);
-      expect(mars.unlockCashCost, 10000000);
+      expect(mars.unlockCashCost, 9500000);
       expect(mars.hasCash, isTrue);
       expect(mars.canUnlock, isTrue);
     });
@@ -628,7 +654,7 @@ void main() {
       expect(mars.canUnlock, isFalse);
       expect(
         mars.requirements
-            .singleWhere((requirement) => requirement.label == '10.00M cash')
+            .singleWhere((requirement) => requirement.label == '9.50M cash')
             .isSatisfied,
         isTrue,
       );
@@ -725,7 +751,7 @@ void main() {
         expect(lunar.requirements.map((requirement) => requirement.label), [
           'Homeworld sites 0/3',
           'Surveying 3',
-          '200,000 cash',
+          '190,000 cash',
         ]);
       },
     );
@@ -740,7 +766,7 @@ void main() {
       expect(lunar.requirements.map((requirement) => requirement.label), [
         'Homeworld sites 0/3',
         'Surveying 3',
-        '200,000 cash',
+        '190,000 cash',
       ]);
       expect(lunar.requirements.map((requirement) => requirement.isSatisfied), [
         false,
@@ -769,7 +795,7 @@ void main() {
       expect(lunar.requirements.map((requirement) => requirement.label), [
         'Homeworld sites 3/3',
         'Surveying 3',
-        '200,000 cash',
+        '190,000 cash',
       ]);
       expect(lunar.requirements.map((requirement) => requirement.isSatisfied), [
         true,
@@ -796,7 +822,7 @@ void main() {
       expect(lunar.requirements.map((requirement) => requirement.label), [
         'Homeworld sites 0/3',
         'Surveying 3',
-        '200,000 cash',
+        '190,000 cash',
       ]);
       expect(lunar.requirements.map((requirement) => requirement.isSatisfied), [
         false,
@@ -833,7 +859,7 @@ void main() {
       expect(mars.requirements.map((requirement) => requirement.label), [
         'Lunar Frontier sites 3/3',
         'Surveying 5',
-        '10.00M cash',
+        '9.50M cash',
       ]);
       expect(mars.requirements.map((requirement) => requirement.isSatisfied), [
         true,

@@ -1107,6 +1107,120 @@ void main() {
     );
   });
 
+  test(
+    'surveyed planets default empty and round-trip through state copies',
+    () {
+      final base = MiningSave.initial(nowUtc: DateTime.utc(2026, 8, 26, 12));
+      expect(base.surveyedPlanetIds, isEmpty);
+
+      final surveyed = base.copyWith(
+        surveyedPlanetIds: {MiningPlanetId.lunarFrontier},
+      );
+      expect(surveyed.surveyedPlanetIds, {MiningPlanetId.lunarFrontier});
+      expect(surveyed.toJson()['surveyedPlanetIds'], ['lunarFrontier']);
+      expect(surveyed, isNot(base));
+      expect(
+        surveyed,
+        base.copyWith(surveyedPlanetIds: {MiningPlanetId.lunarFrontier}),
+      );
+      expect(
+        surveyed.hashCode,
+        base
+            .copyWith(surveyedPlanetIds: {MiningPlanetId.lunarFrontier})
+            .hashCode,
+      );
+      expect(
+        surveyed,
+        isNot(base.copyWith(surveyedPlanetIds: {MiningPlanetId.marsFrontier})),
+      );
+      expect(
+        () => surveyed.surveyedPlanetIds.add(MiningPlanetId.marsFrontier),
+        throwsUnsupportedError,
+      );
+    },
+  );
+
+  test('planetBodyState derives reached, surveyed, detected and unknown', () {
+    final content = MiningContentRegistry.stellarMining();
+    const homeworld = {MiningPlanetId.homeworld};
+    const noSurvey = <MiningPlanetId>{};
+
+    final fresh = MiningSave.initial(nowUtc: DateTime.utc(2026, 8, 26, 12));
+    expect(
+      [
+        for (final id in MiningPlanetId.values)
+          planetBodyState(
+            content,
+            fresh.unlockedPlanetIds,
+            fresh.surveyedPlanetIds,
+            id,
+          ),
+      ],
+      [
+        PlanetBodyState.reached,
+        PlanetBodyState.detected,
+        PlanetBodyState.unknown,
+        PlanetBodyState.unknown,
+        PlanetBodyState.unknown,
+      ],
+    );
+
+    const lunarSurveyed = {MiningPlanetId.lunarFrontier};
+    expect(
+      planetBodyState(
+        content,
+        homeworld,
+        lunarSurveyed,
+        MiningPlanetId.lunarFrontier,
+      ),
+      PlanetBodyState.surveyed,
+    );
+    expect(
+      planetBodyState(
+        content,
+        homeworld,
+        lunarSurveyed,
+        MiningPlanetId.marsFrontier,
+      ),
+      PlanetBodyState.unknown,
+      reason: 'a surveyed body is not held, so it reveals no neighbour',
+    );
+
+    const lunarReached = {
+      MiningPlanetId.homeworld,
+      MiningPlanetId.lunarFrontier,
+    };
+    expect(
+      [
+        for (final id in MiningPlanetId.values)
+          planetBodyState(content, lunarReached, noSurvey, id),
+      ],
+      [
+        PlanetBodyState.reached,
+        PlanetBodyState.reached,
+        PlanetBodyState.detected,
+        PlanetBodyState.unknown,
+        PlanetBodyState.unknown,
+      ],
+    );
+
+    final allHeld = MiningPlanetId.values.toSet();
+    expect(
+      [
+        for (final id in MiningPlanetId.values)
+          planetBodyState(content, allHeld, noSurvey, id),
+      ],
+      [for (final _ in MiningPlanetId.values) PlanetBodyState.reached],
+    );
+    expect(
+      planetBodyState(content, homeworld, const {
+        MiningPlanetId.homeworld,
+      }, MiningPlanetId.homeworld),
+      PlanetBodyState.reached,
+      reason: 'reached wins over surveyed',
+    );
+  });
+
   test('save JSON uses flat sites and enum-keyed docks', () {
     final state = MiningSave.initial(nowUtc: DateTime.utc(2026, 8, 26, 12));
 
@@ -1115,6 +1229,7 @@ void main() {
       'lastAccruedAtUtc',
       'technology',
       'unlockedPlanetIds',
+      'surveyedPlanetIds',
       'activePlanetId',
       'docks',
       'sites',

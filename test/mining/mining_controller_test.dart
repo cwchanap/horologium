@@ -101,6 +101,26 @@ class CountingMiningSaveRepository extends MiningSaveRepository {
   }
 }
 
+class FixedLoadMiningSaveRepository extends MiningSaveRepository {
+  FixedLoadMiningSaveRepository(this.state);
+
+  final MiningSave state;
+  var saveCount = 0;
+
+  @override
+  Future<MiningLoadResult> load({required DateTime nowUtc}) async =>
+      MiningLoadResult(
+        state: state,
+        recoveredFromInvalidSave: false,
+        wasMissing: false,
+      );
+
+  @override
+  Future<void> save(MiningSave state) async {
+    saveCount++;
+  }
+}
+
 Map<DockBayId, RigTier?> dock({
   RigTier? b1,
   RigTier? b2,
@@ -184,6 +204,7 @@ MiningSave seededSave(
   Map<MiningSiteId, SiteProgress>? sites,
   TechnologyLevels technology = const TechnologyLevels(),
   Set<MiningPlanetId> unlockedPlanets = const {MiningPlanetId.homeworld},
+  Set<MiningPlanetId> surveyedPlanets = const {},
   MiningPlanetId activePlanet = MiningPlanetId.homeworld,
 }) {
   final base = MiningSave.initial(nowUtc: now);
@@ -191,6 +212,7 @@ MiningSave seededSave(
     cash: cash,
     technology: technology,
     unlockedPlanetIds: unlockedPlanets,
+    surveyedPlanetIds: surveyedPlanets,
     activePlanetId: activePlanet,
     docks: docks ?? base.docks,
     sites: sites ?? base.sites,
@@ -279,12 +301,14 @@ MiningSave homeworldMasteredState(
   int cash = 202500,
   TechnologyLevels technology = const TechnologyLevels(surveying: 3),
   Set<MiningPlanetId> unlockedPlanets = const {MiningPlanetId.homeworld},
+  Set<MiningPlanetId> surveyedPlanets = const {},
   MiningPlanetId activePlanet = MiningPlanetId.homeworld,
 }) => seededSave(
   now,
   cash: cash,
   technology: technology,
   unlockedPlanets: unlockedPlanets,
+  surveyedPlanets: surveyedPlanets,
   activePlanet: activePlanet,
   docks: docksFor(homeworld: dock()),
   sites: sitesFor(
@@ -2408,7 +2432,10 @@ void main() {
       () async {
         final controller = await controllerOver(
           MiningSaveRepository(),
-          seed: homeworldMasteredState(clock.now),
+          seed: homeworldMasteredState(
+            clock.now,
+            surveyedPlanets: const {MiningPlanetId.lunarFrontier},
+          ),
         );
 
         final result = await controller.unlockPlanet(
@@ -2416,7 +2443,8 @@ void main() {
         );
 
         expect(result.isSuccess, isTrue);
-        expect(controller.state.cash, 2500);
+        expect(controller.state.cash, 12500);
+        expect(controller.state.surveyedPlanetIds, isEmpty);
         expect(controller.state.activePlanetId, MiningPlanetId.lunarFrontier);
         expect(controller.state.docks[MiningPlanetId.lunarFrontier], {
           DockBayId.b1: RigTier.t1,
@@ -2435,7 +2463,7 @@ void main() {
       MiningSave marsState({
         required bool mastered,
         int surveying = 5,
-        int cash = 30000000,
+        int cash = 28500000,
       }) => seededSave(
         clock.now,
         cash: cash,
@@ -2445,6 +2473,7 @@ void main() {
           MiningPlanetId.lunarFrontier,
           MiningPlanetId.marsFrontier,
         },
+        surveyedPlanets: const {MiningPlanetId.ceresFrontier},
         activePlanet: MiningPlanetId.marsFrontier,
         sites: sitesFor(
           landing: site(stage: MiningSiteStage.built),
@@ -2455,37 +2484,43 @@ void main() {
         ),
       );
 
+      final unmasteredRepo = CountingMiningSaveRepository();
       final unmastered = await controllerOver(
-        MiningSaveRepository(),
+        unmasteredRepo,
         seed: marsState(mastered: false),
       );
       expect(
         (await unmastered.unlockPlanet(MiningPlanetId.ceresFrontier)).message,
         'Commission every Mars Frontier site first.',
       );
+      expect(unmasteredRepo.saveCount, 0);
 
+      final lowSurveyingRepo = CountingMiningSaveRepository();
       final lowSurveying = await controllerOver(
-        MiningSaveRepository(),
+        lowSurveyingRepo,
         seed: marsState(mastered: true, surveying: 4),
       );
       expect(
         (await lowSurveying.unlockPlanet(MiningPlanetId.ceresFrontier)).message,
         'Requires Surveying 5.',
       );
+      expect(lowSurveyingRepo.saveCount, 0);
 
+      final poorRepo = CountingMiningSaveRepository();
       final poor = await controllerOver(
-        MiningSaveRepository(),
-        seed: marsState(mastered: true, cash: 29999999),
+        poorRepo,
+        seed: marsState(mastered: true, cash: 28499999),
       );
       expect(
         (await poor.unlockPlanet(MiningPlanetId.ceresFrontier)).message,
         'Not enough cash.',
       );
+      expect(poorRepo.saveCount, 0);
 
       final repository = CountingMiningSaveRepository();
       final controller = await controllerOver(
         repository,
-        seed: marsState(mastered: true, cash: 30000100),
+        seed: marsState(mastered: true, cash: 28500100),
       );
       final savesBefore = repository.saveCount;
       final result = await controller.unlockPlanet(
@@ -2495,6 +2530,7 @@ void main() {
       expect(result.isSuccess, isTrue);
       expect(repository.saveCount, savesBefore + 1);
       expect(controller.state.cash, 100);
+      expect(controller.state.surveyedPlanetIds, isEmpty);
       expect(controller.state.activePlanetId, MiningPlanetId.ceresFrontier);
       expect(controller.state.docks[MiningPlanetId.ceresFrontier], {
         DockBayId.b1: RigTier.t1,
@@ -2510,6 +2546,226 @@ void main() {
         controller.state.sites[MiningSiteId.platinumRift]!.isBuilt,
         isFalse,
       );
+    });
+
+    Future<(MiningController, CountingMiningSaveRepository)> surveyController(
+      MiningSave seed,
+    ) async {
+      final repository = CountingMiningSaveRepository();
+      final controller = await controllerOver(repository, seed: seed);
+      return (controller, repository);
+    }
+
+    test('surveyPlanet reports each guard in order without writing', () async {
+      final (unlocked, unlockedRepo) = await surveyController(
+        seededSave(clock.now, cash: 50000),
+      );
+      expect(
+        (await unlocked.surveyPlanet(MiningPlanetId.homeworld)).message,
+        'Planet already unlocked.',
+      );
+      expect(unlockedRepo.saveCount, 0);
+      expect(unlocked.state.cash, 50000);
+
+      final (surveyed, surveyedRepo) = await surveyController(
+        seededSave(
+          clock.now,
+          cash: 0,
+          surveyedPlanets: const {MiningPlanetId.lunarFrontier},
+        ),
+      );
+      expect(
+        (await surveyed.surveyPlanet(MiningPlanetId.lunarFrontier)).message,
+        'Planet already surveyed.',
+      );
+      expect(surveyedRepo.saveCount, 0);
+
+      final (noRoute, noRouteRepo) = await surveyController(
+        seededSave(clock.now, cash: 0),
+      );
+      expect(
+        (await noRoute.surveyPlanet(MiningPlanetId.ioFrontier)).message,
+        'No route to this planet yet.',
+      );
+      expect(noRouteRepo.saveCount, 0);
+
+      final (poor, poorRepo) = await surveyController(
+        seededSave(clock.now, cash: 9999),
+      );
+      final result = await poor.surveyPlanet(MiningPlanetId.lunarFrontier);
+      expect(result.isSuccess, isFalse);
+      expect(result.message, 'Not enough cash.');
+      expect(poorRepo.saveCount, 0);
+      expect(poor.state.cash, 9999);
+      expect(poor.state.surveyedPlanetIds, isEmpty);
+    });
+
+    test('unlockPlanet reports each guard in order without writing', () async {
+      final unlockedRepository = CountingMiningSaveRepository();
+      final unlocked = await controllerOver(
+        unlockedRepository,
+        seed: seededSave(
+          clock.now,
+          unlockedPlanets: const {
+            MiningPlanetId.homeworld,
+            MiningPlanetId.lunarFrontier,
+          },
+          sites: sitesFor(frozen: site(stage: MiningSiteStage.built)),
+        ),
+      );
+      expect(
+        (await unlocked.unlockPlanet(MiningPlanetId.lunarFrontier)).message,
+        'Planet already unlocked.',
+      );
+      expect(unlockedRepository.saveCount, 0);
+
+      final cannotState = MiningSave.initial(
+        nowUtc: clock.now,
+      ).copyWith(unlockedPlanetIds: const {});
+      final cannotRepository = FixedLoadMiningSaveRepository(cannotState);
+      final cannot = MiningController(
+        content: _content,
+        repository: cannotRepository,
+        nowUtc: clock.call,
+      );
+      await cannot.initialize();
+      expect(
+        (await cannot.unlockPlanet(MiningPlanetId.homeworld)).message,
+        'Planet cannot be unlocked.',
+      );
+      expect(cannotRepository.saveCount, 0);
+
+      final (unsurveyed, unsurveyedRepo) = await surveyController(
+        seededSave(clock.now, cash: 0),
+      );
+      expect(
+        (await unsurveyed.unlockPlanet(MiningPlanetId.lunarFrontier)).message,
+        'Survey the planet first.',
+      );
+      expect(unsurveyedRepo.saveCount, 0);
+    });
+
+    test(
+      'surveying charges 10,000, reload keeps it, and unlock clears it',
+      () async {
+        final repository = CountingMiningSaveRepository();
+        final controller = await controllerOver(
+          repository,
+          seed: homeworldMasteredState(clock.now, cash: 200100),
+        );
+
+        final surveyed = await controller.surveyPlanet(
+          MiningPlanetId.lunarFrontier,
+        );
+        expect(surveyed.isSuccess, isTrue);
+        expect(controller.state.cash, 190100);
+        expect(controller.state.surveyedPlanetIds, {
+          MiningPlanetId.lunarFrontier,
+        });
+        expect(repository.saveCount, 1);
+
+        final reloadRepo = MiningSaveRepository();
+        final reloaded = MiningController(
+          content: _content,
+          repository: reloadRepo,
+          nowUtc: clock.call,
+        );
+        await reloaded.initialize();
+        expect(reloaded.recoveredFromInvalidSave, isFalse);
+        expect(reloaded.state.surveyedPlanetIds, {
+          MiningPlanetId.lunarFrontier,
+        });
+        expect(reloaded.state.cash, 190100);
+
+        final unlocked = await reloaded.unlockPlanet(
+          MiningPlanetId.lunarFrontier,
+        );
+        expect(unlocked.isSuccess, isTrue);
+        expect(reloaded.state.cash, 100);
+        expect(reloaded.state.surveyedPlanetIds, isEmpty);
+        expect(reloaded.state.unlockedPlanetIds, {
+          MiningPlanetId.homeworld,
+          MiningPlanetId.lunarFrontier,
+        });
+      },
+    );
+
+    test(
+      'a queued repeat survey charges once and rejects the repeat',
+      () async {
+        final repository = DelayedMiningSaveRepository();
+        final controller = await controllerOver(
+          repository,
+          seed: seededSave(clock.now, cash: 25000),
+        );
+
+        final first = controller.surveyPlanet(MiningPlanetId.lunarFrontier);
+        final second = controller.surveyPlanet(MiningPlanetId.lunarFrontier);
+        await repository.saveStarted.future;
+        repository.allowFirstSave.complete();
+
+        expect((await first).isSuccess, isTrue);
+        final repeat = await second;
+        expect(repeat.isSuccess, isFalse);
+        expect(repeat.message, 'Planet already surveyed.');
+        expect(repository.saveCount, 1);
+        expect(controller.state.cash, 15000);
+        expect(controller.state.surveyedPlanetIds, {
+          MiningPlanetId.lunarFrontier,
+        });
+      },
+    );
+
+    test(
+      'a mastered affordable unsurveyed planet cannot be unlocked',
+      () async {
+        final repository = CountingMiningSaveRepository();
+        final controller = await controllerOver(
+          repository,
+          seed: homeworldMasteredState(clock.now, cash: 200000),
+        );
+
+        final result = await controller.unlockPlanet(
+          MiningPlanetId.lunarFrontier,
+        );
+
+        expect(result.isSuccess, isFalse);
+        expect(result.message, 'Survey the planet first.');
+        expect(repository.saveCount, 0);
+        expect(controller.state.cash, 200000);
+        expect(controller.state.unlockedPlanetIds, {MiningPlanetId.homeworld});
+        expect(controller.state.surveyedPlanetIds, isEmpty);
+      },
+    );
+
+    test('a refused relaunch keeps a surveyed body across a reload', () async {
+      final controller = await controllerOver(
+        MiningSaveRepository(),
+        seed: homeworldMasteredState(
+          clock.now,
+          surveyedPlanets: const {MiningPlanetId.lunarFrontier},
+        ),
+      );
+
+      final result = await controller.relaunch();
+
+      expect(result.isSuccess, isFalse);
+      expect(
+        result.message,
+        'Master ${_content.planet(_content.finalPlanetId).name} first.',
+      );
+      expect(controller.state.surveyedPlanetIds, {
+        MiningPlanetId.lunarFrontier,
+      });
+
+      final reloaded = MiningController(
+        content: _content,
+        repository: MiningSaveRepository(),
+        nowUtc: clock.call,
+      );
+      await reloaded.initialize();
+      expect(reloaded.recoveredFromInvalidSave, isFalse);
+      expect(reloaded.state.surveyedPlanetIds, {MiningPlanetId.lunarFrontier});
     });
 
     test(

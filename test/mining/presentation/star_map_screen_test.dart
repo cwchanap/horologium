@@ -176,9 +176,7 @@ void main() {
     );
 
     expect(
-      tester.getRect(
-        find.byKey(const Key('mining-star-map-planet-homeworld')),
-      ),
+      tester.getRect(find.byKey(const Key('mining-star-map-planet-homeworld'))),
       const Rect.fromLTWH(14, 146, 374, 264),
     );
     expect(
@@ -221,9 +219,7 @@ void main() {
     );
     expect(
       tester
-          .getRect(
-            find.byKey(const Key('mining-star-map-teaser-marsFrontier')),
-          )
+          .getRect(find.byKey(const Key('mining-star-map-teaser-marsFrontier')))
           .bottom,
       lessThan(775),
     );
@@ -292,9 +288,7 @@ void main() {
       findsOneWidget,
     );
     expect(
-      tester.widget(
-        find.byKey(const Key('star-map-planet-homeworld-summary')),
-      ),
+      tester.widget(find.byKey(const Key('star-map-planet-homeworld-summary'))),
       isA<Row>(),
     );
     expect(
@@ -322,9 +316,7 @@ void main() {
     );
     await _pumpMap(tester, view: view);
 
-    final mars = find.byKey(
-      const Key('mining-star-map-planet-marsFrontier'),
-    );
+    final mars = find.byKey(const Key('mining-star-map-planet-marsFrontier'));
     expect(mars, findsOneWidget);
     expect(
       find.descendant(of: mars, matching: find.text('Mars Frontier')),
@@ -347,7 +339,7 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.descendant(of: mars, matching: find.text('10.00M')),
+      find.descendant(of: mars, matching: find.text('9.50M')),
       findsOneWidget,
     );
     expect(
@@ -401,15 +393,13 @@ void main() {
     );
     await _pumpMap(tester, view: view);
 
-    final mars = find.byKey(
-      const Key('mining-star-map-planet-marsFrontier'),
-    );
+    final mars = find.byKey(const Key('mining-star-map-planet-marsFrontier'));
     await tester.ensureVisible(mars);
     await tester.pump();
     expect(
       find.descendant(
         of: mars,
-        matching: find.bySemanticsLabel(RegExp(r'^10\.00M cash, satisfied')),
+        matching: find.bySemanticsLabel(RegExp(r'^9\.50M cash, satisfied')),
       ),
       findsOneWidget,
     );
@@ -441,9 +431,7 @@ void main() {
       );
       await _pumpMap(tester, view: view);
 
-      final mars = find.byKey(
-        const Key('mining-star-map-planet-marsFrontier'),
-      );
+      final mars = find.byKey(const Key('mining-star-map-planet-marsFrontier'));
       final requirementBottom = [
         tester
             .getRect(find.descendant(of: mars, matching: find.text('0/3')))
@@ -452,7 +440,7 @@ void main() {
             .getRect(find.descendant(of: mars, matching: find.text('LV 5')))
             .bottom,
         tester
-            .getRect(find.descendant(of: mars, matching: find.text('10.00M')))
+            .getRect(find.descendant(of: mars, matching: find.text('9.50M')))
             .bottom,
         tester
             .getRect(
@@ -464,9 +452,7 @@ void main() {
             .bottom,
       ].reduce(math.max);
       final actionTop = tester
-          .getRect(
-            find.byKey(const Key('mining-star-map-unlock-marsFrontier')),
-          )
+          .getRect(find.byKey(const Key('mining-star-map-unlock-marsFrontier')))
           .top;
       expect(requirementBottom, lessThanOrEqualTo(actionTop));
       expect(tester.takeException(), isNull);
@@ -913,9 +899,7 @@ void main() {
     );
     await _pumpMap(tester, view: view);
 
-    final ceres = find.byKey(
-      const Key('mining-star-map-teaser-ceresFrontier'),
-    );
+    final ceres = find.byKey(const Key('mining-star-map-teaser-ceresFrontier'));
     expect(ceres, findsOneWidget);
     expect(
       find.descendant(of: ceres, matching: find.text('UNLOCK MARS FIRST')),
@@ -933,7 +917,7 @@ void main() {
         '${viewport.width.toInt()}x${viewport.height.toInt()}', (tester) async {
       final view = StarMapView.from(
         state: _stateWith(
-          cash: 30000000,
+          cash: 28500000,
           technology: const TechnologyLevels(surveying: 5),
           unlockedPlanets: {
             MiningPlanetId.homeworld,
@@ -973,17 +957,17 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.descendant(of: ceres, matching: find.text('30.00M')),
+        find.descendant(of: ceres, matching: find.text('28.50M')),
         findsOneWidget,
       );
       expect(
         find.descendant(
           of: ceres,
-          matching: find.text('UNLOCK FOR 30.00M CASH'),
+          matching: find.text('UNLOCK FOR 28.50M CASH'),
         ),
         findsOneWidget,
       );
-      expect(find.textContaining('30000000'), findsNothing);
+      expect(find.textContaining('28500000'), findsNothing);
       expect(
         find.byKey(const Key('mining-star-map-teaser-ceresFrontier')),
         findsNothing,
@@ -1065,23 +1049,21 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.descendant(of: io, matching: find.text('90.00M')),
+        find.descendant(of: io, matching: find.text('85.50M')),
         findsOneWidget,
       );
       expect(
-        find.descendant(of: io, matching: find.text('UNLOCK FOR 90.00M CASH')),
+        find.descendant(of: io, matching: find.text('UNLOCK FOR 85.50M CASH')),
         findsOneWidget,
       );
-      expect(find.textContaining('90000000'), findsNothing);
+      expect(find.textContaining('85500000'), findsNothing);
       expect(
         find.byKey(const Key('mining-star-map-teaser-ioFrontier')),
         findsNothing,
       );
       expect(tester.takeException(), isNull);
 
-      final unlock = find.byKey(
-        const Key('mining-star-map-unlock-ioFrontier'),
-      );
+      final unlock = find.byKey(const Key('mining-star-map-unlock-ioFrontier'));
       await tester.ensureVisible(unlock);
       await tester.pump();
       await tester.tap(unlock);
@@ -1210,9 +1192,7 @@ void main() {
 
       final cash = tester.getRect(find.byKey(const Key('mining-cash-chip')));
       final cargo = tester.getRect(find.byKey(const Key('mining-cargo-gauge')));
-      final scroll = tester.getRect(
-        find.byKey(const Key('star-map-scroll')),
-      );
+      final scroll = tester.getRect(find.byKey(const Key('star-map-scroll')));
       final nav = tester.getRect(
         find.byKey(const Key('mining-bottom-navigation')),
       );
@@ -1297,9 +1277,7 @@ void main() {
       tester.getRect(status).top,
       lessThan(
         tester
-            .getRect(
-              find.byKey(const Key('mining-star-map-planet-homeworld')),
-            )
+            .getRect(find.byKey(const Key('mining-star-map-planet-homeworld')))
             .top,
       ),
     );
@@ -1309,10 +1287,7 @@ void main() {
   for (final viewport in const [Size(360, 640), Size(430, 932)]) {
     testWidgets('mastered map with the relaunch card fits '
         '${viewport.width.toInt()}x${viewport.height.toInt()}', (tester) async {
-      final view = StarMapView.from(
-        state: _masteredSave(),
-        content: _content,
-      );
+      final view = StarMapView.from(state: _masteredSave(), content: _content);
       await _pumpMap(tester, view: view, viewport: viewport);
 
       expect(find.byKey(const Key('star-map-relaunch')), findsOneWidget);
@@ -1406,9 +1381,7 @@ void main() {
         );
         final chip = tester.getRect(
           find.descendant(
-            of: find.byKey(
-              const Key('mining-star-map-planet-lunarFrontier'),
-            ),
+            of: find.byKey(const Key('mining-star-map-planet-lunarFrontier')),
             matching: find.text('ACTIVE'),
           ),
         );
@@ -1457,9 +1430,7 @@ void main() {
               reason: 'opening the map must not overflow',
             );
 
-            final card = find.byKey(
-              Key('mining-star-map-planet-${id.name}'),
-            );
+            final card = find.byKey(Key('mining-star-map-planet-${id.name}'));
             await tester.ensureVisible(card);
             await tester.pump();
             expect(
@@ -1486,9 +1457,7 @@ void main() {
               findsOneWidget,
             );
 
-            final action = find.byKey(
-              Key('mining-star-map-unlock-${id.name}'),
-            );
+            final action = find.byKey(Key('mining-star-map-unlock-${id.name}'));
             final actionRect = tester.getRect(action);
             expect(actionRect.height, 48);
             expect(cardRect.contains(actionRect.topLeft), isTrue);
