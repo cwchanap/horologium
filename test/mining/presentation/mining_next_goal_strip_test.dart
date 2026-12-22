@@ -19,8 +19,8 @@ const _commissionGoal = MiningNextGoalView(
 
 const _unlockGoal = MiningNextGoalView(
   kind: MiningGoalKind.surveySite,
-  title: 'Unlock Carbon Ridge',
-  detail: 'Unlock it on its site card.',
+  title: 'Survey Carbon Ridge',
+  detail: 'Survey it on its site card.',
   target: MiningGoalTarget.none(),
   cash: 100,
   cashCost: 250,
@@ -155,7 +155,7 @@ void main() {
         .getSemanticsData();
     expect(
       node.label,
-      'Next goal: Unlock Carbon Ridge. Unlock it on its site card. '
+      'Next goal: Survey Carbon Ridge. Survey it on its site card. '
       '100 of 250 cash.',
     );
     expect(node.flagsCollection.isButton, isFalse);
@@ -171,7 +171,7 @@ void main() {
     await _pumpStrip(tester, _unlockGoal, compact: true, width: 760);
 
     expect(tester.getSize(find.byType(MiningNextGoalStrip)).height, 48);
-    expect(find.textContaining('Unlock it on its site card.'), findsOneWidget);
+    expect(find.textContaining('Survey it on its site card.'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -271,8 +271,8 @@ void main() {
   ) async {
     const goal = MiningNextGoalView(
       kind: MiningGoalKind.surveySite,
-      title: 'Unlock Cobalt Chasm',
-      detail: 'Unlock it on its site card.',
+      title: 'Survey Cobalt Chasm',
+      detail: 'Survey it on its site card.',
       target: MiningGoalTarget.none(),
       cash: 25_000,
       cashCost: 30_000,
