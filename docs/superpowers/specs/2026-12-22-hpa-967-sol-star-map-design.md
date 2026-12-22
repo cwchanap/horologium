@@ -16,7 +16,7 @@ Today's planet list becomes a map. The five Sol bodies are nodes joined by route
 - A saved set of surveyed bodies and one new mutation, `surveyPlanet`.
 - The graph screen and its body sheet, in portrait and landscape.
 - The rename from "Stellar Map" to "Star map", in the interface and in code.
-- Next-goal strip copy, the mastery card, the journey's survey step, tests and `CLAUDE.md`.
+- Next-goal strip copy, the mastery card, the Technology sheet's frontier line, the journey's survey step, tests and `CLAUDE.md`.
 
 ### Non-goals
 
@@ -34,7 +34,10 @@ Today's planet list becomes a map. The five Sol bodies are nodes joined by route
 | Surveyed | in `surveyedPlanetIds` | full art, gold ring, name | resource tiles, requirement chips, rocket button |
 | Reached | in `unlockedPlanetIds` | full art, cyan ring, name, commission pips | resource tiles, sites, rate, and play or a "you are here" marker |
 
-Only Surveyed is new saved data. One pure function on the content and state derives the four states. The controller, the save validator, the next-goal strip and the screen all call it, so the adjacency rule exists once.
+Only Surveyed is new saved data. The adjacency rule exists once, as `hasRouteToAny(id, held)` on `MiningContentRegistry`, beside `isPlanetMastered`. Like that method it takes ids, so content still never imports mining state.
+
+- `planetBodyState(content, unlocked, surveyed, id)` derives the four states for the controller, the next-goal strip and the screen. It checks reached, then surveyed, then detected, else unknown.
+- The save validator does **not** use the derived state, because "surveyed" would hide a body that has no route. It calls `hasRouteToAny` on the decoded sets, before `MiningSave` is built.
 
 ## Prices
 
@@ -51,7 +54,7 @@ The survey is 5% of today's unlock cash and the unlock price drops by the same a
 
 ## Content, state and save
 
-- `MiningPlanetDefinition` gains `surveyCost` and a normalized `mapPosition`. The registry gains `routes`, a list of undirected pairs: Homeworld–Lunar, Lunar–Mars, Mars–Ceres, Ceres–Io.
+- `MiningPlanetDefinition` gains `surveyCost` and a normalized `mapPosition` (coordinates under Screen). The registry gains `routes`, a list of undirected pairs: Homeworld–Lunar, Lunar–Mars, Mars–Ceres, Ceres–Io.
 - `MiningSave` gains `surveyedPlanetIds`, the bodies surveyed but not yet reached. The constructor defaults it to empty, so existing fixtures keep compiling.
 - The save gains one required root key, `surveyedPlanetIds`, a list that may be empty. The decoder rejects:
   - an unknown or repeated id;
@@ -81,19 +84,40 @@ A survey needs only a route and cash. Mastery and the Surveying level gate reach
 - all five bodies in content order, with state, position, resources (each flagged when it is not mined yet), commission count, rate and `canAct`;
 - the routes, each held–held, held–next or unknown;
 - one blocked reason per body, in the controller's order;
-- requirements as kind, have, need and met. Today's screen parses numbers back out of label strings, and that goes away;
+- requirements as kind, have, need and met, where the kind is `survey`, `mastery`, `surveying` or `cash`. A mastery requirement also carries the id of the planet to master. Today's screen parses numbers back out of label strings, and that goes away;
 - `suggestedBodyId`, the body the sheet opens on:
   1. another held body that is not mastered yet;
-  2. otherwise the surveyed or detected body;
+  2. otherwise a surveyed body, then a detected one, in content order;
   3. otherwise the active body.
 
-A detected body exposes one requirement, its survey price. The mastery card reads the same list, so after mastery it shows the survey and does not reveal what the survey is meant to reveal.
+The mastery card reads the same list, and it can meet either case, because a body can be surveyed before the previous one is mastered:
+- **Detected successor:** one `survey` requirement. The row reads `Survey for 10,000 cash`, so it never looks like the unlock price, and nothing the survey should reveal is shown.
+- **Surveyed successor:** the three rows it shows today, with the lower unlock price.
 
 Aliases and per-site cargo fields that no widget reads are deleted.
 
 ## Screen
 
-**Structure.** The screen has two parts: a map canvas and a sheet slot. In portrait the slot sits above the navigation. In landscape it docks right. The slot has one height for every state, scaled with text, so selecting a body never moves the map. If the canvas would be shorter than its minimum height, as on a 568×320 phone, the content scrolls instead of overlapping.
+**Structure.** The screen has two parts: a map canvas and a sheet slot. In portrait the slot sits above the navigation. In landscape it docks right. The slot has one height for every state, scaled with text, so selecting a body never moves the map.
+
+**Positions.** One coordinate set serves both orientations:
+
+| Homeworld | Lunar | Mars | Ceres | Io |
+| --- | --- | --- | --- | --- |
+| (0, .92) | (.32, .36) | (.66, .92) | (1, .40) | (.68, 0) |
+
+They map into the canvas after insets for the largest label: 50dp at each side, room for the pin above and for a two-line name and pips below. Node discs are 60dp when the canvas is taller than 330dp and 44dp otherwise. The navigation keeps its normal 88dp height.
+
+This was measured in the HTML mockup with the real Orbitron font. The test case was the worst one: all five bodies held, pin on Io, Relaunch pill shown. Discs, names, pips, HUD, title, pill, sheet and navigation do not overlap at these sizes, at text scale 1.0 and 1.3:
+
+| Viewport | Canvas at 1.3 | Result |
+| --- | --- | --- |
+| 360×640 with a status bar | 360×272 | clear |
+| 390×844, 430×932 | 390×453, 430×541 | clear |
+| 874×402 | 536×258 | clear |
+| narrow canvases at the minimum height | 311×240, 353×240 | clear |
+
+**Minimum canvas height is 240dp.** Below it, as on a 568×320 phone, the canvas scrolls vertically. The sheet and the navigation stay fixed.
 
 **Map.** One painter draws the routes under positioned node buttons:
 - solid cyan between held bodies;
@@ -103,6 +127,7 @@ Aliases and per-site cargo fields that no widget reads are deleted.
 A location pin marks the active body and a halo marks the selected one.
 
 **Sheet.** It follows the ticket's text rule and reuses HPA-962's compact step pill, chip and tap-bubble styles.
+- A resource tile uses `MiningResourceIcon`, as the Stockpile and the offline return do. It shows Homeworld's painted art and the coloured icons elsewhere.
 - A requirement chip shows a tick when met and a progress bar when short. The numbers open in a bubble on tap. This replaces `_RequirementRow`. The agent notes suggest reusing that row, but the approved A2 frame shows chips.
 - A blocked rocket is dimmed. The short chip shows the cause, and the button's tooltip and semantics give the reason in words.
 - A gold star marks a resource that is not in `discoveredResources`.
@@ -113,11 +138,19 @@ A location pin marks the active body and a halo marks the selected one.
 
 **Semantics.** Every node is a named button with its state, such as "Mars Frontier, detected" or "Lunar Frontier, reached, 1 of 3 sites commissioned, you are here". An unknown node is a disabled button named "Unknown body".
 
-**Shell messages.** The message panel is bounded by the navigation today, so it could cover the new sheet and its action. It is bounded by the sheet slot instead: above it in portrait, left of it in landscape. The screen and the shell read the slot from one shared function, as they do for the navigation now. Taps still pass through the panel.
+**Shell messages.** The message panel is bounded by the navigation today, so it could cover the new sheet and its action. The screen and the shell share one layout function that returns the slot's rectangle.
+- **Portrait:** the panel ends above the slot, which already clears the navigation.
+- **Landscape:** the panel ends left of the slot **and** above the navigation. Both bounds are needed, because the navigation still runs along the bottom.
+
+Taps still pass through the panel.
 
 ## Next goal and mastery card
 
 After a planet is mastered, the strip asks for the survey first, then any missing Surveying level, then the unlock. All three lead to the Star map or Technology through today's targets. "Survey Mars Frontier" is a new goal kind, `surveyPlanet`.
+
+## Technology sheet
+
+Surveying's effect line names the next frontier today ("Needed for Mars Frontier"), even when that body is an unknown dot. It keeps the name only once the body is surveyed. Before that it reads `Needed for an unsurveyed body`, or `Permits an unsurveyed body` for the current level. The level still visibly does something, so a player does not skip it.
 
 ## Rename
 
@@ -129,6 +162,6 @@ Neutral by construction: survey plus unlock equals today's unlock price. The jou
 
 ## Trade-offs
 
-- **Authored positions, not a layout algorithm.** Five numbers in content are simpler than a graph layout, and the overlap test catches a bad one.
+- **Authored positions, not a layout algorithm.** Five points in content are simpler than a graph layout, and the overlap test catches a bad one. A second landscape set was considered and is not needed, as the measurements show.
 - **Routes as data, although the chain equals the mastery order today.** HPA-968 adds Mars–Io, which mastery order cannot express.
 - **A fixed sheet slot, not a draggable sheet.** It leaves some empty space for a detected body in return for a map that does not jump.
