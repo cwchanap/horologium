@@ -7,7 +7,7 @@ enum MiningNavigationDestination {
   siteDeck,
   technology,
   stockpile,
-  stellarMap,
+  starMap,
   settings,
 }
 
@@ -110,7 +110,7 @@ class _DestinationButton extends StatelessWidget {
           size: 25,
           color: color,
         );
-      case MiningNavigationDestination.stellarMap:
+      case MiningNavigationDestination.starMap:
         return Image.asset(
           'assets/images/mining/planets/lunar_frontier.png',
           width: 28,
@@ -135,8 +135,8 @@ class _DestinationButton extends StatelessWidget {
         return 'Technology';
       case MiningNavigationDestination.stockpile:
         return 'Stockpile';
-      case MiningNavigationDestination.stellarMap:
-        return 'Stellar Map';
+      case MiningNavigationDestination.starMap:
+        return 'Star map';
       case MiningNavigationDestination.settings:
         return 'Settings';
     }

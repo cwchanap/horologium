@@ -45,7 +45,7 @@ PlanetMasteredCard _nonfinalCard({
       rigPlacements: const [],
     );
   }
-  final view = StellarMapView.from(
+  final view = StarMapView.from(
     state: initial.copyWith(sites: sites),
     content: _content,
   );
@@ -77,7 +77,7 @@ PlanetMasteredCard _finalCard({
 );
 
 /// The real projected successor gates after mastering Lunar Frontier:
-/// `StellarMapView` supplies `Lunar Frontier sites 3/3`, `Surveying 5`, and
+/// `StarMapView` supplies `Lunar Frontier sites 3/3`, `Surveying 5`, and
 /// `10.00M cash` for the Mars card. No invented short labels.
 PlanetMasteredCard _projectedLaterCard({
   VoidCallback? onContinue,
@@ -98,7 +98,7 @@ PlanetMasteredCard _projectedLaterCard({
       );
     }
   }
-  final view = StellarMapView.from(
+  final view = StarMapView.from(
     state: initial.copyWith(
       technology: const TechnologyLevels(surveying: 3),
       unlockedPlanetIds: const {
@@ -143,7 +143,7 @@ PlanetMasteredCard _projectedCeresCard({
       );
     }
   }
-  final view = StellarMapView.from(
+  final view = StarMapView.from(
     state: initial.copyWith(
       cash: 12350000,
       technology: const TechnologyLevels(surveying: 4),
@@ -678,7 +678,7 @@ void main() {
           primary: openMap,
           secondary: continueButton,
           size: size,
-          primaryLabel: 'OPEN STELLAR MAP',
+          primaryLabel: 'OPEN STAR MAP',
           secondaryLabel: 'CONTINUE',
         );
 
@@ -882,7 +882,7 @@ void main() {
         primary: find.byKey(const Key('planet-mastery-open-map')),
         secondary: find.byKey(const Key('planet-mastery-continue')),
         size: const Size(390, 844),
-        primaryLabel: 'OPEN STELLAR MAP',
+        primaryLabel: 'OPEN STAR MAP',
         secondaryLabel: 'CONTINUE',
       );
 
@@ -1440,7 +1440,7 @@ void main() {
         primary: openMap,
         secondary: continueButton,
         size: size,
-        primaryLabel: 'OPEN STELLAR MAP',
+        primaryLabel: 'OPEN STAR MAP',
         secondaryLabel: 'CONTINUE',
       );
       await tester.tap(openMap);
@@ -1622,7 +1622,7 @@ void main() {
             primary: openMap,
             secondary: continueButton,
             size: size,
-            primaryLabel: 'OPEN STELLAR MAP',
+            primaryLabel: 'OPEN STAR MAP',
             secondaryLabel: 'CONTINUE',
           );
           await tester.tap(openMap);
@@ -1999,7 +1999,7 @@ void main() {
                 secondary: secondary,
                 size: size,
                 insets: insets,
-                primaryLabel: isFinal ? 'RELAUNCH' : 'OPEN STELLAR MAP',
+                primaryLabel: isFinal ? 'RELAUNCH' : 'OPEN STAR MAP',
                 secondaryLabel: isFinal ? 'LATER' : 'CONTINUE',
               );
 
@@ -2249,7 +2249,7 @@ void main() {
     expect(
       focused,
       isTrue,
-      reason: 'Tab traversal must reach OPEN STELLAR MAP',
+      reason: 'Tab traversal must reach OPEN STAR MAP',
     );
 
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
@@ -2287,16 +2287,16 @@ void main() {
         masteredPlanet: _content.planet(MiningPlanetId.homeworld),
         successorName: 'Lunar Frontier',
         requirements: const [
-          StellarMapRequirementView(
+          StarMapRequirementView(
             label: 'Surveying 3',
             isSatisfied: false,
             currentValue: 'now LV 1',
-            kind: StellarMapRequirementKind.surveying,
+            kind: StarMapRequirementKind.surveying,
           ),
-          StellarMapRequirementView(
+          StarMapRequirementView(
             label: 'Homeworld sites 3/3',
             isSatisfied: true,
-            kind: StellarMapRequirementKind.mastery,
+            kind: StarMapRequirementKind.mastery,
           ),
         ],
         nextSaleMultiplier: 1.5,

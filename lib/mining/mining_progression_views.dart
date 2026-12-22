@@ -183,10 +183,10 @@ class TechnologySheetView {
   }
 }
 
-enum StellarMapRequirementKind { mastery, surveying, cash }
+enum StarMapRequirementKind { mastery, surveying, cash }
 
-class StellarMapRequirementView {
-  const StellarMapRequirementView({
+class StarMapRequirementView {
+  const StarMapRequirementView({
     required this.label,
     required this.isSatisfied,
     this.currentValue,
@@ -199,13 +199,13 @@ class StellarMapRequirementView {
   /// Live display value beside the authored threshold (current Surveying
   /// level or cash). Null for requirements without a numeric current value.
   final String? currentValue;
-  final StellarMapRequirementKind? kind;
+  final StarMapRequirementKind? kind;
 
   bool get satisfied => isSatisfied;
 }
 
-class StellarMapSiteIndicatorView {
-  const StellarMapSiteIndicatorView({
+class StarMapSiteIndicatorView {
+  const StarMapSiteIndicatorView({
     required this.id,
     required this.name,
     required this.state,
@@ -231,8 +231,8 @@ class StellarMapSiteIndicatorView {
   bool get isOperational => state == MiningSiteCardState.operational;
 }
 
-class StellarMapPlanetView {
-  const StellarMapPlanetView({
+class StarMapPlanetView {
+  const StarMapPlanetView({
     required this.id,
     required this.name,
     required this.isUnlocked,
@@ -270,23 +270,23 @@ class StellarMapPlanetView {
   final double capacity;
   final double rate;
   final int projectedValue;
-  final List<StellarMapSiteIndicatorView> siteIndicators;
-  final List<StellarMapRequirementView> requirements;
+  final List<StarMapSiteIndicatorView> siteIndicators;
+  final List<StarMapRequirementView> requirements;
   final bool isBusy;
 
-  /// Kept as source-compatible aliases while Stellar Map presentation moves.
+  /// Kept as source-compatible aliases while Star map presentation moves.
   int get commissionedCount => sitesCommissioned;
   int get totalSites => siteTotal;
   double get totalCargo => cargo;
   double get totalCapacity => capacity;
   double get productionRate => rate;
   int get projectedSale => projectedValue;
-  List<StellarMapSiteIndicatorView> get indicators => siteIndicators;
+  List<StarMapSiteIndicatorView> get indicators => siteIndicators;
 
-  StellarMapSiteIndicatorView siteIndicator(MiningSiteId id) =>
+  StarMapSiteIndicatorView siteIndicator(MiningSiteId id) =>
       siteIndicators.singleWhere((indicator) => indicator.id == id);
 
-  List<StellarMapRequirementView> get requirementIndicators => requirements;
+  List<StarMapRequirementView> get requirementIndicators => requirements;
 
   bool get canUnlock =>
       !isUnlocked &&
@@ -296,8 +296,8 @@ class StellarMapPlanetView {
       hasCash;
 }
 
-class StellarMapView {
-  const StellarMapView({
+class StarMapView {
+  const StarMapView({
     required this.planets,
     required this.relaunchCount,
     required this.isRelaunchUnlocked,
@@ -305,7 +305,7 @@ class StellarMapView {
     required this.nextSaleMultiplier,
   });
 
-  final List<StellarMapPlanetView> planets;
+  final List<StarMapPlanetView> planets;
 
   /// Derived read-model values for the Relaunch card, computed from the
   /// display state; none of them are saved flags.
@@ -314,10 +314,10 @@ class StellarMapView {
   final bool canRelaunch;
   final double nextSaleMultiplier;
 
-  StellarMapPlanetView planet(MiningPlanetId id) =>
+  StarMapPlanetView planet(MiningPlanetId id) =>
       planets.singleWhere((view) => view.id == id);
 
-  static StellarMapView from({
+  static StarMapView from({
     required MiningSave state,
     required MiningContentRegistry content,
     bool isBusy = false,
@@ -331,8 +331,8 @@ class StellarMapView {
       commissionedSiteIds,
     );
 
-    return StellarMapView(
-      planets: List<StellarMapPlanetView>.unmodifiable([
+    return StarMapView(
+      planets: List<StarMapPlanetView>.unmodifiable([
         for (final definition in content.planets.values)
           if (_isVisible(definition, unlockedPlanetIds))
             _planetView(
@@ -363,7 +363,7 @@ class StellarMapView {
             unlockedPlanetIds.contains(requiredMasteryPlanetId));
   }
 
-  static StellarMapPlanetView _planetView(
+  static StarMapPlanetView _planetView(
     MiningSave state,
     MiningContentRegistry content,
     MiningPlanetDefinition definition,
@@ -378,7 +378,7 @@ class StellarMapView {
     final sitesCommissioned = definition.sites
         .where((site) => state.sites[site.id]?.commissioned == true)
         .length;
-    final indicators = <StellarMapSiteIndicatorView>[];
+    final indicators = <StarMapSiteIndicatorView>[];
     var capacity = 0.0;
     var rate = 0.0;
     for (final site in definition.sites) {
@@ -390,7 +390,7 @@ class StellarMapView {
         technology: state.technology,
       );
       indicators.add(
-        StellarMapSiteIndicatorView(
+        StarMapSiteIndicatorView(
           id: site.id,
           name: site.name,
           state: metrics.cardState,
@@ -411,44 +411,44 @@ class StellarMapView {
       capacity += metrics.capacity;
       rate += metrics.rate;
     }
-    final requirements = <StellarMapRequirementView>[];
+    final requirements = <StarMapRequirementView>[];
     if (requiredMasteryPlanetId != null) {
       final requiredPlanet = content.planet(requiredMasteryPlanetId);
       final requiredCommissioned = requiredPlanet.sites
           .where((site) => state.sites[site.id]?.commissioned == true)
           .length;
       requirements.add(
-        StellarMapRequirementView(
+        StarMapRequirementView(
           label:
               '${requiredPlanet.name} sites '
               '$requiredCommissioned/${requiredPlanet.sites.length}',
           isSatisfied: hasRequiredMastery,
-          kind: StellarMapRequirementKind.mastery,
+          kind: StarMapRequirementKind.mastery,
         ),
       );
       requirements.add(
-        StellarMapRequirementView(
+        StarMapRequirementView(
           label: 'Surveying ${definition.unlockRequiredSurveyingLevel}',
           isSatisfied:
               state.technology.surveying >=
               definition.unlockRequiredSurveyingLevel,
           currentValue: 'now LV ${state.technology.surveying}',
-          kind: StellarMapRequirementKind.surveying,
+          kind: StarMapRequirementKind.surveying,
         ),
       );
     }
     if (requiredMasteryPlanetId != null && definition.unlockCashCost > 0) {
       requirements.add(
-        StellarMapRequirementView(
+        StarMapRequirementView(
           label: '${formatMiningCash(definition.unlockCashCost)} cash',
           isSatisfied: isUnlocked || state.cash >= definition.unlockCashCost,
           currentValue: formatMiningCash(state.cash),
-          kind: StellarMapRequirementKind.cash,
+          kind: StarMapRequirementKind.cash,
         ),
       );
     }
 
-    return StellarMapPlanetView(
+    return StarMapPlanetView(
       id: definition.id,
       name: definition.name,
       isUnlocked: isUnlocked,
@@ -466,10 +466,10 @@ class StellarMapView {
       capacity: capacity,
       rate: rate,
       projectedValue: state.saleValue(content, definition.id),
-      siteIndicators: List<StellarMapSiteIndicatorView>.unmodifiable(
+      siteIndicators: List<StarMapSiteIndicatorView>.unmodifiable(
         indicators,
       ),
-      requirements: List<StellarMapRequirementView>.unmodifiable(requirements),
+      requirements: List<StarMapRequirementView>.unmodifiable(requirements),
       isBusy: isBusy,
     );
   }

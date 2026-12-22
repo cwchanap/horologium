@@ -12,9 +12,9 @@ import 'package:horologium/mining/presentation/mining_visuals.dart';
 import 'package:horologium/mining/site_deck_view.dart';
 
 /// Full-screen planet progression surface. All economy and action affordances
-/// are supplied by [StellarMapView]; this widget only renders and delegates.
-class StellarMapScreen extends StatelessWidget {
-  const StellarMapScreen({
+/// are supplied by [StarMapView]; this widget only renders and delegates.
+class StarMapScreen extends StatelessWidget {
+  const StarMapScreen({
     super.key,
     required this.view,
     required this.content,
@@ -22,14 +22,14 @@ class StellarMapScreen extends StatelessWidget {
     required this.onTravel,
     required this.onRelaunch,
     this.onDestinationSelected,
-    this.selectedDestination = MiningNavigationDestination.stellarMap,
+    this.selectedDestination = MiningNavigationDestination.starMap,
     this.cash = 0,
     this.cargo = 0,
     this.capacity = 0,
     this.projectedValue = 0,
   });
 
-  final StellarMapView view;
+  final StarMapView view;
   final MiningContentRegistry content;
   final ValueChanged<MiningPlanetId> onUnlock;
   final ValueChanged<MiningPlanetId> onTravel;
@@ -66,7 +66,7 @@ class StellarMapScreen extends StatelessWidget {
     ];
     final pad = MediaQuery.paddingOf(context);
     return ColoredBox(
-      key: const Key('stellar-map-screen'),
+      key: const Key('star-map-screen'),
       color: const Color(0xFF060A10),
       child: Stack(
         children: [
@@ -107,7 +107,7 @@ class StellarMapScreen extends StatelessWidget {
             top: 146 + pad.top,
             bottom: 99 + pad.bottom,
             child: SingleChildScrollView(
-              key: const Key('stellar-map-scroll'),
+              key: const Key('star-map-scroll'),
               child: Column(
                 children: [
                   for (var index = 0; index < entries.length; index++) ...[
@@ -133,20 +133,20 @@ class StellarMapScreen extends StatelessWidget {
   }
 }
 
-/// Top edge of the Stellar Map's bottom navigation, which the pass-through
+/// Top edge of the Star map's bottom navigation, which the pass-through
 /// result panel must stay above.
-double stellarMapResultPanelBottomTop(double height, double bottomInset) =>
+double starMapResultPanelBottomTop(double height, double bottomInset) =>
     height - bottomInset - MiningNavigationBar.height;
 
 /// Current run status after at least one relaunch, first in the scroll.
 class _RelaunchStatusLine extends StatelessWidget {
   const _RelaunchStatusLine({required this.view});
 
-  final StellarMapView view;
+  final StarMapView view;
 
   @override
   Widget build(BuildContext context) => Text(
-    key: const Key('stellar-map-relaunch-status'),
+    key: const Key('star-map-relaunch-status'),
     'RELAUNCH ${view.relaunchCount} · '
     'SALES '
     '${formatSaleMultiplier(MiningContentRegistry.saleMultiplier(view.relaunchCount))}',
@@ -162,7 +162,7 @@ class _RelaunchStatusLine extends StatelessWidget {
 class _RelaunchCard extends StatelessWidget {
   const _RelaunchCard({required this.view, required this.onRelaunch});
 
-  final StellarMapView view;
+  final StarMapView view;
   final VoidCallback onRelaunch;
 
   @override
@@ -174,7 +174,7 @@ class _RelaunchCard extends StatelessWidget {
           'Relaunch the run at ${formatSaleMultiplier(view.nextSaleMultiplier)} '
           'sales',
       child: Container(
-        key: const Key('stellar-map-relaunch'),
+        key: const Key('star-map-relaunch'),
         width: double.infinity,
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
@@ -222,7 +222,7 @@ class _RelaunchCard extends StatelessWidget {
               height: 48,
               width: double.infinity,
               child: ElevatedButton(
-                key: const Key('stellar-map-relaunch-action'),
+                key: const Key('star-map-relaunch-action'),
                 onPressed: canRelaunch ? onRelaunch : null,
                 style: ElevatedButton.styleFrom(
                   minimumSize: const Size(48, 48),
@@ -265,7 +265,7 @@ class _LockedPlanetTeaser extends StatelessWidget {
     container: true,
     label: '${definition.name}, locked planet',
     child: Container(
-      key: Key('mining-stellar-map-teaser-${definition.id.name}'),
+      key: Key('mining-star-map-teaser-${definition.id.name}'),
       width: double.infinity,
       height: 104,
       clipBehavior: Clip.antiAlias,
@@ -336,7 +336,7 @@ class _MapHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => const Text(
-    'STELLAR MAP',
+    'STAR MAP',
     style: TextStyle(
       color: Colors.white54,
       fontSize: 12,
@@ -354,7 +354,7 @@ class _PlanetCard extends StatefulWidget {
     required this.onTravel,
   });
 
-  final StellarMapPlanetView view;
+  final StarMapPlanetView view;
   final MiningContentRegistry content;
   final ValueChanged<MiningPlanetId> onUnlock;
   final ValueChanged<MiningPlanetId> onTravel;
@@ -454,7 +454,7 @@ class _PlanetCardState extends State<_PlanetCard> {
           container: true,
           label: '${view.name}, ${stateLabel.toLowerCase()} planet',
           child: Container(
-            key: Key('mining-stellar-map-planet-${view.id.name}'),
+            key: Key('mining-star-map-planet-${view.id.name}'),
             height: height,
             clipBehavior: Clip.antiAlias,
             decoration: BoxDecoration(
@@ -509,7 +509,7 @@ class _PlanetCardState extends State<_PlanetCard> {
                           Expanded(
                             child: _SiteIndicator(
                               key: Key(
-                                'stellar-map-site-${view.id.name}-${indicator.id.name}',
+                                'star-map-site-${view.id.name}-${indicator.id.name}',
                               ),
                               indicator: indicator,
                               content: widget.content,
@@ -557,7 +557,7 @@ class _PlanetCardState extends State<_PlanetCard> {
                                 Expanded(
                                   child: _SiteIndicator(
                                     key: Key(
-                                      'stellar-map-site-${view.id.name}-${indicator.id.name}',
+                                      'star-map-site-${view.id.name}-${indicator.id.name}',
                                     ),
                                     indicator: indicator,
                                     content: widget.content,
@@ -612,13 +612,13 @@ class _PlanetCardState extends State<_PlanetCard> {
     );
   }
 
-  static String _stateLabel(StellarMapPlanetView view) {
+  static String _stateLabel(StarMapPlanetView view) {
     if (view.isActive) return 'ACTIVE';
     if (view.isUnlocked) return 'UNLOCKED';
     return 'LOCKED';
   }
 
-  static Color _borderColor(StellarMapPlanetView view) {
+  static Color _borderColor(StarMapPlanetView view) {
     if (view.isActive) {
       return const Color.fromRGBO(83, 212, 232, .5);
     }
@@ -637,7 +637,7 @@ class _PlanetArt extends StatelessWidget {
   Widget build(BuildContext context) {
     return Image.asset(
       definition.planetAsset,
-      key: Key('mining-stellar-map-planet-${definition.id.name}-art'),
+      key: Key('mining-star-map-planet-${definition.id.name}-art'),
       width: size,
       height: size,
       fit: BoxFit.contain,
@@ -658,7 +658,7 @@ class _StateChip extends StatelessWidget {
   const _StateChip({required this.label, required this.view});
 
   final String label;
-  final StellarMapPlanetView view;
+  final StarMapPlanetView view;
 
   @override
   Widget build(BuildContext context) {
@@ -699,12 +699,12 @@ class _StateChip extends StatelessWidget {
 class _PlanetMetrics extends StatelessWidget {
   const _PlanetMetrics({required this.view});
 
-  final StellarMapPlanetView view;
+  final StarMapPlanetView view;
 
   @override
   Widget build(BuildContext context) {
     return Row(
-      key: Key('stellar-map-planet-${view.id.name}-summary'),
+      key: Key('star-map-planet-${view.id.name}-summary'),
       children: [
         const Icon(
           Icons.grid_view_rounded,
@@ -745,7 +745,7 @@ class _SiteIndicator extends StatelessWidget {
     required this.content,
   });
 
-  final StellarMapSiteIndicatorView indicator;
+  final StarMapSiteIndicatorView indicator;
   final MiningContentRegistry content;
 
   @override
@@ -874,7 +874,7 @@ class _SiteIndicator extends StatelessWidget {
 class _RequirementRow extends StatelessWidget {
   const _RequirementRow({required this.requirement});
 
-  final StellarMapRequirementView requirement;
+  final StarMapRequirementView requirement;
 
   @override
   Widget build(BuildContext context) {
@@ -926,7 +926,7 @@ class _PlanetAction extends StatelessWidget {
     required this.onTravel,
   });
 
-  final StellarMapPlanetView view;
+  final StarMapPlanetView view;
   final ValueChanged<MiningPlanetId> onUnlock;
   final ValueChanged<MiningPlanetId> onTravel;
 
@@ -936,7 +936,7 @@ class _PlanetAction extends StatelessWidget {
       final isCurrent = view.isActive;
       if (isCurrent) {
         return SizedBox(
-          key: Key('mining-stellar-map-travel-${view.id.name}'),
+          key: Key('mining-star-map-travel-${view.id.name}'),
           width: 54,
           height: 60,
           child: MiningHex(
@@ -954,7 +954,7 @@ class _PlanetAction extends StatelessWidget {
       final canTravel = !view.isBusy;
       final travel = canTravel ? () => onTravel(view.id) : null;
       return Semantics(
-        key: Key('mining-stellar-map-travel-${view.id.name}'),
+        key: Key('mining-star-map-travel-${view.id.name}'),
         container: true,
         button: true,
         enabled: canTravel,
@@ -1004,7 +1004,7 @@ class _PlanetAction extends StatelessWidget {
         .length;
     final canUnlock = view.canUnlock && !view.isBusy;
     return SizedBox(
-      key: Key('mining-stellar-map-unlock-${view.id.name}'),
+      key: Key('mining-star-map-unlock-${view.id.name}'),
       width: double.infinity,
       height: 48,
       child: ElevatedButton(
