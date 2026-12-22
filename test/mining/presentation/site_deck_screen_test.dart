@@ -3419,6 +3419,56 @@ void main() {
       semantics.dispose();
     });
 
+    testWidgets(
+      'ignores a build tap during the post-survey double-tap window',
+      (tester) async {
+        final prospect = _stateWith(
+          cash: 300,
+          sites: {
+            MiningSiteId.landingBasin: _progress(stage: MiningSiteStage.built),
+          },
+        );
+        final surveyedState = _stateWith(
+          cash: 300,
+          sites: {
+            MiningSiteId.landingBasin: _progress(stage: MiningSiteStage.built),
+            MiningSiteId.carbonRidge: _progress(
+              stage: MiningSiteStage.surveyed,
+            ),
+          },
+        );
+        final surveyed = <MiningSiteId>[];
+        final built = <MiningSiteId>[];
+        await _pumpDeck(
+          tester,
+          view: _deckView(prospect),
+          onSurveySite: surveyed.add,
+          onBuildSite: built.add,
+        );
+        await reveal(tester, MiningSiteId.carbonRidge, landscape: false);
+        await tester.tap(find.byKey(const Key('site-card-carbonRidge-survey')));
+        await tester.pump();
+        expect(surveyed, <MiningSiteId>[MiningSiteId.carbonRidge]);
+
+        await _pumpDeck(
+          tester,
+          view: _deckView(surveyedState),
+          onSurveySite: surveyed.add,
+          onBuildSite: built.add,
+        );
+        await reveal(tester, MiningSiteId.carbonRidge, landscape: false);
+        final buildPill = find.byKey(const Key('site-card-carbonRidge-build'));
+        await tester.tap(buildPill);
+        await tester.pump();
+        expect(built, isEmpty);
+
+        await tester.pump(const Duration(milliseconds: 301));
+        await tester.tap(buildPill);
+        await tester.pump();
+        expect(built, <MiningSiteId>[MiningSiteId.carbonRidge]);
+      },
+    );
+
     testWidgets('chip taps show their exact tooltip bubble text', (
       tester,
     ) async {
@@ -3452,6 +3502,31 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets(
+      'yield and sale chips expose their explanations to screen readers',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        final state = _stateWith(
+          cash: 300,
+          sites: {
+            MiningSiteId.landingBasin: _progress(stage: MiningSiteStage.built),
+            MiningSiteId.carbonRidge: _progress(
+              stage: MiningSiteStage.surveyed,
+            ),
+          },
+        );
+        await _pumpDeck(tester, view: _deckView(state));
+        await reveal(tester, MiningSiteId.carbonRidge, landscape: false);
+
+        expect(
+          find.bySemanticsLabel('Yield 0.75 Coal per second'),
+          findsOneWidget,
+        );
+        expect(find.bySemanticsLabel('Sells for 3 cash each'), findsOneWidget);
+        semantics.dispose();
+      },
+    );
 
     testWidgets('step pill semantics use full cash phrases', (tester) async {
       final semantics = tester.ensureSemantics();
