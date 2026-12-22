@@ -8,7 +8,7 @@ import 'package:horologium/mining/fleet_dock_view.dart';
 import 'package:horologium/mining/mine_site_view.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_grid.dart';
-import 'package:horologium/mining/mining_progression_views.dart';
+import 'package:horologium/mining/star_map_view.dart';
 import 'package:horologium/mining/mining_save_repository.dart';
 import 'package:horologium/mining/mining_state.dart';
 import 'package:horologium/mining/presentation/mine_site_screen.dart';
@@ -199,6 +199,36 @@ MiningSave _frameEState(Map<int, double?> remainingHp) => _finiteState(
     _deposits.indexOf(_landingPocketB),
   },
 );
+
+/// Lunar held with Mars surveyed: the reviewed Star map golden state.
+MiningSave _starMapState() {
+  final initial = MiningSave.initial(nowUtc: _now);
+  final sites = <MiningSiteId, SiteProgress>{...initial.sites};
+  SiteProgress built({required bool commissioned}) => SiteProgress(
+    stage: MiningSiteStage.built,
+    commissioned: commissioned,
+    storedAmount: 0,
+    rigPlacements: const [],
+  );
+  for (final site in _content.planet(MiningPlanetId.homeworld).sites) {
+    sites[site.id] = built(commissioned: true);
+  }
+  final lunarSites = _content.planet(MiningPlanetId.lunarFrontier).sites;
+  for (var index = 0; index < lunarSites.length; index++) {
+    sites[lunarSites[index].id] = built(commissioned: index < 2);
+  }
+  return initial.copyWith(
+    cash: 8200000,
+    technology: const TechnologyLevels(surveying: 5),
+    unlockedPlanetIds: const {
+      MiningPlanetId.homeworld,
+      MiningPlanetId.lunarFrontier,
+    },
+    surveyedPlanetIds: const {MiningPlanetId.marsFrontier},
+    activePlanetId: MiningPlanetId.lunarFrontier,
+    sites: sites,
+  );
+}
 
 Future<void> _pumpSurface(
   WidgetTester tester, {
@@ -823,30 +853,25 @@ void main() {
     );
   }, skip: kIsWeb || !Platform.isLinux);
 
-  testWidgets(
-    'Star map portrait visual contract',
-    (tester) async {
-      final state = MiningSave.initial(nowUtc: _now);
-      await _pumpSurface(
-        tester,
-        size: const Size(430, 932),
-        child: StarMapScreen(
-          view: StarMapView.from(state: state, content: _content),
-          content: _content,
-          onUnlock: (_) {},
-          onTravel: (_) {},
-          onRelaunch: () {},
-        ),
-      );
+  testWidgets('Star map portrait visual contract', (tester) async {
+    final state = _starMapState();
+    await _pumpSurface(
+      tester,
+      size: const Size(430, 932),
+      child: StarMapScreen(
+        view: StarMapView.from(state: state, content: _content),
+        content: _content,
+        cash: state.cash,
+        onSurvey: (_) {},
+        onUnlock: (_) {},
+        onTravel: (_) {},
+        onRelaunch: () {},
+      ),
+    );
 
-      await expectLater(
-        find.byType(StarMapScreen),
-        matchesGoldenFile('goldens/stellar_map_430x932.png'),
-      );
-    },
-    // HPA-285: golden stale after 815d17c restructured non-active planet
-    // cards into a single sequential Column; regenerate on Linux (FreeType).
-    // Structural coverage lives in star_map_screen_test.dart.
-    skip: true,
-  );
+    await expectLater(
+      find.byType(StarMapScreen),
+      matchesGoldenFile('goldens/star_map_430x932.png'),
+    );
+  }, skip: kIsWeb || !Platform.isLinux);
 }

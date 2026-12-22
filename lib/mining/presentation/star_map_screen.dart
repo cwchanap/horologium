@@ -2,22 +2,97 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:horologium/mining/mining_content.dart';
-import 'package:horologium/mining/mining_progression_views.dart';
+import 'package:horologium/mining/mining_state.dart';
+import 'package:horologium/mining/presentation/mining_action_pill.dart';
 import 'package:horologium/mining/presentation/mining_dashed_border.dart';
-import 'package:horologium/mining/presentation/mining_hex.dart';
 import 'package:horologium/mining/presentation/mining_hud.dart';
 import 'package:horologium/mining/presentation/mining_navigation.dart';
 import 'package:horologium/mining/presentation/mining_theme.dart';
 import 'package:horologium/mining/presentation/mining_visuals.dart';
-import 'package:horologium/mining/site_deck_view.dart';
+import 'package:horologium/mining/star_map_view.dart';
 
-/// Full-screen planet progression surface. All economy and action affordances
-/// are supplied by [StarMapView]; this widget only renders and delegates.
-class StarMapScreen extends StatelessWidget {
+const double _sheetBaseHeight = 124;
+const double _sheetPortraitMargin = 10;
+const double _sheetPortraitBottomGap = 8;
+const double _sheetLandscapeRightMargin = 12;
+const double _sheetLandscapeGap = 6;
+const double _sheetLandscapeMaxWidth = 320;
+const double _sheetLandscapeWidthFraction = .42;
+const double _sheetLandscapeTop = 72;
+const double _canvasMinHeight = 240;
+const double _portraitCanvasTop = 112;
+const double _landscapeCanvasTop = 56;
+
+double _textScale(TextScaler textScaler) => textScaler.scale(12) / 12;
+
+/// The one sheet-slot rectangle shared by the Star map screen and the shell's
+/// result-panel bounds. The slot height is fixed per text scale so selecting a
+/// body never moves the map.
+Rect starMapSheetRect(Size size, EdgeInsets padding, TextScaler textScaler) {
+  final landscape = size.width > size.height;
+  final height = _sheetBaseHeight * _textScale(textScaler);
+  if (!landscape) {
+    final bottom =
+        size.height -
+        padding.bottom -
+        MiningNavigationBar.height -
+        _sheetPortraitBottomGap;
+    final width =
+        size.width - padding.left - padding.right - _sheetPortraitMargin * 2;
+    return Rect.fromLTWH(
+      padding.left + _sheetPortraitMargin,
+      bottom - height,
+      math.max(0, width),
+      height,
+    );
+  }
+  final usableWidth = size.width - padding.left - padding.right;
+  final width = math.min(
+    _sheetLandscapeMaxWidth,
+    usableWidth * _sheetLandscapeWidthFraction,
+  );
+  final navTop = size.height - padding.bottom - MiningNavigationBar.height;
+  final top = math.max(
+    padding.top,
+    math.min(padding.top + _sheetLandscapeTop, navTop - height - 8),
+  );
+  return Rect.fromLTWH(
+    size.width - padding.right - _sheetLandscapeRightMargin - width,
+    top,
+    width,
+    height,
+  );
+}
+
+/// The map canvas rectangle: between the HUD/title band and the sheet/nav.
+Rect starMapCanvasRect(Size size, EdgeInsets padding, TextScaler textScaler) {
+  final landscape = size.width > size.height;
+  final sheet = starMapSheetRect(size, padding, textScaler);
+  final navTop = size.height - padding.bottom - MiningNavigationBar.height;
+  if (!landscape) {
+    final top = padding.top + _portraitCanvasTop;
+    return Rect.fromLTRB(
+      padding.left,
+      top,
+      size.width - padding.right,
+      math.max(top, sheet.top),
+    );
+  }
+  final top = padding.top + _landscapeCanvasTop;
+  return Rect.fromLTRB(
+    padding.left,
+    top,
+    math.max(padding.left, sheet.left - _sheetLandscapeGap),
+    math.max(top, navTop),
+  );
+}
+
+class StarMapScreen extends StatefulWidget {
   const StarMapScreen({
     super.key,
     required this.view,
     required this.content,
+    required this.onSurvey,
     required this.onUnlock,
     required this.onTravel,
     required this.onRelaunch,
@@ -31,6 +106,7 @@ class StarMapScreen extends StatelessWidget {
 
   final StarMapView view;
   final MiningContentRegistry content;
+  final ValueChanged<MiningPlanetId> onSurvey;
   final ValueChanged<MiningPlanetId> onUnlock;
   final ValueChanged<MiningPlanetId> onTravel;
   final VoidCallback onRelaunch;
@@ -42,29 +118,50 @@ class StarMapScreen extends StatelessWidget {
   final int projectedValue;
 
   @override
+  State<StarMapScreen> createState() => _StarMapScreenState();
+}
+
+class _StarMapScreenState extends State<StarMapScreen> {
+  MiningPlanetId? _selectedBodyId;
+
+  @override
+  void didUpdateWidget(StarMapScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final selected = _selectedBodyId;
+    if (selected != null &&
+        widget.view.body(selected).state == PlanetBodyState.unknown) {
+      _selectedBodyId = null;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final visiblePlanetIds = view.planets.map((planet) => planet.id).toSet();
-    final entries = <Widget>[
-      if (view.relaunchCount > 0) _RelaunchStatusLine(view: view),
-      for (final planet in view.planets)
-        _PlanetCard(
-          view: planet,
-          content: content,
-          onUnlock: onUnlock,
-          onTravel: onTravel,
-        ),
-      for (final definition in content.planets.values)
-        if (!visiblePlanetIds.contains(definition.id))
-          _LockedPlanetTeaser(
-            definition: definition,
-            requiredPlanetName: content
-                .planet(definition.unlockRequiredMasteryPlanetId!)
-                .name,
-          ),
-      if (view.isRelaunchUnlocked)
-        _RelaunchCard(view: view, onRelaunch: onRelaunch),
-    ];
-    final pad = MediaQuery.paddingOf(context);
+    final media = MediaQuery.of(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final size = constraints.hasBoundedWidth && constraints.hasBoundedHeight
+            ? constraints.biggest
+            : media.size;
+        return _buildScreen(context, media, size);
+      },
+    );
+  }
+
+  Widget _buildScreen(BuildContext context, MediaQueryData media, Size size) {
+    final padding = media.padding;
+    final textScaler = media.textScaler;
+    final landscape = size.width > size.height;
+    final sheetRect = starMapSheetRect(size, padding, textScaler);
+    final canvasRect = starMapCanvasRect(size, padding, textScaler);
+    final view = widget.view;
+    final selectedId = _selectedBodyId;
+    final effectiveSelectedId =
+        selectedId != null &&
+            view.body(selectedId).state != PlanetBodyState.unknown
+        ? selectedId
+        : view.suggestedBodyId;
+    final selectedBody = view.body(effectiveSelectedId);
+
     return ColoredBox(
       key: const Key('star-map-screen'),
       color: const Color(0xFF060A10),
@@ -82,956 +179,1137 @@ class StarMapScreen extends StatelessWidget {
             ),
           ),
           Positioned(
-            top: 54 + pad.top,
-            left: pad.left,
-            child: MiningCashChip(cash: cash),
-          ),
-          Positioned(
-            top: 50 + pad.top,
-            right: 12 + pad.right,
-            child: MiningCargoGauge(
-              cargo: cargo,
-              capacity: capacity,
-              projectedValue: projectedValue,
-              size: 80,
-            ),
-          ),
-          Positioned(
-            left: 16 + pad.left,
-            top: 112 + pad.top,
-            child: const _MapHeader(),
-          ),
-          Positioned(
-            left: 14 + pad.left,
-            right: 14 + pad.right,
-            top: 146 + pad.top,
-            bottom: 99 + pad.bottom,
+            left: canvasRect.left,
+            top: canvasRect.top,
+            width: math.max(0, canvasRect.width),
+            height: math.max(0, canvasRect.height),
             child: SingleChildScrollView(
               key: const Key('star-map-scroll'),
-              child: Column(
-                children: [
-                  for (var index = 0; index < entries.length; index++) ...[
-                    entries[index],
-                    if (index != entries.length - 1) const SizedBox(height: 11),
-                  ],
-                ],
+              child: _StarMapCanvas(
+                view: view,
+                content: widget.content,
+                selectedBodyId: effectiveSelectedId,
+                landscape: landscape,
+                textScaler: textScaler,
+                width: math.max(0, canvasRect.width),
+                availableHeight: math.max(0, canvasRect.height),
+                onSelect: (id) => setState(() => _selectedBodyId = id),
               ),
+            ),
+          ),
+          if (landscape)
+            _landscapeHud(context, view)
+          else ...[
+            Positioned(
+              top: padding.top + 54,
+              left: padding.left,
+              child: MiningCashChip(cash: widget.cash),
+            ),
+            Positioned(
+              top: padding.top + 50,
+              right: padding.right + 12,
+              child: MiningCargoGauge(
+                cargo: widget.cargo,
+                capacity: widget.capacity,
+                projectedValue: widget.projectedValue,
+                size: 80,
+              ),
+            ),
+            Positioned(
+              left: padding.left + 16,
+              top: padding.top + 112,
+              child: _MapTitle(view: view),
+            ),
+            if (view.isRelaunchUnlocked)
+              Positioned(
+                left: padding.left + 14,
+                top: padding.top + 138,
+                child: _relaunchPill(view),
+              ),
+          ],
+          Positioned(
+            left: sheetRect.left,
+            top: sheetRect.top,
+            width: sheetRect.width,
+            height: sheetRect.height,
+            child: _BodySheet(
+              key: const Key('star-map-sheet'),
+              body: selectedBody,
+              view: view,
+              content: widget.content,
+              onSurvey: widget.onSurvey,
+              onUnlock: widget.onUnlock,
+              onTravel: widget.onTravel,
             ),
           ),
           Positioned(
-            left: pad.left,
-            right: pad.right,
-            bottom: pad.bottom,
+            left: padding.left,
+            right: padding.right,
+            bottom: padding.bottom,
             child: MiningNavigationBar(
-              selected: selectedDestination,
-              onDestinationSelected: onDestinationSelected ?? (_) {},
+              selected: widget.selectedDestination,
+              onDestinationSelected: widget.onDestinationSelected ?? (_) {},
             ),
           ),
         ],
       ),
     );
   }
-}
 
-/// Top edge of the Star map's bottom navigation, which the pass-through
-/// result panel must stay above.
-double starMapResultPanelBottomTop(double height, double bottomInset) =>
-    height - bottomInset - MiningNavigationBar.height;
-
-/// Current run status after at least one relaunch, first in the scroll.
-class _RelaunchStatusLine extends StatelessWidget {
-  const _RelaunchStatusLine({required this.view});
-
-  final StarMapView view;
-
-  @override
-  Widget build(BuildContext context) => Text(
-    key: const Key('star-map-relaunch-status'),
-    'RELAUNCH ${view.relaunchCount} · '
-    'SALES '
-    '${formatSaleMultiplier(MiningContentRegistry.saleMultiplier(view.relaunchCount))}',
-    style: const TextStyle(
-      color: MiningTheme.highlight,
-      fontSize: 12,
-      fontWeight: FontWeight.w800,
-      letterSpacing: 1.2,
-    ),
-  );
-}
-
-class _RelaunchCard extends StatelessWidget {
-  const _RelaunchCard({required this.view, required this.onRelaunch});
-
-  final StarMapView view;
-  final VoidCallback onRelaunch;
-
-  @override
-  Widget build(BuildContext context) {
-    final canRelaunch = view.canRelaunch;
-    return Semantics(
-      container: true,
-      label:
-          'Relaunch the run at ${formatSaleMultiplier(view.nextSaleMultiplier)} '
-          'sales',
-      child: Container(
-        key: const Key('star-map-relaunch'),
-        width: double.infinity,
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: const Color(0xF20A111A),
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: MiningTheme.highlight.withAlpha(90)),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                const Icon(
-                  Icons.restart_alt_rounded,
-                  color: MiningTheme.highlight,
-                  size: 18,
-                ),
-                const SizedBox(width: 8),
-                const Expanded(
-                  child: Text(
-                    'RELAUNCH',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 17,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  'NEXT SALES ${formatSaleMultiplier(view.nextSaleMultiplier)}',
-                  style: const TextStyle(
-                    color: MiningTheme.highlight,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: .8,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            SizedBox(
-              height: 48,
-              width: double.infinity,
-              child: ElevatedButton(
-                key: const Key('star-map-relaunch-action'),
-                onPressed: canRelaunch ? onRelaunch : null,
-                style: ElevatedButton.styleFrom(
-                  minimumSize: const Size(48, 48),
-                  foregroundColor: MiningTheme.highlight,
-                  disabledForegroundColor: MiningTheme.mutedText,
-                  disabledBackgroundColor: const Color.fromRGBO(
-                    255,
-                    255,
-                    255,
-                    .05,
-                  ),
-                  side: BorderSide(
-                    color: canRelaunch
-                        ? MiningTheme.highlight.withAlpha(160)
-                        : const Color.fromRGBO(255, 255, 255, .14),
-                  ),
-                  shape: const StadiumBorder(),
-                ),
-                child: const Text('RELAUNCH'),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _LockedPlanetTeaser extends StatelessWidget {
-  const _LockedPlanetTeaser({
-    required this.definition,
-    required this.requiredPlanetName,
-  });
-
-  final MiningPlanetDefinition definition;
-  final String requiredPlanetName;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    container: true,
-    label: '${definition.name}, locked planet',
-    child: Container(
-      key: Key('mining-star-map-teaser-${definition.id.name}'),
-      width: double.infinity,
-      height: 104,
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        color: const Color(0xB20A0F16),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.transparent),
-      ),
-      child: CustomPaint(
-        foregroundPainter: const MiningDashedRoundedBorderPainter(
-          color: Color.fromRGBO(255, 255, 255, .14),
-          radius: 16,
-        ),
-        child: Stack(
-          children: [
-            Positioned(
-              right: -2,
-              top: -2,
-              child: Opacity(
-                opacity: .34,
-                child: _PlanetArt(definition: definition, size: 92),
-              ),
-            ),
-            Positioned(
-              left: 14,
-              top: 18,
-              child: Text(
-                definition.name,
-                style: const TextStyle(
-                  color: Colors.white38,
-                  fontSize: 17,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-            ),
-            Positioned(
-              left: 14,
-              bottom: 17,
-              child: Row(
-                children: [
-                  const Icon(
-                    Icons.lock_rounded,
-                    color: Colors.white38,
-                    size: 16,
-                  ),
-                  const SizedBox(width: 7),
-                  Text(
-                    'UNLOCK ${requiredPlanetName.split(' ').first.toUpperCase()} FIRST',
-                    style: const TextStyle(
-                      color: Colors.white38,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: .6,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    ),
-  );
-}
-
-class _MapHeader extends StatelessWidget {
-  const _MapHeader();
-
-  @override
-  Widget build(BuildContext context) => const Text(
-    'STAR MAP',
-    style: TextStyle(
-      color: Colors.white54,
-      fontSize: 12,
-      fontWeight: FontWeight.w800,
-      letterSpacing: 1.9,
-    ),
-  );
-}
-
-class _PlanetCard extends StatefulWidget {
-  const _PlanetCard({
-    required this.view,
-    required this.content,
-    required this.onUnlock,
-    required this.onTravel,
-  });
-
-  final StarMapPlanetView view;
-  final MiningContentRegistry content;
-  final ValueChanged<MiningPlanetId> onUnlock;
-  final ValueChanged<MiningPlanetId> onTravel;
-
-  @override
-  State<_PlanetCard> createState() => _PlanetCardState();
-}
-
-class _PlanetCardState extends State<_PlanetCard> {
-  static const double _activeArtTop = -43;
-  static const double _activeNameTop = 56;
-
-  String? _measuredName;
-  TextStyle? _measuredStyle;
-  TextDirection? _measuredDirection;
-  TextScaler? _measuredTextScaler;
-  double _nameWidth = 0;
-
-  TextStyle _nameStyle(bool isActive) => TextStyle(
-    color: Colors.white,
-    fontSize: isActive ? 24 : 22,
-    fontWeight: FontWeight.w700,
-  );
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _updateNameWidth();
-  }
-
-  @override
-  void didUpdateWidget(covariant _PlanetCard oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.view.name != widget.view.name ||
-        oldWidget.view.isActive != widget.view.isActive) {
-      _updateNameWidth();
-    }
-  }
-
-  void _updateNameWidth() {
-    final nameStyle = _nameStyle(widget.view.isActive);
-    // The name Text inherits DefaultTextStyle, so measure that exact merged
-    // style rather than assuming the theme's body style.
-    final inheritedNameStyle = DefaultTextStyle.of(
-      context,
-    ).style.merge(nameStyle);
-    final textDirection = Directionality.of(context);
-    final textScaler = MediaQuery.textScalerOf(context);
-    if (_measuredName == widget.view.name &&
-        _measuredStyle == inheritedNameStyle &&
-        _measuredDirection == textDirection &&
-        _measuredTextScaler == textScaler) {
-      return;
-    }
-    final namePainter = TextPainter(
-      text: TextSpan(text: widget.view.name, style: inheritedNameStyle),
-      textDirection: textDirection,
-      textScaler: textScaler,
-    )..layout();
-    _nameWidth = namePainter.width;
-    namePainter.dispose();
-    _measuredName = widget.view.name;
-    _measuredStyle = inheritedNameStyle;
-    _measuredDirection = textDirection;
-    _measuredTextScaler = textScaler;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final view = widget.view;
-    final definition = widget.content.planet(view.id);
-    final stateLabel = _stateLabel(view);
-    final height = view.isActive
-        ? 264.0
-        : (view.isUnlocked ? 290.0 : (view.isBusy ? 219.0 : 191.0));
-    final nameStyle = _nameStyle(view.isActive);
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final cardWidth = constraints.maxWidth;
-        final fullArtSize = view.isActive ? 172.0 : 96.0;
-        final artBleed = view.isActive ? 27.0 : 8.0;
-        // Shrink the art only as far as the name needs to stay clear; at
-        // normal sizes the full authored globe is unchanged. On the active
-        // card, the globe sits above the name (`_activeArtTop` vs
-        // `_activeNameTop`), so any size up to `_activeNameTop - _activeArtTop`
-        // already clears the name vertically instead of shrinking to a sliver.
-        // shortcut: authored names fit at the 64px globe floor on inactive
-        // cards; revisit if longer names or much larger text scales ship.
-        final horizontalFit = (cardWidth + artBleed - 14 - _nameWidth - 8)
-            .clamp(64.0, fullArtSize);
-        final artSize = view.isActive
-            ? math
-                  .max(horizontalFit, _activeNameTop - _activeArtTop)
-                  .clamp(64.0, fullArtSize)
-            : horizontalFit;
-        return Semantics(
-          container: true,
-          label: '${view.name}, ${stateLabel.toLowerCase()} planet',
-          child: Container(
-            key: Key('mining-star-map-planet-${view.id.name}'),
-            height: height,
-            clipBehavior: Clip.antiAlias,
-            decoration: BoxDecoration(
-              color: const Color(0xF20A111A),
-              gradient: RadialGradient(
-                center: const Alignment(.45, -.5),
-                radius: .9,
-                colors: view.isActive
-                    ? const [Color(0xFF1B2F47), Color(0xFF0B131C)]
-                    : const [Color(0xFF1A2230), Color(0xFF0A0F16)],
-              ),
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: _borderColor(view)),
-              boxShadow: view.isActive
-                  ? const [
-                      BoxShadow(
-                        color: Color.fromRGBO(83, 212, 232, .1),
-                        spreadRadius: 3,
-                      ),
-                    ]
-                  : null,
-            ),
-            child: Stack(
-              children: [
-                Positioned(
-                  right: -artBleed,
-                  top: view.isActive ? _activeArtTop : 2,
-                  child: Opacity(
-                    opacity: view.isUnlocked ? 1 : .9,
-                    child: _PlanetArt(definition: definition, size: artSize),
-                  ),
-                ),
-                if (view.isActive)
-                  Positioned(
-                    left: 14,
-                    top: 14,
-                    child: _StateChip(label: stateLabel, view: view),
-                  ),
-                Positioned(
-                  left: 14,
-                  top: view.isActive ? _activeNameTop : 16,
-                  child: Text(view.name, style: nameStyle),
-                ),
-                if (view.isActive)
-                  Positioned(
-                    left: 14,
-                    right: 14,
-                    bottom: 70,
-                    child: Row(
-                      children: [
-                        for (final indicator in view.siteIndicators) ...[
-                          Expanded(
-                            child: _SiteIndicator(
-                              key: Key(
-                                'star-map-site-${view.id.name}-${indicator.id.name}',
-                              ),
-                              indicator: indicator,
-                              content: widget.content,
-                            ),
-                          ),
-                          if (indicator != view.siteIndicators.last)
-                            const SizedBox(width: 8),
-                        ],
-                      ],
-                    ),
-                  )
-                else ...[
-                  Positioned(
-                    left: 14,
-                    right: 14,
-                    top: 54,
-                    bottom: view.isUnlocked ? 70 : 60,
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            for (final requirement in view.requirements)
-                              _RequirementRow(requirement: requirement),
-                            if (view.isBusy)
-                              const Padding(
-                                padding: EdgeInsets.only(top: 4),
-                                child: Text(
-                                  'Finishing previous action…',
-                                  style: TextStyle(
-                                    color: MiningTheme.warning,
-                                    fontSize: 10,
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                        if (view.isUnlocked)
-                          Row(
-                            children: [
-                              for (final indicator in view.siteIndicators) ...[
-                                Expanded(
-                                  child: _SiteIndicator(
-                                    key: Key(
-                                      'star-map-site-${view.id.name}-${indicator.id.name}',
-                                    ),
-                                    indicator: indicator,
-                                    content: widget.content,
-                                  ),
-                                ),
-                                if (indicator != view.siteIndicators.last)
-                                  const SizedBox(width: 8),
-                              ],
-                            ],
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
-                Positioned(
-                  left: 14,
-                  right: 14,
-                  bottom: 10,
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      if (view.isActive) ...[
-                        Expanded(child: _PlanetMetrics(view: view)),
-                        const SizedBox(width: 12),
-                        _PlanetAction(
-                          view: view,
-                          onUnlock: widget.onUnlock,
-                          onTravel: widget.onTravel,
-                        ),
-                      ] else if (view.isUnlocked)
-                        _PlanetAction(
-                          view: view,
-                          onUnlock: widget.onUnlock,
-                          onTravel: widget.onTravel,
-                        )
-                      else
-                        Expanded(
-                          child: _PlanetAction(
-                            view: view,
-                            onUnlock: widget.onUnlock,
-                            onTravel: widget.onTravel,
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  static String _stateLabel(StarMapPlanetView view) {
-    if (view.isActive) return 'ACTIVE';
-    if (view.isUnlocked) return 'UNLOCKED';
-    return 'LOCKED';
-  }
-
-  static Color _borderColor(StarMapPlanetView view) {
-    if (view.isActive) {
-      return const Color.fromRGBO(83, 212, 232, .5);
-    }
-    if (view.isUnlocked) return Colors.white38;
-    return Colors.white24;
-  }
-}
-
-class _PlanetArt extends StatelessWidget {
-  const _PlanetArt({required this.definition, this.size = 104});
-
-  final MiningPlanetDefinition definition;
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    return Image.asset(
-      definition.planetAsset,
-      key: Key('mining-star-map-planet-${definition.id.name}-art'),
-      width: size,
-      height: size,
-      fit: BoxFit.contain,
-      errorBuilder: (context, error, stackTrace) => SizedBox(
-        width: size,
-        height: size,
-        child: const Icon(
-          Icons.public_rounded,
-          color: Colors.white24,
-          size: 72,
-        ),
-      ),
-    );
-  }
-}
-
-class _StateChip extends StatelessWidget {
-  const _StateChip({required this.label, required this.view});
-
-  final String label;
-  final StarMapPlanetView view;
-
-  @override
-  Widget build(BuildContext context) {
-    const color = MiningTheme.highlight;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-      decoration: BoxDecoration(
-        color: color.withAlpha(35),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: color.withValues(alpha: .65)),
-      ),
+  Widget _landscapeHud(BuildContext context, StarMapView view) {
+    final padding = MediaQuery.paddingOf(context);
+    return Positioned(
+      left: padding.left,
+      right: padding.right + 12,
+      top: padding.top + 6,
       child: Row(
-        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const SizedBox(
-            width: 7,
-            height: 7,
-            child: DecoratedBox(
-              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: MiningCashChip(cash: widget.cash),
+          ),
+          const SizedBox(width: 12),
+          Padding(
+            padding: const EdgeInsets.only(top: 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _MapTitle(view: view),
+                if (view.isRelaunchUnlocked) ...[
+                  const SizedBox(height: 8),
+                  _relaunchPill(view),
+                ],
+              ],
             ),
           ),
-          const SizedBox(width: 7),
-          Text(
-            label,
-            style: const TextStyle(
-              color: color,
-              fontSize: 10,
-              fontWeight: FontWeight.w900,
-              letterSpacing: 0.5,
-            ),
+          const Spacer(),
+          MiningCargoGauge(
+            cargo: widget.cargo,
+            capacity: widget.capacity,
+            projectedValue: widget.projectedValue,
+            size: 58,
           ),
         ],
       ),
     );
   }
+
+  Widget _relaunchPill(StarMapView view) {
+    final enabled = view.canRelaunch;
+    final foreground = enabled
+        ? const Color(0xFF04121A)
+        : MiningTheme.secondaryText;
+    return KeyedSubtree(
+      key: const Key('star-map-relaunch'),
+      child: MiningActionPill(
+        buttonKey: const Key('star-map-relaunch-action'),
+        icons: [Icon(Icons.replay_rounded, size: 20, color: foreground)],
+        text: formatSaleMultiplier(view.nextSaleMultiplier),
+        semanticLabel:
+            'Relaunch the run at '
+            '${formatSaleMultiplier(view.nextSaleMultiplier)} sales',
+        enabled: enabled,
+        onTap: enabled ? widget.onRelaunch : null,
+        backgroundColor: MiningTheme.highlight,
+        foregroundColor: const Color(0xFF04121A),
+      ),
+    );
+  }
 }
 
-class _PlanetMetrics extends StatelessWidget {
-  const _PlanetMetrics({required this.view});
+class _MapTitle extends StatelessWidget {
+  const _MapTitle({required this.view});
 
-  final StarMapPlanetView view;
+  final StarMapView view;
 
   @override
-  Widget build(BuildContext context) {
-    return Row(
-      key: Key('star-map-planet-${view.id.name}-summary'),
-      children: [
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      const Text(
+        'STAR MAP',
+        key: Key('star-map-title'),
+        style: TextStyle(
+          color: Colors.white54,
+          fontSize: 12,
+          fontWeight: FontWeight.w800,
+          letterSpacing: 1.9,
+        ),
+      ),
+      if (view.relaunchCount > 0) ...[
+        const SizedBox(width: 12),
         const Icon(
-          Icons.grid_view_rounded,
-          color: MiningTheme.accent,
-          size: 15,
+          Icons.replay_rounded,
+          color: MiningTheme.highlight,
+          size: 14,
         ),
-        const SizedBox(width: 6),
+        const SizedBox(width: 3),
         Text(
-          '${view.sitesCommissioned}/${view.siteTotal}',
-          style: const TextStyle(
-            color: Colors.white70,
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
+          formatSaleMultiplier(
+            MiningContentRegistry.saleMultiplier(view.relaunchCount),
           ),
-        ),
-        const SizedBox(width: 10),
-        Container(width: 1, height: 18, color: Colors.white24),
-        const SizedBox(width: 10),
-        const Icon(Icons.speed_rounded, color: MiningTheme.accent, size: 16),
-        const SizedBox(width: 6),
-        Text(
-          '${view.rate.toStringAsFixed(1)}/s',
+          key: const Key('star-map-multiplier'),
           style: const TextStyle(
-            color: Colors.white70,
+            color: MiningTheme.highlight,
             fontSize: 12,
-            fontWeight: FontWeight.w700,
+            fontWeight: FontWeight.w800,
+            letterSpacing: .5,
           ),
         ),
       ],
-    );
-  }
+    ],
+  );
 }
 
-class _SiteIndicator extends StatelessWidget {
-  const _SiteIndicator({
-    super.key,
-    required this.indicator,
+class _StarMapCanvas extends StatelessWidget {
+  const _StarMapCanvas({
+    required this.view,
     required this.content,
+    required this.selectedBodyId,
+    required this.landscape,
+    required this.textScaler,
+    required this.width,
+    required this.availableHeight,
+    required this.onSelect,
   });
 
-  final StarMapSiteIndicatorView indicator;
+  final StarMapView view;
   final MiningContentRegistry content;
+  final MiningPlanetId selectedBodyId;
+  final bool landscape;
+  final TextScaler textScaler;
+  final double width;
+  final double availableHeight;
+  final ValueChanged<MiningPlanetId> onSelect;
 
   @override
   Widget build(BuildContext context) {
-    final site = content.site(indicator.id);
-    final color = indicator.isCommissioned
-        ? MiningTheme.warning
-        : _stateColor(indicator.state);
-    return Semantics(
-      container: true,
-      label: '${indicator.name}, ${_stateLabel(indicator.state).toLowerCase()}',
-      child: CustomPaint(
-        foregroundPainter: !indicator.isBuilt
-            ? const MiningDashedRoundedBorderPainter(
-                color: Color.fromRGBO(255, 255, 255, .24),
-                radius: 13,
-              )
-            : null,
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 62),
-          padding: const EdgeInsets.all(7),
-          decoration: BoxDecoration(
-            color: Colors.black26,
-            borderRadius: BorderRadius.circular(13),
-            border: Border.all(
-              color: !indicator.isBuilt
-                  ? Colors.transparent
-                  : color.withAlpha(120),
-            ),
-          ),
-          child: !indicator.isBuilt
-              ? Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const Icon(
-                      Icons.lock_rounded,
-                      color: Colors.white38,
-                      size: 27,
-                    ),
-                    const SizedBox(height: 5),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        const Icon(
-                          Icons.biotech_rounded,
-                          color: MiningTheme.accent,
-                          size: 13,
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          '${site.requiredSurveyingLevel}',
-                          style: const TextStyle(
-                            color: Colors.white54,
-                            fontSize: 9,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                )
-              : Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Image.asset(
-                      site.depositAsset,
-                      width: 30,
-                      height: 30,
-                      opacity: indicator.isBuilt
-                          ? null
-                          : const AlwaysStoppedAnimation(.45),
-                    ),
-                    const SizedBox(height: 6),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        for (var index = 0; index < 5; index++) ...[
-                          Container(
-                            width: 5,
-                            height: 5,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: index < (indicator.isCommissioned ? 3 : 0)
-                                  ? color
-                                  : Colors.white24,
-                            ),
-                          ),
-                          if (index != 4) const SizedBox(width: 3),
-                        ],
-                      ],
-                    ),
-                  ],
-                ),
-        ),
-      ),
-    );
-  }
-
-  static String _stateLabel(MiningSiteCardState state) {
-    switch (state) {
-      case MiningSiteCardState.locked:
-        return 'LOCKED';
-      case MiningSiteCardState.available:
-        return 'AVAILABLE';
-      case MiningSiteCardState.idle:
-        return 'IDLE';
-      case MiningSiteCardState.operational:
-        return 'ONLINE';
+    final contentHeight = math.max(_canvasMinHeight, availableHeight);
+    final scale = _textScale(textScaler);
+    final discSize = contentHeight > 330 ? 60.0 : 44.0;
+    final topInset = landscape ? 22.0 : 42.0;
+    final lineHeight = 11 * 1.2 * scale;
+    final bottomInset = discSize + 18 + 2 * lineHeight;
+    final span = math.max(0.0, contentHeight - topInset - bottomInset);
+    final insetX = math.min(50 * scale, width * .3);
+    final labelWidth = 96 * scale;
+    final usableWidth = math.max(0.0, width - 2 * insetX);
+    final centers = <MiningPlanetId, Offset>{};
+    for (final body in view.bodies) {
+      centers[body.id] = Offset(
+        insetX + body.position.dx * usableWidth,
+        topInset + body.position.dy * span + discSize / 2,
+      );
     }
-  }
-
-  static Color _stateColor(MiningSiteCardState state) {
-    switch (state) {
-      case MiningSiteCardState.locked:
-        return Colors.white54;
-      case MiningSiteCardState.available:
-        return MiningTheme.warning;
-      case MiningSiteCardState.idle:
-        return Colors.white70;
-      case MiningSiteCardState.operational:
-        return MiningTheme.accent;
-    }
-  }
-}
-
-class _RequirementRow extends StatelessWidget {
-  const _RequirementRow({required this.requirement});
-
-  final StarMapRequirementView requirement;
-
-  @override
-  Widget build(BuildContext context) {
-    final label = requirement.label;
-    final (asset, value) = label.contains(' sites ')
-        ? (MiningVisuals.cargoIcon, label.split(' ').last)
-        : label.startsWith('Surveying ')
-        ? (MiningVisuals.surveyingIcon, 'LV ${label.split(' ').last}')
-        : (MiningVisuals.cashIcon, label.split(' ').first);
-    final color = requirement.isSatisfied
-        ? MiningTheme.accent
-        : MiningTheme.gate;
-    return Padding(
-      // Keep three requirements inside a 191px locked card at 1.3 text
-      // scale: the 22px Orbitron line plus 2px total padding leaves a small
-      // gap and still clears the 48px unlock action below.
-      padding: const EdgeInsets.symmetric(vertical: 1),
-      child: Semantics(
-        label: '$label, ${requirement.isSatisfied ? 'satisfied' : 'required'}',
-        child: Row(
-          children: [
-            Image.asset(asset, width: 17, height: 17),
-            const SizedBox(width: 7),
-            Text(
-              value,
-              style: TextStyle(
-                color: color,
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
+    return SizedBox(
+      width: width,
+      height: contentHeight,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned.fill(
+            child: CustomPaint(
+              key: const Key('star-map-routes'),
+              painter: _StarMapRoutePainter(
+                routes: view.routes,
+                centers: centers,
               ),
             ),
-            const SizedBox(width: 7),
-            Icon(
-              requirement.isSatisfied ? Icons.check : Icons.close,
-              color: color,
-              size: 14,
+          ),
+          for (final body in view.bodies)
+            Positioned(
+              left: centers[body.id]!.dx - labelWidth / 2,
+              top: centers[body.id]!.dy - discSize / 2 - 21,
+              width: labelWidth,
+              child: _BodyNode(
+                body: body,
+                content: content,
+                active: view.activeBodyId == body.id,
+                selected: selectedBodyId == body.id,
+                discSize: discSize,
+                labelWidth: labelWidth,
+                onSelect: () => onSelect(body.id),
+              ),
             ),
-          ],
-        ),
+        ],
       ),
     );
   }
 }
 
-class _PlanetAction extends StatelessWidget {
-  const _PlanetAction({
-    required this.view,
-    required this.onUnlock,
-    required this.onTravel,
+class _BodyNode extends StatelessWidget {
+  const _BodyNode({
+    required this.body,
+    required this.content,
+    required this.active,
+    required this.selected,
+    required this.discSize,
+    required this.labelWidth,
+    required this.onSelect,
   });
 
-  final StarMapPlanetView view;
-  final ValueChanged<MiningPlanetId> onUnlock;
-  final ValueChanged<MiningPlanetId> onTravel;
+  final StarMapBodyView body;
+  final MiningContentRegistry content;
+  final bool active;
+  final bool selected;
+  final double discSize;
+  final double labelWidth;
+  final VoidCallback onSelect;
 
   @override
   Widget build(BuildContext context) {
-    if (view.isUnlocked) {
-      final isCurrent = view.isActive;
-      if (isCurrent) {
-        return SizedBox(
-          key: Key('mining-star-map-travel-${view.id.name}'),
-          width: 54,
-          height: 60,
-          child: MiningHex(
-            fill: MiningTheme.highlight,
-            border: MiningTheme.highlight,
-            semanticLabel: 'Current location',
-            child: const Icon(
-              Icons.my_location_rounded,
-              color: Color(0xFF04121A),
-              size: 26,
-            ),
-          ),
-        );
-      }
-      final canTravel = !view.isBusy;
-      final travel = canTravel ? () => onTravel(view.id) : null;
-      return Semantics(
-        key: Key('mining-star-map-travel-${view.id.name}'),
+    final known = body.state != PlanetBodyState.unknown;
+    final label = _semanticLabel();
+    final Widget nodeButton;
+    if (!known) {
+      nodeButton = Semantics(
+        key: Key('star-map-node-${body.id.name}'),
         container: true,
+        excludeSemantics: true,
         button: true,
-        enabled: canTravel,
-        label: 'Travel to ${view.name}',
-        onTap: travel,
-        child: Material(
-          type: MaterialType.transparency,
-          child: InkWell(
-            onTap: travel,
-            excludeFromSemantics: true,
-            child: const ExcludeSemantics(
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    'TRAVEL',
+        enabled: false,
+        label: label,
+        child: SizedBox(
+          width: math.max(44, discSize),
+          height: math.max(44, discSize),
+          child: Center(
+            child: CustomPaint(
+              painter: const MiningDashedRoundedBorderPainter(
+                color: Color(0xFF3F5270),
+                radius: 14,
+                strokeWidth: 1.5,
+              ),
+              child: Container(
+                width: 28,
+                height: 28,
+                alignment: Alignment.center,
+                decoration: const BoxDecoration(
+                  color: Color(0xFF07101D),
+                  shape: BoxShape.circle,
+                ),
+                child: const ExcludeSemantics(
+                  child: Text(
+                    '?',
                     style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 1.2,
+                      fontFamily: 'Orbitron',
+                      color: Color(0xFF5D7194),
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
-                  SizedBox(width: 8),
-                  SizedBox(
-                    width: 54,
-                    height: 60,
-                    child: MiningHex(
-                      fill: MiningTheme.highlight,
-                      border: MiningTheme.highlight,
-                      child: Icon(
-                        Icons.play_arrow,
-                        size: 28,
-                        color: Color(0xFF04121A),
-                      ),
-                    ),
-                  ),
-                ],
+                ),
               ),
             ),
           ),
         ),
       );
-    }
-    final gatesLeft = view.requirements
-        .where((requirement) => !requirement.isSatisfied)
-        .length;
-    final canUnlock = view.canUnlock && !view.isBusy;
-    return SizedBox(
-      key: Key('mining-star-map-unlock-${view.id.name}'),
-      width: double.infinity,
-      height: 48,
-      child: ElevatedButton(
-        onPressed: canUnlock ? () => onUnlock(view.id) : null,
-        style: ElevatedButton.styleFrom(
-          minimumSize: const Size(48, 48),
-          foregroundColor: MiningTheme.warning,
-          disabledForegroundColor: Colors.white38,
-          disabledBackgroundColor: const Color.fromRGBO(255, 255, 255, .05),
-          side: BorderSide(
-            color: canUnlock
-                ? MiningTheme.warning.withAlpha(160)
-                : const Color.fromRGBO(255, 255, 255, .14),
+    } else {
+      nodeButton = Semantics(
+        key: Key('star-map-node-${body.id.name}'),
+        container: true,
+        excludeSemantics: true,
+        button: true,
+        enabled: true,
+        label: label,
+        onTap: onSelect,
+        child: SizedBox(
+          width: discSize,
+          height: discSize,
+          child: Stack(
+            clipBehavior: Clip.none,
+            alignment: Alignment.center,
+            children: [
+              if (selected)
+                Positioned(
+                  left: -5,
+                  top: -5,
+                  width: discSize + 10,
+                  height: discSize + 10,
+                  child: Container(
+                    decoration: const BoxDecoration(
+                      color: Color(0x2EFFFFFF),
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ),
+              _discButton(),
+            ],
           ),
-          shape: const StadiumBorder(),
         ),
-        child: canUnlock
-            ? Text('UNLOCK FOR ${formatMiningCash(view.unlockCashCost)} CASH')
-            : Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Icon(Icons.lock_rounded, size: 16),
-                  const SizedBox(width: 9),
-                  Text('$gatesLeft GATES LEFT'),
-                ],
-              ),
+      );
+    }
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(
+          height: 21,
+          child: active
+              ? Align(
+                  alignment: Alignment.topCenter,
+                  child: Icon(
+                    Icons.location_on_rounded,
+                    key: Key('star-map-pin-${body.id.name}'),
+                    color: MiningTheme.highlight,
+                    size: 18,
+                  ),
+                )
+              : null,
+        ),
+        SizedBox(
+          width: labelWidth,
+          height: discSize,
+          child: Center(child: nodeButton),
+        ),
+        if (known) ...[
+          const SizedBox(height: 4),
+          Text(
+            _displayName,
+            key: Key('star-map-name-${body.id.name}'),
+            textAlign: TextAlign.center,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontFamily: 'Orbitron',
+              fontSize: 11,
+              height: 1.2,
+              fontWeight: FontWeight.w700,
+              color: body.state == PlanetBodyState.detected
+                  ? const Color(0xFFC6D2E2)
+                  : Colors.white,
+            ),
+          ),
+          if (body.state == PlanetBodyState.reached) ...[
+            const SizedBox(height: 4),
+            _pips(),
+          ],
+        ],
+      ],
+    );
+  }
+
+  String get _displayName {
+    final index = body.name.indexOf(' ');
+    return index < 0
+        ? body.name
+        : '${body.name.substring(0, index)}\n${body.name.substring(index + 1)}';
+  }
+
+  Widget _pips() => Row(
+    key: Key('star-map-pips-${body.id.name}'),
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      for (var index = 0; index < body.siteCount; index++) ...[
+        Container(
+          width: 6,
+          height: 6,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: index < body.commissionedCount
+                ? MiningTheme.warning
+                : const Color(0x3DFFFFFF),
+          ),
+        ),
+        if (index != body.siteCount - 1) const SizedBox(width: 4),
+      ],
+    ],
+  );
+
+  Widget _discButton() {
+    final state = body.state;
+    final ringColor = switch (state) {
+      PlanetBodyState.reached => MiningTheme.highlight,
+      PlanetBodyState.surveyed => MiningTheme.warning,
+      PlanetBodyState.detected => const Color(0xFF8FA1B8),
+      PlanetBodyState.unknown => const Color(0xFF3F5270),
+    };
+    final art = Image.asset(
+      content.planet(body.id).planetAsset,
+      key: Key('star-map-art-${body.id.name}'),
+      fit: BoxFit.contain,
+      errorBuilder: (_, _, _) => Icon(
+        Icons.public_rounded,
+        color: Colors.white24,
+        size: discSize * .5,
+      ),
+    );
+    Widget child = ClipOval(child: art);
+    if (state == PlanetBodyState.detected) {
+      child = ColorFiltered(
+        colorFilter: const ColorFilter.matrix([
+          .2126,
+          .7152,
+          .0722,
+          0,
+          0,
+          .2126,
+          .7152,
+          .0722,
+          0,
+          0,
+          .2126,
+          .7152,
+          .0722,
+          0,
+          0,
+          0,
+          0,
+          0,
+          .75,
+          0,
+        ]),
+        child: Opacity(opacity: .7, child: child),
+      );
+    }
+    final disc = Container(
+      width: discSize,
+      height: discSize,
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: const Color(0xFF07101D),
+        border: state == PlanetBodyState.detected
+            ? null
+            : Border.all(color: ringColor, width: 2),
+        boxShadow: state == PlanetBodyState.reached
+            ? [
+                BoxShadow(
+                  color: MiningTheme.highlight.withAlpha(64),
+                  blurRadius: 12,
+                ),
+              ]
+            : null,
+      ),
+      child: child,
+    );
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        onTap: onSelect,
+        customBorder: const CircleBorder(),
+        excludeFromSemantics: true,
+        child: state == PlanetBodyState.detected
+            ? CustomPaint(
+                foregroundPainter: MiningDashedRoundedBorderPainter(
+                  color: ringColor,
+                  radius: discSize / 2,
+                  strokeWidth: 2,
+                ),
+                child: disc,
+              )
+            : disc,
       ),
     );
   }
+
+  String _semanticLabel() {
+    switch (body.state) {
+      case PlanetBodyState.unknown:
+        return 'Unknown body';
+      case PlanetBodyState.detected:
+        return '${body.name}, detected';
+      case PlanetBodyState.surveyed:
+        return '${body.name}, surveyed';
+      case PlanetBodyState.reached:
+        final here = active ? ', you are here' : '';
+        return '${body.name}, reached, ${body.commissionedCount} of '
+            '${body.siteCount} sites commissioned$here';
+    }
+  }
+}
+
+class _StarMapRoutePainter extends CustomPainter {
+  const _StarMapRoutePainter({required this.routes, required this.centers});
+
+  final List<StarMapRouteView> routes;
+  final Map<MiningPlanetId, Offset> centers;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    for (final route in routes) {
+      final from = centers[route.from];
+      final to = centers[route.to];
+      if (from == null || to == null) continue;
+      switch (route.kind) {
+        case StarMapRouteKind.heldHeld:
+          canvas.drawLine(
+            from,
+            to,
+            Paint()
+              ..color = const Color(0xFF18FFFF)
+              ..strokeWidth = 2
+              ..strokeCap = StrokeCap.round,
+          );
+        case StarMapRouteKind.heldNext:
+          _dashed(
+            canvas,
+            from,
+            to,
+            Paint()
+              ..color = const Color(0xFFFFD54A)
+              ..strokeWidth = 2
+              ..strokeCap = StrokeCap.round,
+          );
+        case StarMapRouteKind.unknown:
+          _dashed(
+            canvas,
+            from,
+            to,
+            Paint()
+              ..color = const Color(0xFF3F5270)
+              ..strokeWidth = 1.5
+              ..strokeCap = StrokeCap.round,
+          );
+      }
+    }
+  }
+
+  void _dashed(Canvas canvas, Offset from, Offset to, Paint paint) {
+    final delta = to - from;
+    final length = delta.distance;
+    if (length <= 0) return;
+    final direction = delta / length;
+    var start = 0.0;
+    while (start < length) {
+      final end = math.min(start + 2, length);
+      canvas.drawLine(from + direction * start, from + direction * end, paint);
+      start += 9;
+    }
+  }
+
+  @override
+  bool shouldRepaint(_StarMapRoutePainter oldDelegate) =>
+      oldDelegate.routes != routes || oldDelegate.centers != centers;
+}
+
+class _BodySheet extends StatelessWidget {
+  const _BodySheet({
+    super.key,
+    required this.body,
+    required this.view,
+    required this.content,
+    required this.onSurvey,
+    required this.onUnlock,
+    required this.onTravel,
+  });
+
+  final StarMapBodyView body;
+  final StarMapView view;
+  final MiningContentRegistry content;
+  final ValueChanged<MiningPlanetId> onSurvey;
+  final ValueChanged<MiningPlanetId> onUnlock;
+  final ValueChanged<MiningPlanetId> onTravel;
+
+  @override
+  Widget build(BuildContext context) {
+    if (body.state == PlanetBodyState.unknown) return const SizedBox.shrink();
+    return Container(
+      decoration: BoxDecoration(
+        color: const Color(0xFF0E1828),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFF24526A), width: 1.5),
+      ),
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        mainAxisSize: MainAxisSize.max,
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [_header(), const SizedBox(height: 9), _footer()],
+      ),
+    );
+  }
+
+  Widget _header() {
+    final detected = body.state == PlanetBodyState.detected;
+    final art = Image.asset(
+      content.planet(body.id).planetAsset,
+      width: 42,
+      height: 42,
+      fit: BoxFit.contain,
+      errorBuilder: (_, _, _) =>
+          const Icon(Icons.public_rounded, color: Colors.white24, size: 36),
+    );
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 44),
+      child: Row(
+        children: [
+          if (detected)
+            ColorFiltered(
+              colorFilter: const ColorFilter.matrix([
+                .3,
+                .59,
+                .11,
+                0,
+                0,
+                .3,
+                .59,
+                .11,
+                0,
+                0,
+                .3,
+                .59,
+                .11,
+                0,
+                0,
+                0,
+                0,
+                0,
+                .75,
+                0,
+              ]),
+              child: art,
+            )
+          else
+            art,
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              body.name,
+              key: const Key('star-map-sheet-title'),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontFamily: 'Orbitron',
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                height: 1.15,
+                color: detected ? const Color(0xFFC6D2E2) : Colors.white,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          if (detected) _surveyPill() else _resourceTiles(),
+        ],
+      ),
+    );
+  }
+
+  Widget _surveyPill() {
+    final cost = body.requirements
+        .firstWhere(
+          (requirement) => requirement.kind == StarMapRequirementKind.survey,
+        )
+        .need;
+    final enabled = body.canAct;
+    final foreground = enabled
+        ? const Color(0xFF04121A)
+        : MiningTheme.secondaryText;
+    final label = enabled
+        ? 'Survey ${body.name} for ${formatMiningCash(cost)} cash'
+        : body.blockedReason ??
+              (view.isBusy
+                  ? 'Finishing previous action…'
+                  : 'Survey ${body.name} for ${formatMiningCash(cost)} cash');
+    return MiningActionPill(
+      buttonKey: Key('mining-star-map-survey-${body.id.name}'),
+      icons: [Icon(Icons.radar_rounded, size: 15, color: foreground)],
+      text: formatMiningCompact(cost),
+      semanticLabel: label,
+      enabled: enabled,
+      onTap: enabled ? () => onSurvey(body.id) : null,
+    );
+  }
+
+  Widget _resourceTiles() => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      for (var index = 0; index < body.resources.length; index++) ...[
+        _resourceTile(body.resources[index]),
+        if (index != body.resources.length - 1) const SizedBox(width: 7),
+      ],
+    ],
+  );
+
+  Widget _resourceTile(StarMapResourceView view) {
+    final silhouette =
+        MiningContentRegistry.resourceSilhouettes[view.resource]!;
+    final tile = Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Container(
+          width: 32,
+          height: 32,
+          decoration: BoxDecoration(
+            color: silhouette.color.withValues(alpha: .11),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: silhouette.color.withAlpha(150),
+              width: 1.5,
+            ),
+          ),
+          child: Center(
+            child: MiningResourceIcon(
+              resource: view.resource,
+              content: content,
+              size: 20,
+            ),
+          ),
+        ),
+        if (!view.isMined)
+          Positioned(
+            top: -8,
+            right: -7,
+            child: Icon(
+              Icons.star_rounded,
+              key: Key(
+                'star-map-resource-star-${body.id.name}-${view.resource.name}',
+              ),
+              size: 14,
+              color: MiningTheme.warning,
+            ),
+          ),
+      ],
+    );
+    return Semantics(
+      container: true,
+      excludeSemantics: true,
+      label: '${silhouette.name}${view.isMined ? '' : ', not mined yet'}',
+      child: SizedBox(
+        key: Key('star-map-resource-${body.id.name}-${view.resource.name}'),
+        width: 32,
+        height: 32,
+        child: tile,
+      ),
+    );
+  }
+
+  Widget _footer() {
+    switch (body.state) {
+      case PlanetBodyState.detected:
+        return SizedBox(
+          height: 44,
+          child: Row(
+            children: [
+              for (var index = 0; index < body.siteCount; index++) ...[
+                _unknownSiteTile(index),
+                if (index != body.siteCount - 1) const SizedBox(width: 7),
+              ],
+            ],
+          ),
+        );
+      case PlanetBodyState.surveyed:
+        return SizedBox(
+          height: 44,
+          child: Row(
+            children: [
+              Expanded(child: _requirementChips()),
+              const SizedBox(width: 8),
+              _rocketAction(),
+            ],
+          ),
+        );
+      case PlanetBodyState.reached:
+        return SizedBox(
+          height: 44,
+          child: Row(
+            children: [
+              Expanded(child: _reachedInfo()),
+              const SizedBox(width: 8),
+              view.activeBodyId == body.id ? _hereMarker() : _travelAction(),
+            ],
+          ),
+        );
+      case PlanetBodyState.unknown:
+        return const SizedBox.shrink();
+    }
+  }
+
+  Widget _unknownSiteTile(int index) => SizedBox(
+    key: Key('star-map-placeholder-${body.id.name}-$index'),
+    width: 32,
+    height: 32,
+    child: CustomPaint(
+      foregroundPainter: const MiningDashedRoundedBorderPainter(
+        color: Color(0xFF3F5270),
+        radius: 8,
+        strokeWidth: 1.5,
+      ),
+      child: const Center(
+        child: Text(
+          '?',
+          style: TextStyle(
+            fontFamily: 'Orbitron',
+            color: Color(0xFF5D7194),
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Widget _requirementChips() {
+    final requirements = body.requirements;
+    final anyShort = requirements.any((requirement) => !requirement.met);
+    final chips = <Widget>[];
+    for (var index = 0; index < requirements.length; index++) {
+      final requirement = requirements[index];
+      final chip = _requirementChip(requirement);
+      chips.add(requirement.met ? chip : Expanded(child: chip));
+      if (index != requirements.length - 1) {
+        chips.add(const SizedBox(width: 7));
+      }
+    }
+    final row = Row(children: chips);
+    if (anyShort) return row;
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerLeft,
+      child: row,
+    );
+  }
+
+  Widget _requirementChip(StarMapRequirementView requirement) {
+    final color = requirement.met ? MiningTheme.accent : MiningTheme.gate;
+    final leading = switch (requirement.kind) {
+      StarMapRequirementKind.mastery => _assetIcon(
+        MiningVisuals.cargoIcon,
+        Icons.grid_view_rounded,
+        MiningTheme.accent,
+      ),
+      StarMapRequirementKind.surveying => _assetIcon(
+        MiningVisuals.surveyingIcon,
+        Icons.radar_rounded,
+        MiningTheme.accent,
+      ),
+      StarMapRequirementKind.cash ||
+      StarMapRequirementKind.survey => _assetIcon(
+        MiningVisuals.cashIcon,
+        Icons.monetization_on_rounded,
+        MiningTheme.warning,
+      ),
+    };
+    final tooltip = switch (requirement.kind) {
+      StarMapRequirementKind.mastery || StarMapRequirementKind.surveying =>
+        '${requirement.have} / ${requirement.need}',
+      StarMapRequirementKind.cash || StarMapRequirementKind.survey =>
+        '${groupMiningThousands(requirement.have)} / '
+            '${groupMiningThousands(requirement.need)}',
+    };
+    final Widget content;
+    if (requirement.met) {
+      content = Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          leading,
+          const SizedBox(width: 7),
+          const Icon(Icons.check, color: MiningTheme.accent, size: 18),
+        ],
+      );
+    } else {
+      final fraction = requirement.need <= 0
+          ? 1.0
+          : (requirement.have / requirement.need).clamp(0.0, 1.0).toDouble();
+      content = Row(
+        children: [
+          leading,
+          const SizedBox(width: 7),
+          Expanded(
+            child: SizedBox(
+              height: 5,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: const Color(0xFF22324A),
+                  borderRadius: BorderRadius.circular(3),
+                ),
+                child: FractionallySizedBox(
+                  key: Key(
+                    'star-map-bar-${body.id.name}-'
+                    '${requirement.kind.name}',
+                  ),
+                  alignment: Alignment.centerLeft,
+                  widthFactor: fraction,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: MiningTheme.gate,
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+    return MiningTapChip(
+      key: Key('star-map-requirement-${body.id.name}-${requirement.kind.name}'),
+      tooltip: tooltip,
+      borderColor: color,
+      child: SizedBox(height: 24, child: content),
+    );
+  }
+
+  Widget _assetIcon(String asset, IconData fallback, Color color) =>
+      Image.asset(
+        asset,
+        width: 16,
+        height: 16,
+        errorBuilder: (_, _, _) => Icon(fallback, size: 16, color: color),
+      );
+
+  Widget _rocketAction() {
+    final enabled = body.canAct;
+    final cost = body.requirements
+        .where((requirement) => requirement.kind == StarMapRequirementKind.cash)
+        .map((requirement) => requirement.need)
+        .firstOrNull;
+    final label = enabled
+        ? 'Unlock ${body.name} for ${formatMiningCash(cost ?? 0)} cash'
+        : body.blockedReason ??
+              (view.isBusy
+                  ? 'Finishing previous action…'
+                  : 'Unlock ${body.name}');
+    return _SquareAction(
+      buttonKey: Key('mining-star-map-unlock-${body.id.name}'),
+      icon: Icons.rocket_launch_rounded,
+      enabled: enabled,
+      semanticLabel: label,
+      onTap: enabled ? () => onUnlock(body.id) : null,
+    );
+  }
+
+  Widget _travelAction() {
+    final enabled = body.canAct;
+    final label = enabled
+        ? 'Travel to ${body.name}'
+        : view.isBusy
+        ? 'Finishing previous action…'
+        : 'Travel to ${body.name}';
+    return _SquareAction(
+      buttonKey: Key('mining-star-map-travel-${body.id.name}'),
+      icon: Icons.play_arrow_rounded,
+      enabled: enabled,
+      semanticLabel: label,
+      onTap: enabled ? () => onTravel(body.id) : null,
+    );
+  }
+
+  Widget _hereMarker() => ExcludeSemantics(
+    child: Container(
+      key: Key('mining-star-map-here-${body.id.name}'),
+      width: 52,
+      height: 44,
+      decoration: BoxDecoration(
+        color: const Color(0xFF0F3340),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: MiningTheme.highlight),
+      ),
+      child: const Icon(
+        Icons.location_on_rounded,
+        color: MiningTheme.highlight,
+        size: 26,
+      ),
+    ),
+  );
+
+  Widget _reachedInfo() => Row(
+    children: [
+      Flexible(
+        child: _infoChip(
+          key: Key('star-map-sites-${body.id.name}'),
+          icon: Icons.grid_view_rounded,
+          text: '${body.commissionedCount}/${body.siteCount}',
+        ),
+      ),
+      const SizedBox(width: 7),
+      Flexible(
+        child: _infoChip(
+          key: Key('star-map-rate-${body.id.name}'),
+          icon: Icons.speed_rounded,
+          text: '${body.rate.toStringAsFixed(1)}/s',
+        ),
+      ),
+    ],
+  );
+
+  Widget _infoChip({
+    required Key key,
+    required IconData icon,
+    required String text,
+  }) => Container(
+    key: key,
+    constraints: const BoxConstraints(minHeight: 34),
+    padding: const EdgeInsets.symmetric(horizontal: 8),
+    decoration: BoxDecoration(
+      color: const Color(0xB8060A10),
+      borderRadius: BorderRadius.circular(10),
+      border: Border.all(color: MiningTheme.accent.withAlpha(90)),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, color: MiningTheme.accent, size: 16),
+        const SizedBox(width: 6),
+        Flexible(
+          child: Text(
+            text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontFamily: 'Orbitron',
+              color: Colors.white70,
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+class _SquareAction extends StatelessWidget {
+  const _SquareAction({
+    required this.buttonKey,
+    required this.icon,
+    required this.enabled,
+    required this.semanticLabel,
+    required this.onTap,
+  });
+
+  final Key buttonKey;
+  final IconData icon;
+  final bool enabled;
+  final String semanticLabel;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: semanticLabel,
+    child: Semantics(
+      container: true,
+      button: true,
+      enabled: enabled,
+      excludeSemantics: true,
+      label: semanticLabel,
+      onTap: onTap,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          key: buttonKey,
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(12),
+          child: Container(
+            width: 52,
+            height: 44,
+            decoration: BoxDecoration(
+              color: enabled ? MiningTheme.warning : const Color(0xFF13212F),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: enabled ? MiningTheme.warning : const Color(0xFF27405A),
+              ),
+            ),
+            child: Icon(
+              icon,
+              size: 26,
+              color: enabled
+                  ? const Color(0xFF04121A)
+                  : const Color(0xFF6F8098),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 }

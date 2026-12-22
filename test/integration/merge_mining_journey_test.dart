@@ -14,6 +14,7 @@ import 'package:horologium/mining/mining_progression_views.dart';
 import 'package:horologium/mining/mining_save_repository.dart';
 import 'package:horologium/mining/mining_state.dart';
 import 'package:horologium/mining/next_goal_view.dart';
+import 'package:horologium/mining/star_map_view.dart';
 import 'package:horologium/mining/site_deck_view.dart';
 import 'package:horologium/mining/site_mining_layout.dart';
 import 'package:shared_preferences/shared_preferences.dart';

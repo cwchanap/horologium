@@ -33,6 +33,7 @@ import 'package:horologium/mining/presentation/site_deck_screen.dart';
 import 'package:horologium/mining/presentation/star_map_screen.dart';
 import 'package:horologium/mining/presentation/stockpile_sheet.dart';
 import 'package:horologium/mining/presentation/technology_sheet.dart';
+import 'package:horologium/mining/star_map_view.dart';
 import 'package:horologium/mining/site_deck_view.dart';
 
 class MiningShell extends StatefulWidget {
@@ -654,6 +655,14 @@ class _MiningShellState extends State<MiningShell>
     );
   }
 
+  void _surveyPlanet(MiningPlanetId id) {
+    _runSheetAction(
+      () => _controller.surveyPlanet(id),
+      successMessage: '${_content.planet(id).name} surveyed.',
+      sound: GameSound.upgrade,
+    );
+  }
+
   void _unlockPlanet(MiningPlanetId id) {
     _runSheetAction(
       () => _controller.unlockPlanet(id),
@@ -686,7 +695,7 @@ class _MiningShellState extends State<MiningShell>
         : MiningPlanetId.values[planetId.index + 1];
     final successorView = successorId == null
         ? null
-        : mapView.planet(successorId);
+        : mapView.body(successorId);
     return _showMasteryCardBuilder(
       (context) => PlanetMasteredCard(
         masteredPlanet: planet,
@@ -1754,6 +1763,15 @@ class _MiningShellState extends State<MiningShell>
             8,
       );
     }
+    // The landscape Star map docks its sheet on the right: keep the panel
+    // left of the slot as well as above the navigation.
+    if (!portrait &&
+        _selectedDestination == MiningNavigationDestination.starMap) {
+      usableRight = math.min(
+        usableRight,
+        starMapSheetRect(media.size, media.padding, media.textScaler).left - 8,
+      );
+    }
     var stepRightOfSell = false;
     final baseTop = pad.top + (portrait ? 160.0 : 144.0) + idleShift;
     // Mine Site's top row is the map's first band heading, with Back beside it
@@ -2155,10 +2173,16 @@ class _MiningShellState extends State<MiningShell>
   /// landscape Mine Site placement already bounds the panel itself.
   double? _bottomChromeTop(MediaQueryData media, bool portrait) {
     if (_selectedDestination == MiningNavigationDestination.starMap) {
-      return starMapResultPanelBottomTop(
-        media.size.height,
-        media.padding.bottom,
-      );
+      if (portrait) {
+        return starMapSheetRect(
+          media.size,
+          media.padding,
+          media.textScaler,
+        ).top;
+      }
+      return media.size.height -
+          media.padding.bottom -
+          MiningNavigationBar.height;
     }
     if (_openSiteId == null) {
       return siteDeckResultPanelBottomTop(
@@ -2233,6 +2257,7 @@ class _MiningShellState extends State<MiningShell>
             isBusy: _controller.isBusy,
           ),
           content: _content,
+          onSurvey: _surveyPlanet,
           onUnlock: _unlockPlanet,
           onTravel: _travelToPlanet,
           onRelaunch: _openRelaunchSheet,

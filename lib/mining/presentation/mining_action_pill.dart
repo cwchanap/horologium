@@ -1,0 +1,137 @@
+import 'package:flutter/material.dart';
+import 'package:horologium/mining/presentation/mining_theme.dart';
+
+/// Compact action pill shared by the Site Deck step rows and the Star map.
+class MiningActionPill extends StatelessWidget {
+  const MiningActionPill({
+    super.key,
+    required this.icons,
+    required this.text,
+    required this.semanticLabel,
+    required this.enabled,
+    this.onTap,
+    this.buttonKey,
+    this.backgroundColor = MiningTheme.warning,
+    this.foregroundColor = const Color(0xFF04121A),
+    this.disabledForegroundColor = MiningTheme.secondaryText,
+  });
+
+  final List<Widget> icons;
+  final String text;
+  final String semanticLabel;
+  final bool enabled;
+  final VoidCallback? onTap;
+  final Key? buttonKey;
+  final Color backgroundColor;
+  final Color foregroundColor;
+  final Color disabledForegroundColor;
+
+  static const double _pillPadding = 8;
+  static const double _iconTextGap = 4;
+  static const double _borderWidth = 1;
+
+  @override
+  Widget build(BuildContext context) {
+    final foreground = enabled ? foregroundColor : disabledForegroundColor;
+    final textStyle = TextStyle(
+      fontFamily: 'Orbitron',
+      fontSize: 13,
+      fontWeight: FontWeight.w900,
+      color: foreground,
+    );
+    return Tooltip(
+      message: semanticLabel,
+      child: Semantics(
+        container: true,
+        excludeSemantics: true,
+        button: true,
+        enabled: enabled,
+        onTap: onTap,
+        label: semanticLabel,
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            key: buttonKey,
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(22),
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 44),
+              padding: const EdgeInsets.symmetric(horizontal: _pillPadding),
+              decoration: BoxDecoration(
+                color: enabled
+                    ? backgroundColor
+                    : backgroundColor.withAlpha(48),
+                borderRadius: BorderRadius.circular(22),
+                border: Border.all(
+                  color: backgroundColor.withAlpha(200),
+                  width: _borderWidth,
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ...icons,
+                  const SizedBox(width: _iconTextGap),
+                  Flexible(
+                    child: Text(
+                      text,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: textStyle,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Non-action chip with a tap-triggered tooltip bubble, shared by the Site
+/// Deck chips and the Star map requirement chips.
+class MiningTapChip extends StatelessWidget {
+  const MiningTapChip({
+    super.key,
+    required this.child,
+    required this.tooltip,
+    required this.borderColor,
+  });
+
+  final Widget child;
+  final String tooltip;
+  final Color borderColor;
+
+  static const double _horizontalPadding = 5;
+  static const double _borderWidth = 1;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      container: true,
+      excludeSemantics: true,
+      label: tooltip,
+      child: Tooltip(
+        triggerMode: TooltipTriggerMode.tap,
+        message: tooltip,
+        child: Container(
+          padding: const EdgeInsets.symmetric(
+            horizontal: _horizontalPadding,
+            vertical: 5,
+          ),
+          decoration: BoxDecoration(
+            color: const Color(0xB8060A10),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: borderColor.withAlpha(90),
+              width: _borderWidth,
+            ),
+          ),
+          child: child,
+        ),
+      ),
+    );
+  }
+}
