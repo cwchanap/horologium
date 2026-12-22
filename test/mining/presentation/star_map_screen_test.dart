@@ -1,17 +1,13 @@
-import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:horologium/mining/mining_content.dart';
-import 'package:horologium/mining/mining_progression_views.dart';
 import 'package:horologium/mining/mining_state.dart';
-import 'package:horologium/mining/presentation/mining_hex.dart';
 import 'package:horologium/mining/presentation/mining_navigation.dart';
-import 'package:horologium/mining/presentation/mining_theme.dart';
 import 'package:horologium/mining/presentation/star_map_screen.dart';
+import 'package:horologium/mining/star_map_view.dart';
 
 import '../../support/test_fonts.dart';
 
@@ -21,63 +17,95 @@ final _start = DateTime.utc(2026, 8, 27, 12);
 SiteProgress _progress({
   MiningSiteStage stage = MiningSiteStage.prospect,
   bool commissioned = false,
-  double storedAmount = 0,
-  List<MiningRigPlacement> rigs = const [],
 }) => SiteProgress(
   stage: stage,
   commissioned: commissioned,
-  storedAmount: storedAmount,
-  rigPlacements: rigs,
+  storedAmount: 0,
+  rigPlacements: const [],
 );
 
 MiningSave _stateWith({
   int? cash,
   TechnologyLevels? technology,
   Set<MiningPlanetId>? unlockedPlanets,
+  Set<MiningPlanetId>? surveyedPlanets,
   MiningPlanetId? activePlanet,
   Map<MiningSiteId, SiteProgress>? sites,
+  int relaunchCount = 0,
 }) {
-  final initial = MiningSave.initial(nowUtc: _start);
-  return initial.copyWith(
+  var base = MiningSave.initial(nowUtc: _start, relaunchCount: relaunchCount);
+  if (unlockedPlanets != null) {
+    base = base.copyWith(unlockedPlanetIds: unlockedPlanets);
+  }
+  return base.copyWith(
     cash: cash,
     technology: technology,
-    unlockedPlanetIds: unlockedPlanets,
+    surveyedPlanetIds: surveyedPlanets,
     activePlanetId: activePlanet,
-    sites: sites == null ? null : {...initial.sites, ...sites},
+    sites: sites == null ? null : {...base.sites, ...sites},
   );
 }
 
-/// Every authored site commissioned, so the final planet is mastered and
-/// the Relaunch card is unlocked.
-MiningSave _masteredSave() => _stateWith(
-  unlockedPlanets: {...MiningPlanetId.values},
-  activePlanet: MiningPlanetId.values.last,
-  sites: {
-    for (final planet in MiningPlanetId.values)
-      for (final site in _content.planet(planet).sites)
-        site.id: _progress(stage: MiningSiteStage.built, commissioned: true),
-  },
+Map<MiningSiteId, SiteProgress> _commissioned(
+  MiningPlanetId planetId, {
+  int? only,
+}) {
+  final sites = _content.planet(planetId).sites;
+  final count = only ?? sites.length;
+  return {
+    for (var index = 0; index < count; index++)
+      sites[index].id: _progress(
+        stage: MiningSiteStage.built,
+        commissioned: true,
+      ),
+  };
+}
+
+MiningSave _allMastered({
+  MiningPlanetId active = MiningPlanetId.ioFrontier,
+  int cash = 214600000,
+  int relaunchCount = 0,
+}) => _stateWith(
+  cash: cash,
+  technology: const TechnologyLevels(surveying: 5),
+  unlockedPlanets: MiningPlanetId.values.toSet(),
+  activePlanet: active,
+  sites: {for (final planet in MiningPlanetId.values) ..._commissioned(planet)},
+  relaunchCount: relaunchCount,
 );
 
-/// The shell's Material body style above the map: Orbitron metrics, matching
-/// production rather than the square test fallback font.
-const _productionBodyTextStyle = TextStyle(
-  fontFamily: 'Orbitron',
-  fontSize: 14,
-  letterSpacing: .25,
+MiningSave _lunarHeldMarsSurveyed({
+  int cash = 8200000,
+  int lunarCommissioned = 2,
+  TechnologyLevels technology = const TechnologyLevels(surveying: 5),
+  MiningPlanetId active = MiningPlanetId.lunarFrontier,
+}) => _stateWith(
+  cash: cash,
+  technology: technology,
+  unlockedPlanets: const {
+    MiningPlanetId.homeworld,
+    MiningPlanetId.lunarFrontier,
+  },
+  surveyedPlanets: const {MiningPlanetId.marsFrontier},
+  activePlanet: active,
+  sites: {
+    ..._commissioned(MiningPlanetId.homeworld),
+    ..._commissioned(MiningPlanetId.lunarFrontier, only: lunarCommissioned),
+  },
 );
 
 Future<void> _pumpMap(
   WidgetTester tester, {
   required StarMapView view,
+  ValueChanged<MiningPlanetId>? onSurvey,
   ValueChanged<MiningPlanetId>? onUnlock,
   ValueChanged<MiningPlanetId>? onTravel,
   VoidCallback? onRelaunch,
   ValueChanged<MiningNavigationDestination>? onDestinationSelected,
-  Size viewport = const Size(360, 640),
+  Size viewport = const Size(390, 844),
   EdgeInsets padding = EdgeInsets.zero,
-  TextStyle? bodyTextStyle,
-  bool materialShell = false,
+  double textScale = 1.0,
+  bool? disableAnimations,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = viewport;
@@ -85,1436 +113,734 @@ Future<void> _pumpMap(
     tester.view.resetPhysicalSize();
     tester.view.resetDevicePixelRatio();
   });
-  final screen = StarMapScreen(
+  Widget screen = StarMapScreen(
     view: view,
     content: _content,
+    onSurvey: onSurvey ?? (_) {},
     onUnlock: onUnlock ?? (_) {},
     onTravel: onTravel ?? (_) {},
     onRelaunch: onRelaunch ?? () {},
     onDestinationSelected: onDestinationSelected ?? (_) {},
   );
-  final Widget home;
-  if (materialShell) {
-    home = Scaffold(body: screen);
-  } else if (bodyTextStyle != null) {
-    home = DefaultTextStyle(style: bodyTextStyle, child: screen);
-  } else {
-    home = screen;
-  }
   await tester.pumpWidget(
-    MediaQuery(
-      data: MediaQueryData(
-        textScaler: const TextScaler.linear(1.3),
-        padding: padding,
-      ),
-      child: MaterialApp(
-        theme: ThemeData(brightness: Brightness.dark, fontFamily: 'Orbitron'),
-        // The shell's Material supplies the production body text style.
-        home: home,
+    MaterialApp(
+      key: const Key('star-map-test-app'),
+      theme: ThemeData(brightness: Brightness.dark, fontFamily: 'Orbitron'),
+      home: MediaQuery(
+        data: MediaQueryData(
+          size: viewport,
+          padding: padding,
+          textScaler: TextScaler.linear(textScale),
+          disableAnimations: disableAnimations ?? false,
+        ),
+        child: screen,
       ),
     ),
   );
   await tester.pump();
+  await tester.pump(const Duration(milliseconds: 100));
 }
 
-/// The displayed name paragraph must render in full and end before the
-/// planet artwork begins, and the card must keep its authored height.
-Future<void> _expectNameClearOfArt(
-  WidgetTester tester,
-  MiningPlanetId planet, {
-  bool? isActive,
-}) async {
-  final card = find.byKey(Key('mining-star-map-planet-${planet.name}'));
-  await tester.ensureVisible(card);
-  await tester.pump();
+String _screenSnapshot(WidgetTester tester) {
+  final items = <String>[];
+  for (final element in tester.allElements) {
+    final widget = element.widget;
+    final key = widget.key;
+    if (key is ValueKey<String>) {
+      final render = element.renderObject;
+      if (render is RenderBox && render.hasSize) {
+        final origin = render.localToGlobal(Offset.zero);
+        items.add(
+          '$key ${widget.runtimeType} '
+          '${origin.dx.toStringAsFixed(3)},${origin.dy.toStringAsFixed(3)} '
+          '${render.size.width.toStringAsFixed(3)}x'
+          '${render.size.height.toStringAsFixed(3)}',
+        );
+      } else {
+        items.add('$key ${widget.runtimeType}');
+      }
+    } else if (widget is Text) {
+      items.add('Text:${widget.data}:${widget.style?.color}');
+    } else if (widget is Icon) {
+      items.add('Icon:${widget.icon?.codePoint}:${widget.color}');
+    }
+  }
+  final semantics = tester.ensureSemantics();
+  items.add(tester.getSemantics(find.byType(StarMapScreen)).toStringDeep());
+  semantics.dispose();
+  return items.join('\n');
+}
 
-  final name = find.descendant(
-    of: card,
-    matching: find.text(_content.planet(planet).name),
-  );
-  expect(name, findsOneWidget);
-  final paragraph = tester.renderObject<RenderParagraph>(name);
-  final art = tester.getRect(
-    find.byKey(Key('mining-star-map-planet-${planet.name}-art')),
-  );
-  final nameRect = tester.getRect(name);
-  expect(
-    nameRect.overlaps(art),
-    isFalse,
-    reason: '${_content.planet(planet).name} paints over its planet art',
-  );
-  expect(
-    paragraph.size.width,
-    greaterThanOrEqualTo(paragraph.getMaxIntrinsicWidth(double.infinity) - .5),
-    reason: '${_content.planet(planet).name} must not wrap or clip',
-  );
-  final cardRect = tester.getRect(card);
-  expect(cardRect.contains(nameRect.topLeft), isTrue);
-  expect(cardRect.contains(nameRect.bottomRight - const Offset(1, 1)), isTrue);
-  expect(
-    tester.getSize(card).height,
-    (isActive ?? planet == MiningPlanetId.homeworld) ? 264 : 290,
-  );
+Rect _rect(WidgetTester tester, String key) =>
+    tester.getRect(find.byKey(Key(key)));
+
+String _nodeKey(MiningPlanetId id) => 'star-map-node-${id.name}';
+String _nameKey(MiningPlanetId id) => 'star-map-name-${id.name}';
+String _pipsKey(MiningPlanetId id) => 'star-map-pips-${id.name}';
+
+void _expectNoOverlap(Rect first, Rect second, String reason) {
+  expect(first.overlaps(second), isFalse, reason: '$reason: $first vs $second');
 }
 
 void main() {
   setUpAll(loadProductionTestFonts);
   tearDownAll(restoreProductionFontsInWebTests);
 
-  testWidgets('matches the authored 402x874 Star map composition', (
-    tester,
-  ) async {
-    final view = StarMapView.from(
-      state: MiningSave.initial(nowUtc: _start),
-      content: _content,
-    );
-    await _pumpMap(
-      tester,
-      view: view,
-      viewport: const Size(402, 874),
-      materialShell: true,
-    );
-
-    expect(
-      tester.getRect(find.byKey(const Key('mining-star-map-planet-homeworld'))),
-      const Rect.fromLTWH(14, 146, 374, 264),
-    );
-    expect(
-      tester.getRect(
-        find.byKey(const Key('mining-star-map-planet-homeworld-art')),
-      ),
-      const Rect.fromLTWH(242, 104, 172, 172),
-    );
-  });
-
-  testWidgets('fresh map includes the prototype Mars teaser', (tester) async {
-    final view = StarMapView.from(
-      state: MiningSave.initial(nowUtc: _start),
-      content: _content,
-    );
-    await _pumpMap(tester, view: view, viewport: const Size(402, 874));
-
-    expect(find.byKey(const Key('star-map-screen')), findsOneWidget);
-    expect(find.byKey(const Key('star-map-scroll')), findsOneWidget);
-    expect(
-      find.byKey(const Key('mining-star-map-planet-homeworld')),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const Key('mining-star-map-planet-lunarFrontier')),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const Key('mining-star-map-planet-marsFrontier')),
-      findsNothing,
-    );
-    expect(
-      find.byKey(const Key('mining-star-map-teaser-marsFrontier')),
-      findsOneWidget,
-    );
-    expect(find.text('Mars Frontier'), findsOneWidget);
-    expect(
-      find.byKey(const Key('star-map-site-lunarFrontier-frostShelf')),
-      findsNothing,
-    );
-    expect(
-      tester
-          .getRect(find.byKey(const Key('mining-star-map-teaser-marsFrontier')))
-          .bottom,
-      lessThan(775),
-    );
-    expect(
-      tester.getRect(
-        find.byKey(const Key('mining-star-map-teaser-marsFrontier')),
-      ),
-      const Rect.fromLTWH(14, 623, 374, 104),
-    );
-    expect(
-      find.byKey(const Key('star-map-site-homeworld-landingBasin')),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const Key('star-map-site-homeworld-carbonRidge')),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const Key('star-map-site-homeworld-graniteCrater')),
-      findsOneWidget,
-    );
-    expect(
-      tester
-          .widget<Image>(
-            find.byKey(const Key('mining-star-map-planet-homeworld-art')),
-          )
-          .image,
-      isA<AssetImage>(),
-    );
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('keeps each planet globe inside its compact card', (
-    tester,
-  ) async {
-    final view = StarMapView.from(
-      state: MiningSave.initial(nowUtc: _start),
-      content: _content,
-    );
-    await _pumpMap(tester, view: view, viewport: const Size(430, 932));
-
-    expect(find.byKey(const Key('star-map-route')), findsNothing);
-    final homeworldArt = tester.widget<Image>(
-      find.byKey(const Key('mining-star-map-planet-homeworld-art')),
-    );
-    expect(homeworldArt.fit, BoxFit.contain);
-    expect(homeworldArt.opacity?.value, anyOf(isNull, equals(1)));
-    expect(
-      tester
-          .getSize(
-            find.byKey(const Key('mining-star-map-planet-homeworld-art')),
-          )
-          .shortestSide,
-      greaterThanOrEqualTo(96),
-    );
-    final card = tester.getRect(
-      find.byKey(const Key('mining-star-map-planet-homeworld')),
-    );
-    final art = tester.getRect(
-      find.byKey(const Key('mining-star-map-planet-homeworld-art')),
-    );
-    expect(card.contains(art.center), isTrue);
-    expect(card.height, lessThanOrEqualTo(270));
-    expect(
-      find.byKey(const Key('star-map-planet-homeworld-summary')),
-      findsOneWidget,
-    );
-    expect(
-      tester.widget(find.byKey(const Key('star-map-planet-homeworld-summary'))),
-      isA<Row>(),
-    );
-    expect(
-      find.descendant(
-        of: find.byKey(const Key('star-map-planet-homeworld-summary')),
-        matching: find.text('0/3'),
-      ),
-      findsOneWidget,
-    );
-    expect(find.text('0.0/s'), findsOneWidget);
-  });
-
-  testWidgets('Lunar unlock shows exact Mars Frontier requirements and state', (
-    tester,
-  ) async {
-    final view = StarMapView.from(
-      state: _stateWith(
-        unlockedPlanets: {
-          MiningPlanetId.homeworld,
-          MiningPlanetId.lunarFrontier,
-        },
-      ),
-      content: _content,
-      isBusy: true,
-    );
-    await _pumpMap(tester, view: view);
-
-    final mars = find.byKey(const Key('mining-star-map-planet-marsFrontier'));
-    expect(mars, findsOneWidget);
-    expect(
-      find.descendant(of: mars, matching: find.text('Mars Frontier')),
-      findsOneWidget,
-    );
-    expect(
-      find.bySemanticsLabel(RegExp(r'Mars Frontier.*locked')),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(of: mars, matching: find.text('Homeworld sites 0/3')),
-      findsNothing,
-    );
-    expect(
-      find.descendant(of: mars, matching: find.text('0/3')),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(of: mars, matching: find.text('LV 5')),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(of: mars, matching: find.text('9.50M')),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(
-        of: mars,
-        matching: find.text('Finishing previous action…'),
-      ),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const Key('star-map-site-marsFrontier-ochreBasin')),
-      findsNothing,
-    );
-    expect(
-      find.byKey(const Key('star-map-site-marsFrontier-silicaDunes')),
-      findsNothing,
-    );
-    expect(
-      find.byKey(const Key('star-map-site-marsFrontier-cobaltChasm')),
-      findsNothing,
-    );
-  });
-
-  testWidgets('an unlocked paid planet keeps its cash requirement ticked', (
-    tester,
-  ) async {
-    final view = StarMapView.from(
-      state: _stateWith(
-        cash: 0,
-        technology: const TechnologyLevels(surveying: 5),
-        unlockedPlanets: {
-          MiningPlanetId.homeworld,
-          MiningPlanetId.lunarFrontier,
-          MiningPlanetId.marsFrontier,
-        },
-        sites: {
-          for (final site in _content.planet(MiningPlanetId.homeworld).sites)
-            site.id: _progress(
-              stage: MiningSiteStage.built,
-              commissioned: true,
-            ),
-          for (final site
-              in _content.planet(MiningPlanetId.lunarFrontier).sites)
-            site.id: _progress(
-              stage: MiningSiteStage.built,
-              commissioned: true,
-            ),
-        },
-      ),
-      content: _content,
-    );
-    await _pumpMap(tester, view: view);
-
-    final mars = find.byKey(const Key('mining-star-map-planet-marsFrontier'));
-    await tester.ensureVisible(mars);
-    await tester.pump();
-    expect(
-      find.descendant(
-        of: mars,
-        matching: find.bySemanticsLabel(RegExp(r'^9\.50M cash, satisfied')),
-      ),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(
-        of: mars,
-        matching: find.bySemanticsLabel(
-          RegExp(r'^Lunar Frontier sites 3/3, satisfied'),
-        ),
-      ),
-      findsOneWidget,
-    );
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets(
-    'locked card keeps requirements and busy notice above its action',
-    (tester) async {
-      // Three requirements and a busy notice must fit above the action.
-      final view = StarMapView.from(
-        state: _stateWith(
-          unlockedPlanets: {
-            MiningPlanetId.homeworld,
-            MiningPlanetId.lunarFrontier,
-          },
-        ),
-        content: _content,
-        isBusy: true,
-      );
-      await _pumpMap(tester, view: view);
-
-      final mars = find.byKey(const Key('mining-star-map-planet-marsFrontier'));
-      final requirementBottom = [
-        tester
-            .getRect(find.descendant(of: mars, matching: find.text('0/3')))
-            .bottom,
-        tester
-            .getRect(find.descendant(of: mars, matching: find.text('LV 5')))
-            .bottom,
-        tester
-            .getRect(find.descendant(of: mars, matching: find.text('9.50M')))
-            .bottom,
-        tester
-            .getRect(
-              find.descendant(
-                of: mars,
-                matching: find.text('Finishing previous action…'),
-              ),
-            )
-            .bottom,
-      ].reduce(math.max);
-      final actionTop = tester
-          .getRect(find.byKey(const Key('mining-star-map-unlock-marsFrontier')))
-          .top;
-      expect(requirementBottom, lessThanOrEqualTo(actionTop));
-      expect(tester.takeException(), isNull);
-    },
-  );
-
-  testWidgets('map forwards direct travel and unlock actions', (tester) async {
-    final initial = MiningSave.initial(nowUtc: _start);
-    final sites = <MiningSiteId, SiteProgress>{...initial.sites};
-    for (final planet in [
-      MiningPlanetId.homeworld,
-      MiningPlanetId.lunarFrontier,
-    ]) {
-      for (final site in _content.planet(planet).sites) {
-        sites[site.id] = _progress(
-          stage: MiningSiteStage.built,
-          commissioned: true,
-        );
-      }
-    }
-    final view = StarMapView.from(
-      state: _stateWith(
-        cash: 16_000_000,
-        technology: const TechnologyLevels(surveying: 5),
-        unlockedPlanets: {
-          MiningPlanetId.homeworld,
-          MiningPlanetId.lunarFrontier,
-        },
-        sites: sites,
-      ),
-      content: _content,
-    );
-    final unlocked = <MiningPlanetId>[];
-    final traveled = <MiningPlanetId>[];
-    await _pumpMap(
-      tester,
-      view: view,
-      onUnlock: unlocked.add,
-      onTravel: traveled.add,
-    );
-
-    final marsUnlock = find.byKey(
-      const Key('mining-star-map-unlock-marsFrontier'),
-    );
-    expect(marsUnlock, findsOneWidget);
-    expect(tester.getSize(marsUnlock).height, greaterThanOrEqualTo(48));
-    await tester.ensureVisible(marsUnlock);
-    await tester.tap(marsUnlock);
-    final lunarTravel = find.byKey(
-      const Key('mining-star-map-travel-lunarFrontier'),
-    );
-    await tester.ensureVisible(lunarTravel);
-    await tester.tap(lunarTravel);
-
-    expect(unlocked, [MiningPlanetId.marsFrontier]);
-    expect(traveled, [MiningPlanetId.lunarFrontier]);
-  });
-
-  for (final viewport in const [Size(360, 640), Size(390, 844)]) {
-    testWidgets(
-      'unlocked non-current planets pair a TRAVEL label beside a play-arrow '
-      'hex at ${viewport.width.toInt()}x${viewport.height.toInt()}',
-      (tester) async {
-        final view = StarMapView.from(
-          state: _stateWith(
-            unlockedPlanets: {
-              MiningPlanetId.homeworld,
-              MiningPlanetId.lunarFrontier,
-            },
-          ),
-          content: _content,
-        );
-        await _pumpMap(tester, view: view, viewport: viewport);
-
-        final homeworldCard = tester.getRect(
-          find.byKey(const Key('mining-star-map-planet-homeworld')),
-        );
-        final lunarCard = tester.getRect(
-          find.byKey(const Key('mining-star-map-planet-lunarFrontier')),
-        );
-        final activeTravel = find.byKey(
-          const Key('mining-star-map-travel-homeworld'),
-        );
-        final lunarTravel = find.byKey(
-          const Key('mining-star-map-travel-lunarFrontier'),
-        );
-        await tester.ensureVisible(lunarTravel);
-        await tester.pump();
-
-        // The unlocked non-current action pairs a readable label with the
-        // cyan play-arrow hex instead of putting the label inside it.
-        final label = find.descendant(
-          of: lunarTravel,
-          matching: find.text('TRAVEL'),
-        );
-        final hex = find.descendant(
-          of: lunarTravel,
-          matching: find.byType(MiningHex),
-        );
-        expect(label, findsOneWidget);
-        expect(hex, findsOneWidget);
-        final labelRect = tester.getRect(label);
-        final hexRect = tester.getRect(hex);
-        expect(labelRect.right, lessThanOrEqualTo(hexRect.left));
-        expect(hexRect.contains(labelRect.center), isFalse);
-        expect(
-          find.descendant(of: hex, matching: find.byIcon(Icons.play_arrow)),
-          findsOneWidget,
-        );
-        expect(tester.widget<MiningHex>(hex).fill, MiningTheme.highlight);
-        expect(tester.getSize(lunarTravel).width, greaterThanOrEqualTo(48));
-        expect(tester.getSize(lunarTravel).height, greaterThanOrEqualTo(48));
-        expect(
-          tester.getSize(lunarTravel).width,
-          greaterThan(tester.getSize(activeTravel).width),
-        );
-        expect(
-          tester.getRect(lunarTravel).right,
-          greaterThan(lunarCard.right - 20),
-        );
-
-        // The current planet keeps its unchanged disabled hex and no label.
-        expect(
-          find.descendant(of: activeTravel, matching: find.text('TRAVEL')),
-          findsNothing,
-        );
-        expect(
-          tester
-              .widget<MiningHex>(
-                find.descendant(
-                  of: activeTravel,
-                  matching: find.byType(MiningHex),
-                ),
-              )
-              .onTap,
-          isNull,
-        );
-        expect(tester.getSize(activeTravel).width, 54);
-        expect(
-          tester.getRect(activeTravel).right,
-          greaterThan(homeworldCard.right - 20),
-        );
-
-        // Locked planets keep their full-width unlock affordance.
-        final marsUnlock = find.byKey(
-          const Key('mining-star-map-unlock-marsFrontier'),
-        );
-        await tester.ensureVisible(marsUnlock);
-        await tester.pump();
-        expect(
-          tester.getSize(marsUnlock).width,
-          greaterThan(lunarCard.width - 40),
-        );
-        expect(tester.getSize(marsUnlock).height, greaterThanOrEqualTo(48));
-        expect(
-          find.descendant(of: marsUnlock, matching: find.text('TRAVEL')),
-          findsNothing,
-        );
-        expect(tester.takeException(), isNull);
-      },
-    );
-  }
-
-  testWidgets('travel controls route their planet and stay inert on current or '
-      'busy cards', (tester) async {
-    final view = StarMapView.from(
-      state: _stateWith(
-        unlockedPlanets: {
-          MiningPlanetId.homeworld,
-          MiningPlanetId.lunarFrontier,
-          MiningPlanetId.marsFrontier,
-        },
-      ),
-      content: _content,
-    );
-    final traveled = <MiningPlanetId>[];
-    await _pumpMap(
-      tester,
-      view: view,
-      viewport: const Size(390, 844),
-      onTravel: traveled.add,
-    );
-    final semantics = tester.ensureSemantics();
-
-    final lunarTravel = find.byKey(
-      const Key('mining-star-map-travel-lunarFrontier'),
-    );
-    await tester.ensureVisible(lunarTravel);
-    await tester.pump();
-
-    // The label and hex report through one enabled semantic button whose whole
-    // row is the tap target; no inner label or hex node is announced.
-    final lunarData = tester.getSemantics(lunarTravel).getSemanticsData();
-    expect(lunarData.label, 'Travel to Lunar Frontier');
-    expect(lunarData.flagsCollection.isButton, isTrue);
-    expect(lunarData.flagsCollection.isEnabled, ui.Tristate.isTrue);
-    expect(lunarData.hasAction(SemanticsAction.tap), isTrue);
-    expect(lunarData.rect.width, greaterThanOrEqualTo(48));
-    expect(lunarData.rect.height, greaterThanOrEqualTo(48));
-    expect(find.bySemanticsLabel('Travel here'), findsNothing);
-    expect(find.bySemanticsLabel('TRAVEL'), findsNothing);
-
-    await tester.tap(
-      find.descendant(of: lunarTravel, matching: find.text('TRAVEL')),
-    );
-    await tester.pump();
-    expect(traveled, [MiningPlanetId.lunarFrontier]);
-    await tester.tap(
-      find.descendant(of: lunarTravel, matching: find.byType(MiningHex)),
-    );
-    await tester.pump();
-    expect(traveled, [
-      MiningPlanetId.lunarFrontier,
-      MiningPlanetId.lunarFrontier,
-    ]);
-    tester.semantics.performAction(
-      find.semantics.byLabel('Travel to Lunar Frontier'),
-      SemanticsAction.tap,
-    );
-    await tester.pump();
-    expect(traveled, [
-      MiningPlanetId.lunarFrontier,
-      MiningPlanetId.lunarFrontier,
-      MiningPlanetId.lunarFrontier,
-    ]);
-
-    // The current planet keeps its disabled hex and never travels.
-    final activeTravel = find.byKey(
-      const Key('mining-star-map-travel-homeworld'),
-    );
-    await tester.ensureVisible(activeTravel);
-    await tester.pump();
-    expect(
-      find.descendant(of: activeTravel, matching: find.text('TRAVEL')),
-      findsNothing,
-    );
-    expect(
-      tester
-          .widget<MiningHex>(
-            find.descendant(of: activeTravel, matching: find.byType(MiningHex)),
-          )
-          .semanticLabel,
-      'Current location',
-    );
-    await tester.tap(activeTravel);
-    await tester.pump();
-    expect(traveled, hasLength(3));
-
-    // A busy planet still shows the label and hex, but both are inert.
-    final busyView = StarMapView.from(
-      state: _stateWith(
-        unlockedPlanets: {
-          MiningPlanetId.homeworld,
-          MiningPlanetId.lunarFrontier,
-        },
-      ),
-      content: _content,
-      isBusy: true,
-    );
-    traveled.clear();
-    await _pumpMap(
-      tester,
-      view: busyView,
-      viewport: const Size(360, 640),
-      onTravel: traveled.add,
-    );
-    final busyTravel = find.byKey(
-      const Key('mining-star-map-travel-lunarFrontier'),
-    );
-    await tester.ensureVisible(busyTravel);
-    await tester.pump();
-    expect(
-      find.descendant(of: busyTravel, matching: find.text('TRAVEL')),
-      findsOneWidget,
-    );
-    final busyData = tester.getSemantics(busyTravel).getSemanticsData();
-    expect(busyData.flagsCollection.isButton, isTrue);
-    expect(busyData.flagsCollection.isEnabled, ui.Tristate.isFalse);
-    expect(busyData.hasAction(SemanticsAction.tap), isFalse);
-    await tester.tap(
-      find.descendant(of: busyTravel, matching: find.text('TRAVEL')),
-    );
-    await tester.pump();
-    await tester.tap(
-      find.descendant(of: busyTravel, matching: find.byType(MiningHex)),
-    );
-    await tester.pump();
-    expect(traveled, isEmpty);
-    expect(tester.takeException(), isNull);
-    semantics.dispose();
-  });
-
-  testWidgets(
-    'travel control takes Tab focus and activates with Enter or Space',
-    (tester) async {
-      final view = StarMapView.from(
-        state: _stateWith(
-          unlockedPlanets: {
-            MiningPlanetId.homeworld,
-            MiningPlanetId.lunarFrontier,
-          },
-        ),
-        content: _content,
-      );
-      final traveled = <MiningPlanetId>[];
+  group('StarMapScreen actions and state', () {
+    testWidgets('fresh map exposes every node, the active marker and the '
+        'detected survey', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final surveyed = <MiningPlanetId>[];
       await _pumpMap(
         tester,
-        view: view,
-        viewport: const Size(390, 844),
+        view: StarMapView.from(
+          state: _stateWith(cash: 20000),
+          content: _content,
+        ),
+        onSurvey: surveyed.add,
+      );
+
+      expect(find.byKey(const Key('star-map-screen')), findsOneWidget);
+      for (final id in MiningPlanetId.values) {
+        expect(find.byKey(Key(_nodeKey(id))), findsOneWidget);
+        final size = tester.getSize(find.byKey(Key(_nodeKey(id))));
+        expect(size.width, greaterThanOrEqualTo(44), reason: id.name);
+        expect(size.height, greaterThanOrEqualTo(44), reason: id.name);
+      }
+      expect(
+        tester
+            .getSemantics(find.byKey(Key(_nodeKey(MiningPlanetId.homeworld))))
+            .label,
+        'Homeworld, reached, 0 of 3 sites commissioned, you are here',
+      );
+      expect(
+        tester
+            .getSemantics(
+              find.byKey(Key(_nodeKey(MiningPlanetId.lunarFrontier))),
+            )
+            .label,
+        'Lunar Frontier, detected',
+      );
+      for (final id in const [
+        MiningPlanetId.marsFrontier,
+        MiningPlanetId.ceresFrontier,
+        MiningPlanetId.ioFrontier,
+      ]) {
+        final node = tester.getSemantics(find.byKey(Key(_nodeKey(id))));
+        expect(node.label, 'Unknown body');
+        final data = node.getSemanticsData();
+        expect(data.flagsCollection.isButton, isTrue);
+        expect(data.flagsCollection.isEnabled, ui.Tristate.isFalse);
+        expect(data.hasAction(SemanticsAction.tap), isFalse);
+        expect(find.byKey(Key(_nameKey(id))), findsNothing);
+      }
+      expect(find.byKey(const Key('star-map-pin-homeworld')), findsOneWidget);
+
+      final sheetTitle = tester
+          .widget<Text>(find.byKey(const Key('star-map-sheet-title')))
+          .data;
+      expect(sheetTitle, 'Lunar Frontier');
+      expect(
+        find.byKey(const Key('star-map-placeholder-lunarFrontier-0')),
+        findsOneWidget,
+      );
+      expect(find.text('10K'), findsOneWidget);
+      final survey = find.byKey(
+        const Key('mining-star-map-survey-lunarFrontier'),
+      );
+      expect(
+        tester.getSemantics(survey).label,
+        'Survey Lunar Frontier for 10,000 cash',
+      );
+      await tester.tap(survey);
+      await tester.pump();
+      expect(surveyed, [MiningPlanetId.lunarFrontier]);
+      semantics.dispose();
+    });
+
+    testWidgets('node taps select the body without moving nodes or calling '
+        'actions', (tester) async {
+      final traveled = <MiningPlanetId>[];
+      final unlocked = <MiningPlanetId>[];
+      final surveyed = <MiningPlanetId>[];
+      await _pumpMap(
+        tester,
+        view: StarMapView.from(
+          state: _stateWith(cash: 20000),
+          content: _content,
+        ),
+        onSurvey: surveyed.add,
+        onUnlock: unlocked.add,
         onTravel: traveled.add,
       );
-
-      final travel = find.byKey(
-        const Key('mining-star-map-travel-lunarFrontier'),
+      final before = {
+        for (final id in MiningPlanetId.values)
+          id: tester.getRect(find.byKey(Key(_nodeKey(id)))),
+      };
+      expect(
+        tester.widget<Text>(find.byKey(const Key('star-map-sheet-title'))).data,
+        'Lunar Frontier',
       );
-      await tester.ensureVisible(travel);
+
+      await tester.tap(find.byKey(Key(_nodeKey(MiningPlanetId.homeworld))));
       await tester.pump();
-      final focusNode = Focus.maybeOf(
-        tester.element(
-          find
-              .descendant(of: travel, matching: find.byType(GestureDetector))
-              .first,
-        ),
+      expect(
+        tester.widget<Text>(find.byKey(const Key('star-map-sheet-title'))).data,
+        'Homeworld',
       );
-      expect(focusNode, isNotNull);
-      expect(focusNode!.canRequestFocus, isTrue);
+      expect(surveyed, isEmpty);
+      expect(unlocked, isEmpty);
+      expect(traveled, isEmpty);
 
-      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.tap(find.byKey(Key(_nodeKey(MiningPlanetId.lunarFrontier))));
       await tester.pump();
-      expect(focusNode.hasFocus, isTrue);
-
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.pump();
-      expect(traveled, [MiningPlanetId.lunarFrontier]);
-      await tester.sendKeyEvent(LogicalKeyboardKey.space);
-      await tester.pump();
-      expect(traveled, [
-        MiningPlanetId.lunarFrontier,
-        MiningPlanetId.lunarFrontier,
-      ]);
-      expect(tester.takeException(), isNull);
-    },
-  );
-
-  testWidgets('busy travel cannot take keyboard focus or activate', (
-    tester,
-  ) async {
-    final view = StarMapView.from(
-      state: _stateWith(
-        unlockedPlanets: {
-          MiningPlanetId.homeworld,
-          MiningPlanetId.lunarFrontier,
-        },
-      ),
-      content: _content,
-      isBusy: true,
-    );
-    final traveled = <MiningPlanetId>[];
-    await _pumpMap(
-      tester,
-      view: view,
-      viewport: const Size(390, 844),
-      onTravel: traveled.add,
-    );
-
-    final travel = find.byKey(
-      const Key('mining-star-map-travel-lunarFrontier'),
-    );
-    await tester.ensureVisible(travel);
-    await tester.pump();
-    final focusNode = Focus.maybeOf(
-      tester.element(
-        find
-            .descendant(of: travel, matching: find.byType(GestureDetector))
-            .first,
-      ),
-    );
-    expect(focusNode, isNotNull);
-    expect(focusNode!.canRequestFocus, isFalse);
-    focusNode.requestFocus();
-    await tester.pump();
-    expect(focusNode.hasFocus, isFalse);
-
-    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-    await tester.pump();
-    await tester.sendKeyEvent(LogicalKeyboardKey.space);
-    await tester.pump();
-    expect(traveled, isEmpty);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('874x402 landscape keeps the travel label beside its hex at text '
-      'scale 1.3', (tester) async {
-    final view = StarMapView.from(
-      state: _stateWith(
-        unlockedPlanets: {
-          MiningPlanetId.homeworld,
-          MiningPlanetId.lunarFrontier,
-        },
-      ),
-      content: _content,
-    );
-    final traveled = <MiningPlanetId>[];
-    await _pumpMap(
-      tester,
-      view: view,
-      viewport: const Size(874, 402),
-      onTravel: traveled.add,
-    );
-
-    final travel = find.byKey(
-      const Key('mining-star-map-travel-lunarFrontier'),
-    );
-    await tester.ensureVisible(travel);
-    await tester.pump();
-    final label = find.descendant(of: travel, matching: find.text('TRAVEL'));
-    final hex = find.descendant(of: travel, matching: find.byType(MiningHex));
-    expect(label, findsOneWidget);
-    expect(hex, findsOneWidget);
-    expect(
-      tester.getRect(label).right,
-      lessThanOrEqualTo(tester.getRect(hex).left),
-    );
-    expect(
-      find.descendant(of: hex, matching: find.byIcon(Icons.play_arrow)),
-      findsOneWidget,
-    );
-    expect(tester.getSize(travel).height, greaterThanOrEqualTo(48));
-    final card = tester.getRect(
-      find.byKey(const Key('mining-star-map-planet-lunarFrontier')),
-    );
-    expect(card.contains(tester.getRect(label).center), isTrue);
-    expect(card.contains(tester.getRect(hex).center), isTrue);
-    await tester.tap(label);
-    await tester.pump();
-    expect(traveled, [MiningPlanetId.lunarFrontier]);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('fresh map teases Ceres behind Mars', (tester) async {
-    final view = StarMapView.from(
-      state: MiningSave.initial(nowUtc: _start),
-      content: _content,
-    );
-    await _pumpMap(tester, view: view);
-
-    final ceres = find.byKey(const Key('mining-star-map-teaser-ceresFrontier'));
-    expect(ceres, findsOneWidget);
-    expect(
-      find.descendant(of: ceres, matching: find.text('UNLOCK MARS FIRST')),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const Key('mining-star-map-planet-ceresFrontier')),
-      findsNothing,
-    );
-    expect(tester.takeException(), isNull);
-  });
-
-  for (final viewport in const [Size(360, 640), Size(430, 932)]) {
-    testWidgets('Mars mastery shows a ready Ceres card with compact cash at '
-        '${viewport.width.toInt()}x${viewport.height.toInt()}', (tester) async {
-      final view = StarMapView.from(
-        state: _stateWith(
-          cash: 28500000,
-          technology: const TechnologyLevels(surveying: 5),
-          unlockedPlanets: {
-            MiningPlanetId.homeworld,
-            MiningPlanetId.lunarFrontier,
-            MiningPlanetId.marsFrontier,
-          },
-          activePlanet: MiningPlanetId.marsFrontier,
-          sites: {
-            for (final planet in const [
-              MiningPlanetId.homeworld,
-              MiningPlanetId.lunarFrontier,
-              MiningPlanetId.marsFrontier,
-            ])
-              for (final site in _content.planet(planet).sites)
-                site.id: _progress(
-                  stage: MiningSiteStage.built,
-                  commissioned: true,
-                ),
-          },
-        ),
-        content: _content,
-      );
-      MiningPlanetId? unlocked;
-      await _pumpMap(
-        tester,
-        view: view,
-        viewport: viewport,
-        onUnlock: (id) => unlocked = id,
-      );
-
-      final ceres = find.byKey(
-        const Key('mining-star-map-planet-ceresFrontier'),
-      );
-      expect(ceres, findsOneWidget);
       expect(
-        find.descendant(of: ceres, matching: find.text('Ceres Frontier')),
-        findsOneWidget,
+        tester.widget<Text>(find.byKey(const Key('star-map-sheet-title'))).data,
+        'Lunar Frontier',
       );
-      expect(
-        find.descendant(of: ceres, matching: find.text('28.50M')),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(
-          of: ceres,
-          matching: find.text('UNLOCK FOR 28.50M CASH'),
-        ),
-        findsOneWidget,
-      );
-      expect(find.textContaining('28500000'), findsNothing);
-      expect(
-        find.byKey(const Key('mining-star-map-teaser-ceresFrontier')),
-        findsNothing,
-      );
-      expect(tester.takeException(), isNull);
-
-      final unlock = find.byKey(
-        const Key('mining-star-map-unlock-ceresFrontier'),
-      );
-      await tester.ensureVisible(unlock);
-      await tester.pump();
-      await tester.tap(unlock);
-      expect(unlocked, MiningPlanetId.ceresFrontier);
-    });
-  }
-
-  testWidgets('fresh map teases Io behind Ceres', (tester) async {
-    final view = StarMapView.from(
-      state: MiningSave.initial(nowUtc: _start),
-      content: _content,
-    );
-    await _pumpMap(tester, view: view);
-
-    final io = find.byKey(const Key('mining-star-map-teaser-ioFrontier'));
-    expect(io, findsOneWidget);
-    expect(
-      find.descendant(of: io, matching: find.text('UNLOCK CERES FIRST')),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const Key('mining-star-map-planet-ioFrontier')),
-      findsNothing,
-    );
-    expect(tester.takeException(), isNull);
-  });
-
-  for (final viewport in const [Size(360, 640), Size(430, 932)]) {
-    testWidgets('Ceres mastery shows a ready Io card with compact cash at '
-        '${viewport.width.toInt()}x${viewport.height.toInt()}', (tester) async {
-      final view = StarMapView.from(
-        state: _stateWith(
-          cash: _content.planet(MiningPlanetId.ioFrontier).unlockCashCost,
-          technology: const TechnologyLevels(surveying: 5),
-          unlockedPlanets: {
-            MiningPlanetId.homeworld,
-            MiningPlanetId.lunarFrontier,
-            MiningPlanetId.marsFrontier,
-            MiningPlanetId.ceresFrontier,
-          },
-          activePlanet: MiningPlanetId.ceresFrontier,
-          sites: {
-            for (final planet in const [
-              MiningPlanetId.homeworld,
-              MiningPlanetId.lunarFrontier,
-              MiningPlanetId.marsFrontier,
-              MiningPlanetId.ceresFrontier,
-            ])
-              for (final site in _content.planet(planet).sites)
-                site.id: _progress(
-                  stage: MiningSiteStage.built,
-                  commissioned: true,
-                ),
-          },
-        ),
-        content: _content,
-      );
-      MiningPlanetId? unlocked;
-      await _pumpMap(
-        tester,
-        view: view,
-        viewport: viewport,
-        onUnlock: (id) => unlocked = id,
-      );
-
-      final io = find.byKey(const Key('mining-star-map-planet-ioFrontier'));
-      expect(io, findsOneWidget);
-      expect(
-        find.descendant(of: io, matching: find.text('Io Frontier')),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(of: io, matching: find.text('85.50M')),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(of: io, matching: find.text('UNLOCK FOR 85.50M CASH')),
-        findsOneWidget,
-      );
-      expect(find.textContaining('85500000'), findsNothing);
-      expect(
-        find.byKey(const Key('mining-star-map-teaser-ioFrontier')),
-        findsNothing,
-      );
-      expect(tester.takeException(), isNull);
-
-      final unlock = find.byKey(const Key('mining-star-map-unlock-ioFrontier'));
-      await tester.ensureVisible(unlock);
-      await tester.pump();
-      await tester.tap(unlock);
-      expect(unlocked, MiningPlanetId.ioFrontier);
-    });
-  }
-
-  testWidgets('critical map controls fit both phone sizes at text scale 1.3', (
-    tester,
-  ) async {
-    final state = _stateWith(
-      unlockedPlanets: {MiningPlanetId.homeworld, MiningPlanetId.lunarFrontier},
-    );
-    final view = StarMapView.from(state: state, content: _content);
-    for (final viewport in [const Size(360, 640), const Size(430, 932)]) {
-      await _pumpMap(tester, view: view, viewport: viewport);
-      expect(tester.takeException(), isNull);
-      final navigation = find.byKey(const Key('mining-bottom-navigation'));
-      expect(navigation, findsOneWidget);
-      expect(
-        tester.getRect(navigation).bottom,
-        lessThanOrEqualTo(viewport.height),
-      );
-      for (final destination in MiningNavigationDestination.values) {
-        final control = find.byKey(Key('mining-nav-${destination.name}'));
-        expect(tester.getSize(control).height, greaterThanOrEqualTo(48));
-        expect(tester.getSize(control).width, greaterThanOrEqualTo(48));
-      }
-      for (final planet in view.planets) {
-        final card = find.byKey(
-          Key('mining-star-map-planet-${planet.id.name}'),
-        );
-        expect(card, findsOneWidget);
-        final indicators = find.byWidgetPredicate(
-          (widget) =>
-              widget.key is ValueKey<String> &&
-              (widget.key! as ValueKey<String>).value.startsWith(
-                'star-map-site-${planet.id.name}-',
-              ),
-        );
-        expect(indicators, findsNWidgets(planet.isUnlocked ? 3 : 0));
-      }
-    }
-  });
-
-  testWidgets('site indicators never overlap the bottom planet action', (
-    tester,
-  ) async {
-    // The active card and an unlocked non-active card both end their
-    // indicator row above the 60px travel hex at bottom: 14. Assert
-    // indicator.bottom <= action.top for every indicator on both cards.
-    final view = StarMapView.from(
-      state: _stateWith(
-        unlockedPlanets: {
-          MiningPlanetId.homeworld,
-          MiningPlanetId.lunarFrontier,
-        },
-      ),
-      content: _content,
-    );
-    await _pumpMap(tester, view: view, viewport: const Size(430, 932));
-
-    for (final planet in view.planets.where((planet) => planet.isUnlocked)) {
-      final action = find.byKey(
-        Key('mining-star-map-travel-${planet.id.name}'),
-      );
-      expect(action, findsOneWidget);
-      final actionTop = tester.getRect(action).top;
-      for (final site in _content.planet(planet.id).sites) {
-        final indicator = find.byKey(
-          Key('star-map-site-${planet.id.name}-${site.id.name}'),
-        );
-        expect(indicator, findsOneWidget);
+      for (final id in MiningPlanetId.values) {
         expect(
-          tester.getRect(indicator).bottom,
-          lessThanOrEqualTo(actionTop),
-          reason:
-              '${site.id.name} indicator overlaps the ${planet.id.name} '
-              'action',
+          tester.getRect(find.byKey(Key(_nodeKey(id)))),
+          before[id],
+          reason: '${id.name} moved on selection',
         );
       }
-    }
-  });
+    });
 
-  testWidgets(
-    'offsets landscape foreground controls by horizontal safe-area insets',
-    (tester) async {
-      // No orientation lock: rotating to landscape on a device with a
-      // left/right display cutout must keep the cash chip, cargo gauge,
-      // scroll content, and navigation out of the unsafe horizontal region
-      // while the background stays full-bleed. Pump directly so the screen
-      // reads MediaQuery.paddingOf(context) from the view padding.
-      const padLeft = 44.0;
-      const padRight = 44.0;
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(874, 402);
-      tester.view.padding = const FakeViewPadding(
-        left: padLeft,
-        top: 0,
-        right: padRight,
-        bottom: 0,
+    testWidgets('unlock and travel forward through the sheet buttons', (
+      tester,
+    ) async {
+      final unlocked = <MiningPlanetId>[];
+      final traveled = <MiningPlanetId>[];
+      final state = _stateWith(
+        cash: 9500000,
+        technology: const TechnologyLevels(surveying: 5),
+        unlockedPlanets: const {
+          MiningPlanetId.homeworld,
+          MiningPlanetId.lunarFrontier,
+        },
+        surveyedPlanets: const {MiningPlanetId.marsFrontier},
+        activePlanet: MiningPlanetId.lunarFrontier,
+        sites: {
+          ..._commissioned(MiningPlanetId.homeworld),
+          ..._commissioned(MiningPlanetId.lunarFrontier),
+        },
       );
-      addTearDown(() {
-        tester.view.resetPhysicalSize();
-        tester.view.resetDevicePixelRatio();
-        tester.view.resetPadding();
-      });
-      final view = StarMapView.from(
+      await _pumpMap(
+        tester,
+        view: StarMapView.from(state: state, content: _content),
+        onUnlock: unlocked.add,
+        onTravel: traveled.add,
+      );
+      expect(
+        tester.widget<Text>(find.byKey(const Key('star-map-sheet-title'))).data,
+        'Mars Frontier',
+      );
+      final unlock = find.byKey(
+        const Key('mining-star-map-unlock-marsFrontier'),
+      );
+      expect(unlock, findsOneWidget);
+      await tester.tap(unlock);
+      await tester.pump();
+      expect(unlocked, [MiningPlanetId.marsFrontier]);
+      expect(traveled, isEmpty);
+
+      await tester.tap(find.byKey(Key(_nodeKey(MiningPlanetId.homeworld))));
+      await tester.pump();
+      final travel = find.byKey(const Key('mining-star-map-travel-homeworld'));
+      expect(travel, findsOneWidget);
+      await tester.tap(travel);
+      await tester.pump();
+      expect(traveled, [MiningPlanetId.homeworld]);
+    });
+
+    testWidgets('active body shows the pin and here marker, not travel', (
+      tester,
+    ) async {
+      final traveled = <MiningPlanetId>[];
+      final semantics = tester.ensureSemantics();
+      await _pumpMap(
+        tester,
+        view: StarMapView.from(state: _allMastered(), content: _content),
+        onTravel: traveled.add,
+      );
+      expect(find.byKey(const Key('star-map-pin-ioFrontier')), findsOneWidget);
+      expect(
+        find.byKey(const Key('mining-star-map-here-ioFrontier')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('mining-star-map-travel-ioFrontier')),
+        findsNothing,
+      );
+      expect(
+        tester
+            .getSemantics(find.byKey(Key(_nodeKey(MiningPlanetId.ioFrontier))))
+            .label,
+        'Io Frontier, reached, 3 of 3 sites commissioned, you are here',
+      );
+      expect(
+        tester
+            .getSemantics(find.byKey(Key(_nodeKey(MiningPlanetId.homeworld))))
+            .label,
+        'Homeworld, reached, 3 of 3 sites commissioned',
+      );
+
+      await tester.tap(find.byKey(Key(_nodeKey(MiningPlanetId.homeworld))));
+      await tester.pump();
+      final travel = find.byKey(const Key('mining-star-map-travel-homeworld'));
+      expect(travel, findsOneWidget);
+      await tester.tap(travel);
+      await tester.pump();
+      expect(traveled, [MiningPlanetId.homeworld]);
+      expect(tester.takeException(), isNull);
+      semantics.dispose();
+    });
+
+    testWidgets('busy disables survey, unlock, travel and relaunch actions', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      final surveys = <MiningPlanetId>[];
+      final unlocks = <MiningPlanetId>[];
+      final travels = <MiningPlanetId>[];
+      var relaunches = 0;
+
+      await _pumpMap(
+        tester,
+        view: StarMapView.from(
+          state: _stateWith(cash: 20000),
+          content: _content,
+          isBusy: true,
+        ),
+        onSurvey: surveys.add,
+      );
+      final survey = find.byKey(
+        const Key('mining-star-map-survey-lunarFrontier'),
+      );
+      expect(tester.getSemantics(survey).label, 'Finishing previous action…');
+      expect(
+        tester
+            .getSemantics(survey)
+            .getSemanticsData()
+            .flagsCollection
+            .isEnabled,
+        ui.Tristate.isFalse,
+      );
+      await tester.tap(survey);
+      await tester.pump();
+      expect(surveys, isEmpty);
+
+      await _pumpMap(
+        tester,
+        view: StarMapView.from(
+          state: _lunarHeldMarsSurveyed(cash: 9500000, lunarCommissioned: 3),
+          content: _content,
+          isBusy: true,
+        ),
+        onUnlock: unlocks.add,
+      );
+      final unlock = find.byKey(
+        const Key('mining-star-map-unlock-marsFrontier'),
+      );
+      expect(tester.getSemantics(unlock).label, 'Finishing previous action…');
+      expect(
+        tester
+            .getSemantics(unlock)
+            .getSemanticsData()
+            .flagsCollection
+            .isEnabled,
+        ui.Tristate.isFalse,
+      );
+      await tester.tap(unlock);
+      await tester.pump();
+      expect(unlocks, isEmpty);
+
+      await _pumpMap(
+        tester,
+        view: StarMapView.from(
+          state: _allMastered(active: MiningPlanetId.ioFrontier),
+          content: _content,
+          isBusy: true,
+        ),
+        onTravel: travels.add,
+        onRelaunch: () => relaunches++,
+      );
+      await tester.tap(find.byKey(Key(_nodeKey(MiningPlanetId.homeworld))));
+      await tester.pump();
+      final travel = find.byKey(const Key('mining-star-map-travel-homeworld'));
+      expect(travel, findsOneWidget);
+      expect(tester.getSemantics(travel).label, 'Finishing previous action…');
+      await tester.tap(travel);
+      await tester.pump();
+      expect(travels, isEmpty);
+      final relaunch = find.byKey(const Key('star-map-relaunch-action'));
+      expect(
+        tester
+            .getSemantics(relaunch)
+            .getSemanticsData()
+            .flagsCollection
+            .isEnabled,
+        ui.Tristate.isFalse,
+      );
+      await tester.tap(relaunch);
+      await tester.pump();
+      expect(relaunches, 0);
+      expect(tester.takeException(), isNull);
+      semantics.dispose();
+    });
+
+    testWidgets('relaunch pill appears only after final mastery and carries '
+        'the next multiplier', (tester) async {
+      var relaunches = 0;
+      final fresh = StarMapView.from(
         state: MiningSave.initial(nowUtc: _start),
         content: _content,
       );
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: ThemeData(brightness: Brightness.dark, fontFamily: 'Orbitron'),
-          home: StarMapScreen(
-            view: view,
-            content: _content,
-            onUnlock: (_) {},
-            onTravel: (_) {},
-            onRelaunch: () {},
-            onDestinationSelected: (_) {},
-          ),
+      await _pumpMap(tester, view: fresh, onRelaunch: () => relaunches++);
+      expect(find.byKey(const Key('star-map-relaunch')), findsNothing);
+      expect(find.byKey(const Key('star-map-relaunch-status')), findsNothing);
+
+      await _pumpMap(
+        tester,
+        view: StarMapView.from(
+          state: _allMastered(relaunchCount: 1),
+          content: _content,
         ),
+        onRelaunch: () => relaunches++,
       );
-      await tester.pump();
-
-      final cash = tester.getRect(find.byKey(const Key('mining-cash-chip')));
-      final cargo = tester.getRect(find.byKey(const Key('mining-cargo-gauge')));
-      final scroll = tester.getRect(find.byKey(const Key('star-map-scroll')));
-      final nav = tester.getRect(
-        find.byKey(const Key('mining-bottom-navigation')),
-      );
-      expect(cash.left, padLeft);
-      expect(cargo.right, 874 - 12 - padRight);
-      expect(scroll.left, 14 + padLeft);
-      expect(scroll.right, 874 - 14 - padRight);
-      expect(nav.left, padLeft);
-      expect(nav.right, 874 - padRight);
-    },
-  );
-
-  testWidgets('fresh map shows no relaunch card or status line', (
-    tester,
-  ) async {
-    final view = StarMapView.from(
-      state: MiningSave.initial(nowUtc: _start),
-      content: _content,
-    );
-    await _pumpMap(tester, view: view, viewport: const Size(402, 874));
-
-    expect(find.byKey(const Key('star-map-relaunch')), findsNothing);
-    expect(find.byKey(const Key('star-map-relaunch-status')), findsNothing);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('final-planet mastery shows an enabled relaunch card', (
-    tester,
-  ) async {
-    final view = StarMapView.from(state: _masteredSave(), content: _content);
-    var relaunchCalls = 0;
-    await _pumpMap(
-      tester,
-      view: view,
-      viewport: const Size(402, 874),
-      onRelaunch: () => relaunchCalls++,
-    );
-
-    final card = find.byKey(const Key('star-map-relaunch'));
-    expect(card, findsOneWidget);
-    final action = find.byKey(const Key('star-map-relaunch-action'));
-    expect(tester.widget<ElevatedButton>(action).onPressed, isNotNull);
-    await tester.ensureVisible(action);
-    await tester.tap(action);
-    expect(relaunchCalls, 1);
-    expect(find.byKey(const Key('star-map-relaunch-status')), findsNothing);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('busy map keeps the relaunch card with a disabled action', (
-    tester,
-  ) async {
-    final view = StarMapView.from(
-      state: _masteredSave(),
-      content: _content,
-      isBusy: true,
-    );
-    await _pumpMap(tester, view: view, viewport: const Size(402, 874));
-
-    expect(find.byKey(const Key('star-map-relaunch')), findsOneWidget);
-    final action = find.byKey(const Key('star-map-relaunch-action'));
-    expect(tester.widget<ElevatedButton>(action).onPressed, isNull);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('after a relaunch the status line leads the map scroll', (
-    tester,
-  ) async {
-    final view = StarMapView.from(
-      state: MiningSave.initial(nowUtc: _start, relaunchCount: 1),
-      content: _content,
-    );
-    await _pumpMap(tester, view: view, viewport: const Size(402, 874));
-
-    final scroll = find.byKey(const Key('star-map-scroll'));
-    final status = find.descendant(
-      of: scroll,
-      matching: find.text('RELAUNCH 1 · SALES ×1.5'),
-    );
-    expect(status, findsOneWidget);
-    expect(
-      tester.getRect(status).top,
-      lessThan(
-        tester
-            .getRect(find.byKey(const Key('mining-star-map-planet-homeworld')))
-            .top,
-      ),
-    );
-    expect(tester.takeException(), isNull);
-  });
-
-  for (final viewport in const [Size(360, 640), Size(430, 932)]) {
-    testWidgets('mastered map with the relaunch card fits '
-        '${viewport.width.toInt()}x${viewport.height.toInt()}', (tester) async {
-      final view = StarMapView.from(state: _masteredSave(), content: _content);
-      await _pumpMap(tester, view: view, viewport: viewport);
-
       expect(find.byKey(const Key('star-map-relaunch')), findsOneWidget);
+      expect(
+        tester
+            .widget<Text>(
+              find.descendant(
+                of: find.byKey(const Key('star-map-relaunch')),
+                matching: find.text('×2'),
+              ),
+            )
+            .data,
+        '×2',
+      );
+      expect(
+        tester.widget<Text>(find.byKey(const Key('star-map-multiplier'))).data,
+        '×1.5',
+      );
+      await tester.tap(find.byKey(const Key('star-map-relaunch-action')));
+      await tester.pump();
+      expect(relaunches, 1);
       expect(tester.takeException(), isNull);
     });
-  }
-
-  group('planet names stay clear of the planet art', () {
-    for (final viewport in const [Size(360, 640), Size(390, 844)]) {
-      testWidgets('at ${viewport.width.toInt()}x${viewport.height.toInt()} '
-          'text scale 1.3', (tester) async {
-        final view = StarMapView.from(
-          state: _stateWith(
-            // Every planet unlocked avoids the authored locked-card gate
-            // column, which is not what this name/art regression measures.
-            unlockedPlanets: {...MiningPlanetId.values},
-          ),
-          content: _content,
-        );
-        await _pumpMap(
-          tester,
-          view: view,
-          viewport: viewport,
-          bodyTextStyle: _productionBodyTextStyle,
-        );
-
-        for (final planet in const [
-          MiningPlanetId.homeworld,
-          MiningPlanetId.lunarFrontier,
-          MiningPlanetId.marsFrontier,
-          MiningPlanetId.ceresFrontier,
-        ]) {
-          await _expectNameClearOfArt(tester, planet);
-        }
-        expect(tester.takeException(), isNull);
-      });
-    }
-
-    testWidgets('measures the inherited body style, not the theme style', (
-      tester,
-    ) async {
-      // 1.5px tracking is six times the production 0.25px and visibly widens
-      // the name beyond the theme's measured width.
-      const inherited = TextStyle(
-        fontFamily: 'Orbitron',
-        fontSize: 14,
-        letterSpacing: 1.5,
-      );
-      final view = StarMapView.from(
-        state: _stateWith(unlockedPlanets: {...MiningPlanetId.values}),
-        content: _content,
-      );
-      await _pumpMap(tester, view: view, bodyTextStyle: inherited);
-
-      for (final planet in const [
-        MiningPlanetId.homeworld,
-        MiningPlanetId.lunarFrontier,
-      ]) {
-        await _expectNameClearOfArt(tester, planet);
-      }
-      expect(tester.takeException(), isNull);
-    });
-
-    testWidgets(
-      'active long-named planet uses vertical clearance on narrow phones',
-      (tester) async {
-        final view = StarMapView.from(
-          state: _stateWith(
-            unlockedPlanets: {...MiningPlanetId.values},
-            activePlanet: MiningPlanetId.lunarFrontier,
-          ),
-          content: _content,
-        );
-        await _pumpMap(
-          tester,
-          view: view,
-          viewport: const Size(360, 640),
-          bodyTextStyle: _productionBodyTextStyle,
-        );
-
-        await _expectNameClearOfArt(
-          tester,
-          MiningPlanetId.lunarFrontier,
-          isActive: true,
-        );
-        final card = tester.getRect(
-          find.byKey(const Key('mining-star-map-planet-lunarFrontier')),
-        );
-        final art = tester.getRect(
-          find.byKey(const Key('mining-star-map-planet-lunarFrontier-art')),
-        );
-        final chip = tester.getRect(
-          find.descendant(
-            of: find.byKey(const Key('mining-star-map-planet-lunarFrontier')),
-            matching: find.text('ACTIVE'),
-          ),
-        );
-        expect(art.height, greaterThanOrEqualTo(99));
-        expect(art.bottom - card.top, greaterThanOrEqualTo(56));
-        expect(chip.overlaps(art), isFalse);
-        expect(tester.takeException(), isNull);
-      },
-    );
   });
 
-  group('locked planet requirements fit at text scale 1.3', () {
-    final cases = <(MiningPlanetId, MiningSave)>[
-      (MiningPlanetId.lunarFrontier, MiningSave.initial(nowUtc: _start)),
-      (
-        MiningPlanetId.ioFrontier,
-        _stateWith(
-          unlockedPlanets: {
-            MiningPlanetId.homeworld,
-            MiningPlanetId.lunarFrontier,
-            MiningPlanetId.marsFrontier,
-            MiningPlanetId.ceresFrontier,
-          },
+  group('StarMapScreen selection and requirements', () {
+    testWidgets('selection falls back to the suggestion when its body becomes '
+        'unknown', (tester) async {
+      await _pumpMap(
+        tester,
+        view: StarMapView.from(
+          state: _lunarHeldMarsSurveyed(),
+          content: _content,
         ),
-      ),
-    ];
+      );
+      expect(
+        tester.widget<Text>(find.byKey(const Key('star-map-sheet-title'))).data,
+        'Mars Frontier',
+      );
+      await tester.tap(find.byKey(Key(_nodeKey(MiningPlanetId.marsFrontier))));
+      await tester.pump();
+      expect(
+        tester.widget<Text>(find.byKey(const Key('star-map-sheet-title'))).data,
+        'Mars Frontier',
+      );
 
-    for (final viewport in const [Size(360, 640), Size(402, 874)]) {
-      for (final (id, state) in cases) {
-        final name = _content.planet(id).name;
-        testWidgets(
-          '$name at ${viewport.width.toInt()}x${viewport.height.toInt()}',
-          (tester) async {
-            final semantics = tester.ensureSemantics();
-            final view = StarMapView.from(state: state, content: _content);
-            await _pumpMap(
-              tester,
-              view: view,
-              viewport: viewport,
-              padding: const EdgeInsets.fromLTRB(0, 24, 0, 24),
-              materialShell: true,
-            );
-            expect(
-              tester.takeException(),
-              isNull,
-              reason: 'opening the map must not overflow',
-            );
+      await _pumpMap(
+        tester,
+        view: StarMapView.from(state: _stateWith(), content: _content),
+      );
+      expect(
+        tester.widget<Text>(find.byKey(const Key('star-map-sheet-title'))).data,
+        'Lunar Frontier',
+      );
+      expect(tester.takeException(), isNull);
+    });
 
-            final card = find.byKey(Key('mining-star-map-planet-${id.name}'));
-            await tester.ensureVisible(card);
-            await tester.pump();
-            expect(
-              tester.takeException(),
-              isNull,
-              reason: '$name requirements overflow their fixed card',
-            );
+    testWidgets('one cash short shows exact grouped numbers in the bubble '
+        'and semantics, with a disabled rocket', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final unlocked = <MiningPlanetId>[];
+      await _pumpMap(
+        tester,
+        view: StarMapView.from(
+          state: _lunarHeldMarsSurveyed(cash: 9499999, lunarCommissioned: 3),
+          content: _content,
+        ),
+        onUnlock: unlocked.add,
+      );
+      expect(
+        tester.widget<Text>(find.byKey(const Key('star-map-sheet-title'))).data,
+        'Mars Frontier',
+      );
+      expect(
+        tester
+            .getSemantics(
+              find.byKey(Key(_nodeKey(MiningPlanetId.marsFrontier))),
+            )
+            .label,
+        'Mars Frontier, surveyed',
+      );
+      final masteryChip = find.byKey(
+        const Key('star-map-requirement-marsFrontier-mastery'),
+      );
+      final surveyingChip = find.byKey(
+        const Key('star-map-requirement-marsFrontier-surveying'),
+      );
+      final cashChip = find.byKey(
+        const Key('star-map-requirement-marsFrontier-cash'),
+      );
+      expect(
+        find.descendant(of: masteryChip, matching: find.byIcon(Icons.check)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: surveyingChip, matching: find.byIcon(Icons.check)),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('star-map-bar-marsFrontier-cash')),
+        findsOneWidget,
+      );
+      expect(tester.getSemantics(cashChip).label, '9,499,999 / 9,500,000');
+      expect(tester.getSemantics(masteryChip).label, '3 / 3');
+      expect(tester.getSemantics(surveyingChip).label, '5 / 5');
 
-            final cardRect = tester.getRect(card);
-            expect(cardRect.height, 191);
-            expect(
-              tester.getSemantics(card).label,
-              startsWith('$name, locked planet'),
-            );
-            expect(
-              find.ancestor(
-                of: card,
-                matching: find.byWidgetPredicate(
-                  (widget) =>
-                      widget is Semantics &&
-                      widget.properties.label == '$name, locked planet',
-                ),
-              ),
-              findsOneWidget,
-            );
+      await tester.tap(cashChip);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('9,499,999 / 9,500,000'), findsOneWidget);
 
-            final action = find.byKey(Key('mining-star-map-unlock-${id.name}'));
-            final actionRect = tester.getRect(action);
-            expect(actionRect.height, 48);
-            expect(cardRect.contains(actionRect.topLeft), isTrue);
-            expect(
-              cardRect.contains(actionRect.bottomRight - const Offset(1, 1)),
-              isTrue,
+      final rocket = find.byKey(
+        const Key('mining-star-map-unlock-marsFrontier'),
+      );
+      final rocketSemantics = tester.getSemantics(rocket);
+      expect(rocketSemantics.label, 'Not enough cash.');
+      expect(
+        rocketSemantics.getSemanticsData().flagsCollection.isEnabled,
+        ui.Tristate.isFalse,
+      );
+      await tester.tap(rocket);
+      await tester.pump();
+      expect(unlocked, isEmpty);
+      expect(tester.takeException(), isNull);
+      semantics.dispose();
+    });
+
+    testWidgets('a short mastery requirement disables the rocket even when '
+        'Surveying and cash are met', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final unlocked = <MiningPlanetId>[];
+      await _pumpMap(
+        tester,
+        view: StarMapView.from(
+          state: _lunarHeldMarsSurveyed(cash: 9500000, lunarCommissioned: 1),
+          content: _content,
+        ),
+        onUnlock: unlocked.add,
+      );
+      final masteryChip = find.byKey(
+        const Key('star-map-requirement-marsFrontier-mastery'),
+      );
+      final bar = tester.widget<FractionallySizedBox>(
+        find.descendant(
+          of: masteryChip,
+          matching: find.byKey(const Key('star-map-bar-marsFrontier-mastery')),
+        ),
+      );
+      expect(bar.widthFactor, closeTo(1 / 3, 1e-9));
+      expect(
+        find.descendant(of: masteryChip, matching: find.byIcon(Icons.check)),
+        findsNothing,
+      );
+      for (final kind in const ['surveying', 'cash']) {
+        final chip = find.byKey(Key('star-map-requirement-marsFrontier-$kind'));
+        expect(
+          find.descendant(of: chip, matching: find.byIcon(Icons.check)),
+          findsOneWidget,
+          reason: kind,
+        );
+      }
+      final rocket = find.byKey(
+        const Key('mining-star-map-unlock-marsFrontier'),
+      );
+      final rocketSemantics = tester.getSemantics(rocket);
+      expect(
+        rocketSemantics.label,
+        'Commission every Lunar Frontier site first.',
+      );
+      expect(
+        rocketSemantics.getSemanticsData().flagsCollection.isEnabled,
+        ui.Tristate.isFalse,
+      );
+      await tester.tap(rocket);
+      await tester.pump();
+      expect(unlocked, isEmpty);
+      expect(tester.takeException(), isNull);
+      semantics.dispose();
+    });
+  });
+
+  group('StarMapScreen layout', () {
+    for (final textScale in const [1.0, 1.3]) {
+      for (final (viewport, padding, label) in [
+        (
+          const Size(360, 640),
+          const EdgeInsets.only(top: 24),
+          '360x640 status bar',
+        ),
+        (const Size(390, 844), EdgeInsets.zero, '390x844'),
+        (const Size(430, 932), EdgeInsets.zero, '430x932'),
+        (const Size(874, 402), EdgeInsets.zero, '874x402'),
+      ]) {
+        testWidgets('all bodies, names, pips and chrome are clear at $label '
+            'text $textScale', (tester) async {
+          await _pumpMap(
+            tester,
+            view: StarMapView.from(state: _allMastered(), content: _content),
+            viewport: viewport,
+            padding: padding,
+            textScale: textScale,
+          );
+          expect(tester.takeException(), isNull);
+          final rects = <String, Rect>{};
+          for (final id in MiningPlanetId.values) {
+            rects['${id.name} node'] = tester.getRect(
+              find.byKey(Key(_nodeKey(id))),
             );
-
-            final requirements = view.planet(id).requirements;
-            expect(requirements, hasLength(3));
-            for (final requirement in requirements) {
-              final label =
-                  '${requirement.label}, '
-                  '${requirement.isSatisfied ? 'satisfied' : 'required'}';
-              final row = find.descendant(
-                of: card,
-                matching: find.byWidgetPredicate(
-                  (widget) =>
-                      widget is Semantics && widget.properties.label == label,
-                ),
-              );
-              expect(row, findsOneWidget);
-              final rowRect = tester.getRect(row);
-              expect(
-                cardRect.contains(rowRect.topLeft),
-                isTrue,
-                reason: '$label is outside the card',
-              );
-              expect(
-                cardRect.contains(rowRect.bottomRight - const Offset(1, 1)),
-                isTrue,
-                reason: '$label is clipped by the card',
-              );
-              expect(
-                rowRect.bottom,
-                lessThanOrEqualTo(actionRect.top),
-                reason: '$label is hidden behind the unlock action',
-              );
-
-              final value = find.descendant(
-                of: row,
-                matching: find.byType(Text),
-              );
-              expect(value, findsOneWidget);
-              final paragraph = tester.renderObject<RenderParagraph>(value);
-              expect(
-                paragraph.size.width,
-                greaterThanOrEqualTo(
-                  paragraph.getMaxIntrinsicWidth(double.infinity) - .5,
-                ),
-                reason: '$label value is wrapped or clipped',
+            rects['${id.name} name'] = tester.getRect(
+              find.byKey(Key(_nameKey(id))),
+            );
+            rects['${id.name} pips'] = tester.getRect(
+              find.byKey(Key(_pipsKey(id))),
+            );
+          }
+          final chrome = <String, Rect>{
+            'sheet': _rect(tester, 'star-map-sheet'),
+            'cash': _rect(tester, 'mining-cash-chip'),
+            'cargo': _rect(tester, 'mining-cargo-gauge'),
+            'relaunch': _rect(tester, 'star-map-relaunch'),
+            'nav': _rect(tester, 'mining-bottom-navigation'),
+            'title': _rect(tester, 'star-map-title'),
+          };
+          final bodyEntries = rects.entries.toList();
+          for (var i = 0; i < bodyEntries.length; i++) {
+            for (var j = i + 1; j < bodyEntries.length; j++) {
+              _expectNoOverlap(
+                bodyEntries[i].value,
+                bodyEntries[j].value,
+                '${bodyEntries[i].key} vs ${bodyEntries[j].key}',
               );
             }
-            semantics.dispose();
-          },
-        );
+            for (final entry in chrome.entries) {
+              _expectNoOverlap(
+                bodyEntries[i].value,
+                entry.value,
+                '${bodyEntries[i].key} vs ${entry.key}',
+              );
+            }
+          }
+          for (final id in MiningPlanetId.values) {
+            final r = rects['${id.name} node']!;
+            expect(r.width, greaterThanOrEqualTo(44 - 1e-6));
+            expect(r.height, greaterThanOrEqualTo(44 - 1e-6));
+          }
+          final screen = Offset.zero & viewport;
+          for (final entry in {...rects, ...chrome}.entries) {
+            expect(
+              entry.value.left,
+              greaterThanOrEqualTo(-.5),
+              reason: '${entry.key} leaves the left edge',
+            );
+            expect(
+              entry.value.right,
+              lessThanOrEqualTo(screen.right + .5),
+              reason: '${entry.key} leaves the right edge',
+            );
+            expect(
+              entry.value.top,
+              greaterThanOrEqualTo(-.5),
+              reason: '${entry.key} leaves the top edge',
+            );
+            expect(
+              entry.value.bottom,
+              lessThanOrEqualTo(screen.bottom + .5),
+              reason: '${entry.key} leaves the bottom edge',
+            );
+          }
+        });
       }
     }
+
+    testWidgets(
+      '568x320 text 1.3 overflows nothing, only the canvas scrolls, and the '
+      'sheet and navigation stay fixed',
+      (tester) async {
+        await _pumpMap(
+          tester,
+          view: StarMapView.from(
+            state: MiningSave.initial(nowUtc: _start),
+            content: _content,
+          ),
+          viewport: const Size(568, 320),
+          textScale: 1.3,
+        );
+        expect(tester.takeException(), isNull);
+        final scroll = find.byKey(const Key('star-map-scroll'));
+        expect(scroll, findsOneWidget);
+        final nodeBefore = tester.getRect(
+          find.byKey(Key(_nodeKey(MiningPlanetId.lunarFrontier))),
+        );
+        final sheetBefore = _rect(tester, 'star-map-sheet');
+        final navBefore = _rect(tester, 'mining-bottom-navigation');
+
+        await tester.drag(scroll, const Offset(0, -40));
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        final nodeAfter = tester.getRect(
+          find.byKey(Key(_nodeKey(MiningPlanetId.lunarFrontier))),
+        );
+        expect(nodeAfter.top, lessThan(nodeBefore.top));
+        expect(_rect(tester, 'star-map-sheet'), sheetBefore);
+        expect(_rect(tester, 'mining-bottom-navigation'), navBefore);
+        _expectNoOverlap(
+          _rect(tester, 'star-map-sheet'),
+          _rect(tester, 'mining-bottom-navigation'),
+          'sheet vs navigation',
+        );
+      },
+    );
+
+    testWidgets('renders identically with animations disabled', (tester) async {
+      final view = StarMapView.from(
+        state: _lunarHeldMarsSurveyed(),
+        content: _content,
+      );
+      await _pumpMap(
+        tester,
+        view: view,
+        viewport: const Size(430, 932),
+        textScale: 1.3,
+        disableAnimations: false,
+      );
+      final animated = _screenSnapshot(tester);
+
+      await _pumpMap(
+        tester,
+        view: view,
+        viewport: const Size(430, 932),
+        textScale: 1.3,
+        disableAnimations: true,
+      );
+      final reduced = _screenSnapshot(tester);
+      expect(reduced, equals(animated));
+    });
   });
 }

@@ -5,7 +5,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:horologium/mining/mining_content.dart';
-import 'package:horologium/mining/mining_progression_views.dart';
+import 'package:horologium/mining/star_map_view.dart';
 import 'package:horologium/mining/mining_state.dart';
 import 'package:horologium/mining/presentation/mining_theme.dart';
 import 'package:horologium/mining/presentation/planet_mastered_card.dart';
@@ -46,10 +46,13 @@ PlanetMasteredCard _nonfinalCard({
     );
   }
   final view = StarMapView.from(
-    state: initial.copyWith(sites: sites),
+    state: initial.copyWith(
+      surveyedPlanetIds: const {MiningPlanetId.lunarFrontier},
+      sites: sites,
+    ),
     content: _content,
   );
-  final successor = view.planet(MiningPlanetId.lunarFrontier);
+  final successor = view.body(MiningPlanetId.lunarFrontier);
   return PlanetMasteredCard(
     masteredPlanet: _content.planet(MiningPlanetId.homeworld),
     successorName: successor.name,
@@ -77,8 +80,8 @@ PlanetMasteredCard _finalCard({
 );
 
 /// The real projected successor gates after mastering Lunar Frontier:
-/// `StarMapView` supplies `Lunar Frontier sites 3/3`, `Surveying 5`, and
-/// `9.50M cash` for the Mars card. No invented short labels.
+/// `StarMapView` supplies the three surveyed-early gates for the Mars card:
+/// `Lunar Frontier mastered`, `Surveying 5`, and `9.50M cash`.
 PlanetMasteredCard _projectedLaterCard({
   VoidCallback? onContinue,
   VoidCallback? onOpenMap,
@@ -105,11 +108,12 @@ PlanetMasteredCard _projectedLaterCard({
         MiningPlanetId.homeworld,
         MiningPlanetId.lunarFrontier,
       },
+      surveyedPlanetIds: const {MiningPlanetId.marsFrontier},
       sites: sites,
     ),
     content: _content,
   );
-  final successor = view.planet(MiningPlanetId.marsFrontier);
+  final successor = view.body(MiningPlanetId.marsFrontier);
   return PlanetMasteredCard(
     masteredPlanet: _content.planet(MiningPlanetId.lunarFrontier),
     successorName: successor.name,
@@ -121,7 +125,7 @@ PlanetMasteredCard _projectedLaterCard({
 }
 
 /// The longest authored successor gates: mastering Ceres projects Io's
-/// `Ceres Frontier sites 3/3`, `Surveying 5`, and `85.50M cash` rows.
+/// `Ceres Frontier mastered`, `Surveying 5`, and `85.50M cash` rows.
 PlanetMasteredCard _projectedCeresCard({
   VoidCallback? onContinue,
   VoidCallback? onOpenMap,
@@ -154,11 +158,12 @@ PlanetMasteredCard _projectedCeresCard({
         MiningPlanetId.ceresFrontier,
       },
       activePlanetId: MiningPlanetId.ceresFrontier,
+      surveyedPlanetIds: const {MiningPlanetId.ioFrontier},
       sites: sites,
     ),
     content: _content,
   );
-  final successor = view.planet(MiningPlanetId.ioFrontier);
+  final successor = view.body(MiningPlanetId.ioFrontier);
   return PlanetMasteredCard(
     masteredPlanet: _content.planet(MiningPlanetId.ceresFrontier),
     successorName: successor.name,
@@ -698,9 +703,16 @@ void main() {
           'NEXT · LUNAR FRONTIER',
         );
 
-        // The card's mastery wording is presentation-only: the shared Stellar
-        // Map projection keeps its authored `Homeworld sites 3/3` label.
-        expect(card.requirements.first.label, 'Homeworld sites 3/3');
+        // The shared projection carries structured gates; the card formats
+        // the mastery row from its kind.
+        expect(card.requirements.first.kind, StarMapRequirementKind.mastery);
+        expect(
+          card.requirements.first.masteryPlanetId,
+          MiningPlanetId.homeworld,
+        );
+        expect(card.requirements.first.have, 3);
+        expect(card.requirements.first.need, 3);
+        expect(card.requirements.first.met, isTrue);
         expect(find.text('Homeworld sites 3/3'), findsNothing);
         _expectGate(
           tester,
@@ -1279,10 +1291,11 @@ void main() {
       );
       await _pumpCard(tester, size: size, card: card);
 
-      expect(
-        card.requirements.map((requirement) => requirement.label),
-        contains('Lunar Frontier sites 3/3'),
-      );
+      expect(card.requirements.map((requirement) => requirement.kind), [
+        StarMapRequirementKind.mastery,
+        StarMapRequirementKind.surveying,
+        StarMapRequirementKind.cash,
+      ]);
       final body = tester.getRect(find.byKey(const Key('planet-mastery-body')));
       final openMap = find.byKey(const Key('planet-mastery-open-map'));
       final continueButton = find.byKey(const Key('planet-mastery-continue'));
@@ -1349,10 +1362,15 @@ void main() {
         final card = _projectedCeresCard();
         await _pumpCard(tester, size: size, card: card);
 
-        expect(card.requirements.map((requirement) => requirement.label), [
-          'Ceres Frontier sites 3/3',
-          'Surveying 5',
-          '85.50M cash',
+        expect(card.requirements.map((requirement) => requirement.need), [
+          3,
+          5,
+          85500000,
+        ]);
+        expect(card.requirements.map((requirement) => requirement.kind), [
+          StarMapRequirementKind.mastery,
+          StarMapRequirementKind.surveying,
+          StarMapRequirementKind.cash,
         ]);
         expect(find.text('Ceres Frontier sites 3/3'), findsNothing);
         _expectGate(
@@ -2284,15 +2302,17 @@ void main() {
         successorName: 'Lunar Frontier',
         requirements: const [
           StarMapRequirementView(
-            label: 'Surveying 3',
-            isSatisfied: false,
-            currentValue: 'now LV 1',
             kind: StarMapRequirementKind.surveying,
+            have: 1,
+            need: 3,
+            met: false,
           ),
           StarMapRequirementView(
-            label: 'Homeworld sites 3/3',
-            isSatisfied: true,
             kind: StarMapRequirementKind.mastery,
+            have: 3,
+            need: 3,
+            met: true,
+            masteryPlanetId: MiningPlanetId.homeworld,
           ),
         ],
         nextSaleMultiplier: 1.5,
@@ -2309,6 +2329,88 @@ void main() {
       currentValue: 'now LV 1',
     );
     _expectGate(tester, index: 1, label: 'Homeworld mastered', satisfied: true);
+  });
+
+  testWidgets('a detected successor shows one survey row at 10,000 cash', (
+    tester,
+  ) async {
+    final initial = MiningSave.initial(nowUtc: _start);
+    final sites = <MiningSiteId, SiteProgress>{...initial.sites};
+    for (final site in _content.planet(MiningPlanetId.homeworld).sites) {
+      sites[site.id] = SiteProgress(
+        stage: MiningSiteStage.built,
+        commissioned: true,
+        storedAmount: 0,
+        rigPlacements: const [],
+      );
+    }
+    final view = StarMapView.from(
+      state: initial.copyWith(sites: sites),
+      content: _content,
+    );
+    final successor = view.body(MiningPlanetId.lunarFrontier);
+    expect(successor.state, PlanetBodyState.detected);
+    expect(successor.requirements, hasLength(1));
+    expect(successor.requirements.single.kind, StarMapRequirementKind.survey);
+    await _pumpCard(
+      tester,
+      size: const Size(390, 844),
+      textScale: 1.0,
+      card: PlanetMasteredCard(
+        masteredPlanet: _content.planet(MiningPlanetId.homeworld),
+        successorName: successor.name,
+        requirements: successor.requirements,
+        nextSaleMultiplier: view.nextSaleMultiplier,
+        onContinue: () {},
+        onOpenMap: () {},
+      ),
+    );
+
+    _expectGate(
+      tester,
+      index: 0,
+      label: 'Survey for 10,000 cash',
+      satisfied: false,
+    );
+    expect(find.text('Homeworld mastered'), findsNothing);
+    expect(find.text('Surveying 3'), findsNothing);
+    expect(find.text('190,000 cash'), findsNothing);
+    expect(find.byKey(const Key('planet-mastery-requirement-1')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a successor surveyed early shows its three unlock rows', (
+    tester,
+  ) async {
+    final requirements = _nonfinalCard().requirements;
+    expect(requirements.map((requirement) => requirement.kind), [
+      StarMapRequirementKind.mastery,
+      StarMapRequirementKind.surveying,
+      StarMapRequirementKind.cash,
+    ]);
+    await _pumpCard(
+      tester,
+      size: const Size(390, 844),
+      textScale: 1.0,
+      card: _nonfinalCard(),
+    );
+    _expectGate(tester, index: 0, label: 'Homeworld mastered', satisfied: true);
+    _expectGate(
+      tester,
+      index: 1,
+      label: 'Surveying 3',
+      satisfied: false,
+      currentValue: 'now LV 0',
+    );
+    _expectGate(
+      tester,
+      index: 2,
+      label: '190,000 cash',
+      satisfied: false,
+      currentValue: '100',
+    );
+    expect(find.text('Survey for 10,000 cash'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('renders reward on a non-final card when rewardCash > 0', (

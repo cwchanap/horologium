@@ -13,10 +13,10 @@ import 'package:horologium/game/storage_alerts.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_controller.dart';
 import 'package:horologium/mining/mining_grid.dart';
-import 'package:horologium/mining/mining_progression_views.dart';
 import 'package:horologium/mining/mining_save_repository.dart';
 import 'package:horologium/mining/mining_simulation.dart';
 import 'package:horologium/mining/mining_state.dart';
+import 'package:horologium/mining/star_map_view.dart';
 import 'package:horologium/mining/presentation/mining_grid_map.dart';
 import 'package:horologium/mining/presentation/mining_hex.dart';
 import 'package:horologium/mining/presentation/mining_hud.dart';
@@ -1138,11 +1138,73 @@ void main() {
     );
 
     final travel = find.byKey(const Key('mining-star-map-travel-homeworld'));
+    await tester.tap(find.byKey(const Key('star-map-node-homeworld')));
+    await tester.pump();
     await tester.ensureVisible(travel);
     await tester.tap(travel);
     await tester.pump(const Duration(milliseconds: 300));
     expect(controller.state.activePlanetId, MiningPlanetId.homeworld);
     expect(repository.saveCount, greaterThanOrEqualTo(3));
+  });
+
+  testWidgets('survey then unlock run through the visible Star map buttons', (
+    tester,
+  ) async {
+    final repository = CountingMiningSaveRepository();
+    await repository.save(
+      homeworldMasteredState(_start, surveying: 3, cash: 200000),
+    );
+    final audio = RecordingAudioManager();
+    addTearDown(audio.dispose);
+    await pumpShell(tester, repository: repository, audioManager: audio);
+
+    await tester.tap(find.byKey(const Key('mining-nav-starMap')));
+    await tester.pump();
+    expect(
+      tester.widget<Text>(find.byKey(const Key('star-map-sheet-title'))).data,
+      'Lunar Frontier',
+    );
+    final survey = find.byKey(
+      const Key('mining-star-map-survey-lunarFrontier'),
+    );
+    expect(survey, findsOneWidget);
+    await tester.tap(survey);
+    await tester.pump(const Duration(milliseconds: 300));
+
+    final controller = shellHandles(tester).controller;
+    expect(controller.state.cash, 190000);
+    expect(controller.state.surveyedPlanetIds, {MiningPlanetId.lunarFrontier});
+    expect(controller.state.unlockedPlanetIds, {MiningPlanetId.homeworld});
+    expect(find.text('Lunar Frontier surveyed.'), findsOneWidget);
+    expect(audio.count(GameSound.upgrade), 1);
+    expect(audio.count(GameSound.milestone), 0);
+    final afterSurvey = await repository.load(nowUtc: _start);
+    expect(afterSurvey.state.surveyedPlanetIds, {MiningPlanetId.lunarFrontier});
+    expect(afterSurvey.state.cash, 190000);
+
+    final unlock = find.byKey(
+      const Key('mining-star-map-unlock-lunarFrontier'),
+    );
+    expect(unlock, findsOneWidget);
+    await tester.tap(unlock);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(controller.state.cash, 0);
+    expect(controller.state.unlockedPlanetIds, {
+      MiningPlanetId.homeworld,
+      MiningPlanetId.lunarFrontier,
+    });
+    expect(controller.state.surveyedPlanetIds, isEmpty);
+    expect(controller.state.activePlanetId, MiningPlanetId.lunarFrontier);
+    expect(find.text('Lunar Frontier unlocked.'), findsOneWidget);
+    expect(audio.count(GameSound.upgrade), 1);
+    expect(audio.count(GameSound.milestone), 1);
+    final afterUnlock = await repository.load(nowUtc: _start);
+    expect(afterUnlock.state.unlockedPlanetIds, {
+      MiningPlanetId.homeworld,
+      MiningPlanetId.lunarFrontier,
+    });
+    expect(afterUnlock.state.surveyedPlanetIds, isEmpty);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets(
@@ -8196,22 +8258,39 @@ void main() {
       final requirements = StarMapView.from(
         state: after,
         content: MiningContentRegistry.stellarMining(),
-      ).planet(MiningPlanetId.lunarFrontier).requirements;
+      ).body(MiningPlanetId.lunarFrontier).requirements;
       expect(requirements, isNotEmpty);
-      expect(requirements.any((gate) => gate.isSatisfied), isTrue);
-      expect(requirements.any((gate) => !gate.isSatisfied), isTrue);
-      // The Star map projection keeps its authored labels; only the card
-      // uses the mockup's mastery wording.
-      expect(requirements.first.label, 'Homeworld sites 3/3');
+      expect(requirements.any((gate) => gate.met), isTrue);
+      expect(requirements.any((gate) => !gate.met), isTrue);
+      expect(requirements.map((gate) => gate.kind), [
+        StarMapRequirementKind.mastery,
+        StarMapRequirementKind.surveying,
+        StarMapRequirementKind.cash,
+      ]);
+      expect(requirements.first.masteryPlanetId, MiningPlanetId.homeworld);
+      expect(requirements.first.have, 3);
+      expect(requirements.first.need, 3);
       for (var i = 0; i < requirements.length; i++) {
         final gate = requirements[i];
-        final displayLabel = i == 0 ? 'Homeworld mastered' : gate.label;
+        final displayLabel = switch (gate.kind) {
+          StarMapRequirementKind.mastery => 'Homeworld mastered',
+          StarMapRequirementKind.surveying => 'Surveying ${gate.need}',
+          StarMapRequirementKind.cash => '${formatMiningCash(gate.need)} cash',
+          StarMapRequirementKind.survey =>
+            'Survey for ${formatMiningCash(gate.need)} cash',
+        };
+        final detail = switch (gate.kind) {
+          StarMapRequirementKind.surveying => 'now LV ${gate.have}',
+          StarMapRequirementKind.cash => formatMiningCash(gate.have),
+          StarMapRequirementKind.survey ||
+          StarMapRequirementKind.mastery => null,
+        };
         final row = find.byKey(Key('planet-mastery-requirement-$i'));
-        expect(row, findsOneWidget, reason: gate.label);
+        expect(row, findsOneWidget, reason: displayLabel);
         expect(
           find.descendant(of: row, matching: find.text(displayLabel)),
           findsOneWidget,
-          reason: gate.label,
+          reason: displayLabel,
         );
         if (i == 0) {
           expect(
@@ -8222,26 +8301,23 @@ void main() {
             findsNothing,
           );
         }
-        if (gate.currentValue != null) {
+        if (detail != null) {
           expect(
-            find.descendant(
-              of: row,
-              matching: find.text('· ${gate.currentValue}'),
-            ),
+            find.descendant(of: row, matching: find.text('· $detail')),
             findsOneWidget,
-            reason: gate.label,
+            reason: displayLabel,
           );
         }
-        if (gate.isSatisfied) {
+        if (gate.met) {
           expect(
             find.descendant(of: row, matching: find.byIcon(Icons.check)),
             findsOneWidget,
-            reason: gate.label,
+            reason: displayLabel,
           );
           expect(
             find.descendant(of: row, matching: find.byIcon(Icons.close)),
             findsNothing,
-            reason: gate.label,
+            reason: displayLabel,
           );
         } else {
           // The approved mockup marks unmet gates with a small hollow orange
@@ -8249,38 +8325,38 @@ void main() {
           expect(
             find.descendant(of: row, matching: find.byIcon(Icons.close)),
             findsNothing,
-            reason: gate.label,
+            reason: displayLabel,
           );
           final indicator = find.descendant(
             of: row,
             matching: find.byKey(const Key('planet-mastery-gate-unmet')),
           );
-          expect(indicator, findsOneWidget, reason: gate.label);
+          expect(indicator, findsOneWidget, reason: displayLabel);
           final decoration =
               tester.widget<Container>(indicator).decoration! as BoxDecoration;
-          expect(decoration.shape, BoxShape.circle, reason: gate.label);
+          expect(decoration.shape, BoxShape.circle, reason: displayLabel);
           expect(
             (decoration.border! as Border).top.color,
             MiningTheme.gate,
-            reason: gate.label,
+            reason: displayLabel,
           );
           final indicatorRect = tester.getRect(indicator);
           expect(
             indicatorRect.width,
             lessThanOrEqualTo(12),
-            reason: gate.label,
+            reason: displayLabel,
           );
           expect(
             indicatorRect.height,
             lessThanOrEqualTo(12),
-            reason: gate.label,
+            reason: displayLabel,
           );
         }
         expect(
           find.bySemanticsLabel(
             RegExp(
               '^${RegExp.escape(displayLabel)}, '
-              '${gate.isSatisfied ? 'satisfied' : 'required'}',
+              '${gate.met ? 'satisfied' : 'required'}',
             ),
           ),
           findsOneWidget,

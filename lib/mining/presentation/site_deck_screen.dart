@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_state.dart';
 import 'package:horologium/mining/next_goal_view.dart';
+import 'package:horologium/mining/presentation/mining_action_pill.dart';
 import 'package:horologium/mining/presentation/mining_dashed_border.dart';
 import 'package:horologium/mining/presentation/mining_hex.dart';
 import 'package:horologium/mining/presentation/mining_hud.dart';
@@ -914,83 +915,63 @@ class _SiteStepRowState extends State<_SiteStepRow> {
                   iconTextGap +
                   _textWidth(context, pillText, pillTextStyle)) +
         _pillBorderWidth * 2;
-    final yieldChip = _chip(
+    final yieldChip = MiningTapChip(
       key: Key('site-card-${card.id.name}-yield'),
-      icon: const Icon(
-        Icons.speed_rounded,
-        size: _chipIconSize,
-        color: MiningTheme.accent,
-      ),
-      text: yieldText,
-      color: MiningTheme.accent,
       tooltip: yieldValue == null
           ? 'Survey to reveal the yield'
           : 'Yield $yieldValue $resourceName per second',
-    );
-    final saleChip = _chip(
-      key: Key('site-card-${card.id.name}-sale'),
-      icon: Image.asset(
-        MiningVisuals.cashIcon,
-        width: _chipIconSize,
-        height: _chipIconSize,
-        semanticLabel: 'Cash',
-        errorBuilder: (_, _, _) => const Icon(
-          Icons.monetization_on_rounded,
-          size: _chipIconSize,
-          color: MiningTheme.warning,
-        ),
+      borderColor: MiningTheme.accent,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(
+            Icons.speed_rounded,
+            size: _chipIconSize,
+            color: MiningTheme.accent,
+          ),
+          const SizedBox(width: _chipIconGap),
+          Text(
+            yieldText,
+            maxLines: 1,
+            style: _chipTextStyle.copyWith(color: MiningTheme.accent),
+          ),
+        ],
       ),
-      text: saleText,
-      color: MiningTheme.warning,
-      tooltip: 'Sells for $saleValue cash each',
     );
-    final pill = Tooltip(
-      message: pillLabel,
-      child: Semantics(
-        container: true,
-        excludeSemantics: true,
-        button: true,
-        enabled: card.canStep,
-        onTap: action,
-        label: pillLabel,
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            key: pillKey,
-            onTap: action,
-            borderRadius: BorderRadius.circular(22),
-            child: Container(
-              constraints: const BoxConstraints(minHeight: 44),
-              padding: const EdgeInsets.symmetric(horizontal: pillPadding),
-              decoration: BoxDecoration(
-                color: card.canStep
-                    ? MiningTheme.warning
-                    : MiningTheme.warning.withAlpha(48),
-                borderRadius: BorderRadius.circular(22),
-                border: Border.all(
-                  color: MiningTheme.warning.withAlpha(200),
-                  width: _pillBorderWidth,
-                ),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  ...pillIcons,
-                  const SizedBox(width: iconTextGap),
-                  Flexible(
-                    child: Text(
-                      pillText,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: pillTextStyle,
-                    ),
-                  ),
-                ],
-              ),
+    final saleChip = MiningTapChip(
+      key: Key('site-card-${card.id.name}-sale'),
+      tooltip: 'Sells for $saleValue cash each',
+      borderColor: MiningTheme.warning,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Image.asset(
+            MiningVisuals.cashIcon,
+            width: _chipIconSize,
+            height: _chipIconSize,
+            semanticLabel: 'Cash',
+            errorBuilder: (_, _, _) => const Icon(
+              Icons.monetization_on_rounded,
+              size: _chipIconSize,
+              color: MiningTheme.warning,
             ),
           ),
-        ),
+          const SizedBox(width: _chipIconGap),
+          Text(
+            saleText,
+            maxLines: 1,
+            style: _chipTextStyle.copyWith(color: MiningTheme.warning),
+          ),
+        ],
       ),
+    );
+    final pill = MiningActionPill(
+      buttonKey: pillKey,
+      icons: pillIcons,
+      text: pillText,
+      semanticLabel: pillLabel,
+      enabled: card.canStep,
+      onTap: action,
     );
     final stepRowKey = Key('site-card-${card.id.name}-step-row');
     final chipsWidth =
@@ -1065,49 +1046,6 @@ class _SiteStepRowState extends State<_SiteStepRow> {
     painter.dispose();
     return width;
   }
-
-  Widget _chip({
-    required Key key,
-    required Widget icon,
-    required String text,
-    required Color color,
-    required String tooltip,
-  }) => Semantics(
-    container: true,
-    excludeSemantics: true,
-    label: tooltip,
-    child: Tooltip(
-      triggerMode: TooltipTriggerMode.tap,
-      message: tooltip,
-      child: Container(
-        key: key,
-        padding: const EdgeInsets.symmetric(
-          horizontal: _chipHorizontalPadding,
-          vertical: 5,
-        ),
-        decoration: BoxDecoration(
-          color: const Color(0xB8060A10),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: color.withAlpha(90),
-            width: _chipBorderWidth,
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            icon,
-            const SizedBox(width: _chipIconGap),
-            Text(
-              text,
-              maxLines: 1,
-              style: _chipTextStyle.copyWith(color: color),
-            ),
-          ],
-        ),
-      ),
-    ),
-  );
 }
 
 class _RigBadge extends StatelessWidget {

@@ -754,7 +754,7 @@ void main() {
   });
 
   testWidgets(
-    'recovery notice clears Star map navigation at 568x320 text 1.3',
+    'recovery notice clears Star map sheet and navigation at 568x320 text 1.3',
     (tester) async {
       await pumpRecoveryNotice(
         tester,
@@ -765,10 +765,35 @@ void main() {
       await tester.tap(find.byKey(const Key('mining-nav-starMap')));
       await tester.pump();
       expect(find.byKey(const Key('star-map-screen')), findsOneWidget);
+      expect(find.byKey(const Key('star-map-scroll')), findsOneWidget);
+      expect(find.byKey(const Key('star-map-sheet')), findsOneWidget);
       expectPanelClearOf(
         tester,
         find.byKey(const Key('mining-bottom-navigation')),
       );
+      expectPanelClearOf(tester, find.byKey(const Key('star-map-sheet')));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'recovery notice clears the portrait Star map sheet and navigation',
+    (tester) async {
+      await pumpRecoveryNotice(
+        tester,
+        viewport: const Size(390, 844),
+        textScale: 1.0,
+        safeArea: EdgeInsets.zero,
+      );
+      await tester.tap(find.byKey(const Key('mining-nav-starMap')));
+      await tester.pump();
+      expect(find.byKey(const Key('star-map-sheet')), findsOneWidget);
+      expectPanelClearOf(tester, find.byKey(const Key('star-map-sheet')));
+      expectPanelClearOf(
+        tester,
+        find.byKey(const Key('mining-bottom-navigation')),
+      );
+      expect(tester.takeException(), isNull);
     },
   );
 

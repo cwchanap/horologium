@@ -2,7 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:horologium/mining/mining_content.dart';
-import 'package:horologium/mining/mining_progression_views.dart';
+import 'package:horologium/mining/star_map_view.dart';
 import 'package:horologium/mining/presentation/mining_theme.dart';
 
 /// The floating panel starts this far below the live top inset in portrait so
@@ -299,12 +299,9 @@ class PlanetMasteredCard extends StatelessWidget {
         for (final (index, requirement) in requirements.indexed)
           _MasteryRequirement(
             key: Key('planet-mastery-requirement-$index'),
-            // The projected mastery gate uses the mockup's wording; the
-            // shared Star map projection keeps its own `sites 3/3` label.
-            label: requirement.kind == StarMapRequirementKind.mastery
-                ? '${masteredPlanet.name} mastered'
-                : requirement.label,
-            requirement: requirement,
+            label: _requirementLabel(requirement),
+            detail: _requirementDetail(requirement),
+            met: requirement.met,
             compact: compact,
             fontSize: compact ? 12 : 12 + spacious,
             spacious: spacious,
@@ -312,6 +309,24 @@ class PlanetMasteredCard extends StatelessWidget {
       ],
     ],
   );
+
+  String _requirementLabel(StarMapRequirementView requirement) =>
+      switch (requirement.kind) {
+        StarMapRequirementKind.survey =>
+          'Survey for ${formatMiningCash(requirement.need)} cash',
+        StarMapRequirementKind.mastery => '${masteredPlanet.name} mastered',
+        StarMapRequirementKind.surveying => 'Surveying ${requirement.need}',
+        StarMapRequirementKind.cash =>
+          '${formatMiningCash(requirement.need)} cash',
+      };
+
+  String? _requirementDetail(StarMapRequirementView requirement) =>
+      switch (requirement.kind) {
+        StarMapRequirementKind.survey => null,
+        StarMapRequirementKind.mastery => null,
+        StarMapRequirementKind.surveying => 'now LV ${requirement.have}',
+        StarMapRequirementKind.cash => formatMiningCash(requirement.have),
+      };
 
   Widget _badge({required bool compact}) => Container(
     key: const Key('planet-mastery-badge'),
@@ -536,16 +551,20 @@ class _MasteryRequirement extends StatelessWidget {
   const _MasteryRequirement({
     super.key,
     required this.label,
-    required this.requirement,
+    required this.detail,
+    required this.met,
     this.compact = false,
     this.fontSize = 12,
     this.spacious = 0,
   });
 
-  /// The card-facing wording for the projected gate; the model's own label is
-  /// untouched so the Star map keeps its existing copy.
+  /// The card-facing wording for the projected requirement.
   final String label;
-  final StarMapRequirementView requirement;
+
+  /// Live value beside the authored threshold, when the kind carries one.
+  final String? detail;
+
+  final bool met;
 
   /// Tightens the row for the short landscape card.
   final bool compact;
@@ -558,14 +577,12 @@ class _MasteryRequirement extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final statusColor = requirement.isSatisfied
-        ? MiningTheme.accent
-        : MiningTheme.gate;
+    final statusColor = met ? MiningTheme.accent : MiningTheme.gate;
     return Semantics(
       label: [
         label,
-        requirement.isSatisfied ? 'satisfied' : 'required',
-        if (requirement.currentValue != null) requirement.currentValue!,
+        met ? 'satisfied' : 'required',
+        if (detail != null) detail!,
       ].join(', '),
       // The descendant Texts repeat the same words; announce the composed
       // label once.
@@ -581,7 +598,7 @@ class _MasteryRequirement extends StatelessWidget {
               width: 16,
               height: 16,
               child: Center(
-                child: requirement.isSatisfied
+                child: met
                     ? Icon(Icons.check, color: statusColor, size: 16)
                     : Container(
                         key: const Key('planet-mastery-gate-unmet'),
@@ -608,9 +625,9 @@ class _MasteryRequirement extends StatelessWidget {
                       fontWeight: FontWeight.w600,
                     ),
                   ),
-                  if (requirement.currentValue != null)
+                  if (detail != null)
                     Text(
-                      '· ${requirement.currentValue}',
+                      '· $detail',
                       style: TextStyle(
                         color: MiningTheme.secondaryText,
                         fontFamily: 'Orbitron',
