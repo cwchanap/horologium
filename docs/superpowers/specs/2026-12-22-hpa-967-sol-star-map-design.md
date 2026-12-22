@@ -60,7 +60,7 @@ The survey is 5% of today's unlock cash and the unlock price drops by the same a
   - an unknown or repeated id;
   - a body that is already unlocked;
   - a body with no route to a held one.
-- Reaching a body removes it from the set. Relaunch starts from a fresh state, so it clears the set without special code.
+- Reaching a body removes it from the set. Relaunch starts from a fresh state, so it clears the set without special code. Today the set is already empty then, because Relaunch needs every body held.
 
 Storing "surveyed, not yet reached" keeps every body in one state. The alternative, keeping reached bodies in the set as well, needs a rule that the two sets agree and adds nothing.
 
@@ -87,7 +87,7 @@ A survey needs only a route and cash. Mastery and the Surveying level gate reach
 - requirements as kind, have, need and met, where the kind is `survey`, `mastery`, `surveying` or `cash`. A mastery requirement also carries the id of the planet to master. Today's screen parses numbers back out of label strings, and that goes away;
 - `suggestedBodyId`, the body the sheet opens on:
   1. another held body that is not mastered yet;
-  2. otherwise a surveyed body, then a detected one, in content order;
+  2. otherwise the surveyed or detected body. Today's chain has at most one. HPA-968's branch puts surveyed before detected, then content order;
   3. otherwise the active body.
 
 The mastery card reads the same list, and it can meet either case, because a body can be surveyed before the previous one is mastered:
@@ -128,7 +128,7 @@ A location pin marks the active body and a halo marks the selected one.
 
 **Sheet.** It follows the ticket's text rule and reuses HPA-962's compact step pill, chip and tap-bubble styles.
 - A resource tile uses `MiningResourceIcon`, as the Stockpile and the offline return do. It shows Homeworld's painted art and the coloured icons elsewhere.
-- A requirement chip shows a tick when met and a progress bar when short. The numbers open in a bubble on tap. This replaces `_RequirementRow`. The agent notes suggest reusing that row, but the approved A2 frame shows chips.
+- A requirement chip shows a tick when met and a progress bar when short. The exact numbers open in a bubble on tap, grouped and never shortened: `9,499,999 / 9,500,000`, not `9.49M / 9.50M`, so a player one cash short can see it. The pill price stays compact. This replaces `_RequirementRow`. The agent notes suggest reusing that row, but the approved A2 frame shows chips.
 - A blocked rocket is dimmed. The short chip shows the cause, and the button's tooltip and semantics give the reason in words.
 - A gold star marks a resource that is not in `discoveredResources`.
 

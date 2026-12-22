@@ -57,13 +57,21 @@ Files: `lib/mining/presentation/stellar_map_screen.dart` (becomes `star_map_scre
   - Queued repeat, with `DelayedMiningSaveRepository`: at 25,000 cash, two queued surveys give one save, 15,000 cash and `Planet already surveyed.`.
   - Unaffordable, with `CountingMiningSaveRepository`: at 9,999 cash nothing is written.
   - A mastered, affordable but unsurveyed planet cannot be unlocked.
-  - Relaunch clears a surveyed body.
+  - A refused Relaunch keeps a surveyed Lunar Frontier, also after a reload.
+  - A successful Relaunch equals the fresh save, as the test at lines 3765–3781 already checks. It needs no survey in its fixture: Io mastery means all five bodies are held, so a surveyed one would be an invalid save.
 - [ ] Existing unlock tests gain a survey call, or a surveyed fixture where the survey is not the subject. Cash expectations move with the new prices.
 
 **2d. Next goal, Technology line and old screen copy.** Files: `lib/mining/next_goal_view.dart`, `lib/mining/mining_progression_views.dart`, `lib/mining/presentation/mining_next_goal_strip.dart` (only if it switches on the kind), and their tests.
 
-- [ ] Add `MiningGoalKind.surveyPlanet`. `nextPlanet` asks for the survey, then research, then the unlock. The group around lines 1069–1234 of `next_goal_view_test.dart` gains the survey step at 9,999 and 10,000 cash and at a missing Surveying level.
-- [ ] Surveying's effect line names a frontier only when it is surveyed. Update the assertions at `mining_progression_views_test.dart:223` and `:277` and `mining_shell_test.dart:6915`, and add a surveyed case that keeps the name.
+- [ ] Add `MiningGoalKind.surveyPlanet`. `nextPlanet` asks for the survey, then research, then the unlock.
+  - New cases in `next_goal_view_test.dart`: an unsurveyed mastered Homeworld asks for the survey at 9,999 and at 10,000 cash, at Surveying 0 and 3.
+  - The research tests (lines 1053–1067) and the unlock tests (lines 1069–1234) get a surveyed successor and keep their goals. Unlock costs move to the new prices.
+- [ ] Surveying's effect line names a frontier only when it is surveyed. The unsurveyed fixtures at `mining_progression_views_test.dart:223` and `:277` now expect the generic line. Add a surveyed case that keeps the name.
+- [ ] Shell tests that follow a goal (`mining_shell_test.dart`):
+  - The two Technology tests (lines 6696 and 6737) tap the goal from a mastered Homeworld. That tap now opens the Star map. Seed Lunar Frontier surveyed, so they still reach research, and **keep** `Next: Needed for Lunar Frontier` at line 6915.
+  - Add one test that opens Technology directly while Lunar is unsurveyed and reads the generic line.
+  - The planet-goal test at line 7020 expects `Survey Lunar Frontier`.
+- [ ] The mastery card already reads the live projection. In `planet_mastered_card_test.dart`, unlock prices taken from it move to the new values (`200,000 cash` at line 721 becomes `190,000 cash`, and likewise for Mars and Io). Literal fixtures do not change. Its new survey row comes in task 3.
 - [ ] Keep the old card list green with the least work, because task 3 deletes it:
   - The two shell unlock tests (`mining_shell_test.dart` around lines 1126 and 1387) get a surveyed fixture.
   - The unlock-price strings and numbers in `star_map_screen_test.dart` and `mining_progression_views_test.dart` move to the new prices, about 20 lines.
@@ -72,7 +80,7 @@ Files: `lib/mining/presentation/stellar_map_screen.dart` (becomes `star_map_scre
 **2e. Journey.** File: `test/integration/merge_mining_journey_test.dart`.
 
 - [ ] The unlock target's cost (lines 433–438) becomes `surveyCost + unlockCashCost`. `_unlockPlanet` (line 521) surveys and then unlocks at the same instant, and keeps one purchase entry.
-- [ ] The four goal checks before an unlock (lines 1405, 1460, 1484 and 1506) expect `Survey <planet>`. After the survey the goal is `Unlock <planet>`.
+- [ ] The four goal checks before an unlock (lines 1405, 1460, 1484 and 1506) expect `Survey <planet>`. After the survey the goal is `Unlock <planet>`. The purchase log keeps its `Unlock Lunar Frontier` label (lines 2044, 2628 and 2636).
 - [ ] The frozen numbers are unchanged: Io at 104.22h and 312.22h, ratios 0.750 and 0.712. Any drift blocks the commit.
 
 ## 3. Read model, graph screen, mastery card and shell
@@ -82,7 +90,7 @@ Files: new `lib/mining/star_map_view.dart`, `lib/mining/mining_progression_views
 **3a. Read model.**
 
 - [ ] Move `StarMapView` to its own file in the spec's final shape, with the four requirement kinds and the mastery planet's id. Delete the string parsing, the unused aliases and the per-site cargo fields.
-- [ ] Tests: every body and route state; blocked reasons in controller order; a detected body exposes only its survey; resource stars follow `discoveredResources`; every suggestion rule, including surveyed before detected.
+- [ ] Tests: every body and route state; blocked reasons in controller order; a detected body exposes only its survey; resource stars follow `discoveredResources`; each suggestion rule from a reachable state. The surveyed-before-detected tie has no valid save until HPA-968 adds a branch, so it is not tested here.
 
 **3b. Shared pill and chip.**
 
@@ -94,7 +102,7 @@ Files: new `lib/mining/star_map_view.dart`, `lib/mining/mining_progression_views
 **3c. Screen.**
 
 - [ ] Replace the card list with the canvas, route painter, node buttons and sheet slot from the spec and the mockup. Delete the list-only widgets.
-- [ ] Formatters: `formatMiningCompact` on the pill, and `formatMiningCashPair` for cash and plain `have / need` for other counts in bubbles. Semantics use `formatMiningCash`.
+- [ ] Formatters: `formatMiningCompact` on the pill, and `groupMiningThousands` on both sides of the cash bubble and of its accessible label, as `stockpile_sheet.dart:511` does. Other counts are plain `have / need`. The survey button's label uses `formatMiningCash`, because the authored prices lose nothing in it.
 - [ ] Icons: `Icons.radar_rounded` (as on site cards), `Icons.rocket_launch_rounded`, `Icons.play_arrow_rounded`, `Icons.location_on_rounded`, `Icons.replay_rounded`.
 - [ ] Relaunch pill and current multiplier under the title. The Relaunch sheet does not change.
 
@@ -114,7 +122,8 @@ Files: new `lib/mining/star_map_view.dart`, `lib/mining/mining_progression_views
   - Every node is at least 44dp with the spec's label. An unknown node is disabled and reveals no name.
   - Selecting a body changes the sheet and does not move any node.
   - The selection falls back when its body becomes unknown.
-  - A tapped chip shows `have / need`.
+  - A tapped chip shows `have / need`. With Mars one cash short, both the bubble and the semantics read `9,499,999 / 9,500,000`, and the rocket is disabled.
+  - Lunar 1 of 3 with Mars surveyed: a short mastery bar and a disabled rocket, although Surveying and cash are met.
   - A shell message stays clear of the sheet in both orientations.
   - The screen is identical with animations disabled.
 - [ ] Golden: replace the skipped, stale `stellar_map_430x932.png` with an active `star_map_430x932.png` (Lunar held, Mars surveyed). Generate only that frame, on Linux x64 with Flutter 3.47.4. Every other baseline stays byte-identical. If the work runs on macOS or arm64, use an x64 container. If there is none, the golden stays skipped in this commit and a follow-up commit on this PR adds it. The PR does not leave draft with it skipped.
@@ -151,7 +160,7 @@ Seeding needs care, because a wrong key looks like a fresh game:
 - [ ] **Reach and travel.** Seed Homeworld mastered, Surveying 3 and 200,000 cash. Survey, then reach Lunar Frontier. Cash is 0, both nodes are reached, and Mars Frontier is now detected. Travel to Homeworld and back.
 - [ ] **Relaunch.** Seed all five bodies mastered. The Relaunch pill opens the Relaunch sheet. Confirm it. Only Homeworld is reached and nothing is surveyed.
 - [ ] **Old save.** Remove `surveyedPlanetIds` from a valid save and reload. The game restarts fresh with the recovery notice.
-- [ ] **Mockup parity.** Capture the six states of `star-map-hpa-967-mockup.png` at their sizes (390×844, 360×640 and 874×402) and compare each with its frame. It passes when these match:
+- [ ] **Mockup parity.** Capture the six states of `star-map-hpa-967-mockup.png` at their sizes (390×844, 360×640 and 874×402) and compare each with its frame. Frame 5, the enabled rocket, is seeded with Lunar 3 of 3, Surveying 5, Mars surveyed and 12,400,000 cash. It passes when these match:
   - node order, route style, ring style and pips;
   - the sheet's contents and the position of its one action;
   - compact buttons, no helper sentences and no overlap or overflow.
