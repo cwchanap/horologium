@@ -4447,6 +4447,8 @@ void main() {
     expect(controller.state.sites[MiningSiteId.carbonRidge]!.isBuilt, isFalse);
     expect(controller.state.cash, 260);
 
+    // An intentional follow-up waits out the post-survey double-tap guard.
+    await tester.pump(const Duration(milliseconds: 301));
     await tester.tap(find.byKey(const Key('site-card-carbonRidge-build')));
     await tester.pump(const Duration(milliseconds: 300));
 

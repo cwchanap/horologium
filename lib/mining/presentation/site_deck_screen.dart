@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_state.dart';
@@ -772,7 +774,7 @@ class _CommissionedTag extends StatelessWidget {
 
 /// Shared non-built card row: yield chip, sale chip and the one compact step
 /// pill. Built cards keep their progress bar and play action.
-class _SiteStepRow extends StatelessWidget {
+class _SiteStepRow extends StatefulWidget {
   const _SiteStepRow({
     required this.card,
     required this.onSurvey,
@@ -782,6 +784,14 @@ class _SiteStepRow extends StatelessWidget {
   final MiningSiteCardView card;
   final VoidCallback onSurvey;
   final VoidCallback onBuild;
+
+  @override
+  State<_SiteStepRow> createState() => _SiteStepRowState();
+}
+
+class _SiteStepRowState extends State<_SiteStepRow> {
+  Timer? _buildTapTimer;
+  var _ignoreBuildTaps = false;
 
   static const _pillForeground = Color(0xFF04121A);
   static const _chipGap = 5.0;
@@ -798,7 +808,30 @@ class _SiteStepRow extends StatelessWidget {
   );
 
   @override
+  void didUpdateWidget(_SiteStepRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.card.stage != MiningSiteStage.prospect ||
+        widget.card.stage != MiningSiteStage.surveyed) {
+      return;
+    }
+    // The survey-to-build swap keeps an enabled pill under a double tap.
+    _ignoreBuildTaps = true;
+    _buildTapTimer?.cancel();
+    _buildTapTimer = Timer(kDoubleTapTimeout, () {
+      if (!mounted) return;
+      setState(() => _ignoreBuildTaps = false);
+    });
+  }
+
+  @override
+  void dispose() {
+    _buildTapTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final card = widget.card;
     final silhouette =
         MiningContentRegistry.resourceSilhouettes[card.definition.resource];
     final resourceName = silhouette?.name ?? 'Resource';
@@ -807,8 +840,11 @@ class _SiteStepRow extends StatelessWidget {
     final saleValue = formatMiningUnits(card.unitSaleValue, hpPrecision: true);
     final saleText = '+$saleValue';
     final isSurvey = card.stage == MiningSiteStage.prospect;
-    final action = card.canStep
-        ? _stepAction(card, onSurvey: onSurvey, onBuild: onBuild)
+    final ignoreBuildTap =
+        card.stage == MiningSiteStage.surveyed && _ignoreBuildTaps;
+    final canTapStep = card.canStep && !ignoreBuildTap;
+    final action = canTapStep
+        ? _stepAction(card, onSurvey: widget.onSurvey, onBuild: widget.onBuild)
         : null;
     final blockedBySite = card.waitsForSite != null;
     final blockedBySurveying = card.waitsForSurveyingLevel != null;
@@ -822,7 +858,7 @@ class _SiteStepRow extends StatelessWidget {
     );
     // Disabled pills keep the dimmed background but need a light muted
     // foreground to stay legible over the dark card art.
-    final pillForeground = card.canStep
+    final pillForeground = canTapStep
         ? _pillForeground
         : MiningTheme.secondaryText;
     const iconSize = 15.0;
@@ -913,7 +949,7 @@ class _SiteStepRow extends StatelessWidget {
         container: true,
         excludeSemantics: true,
         button: true,
-        enabled: card.canStep,
+        enabled: canTapStep,
         onTap: action,
         label: pillLabel,
         child: Material(
@@ -926,7 +962,7 @@ class _SiteStepRow extends StatelessWidget {
               constraints: const BoxConstraints(minHeight: 44),
               padding: const EdgeInsets.symmetric(horizontal: pillPadding),
               decoration: BoxDecoration(
-                color: card.canStep
+                color: canTapStep
                     ? MiningTheme.warning
                     : MiningTheme.warning.withAlpha(48),
                 borderRadius: BorderRadius.circular(22),
@@ -1035,27 +1071,39 @@ class _SiteStepRow extends StatelessWidget {
     required String text,
     required Color color,
     required String tooltip,
-  }) => Tooltip(
-    triggerMode: TooltipTriggerMode.tap,
-    message: tooltip,
-    child: Container(
-      key: key,
-      padding: const EdgeInsets.symmetric(
-        horizontal: _chipHorizontalPadding,
-        vertical: 5,
-      ),
-      decoration: BoxDecoration(
-        color: const Color(0xB8060A10),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: color.withAlpha(90), width: _chipBorderWidth),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          icon,
-          const SizedBox(width: _chipIconGap),
-          Text(text, maxLines: 1, style: _chipTextStyle.copyWith(color: color)),
-        ],
+  }) => Semantics(
+    container: true,
+    excludeSemantics: true,
+    label: tooltip,
+    child: Tooltip(
+      triggerMode: TooltipTriggerMode.tap,
+      message: tooltip,
+      child: Container(
+        key: key,
+        padding: const EdgeInsets.symmetric(
+          horizontal: _chipHorizontalPadding,
+          vertical: 5,
+        ),
+        decoration: BoxDecoration(
+          color: const Color(0xB8060A10),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: color.withAlpha(90),
+            width: _chipBorderWidth,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            icon,
+            const SizedBox(width: _chipIconGap),
+            Text(
+              text,
+              maxLines: 1,
+              style: _chipTextStyle.copyWith(color: color),
+            ),
+          ],
+        ),
       ),
     ),
   );
