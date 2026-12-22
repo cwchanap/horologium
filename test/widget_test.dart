@@ -34,7 +34,7 @@ void main() {
     expect(find.text('START EXPEDITION'), findsNothing);
     expect(find.text('MINING MVP'), findsNothing);
     expect(find.text('TRADE'), findsNothing);
-    expect(find.text('STELLAR MAP'), findsNothing);
+    expect(find.text('STAR MAP'), findsNothing);
     expect(find.text('RESEARCH LAB'), findsNothing);
     expect(find.text('SETTINGS'), findsNothing);
 

@@ -19,7 +19,7 @@ const _cityActions = [
   'START EXPEDITION',
   'MINING MVP',
   'TRADE',
-  'STELLAR MAP',
+  'STAR MAP',
   'RESEARCH LAB',
 ];
 

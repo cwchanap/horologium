@@ -13,7 +13,7 @@ enum MiningGoalKind {
   relaunch,
 }
 
-enum MiningGoalTargetKind { mineSite, technology, stellarMap, none }
+enum MiningGoalTargetKind { mineSite, technology, starMap, none }
 
 /// Where tapping the next-goal strip navigates. Navigation only: a target
 /// never names a mutation.
@@ -24,8 +24,8 @@ class MiningGoalTarget {
   const MiningGoalTarget.technology(TechnologyTrack this.track)
     : kind = MiningGoalTargetKind.technology,
       siteId = null;
-  const MiningGoalTarget.stellarMap()
-    : kind = MiningGoalTargetKind.stellarMap,
+  const MiningGoalTarget.starMap()
+    : kind = MiningGoalTargetKind.starMap,
       siteId = null,
       track = null;
   const MiningGoalTarget.none()
@@ -183,7 +183,7 @@ class _GoalLadder {
         kind: MiningGoalKind.returnToFrontier,
         title: 'Return to ${planet.name}',
         detail: '$done/${planet.sites.length} sites commissioned.',
-        target: const MiningGoalTarget.stellarMap(),
+        target: const MiningGoalTarget.starMap(),
       );
     }
     final site = planet.sites.firstWhere(
@@ -209,9 +209,9 @@ class _GoalLadder {
       kind: MiningGoalKind.unlockPlanet,
       title: 'Unlock ${planet.name}',
       cost: planet.unlockCashCost,
-      defaultDetail: 'Unlock it from the Stellar Map.',
-      readyDetail: 'Ready on the Stellar Map.',
-      target: const MiningGoalTarget.stellarMap(),
+      defaultDetail: 'Unlock it from the Star map.',
+      readyDetail: 'Ready on the Star map.',
+      target: const MiningGoalTarget.starMap(),
     );
   }
 
@@ -222,7 +222,7 @@ class _GoalLadder {
     detail:
         'Start again with sales '
         '${formatSaleMultiplier(MiningContentRegistry.saleMultiplier(state.relaunchCount + 1))}.',
-    target: const MiningGoalTarget.stellarMap(),
+    target: const MiningGoalTarget.starMap(),
   );
 
   /// The next non-built step for [site], shared by the ladder and by the

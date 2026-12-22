@@ -323,7 +323,7 @@ void main() {
     });
   });
 
-  group('StellarMapView', () {
+  group('StarMapView', () {
     Map<MiningSiteId, SiteProgress> commissionedSites(MiningPlanetId planetId) {
       final sites = <MiningSiteId, SiteProgress>{};
       for (final definition in content.planet(planetId).sites) {
@@ -336,7 +336,7 @@ void main() {
     }
 
     test('fresh save shows Homeworld and Lunar but not Mars', () {
-      final view = StellarMapView.from(
+      final view = StarMapView.from(
         state: MiningSave.initial(nowUtc: now),
         content: content,
       );
@@ -353,7 +353,7 @@ void main() {
     });
 
     test('Lunar unlock reveals a locked Mars entry', () {
-      final view = StellarMapView.from(
+      final view = StarMapView.from(
         state: stateWith(
           now: now,
           unlockedPlanets: {
@@ -374,7 +374,7 @@ void main() {
     });
 
     test('Ceres stays hidden until Mars is unlocked', () {
-      final lunar = StellarMapView.from(
+      final lunar = StarMapView.from(
         state: stateWith(
           now: now,
           unlockedPlanets: {
@@ -391,7 +391,7 @@ void main() {
         isFalse,
       );
 
-      final mars = StellarMapView.from(
+      final mars = StarMapView.from(
         state: stateWith(
           now: now,
           cash: 30000000,
@@ -426,7 +426,7 @@ void main() {
     });
 
     test('Io stays hidden until Ceres is unlocked, then shows its gates', () {
-      final mars = StellarMapView.from(
+      final mars = StarMapView.from(
         state: stateWith(
           now: now,
           unlockedPlanets: {
@@ -445,7 +445,7 @@ void main() {
       final ioUnlockCost = content
           .planet(MiningPlanetId.ioFrontier)
           .unlockCashCost;
-      final ceres = StellarMapView.from(
+      final ceres = StarMapView.from(
         state: stateWith(
           now: now,
           cash: ioUnlockCost,
@@ -495,7 +495,7 @@ void main() {
     });
 
     test('each planet reports commissioned progress from its own sites', () {
-      final view = StellarMapView.from(
+      final view = StarMapView.from(
         state: stateWith(
           now: now,
           unlockedPlanets: {
@@ -534,7 +534,7 @@ void main() {
     });
 
     test('locked Lunar references Homeworld commissioned mastery', () {
-      final view = StellarMapView.from(
+      final view = StarMapView.from(
         state: stateWith(
           now: now,
           sites: commissionedSites(MiningPlanetId.homeworld),
@@ -551,7 +551,7 @@ void main() {
     });
 
     test('locked Mars references Lunar mastery and authored requirements', () {
-      final view = StellarMapView.from(
+      final view = StarMapView.from(
         state: stateWith(
           now: now,
           cash: 16000000,
@@ -579,7 +579,7 @@ void main() {
     });
 
     test('unlocked planet is not unlockable when requirements are met', () {
-      final view = StellarMapView.from(
+      final view = StarMapView.from(
         state: stateWith(
           now: now,
           cash: 16000000,
@@ -604,7 +604,7 @@ void main() {
     });
 
     test('an unlocked paid planet keeps its cash gate satisfied', () {
-      final view = StellarMapView.from(
+      final view = StarMapView.from(
         state: stateWith(
           now: now,
           cash: 0,
@@ -635,7 +635,7 @@ void main() {
     });
 
     test('reports planet totals, requirements, indicators, and busy state', () {
-      final view = StellarMapView.from(
+      final view = StarMapView.from(
         state: stateWith(
           now: now,
           cash: 200,
@@ -674,7 +674,7 @@ void main() {
       final depositIndex = site.deposits.indexOf(
         uniqueAdjacentDeposit(deposits: site.deposits, cell: cell)!,
       );
-      final view = StellarMapView.from(
+      final view = StarMapView.from(
         state: stateWith(
           now: now,
           sites: {
@@ -712,7 +712,7 @@ void main() {
     test(
       'locked planet requirements use commissioned mastery, surveying, and cash',
       () {
-        final view = StellarMapView.from(
+        final view = StarMapView.from(
           state: stateWith(now: now, cash: 100),
           content: content,
         );
@@ -731,7 +731,7 @@ void main() {
     );
 
     test('unmet successor gates project current cash and Surveying values', () {
-      final view = StellarMapView.from(
+      final view = StarMapView.from(
         state: stateWith(now: now, cash: 100),
         content: content,
       );
@@ -754,7 +754,7 @@ void main() {
     });
 
     test('met successor gates project their current values', () {
-      final view = StellarMapView.from(
+      final view = StarMapView.from(
         state: stateWith(
           now: now,
           cash: 200000,
@@ -783,7 +783,7 @@ void main() {
     });
 
     test('current values follow live cash and Surveying, not thresholds', () {
-      final view = StellarMapView.from(
+      final view = StarMapView.from(
         state: stateWith(
           now: now,
           cash: 1234567,
@@ -810,7 +810,7 @@ void main() {
     });
 
     test('unlocked planets keep their gates and project live cash', () {
-      final view = StellarMapView.from(
+      final view = StarMapView.from(
         state: stateWith(
           now: now,
           cash: 0,
@@ -849,13 +849,13 @@ void main() {
 
     test('a zero-cost planet invents no cash gate or current value', () {
       expect(content.planet(MiningPlanetId.homeworld).unlockCashCost, 0);
-      final view = StellarMapView.from(
+      final view = StarMapView.from(
         state: MiningSave.initial(nowUtc: now),
         content: content,
       );
 
       expect(view.planet(MiningPlanetId.homeworld).requirements, isEmpty);
-      const requirement = StellarMapRequirementView(
+      const requirement = StarMapRequirementView(
         label: 'Homeworld sites 3/3',
         isSatisfied: true,
       );
@@ -874,7 +874,7 @@ void main() {
       ).copyWith(relaunchCount: relaunchCount);
 
       // The final planet one site short of mastery keeps relaunch locked.
-      final shortOneSite = StellarMapView.from(
+      final shortOneSite = StarMapView.from(
         state: masteredSave().copyWith(
           sites: {
             ...masteredSave().sites,
@@ -886,7 +886,7 @@ void main() {
       expect(shortOneSite.isRelaunchUnlocked, isFalse);
       expect(shortOneSite.canRelaunch, isFalse);
 
-      final mastered = StellarMapView.from(
+      final mastered = StarMapView.from(
         state: masteredSave(),
         content: content,
       );
@@ -896,7 +896,7 @@ void main() {
       expect(mastered.nextSaleMultiplier, 1.5);
 
       // Busy keeps the unlock state but disables the action.
-      final busy = StellarMapView.from(
+      final busy = StarMapView.from(
         state: masteredSave(relaunchCount: 1),
         content: content,
         isBusy: true,

@@ -53,9 +53,9 @@ class PlanetMasteredCard extends StatelessWidget {
 
   final MiningPlanetDefinition masteredPlanet;
   final String? successorName;
-  final List<StellarMapRequirementView> requirements;
+  final List<StarMapRequirementView> requirements;
 
-  /// The already-projected next-run sale multiplier from `StellarMapView`.
+  /// The already-projected next-run sale multiplier from `StarMapView`.
   final double nextSaleMultiplier;
   final bool isFinal;
   final int? rewardCash;
@@ -300,8 +300,8 @@ class PlanetMasteredCard extends StatelessWidget {
           _MasteryRequirement(
             key: Key('planet-mastery-requirement-$index'),
             // The projected mastery gate uses the mockup's wording; the
-            // shared Stellar Map projection keeps its own `sites 3/3` label.
-            label: requirement.kind == StellarMapRequirementKind.mastery
+            // shared Star map projection keeps its own `sites 3/3` label.
+            label: requirement.kind == StarMapRequirementKind.mastery
                 ? '${masteredPlanet.name} mastered'
                 : requirement.label,
             requirement: requirement,
@@ -412,7 +412,7 @@ class PlanetMasteredCard extends StatelessWidget {
       key: isFinal
           ? const Key('planet-mastery-relaunch')
           : const Key('planet-mastery-open-map'),
-      label: isFinal ? 'RELAUNCH' : 'OPEN STELLAR MAP',
+      label: isFinal ? 'RELAUNCH' : 'OPEN STAR MAP',
       emphasized: true,
       onPressed: isFinal ? onRelaunch! : onOpenMap,
     );
@@ -543,9 +543,9 @@ class _MasteryRequirement extends StatelessWidget {
   });
 
   /// The card-facing wording for the projected gate; the model's own label is
-  /// untouched so the Stellar Map keeps its existing copy.
+  /// untouched so the Star map keeps its existing copy.
   final String label;
-  final StellarMapRequirementView requirement;
+  final StarMapRequirementView requirement;
 
   /// Tightens the row for the short landscape card.
   final bool compact;

@@ -65,7 +65,7 @@ void main() {
   void swallowOnlyChromeOverflows() {
     const chromeKeys = {
       'mine-site-screen',
-      'stellar-map-screen',
+      'star-map-screen',
       'mining-bottom-navigation',
       'mining-shell-placeholder',
       'site-deck-scroll',
@@ -754,7 +754,7 @@ void main() {
   });
 
   testWidgets(
-    'recovery notice clears Stellar Map navigation at 568x320 text 1.3',
+    'recovery notice clears Star map navigation at 568x320 text 1.3',
     (tester) async {
       await pumpRecoveryNotice(
         tester,
@@ -762,9 +762,9 @@ void main() {
         textScale: 1.3,
         safeArea: EdgeInsets.zero,
       );
-      await tester.tap(find.byKey(const Key('mining-nav-stellarMap')));
+      await tester.tap(find.byKey(const Key('mining-nav-starMap')));
       await tester.pump();
-      expect(find.byKey(const Key('stellar-map-screen')), findsOneWidget);
+      expect(find.byKey(const Key('star-map-screen')), findsOneWidget);
       expectPanelClearOf(
         tester,
         find.byKey(const Key('mining-bottom-navigation')),

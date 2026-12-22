@@ -30,7 +30,7 @@ import 'package:horologium/mining/presentation/offline_return_sheet.dart';
 import 'package:horologium/mining/presentation/planet_mastered_card.dart';
 import 'package:horologium/mining/presentation/relaunch_sheet.dart';
 import 'package:horologium/mining/presentation/site_deck_screen.dart';
-import 'package:horologium/mining/presentation/stellar_map_screen.dart';
+import 'package:horologium/mining/presentation/star_map_screen.dart';
 import 'package:horologium/mining/presentation/stockpile_sheet.dart';
 import 'package:horologium/mining/presentation/technology_sheet.dart';
 import 'package:horologium/mining/site_deck_view.dart';
@@ -670,14 +670,14 @@ class _MiningShellState extends State<MiningShell>
     );
   }
 
-  /// Relays the next frontier's already-projected Stellar Map gates so the
+  /// Relays the next frontier's already-projected Star map gates so the
   /// card never recalculates mastery, surveying, or cash itself.
   Future<void> _showPlanetMastered(MiningPlanetId planetId) {
     final planet = _content.planet(planetId);
     final isFinal = planetId == _content.finalPlanetId;
     // One projection for every planet, including the final one, so the card
     // never recalculates gates or the next-run multiplier itself.
-    final mapView = StellarMapView.from(
+    final mapView = StarMapView.from(
       state: _controller.state,
       content: _content,
     );
@@ -701,7 +701,7 @@ class _MiningShellState extends State<MiningShell>
           // the pending save sits under this card; unwind every covering
           // sheet so the map is not left behind one.
           Navigator.of(context).popUntil((route) => route is! PopupRoute);
-          _handleNavigation(MiningNavigationDestination.stellarMap);
+          _handleNavigation(MiningNavigationDestination.starMap);
         },
         onRelaunch: () {
           Navigator.of(context).popUntil((route) => route is! PopupRoute);
@@ -1148,8 +1148,8 @@ class _MiningShellState extends State<MiningShell>
         _enterSite(target.siteId!);
       case MiningGoalTargetKind.technology:
         openTechnology(initialTrack: target.track);
-      case MiningGoalTargetKind.stellarMap:
-        _handleNavigation(MiningNavigationDestination.stellarMap);
+      case MiningGoalTargetKind.starMap:
+        _handleNavigation(MiningNavigationDestination.starMap);
       case MiningGoalTargetKind.none:
         return;
     }
@@ -1327,7 +1327,7 @@ class _MiningShellState extends State<MiningShell>
       case MiningNavigationDestination.stockpile:
         openStockpile();
         break;
-      case MiningNavigationDestination.stellarMap:
+      case MiningNavigationDestination.starMap:
         _showPrimarySurface(destination);
         break;
       case MiningNavigationDestination.settings:
@@ -2154,8 +2154,8 @@ class _MiningShellState extends State<MiningShell>
   /// Top edge of the active surface's bottom chrome, or null when the
   /// landscape Mine Site placement already bounds the panel itself.
   double? _bottomChromeTop(MediaQueryData media, bool portrait) {
-    if (_selectedDestination == MiningNavigationDestination.stellarMap) {
-      return stellarMapResultPanelBottomTop(
+    if (_selectedDestination == MiningNavigationDestination.starMap) {
+      return starMapResultPanelBottomTop(
         media.size.height,
         media.padding.bottom,
       );
@@ -2220,14 +2220,14 @@ class _MiningShellState extends State<MiningShell>
       );
     } else {
       final siteId = _openSiteId;
-      if (_selectedDestination == MiningNavigationDestination.stellarMap) {
+      if (_selectedDestination == MiningNavigationDestination.starMap) {
         final totals = activePlanetTotals(_content, _displayState);
-        surface = StellarMapScreen(
+        surface = StarMapScreen(
           cash: _displayState.cash,
           cargo: totals.cargo,
           capacity: totals.capacity,
           projectedValue: totals.projectedValue,
-          view: StellarMapView.from(
+          view: StarMapView.from(
             state: _displayState,
             content: _content,
             isBusy: _controller.isBusy,

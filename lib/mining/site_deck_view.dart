@@ -71,7 +71,7 @@ class MiningSiteCardView {
 }
 
 /// Shared per-site economy metrics derived from a [SiteProgress] under a
-/// [TechnologyLevels]. Site Deck, Mine Site, and Stellar Map projections all
+/// [TechnologyLevels]. Site Deck, Mine Site, and Star map projections all
 /// route deployed rigs, capacity, rate, and the four-way card state through
 /// this so the derivations cannot drift apart.
 class SiteMetrics {

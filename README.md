@@ -14,7 +14,7 @@ The active mining ownership boundary is:
 
 ```text
 MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepository
-                         -> Flutter Site Deck / Mine Site / Stellar Map
+                         -> Flutter Site Deck / Mine Site / Star map
 ```
 
 ## References

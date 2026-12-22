@@ -560,8 +560,8 @@ void expectDestinationReached(
       expect(find.byKey(const Key('mining-technology-sheet')), findsOneWidget);
     case MiningNavigationDestination.stockpile:
       expect(find.byKey(const Key('mining-stockpile-sheet')), findsOneWidget);
-    case MiningNavigationDestination.stellarMap:
-      expect(find.byKey(const Key('stellar-map-screen')), findsOneWidget);
+    case MiningNavigationDestination.starMap:
+      expect(find.byKey(const Key('star-map-screen')), findsOneWidget);
     case MiningNavigationDestination.settings:
       expect(find.byKey(const Key('mining-settings-sheet')), findsOneWidget);
   }
@@ -796,15 +796,15 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('bottom navigation opens the full-screen Stellar Map locally', (
+  testWidgets('bottom navigation opens the full-screen Star map locally', (
     tester,
   ) async {
     await pumpShell(tester);
 
-    await tester.tap(find.byKey(const Key('mining-nav-stellarMap')));
+    await tester.tap(find.byKey(const Key('mining-nav-starMap')));
     await tester.pump();
 
-    expect(find.byKey(const Key('stellar-map-screen')), findsOneWidget);
+    expect(find.byKey(const Key('star-map-screen')), findsOneWidget);
     expect(find.byKey(const Key('site-deck-scroll')), findsNothing);
 
     await tester.tap(find.byKey(const Key('mining-nav-siteDeck')));
@@ -821,7 +821,7 @@ void main() {
       MiningNavigationDestination.siteDeck,
       MiningNavigationDestination.technology,
       MiningNavigationDestination.stockpile,
-      MiningNavigationDestination.stellarMap,
+      MiningNavigationDestination.starMap,
       MiningNavigationDestination.settings,
     ]);
     var previousRight = double.negativeInfinity;
@@ -1096,7 +1096,7 @@ void main() {
   });
 
   testWidgets(
-    'Stellar Map unlock and travel settle through serialized actions',
+    'Star map unlock and travel settle through serialized actions',
     (tester) async {
       final initial = MiningSave.initial(nowUtc: _start);
       final sites = <MiningSiteId, SiteProgress>{...initial.sites};
@@ -1120,10 +1120,10 @@ void main() {
       );
       await pumpShell(tester, repository: repository);
 
-      await tester.tap(find.byKey(const Key('mining-nav-stellarMap')));
+      await tester.tap(find.byKey(const Key('mining-nav-starMap')));
       await tester.pump();
       final unlock = find.byKey(
-        const Key('mining-stellar-map-unlock-lunarFrontier'),
+        const Key('mining-star-map-unlock-lunarFrontier'),
       );
       await tester.ensureVisible(unlock);
       await tester.tap(unlock);
@@ -1137,7 +1137,7 @@ void main() {
       );
 
       final travel = find.byKey(
-        const Key('mining-stellar-map-travel-homeworld'),
+        const Key('mining-star-map-travel-homeworld'),
       );
       await tester.ensureVisible(travel);
       await tester.tap(travel);
@@ -1166,9 +1166,9 @@ void main() {
         audioManager: audio,
       );
 
-      await tester.tap(find.byKey(const Key('mining-nav-stellarMap')));
+      await tester.tap(find.byKey(const Key('mining-nav-starMap')));
       await tester.pump();
-      final action = find.byKey(const Key('stellar-map-relaunch-action'));
+      final action = find.byKey(const Key('star-map-relaunch-action'));
       await tester.ensureVisible(action);
       await tester.pump();
       await tester.tap(action);
@@ -1180,7 +1180,7 @@ void main() {
       await tester.tap(find.byKey(const Key('relaunch-cancel')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('mining-relaunch-sheet')), findsNothing);
-      expect(find.byKey(const Key('stellar-map-screen')), findsOneWidget);
+      expect(find.byKey(const Key('star-map-screen')), findsOneWidget);
       var state = shellHandles(tester).controller.state;
       expect(state.cash, 1_000_000);
       expect(state.relaunchCount, 0);
@@ -1203,7 +1203,7 @@ void main() {
 
       expect(find.byKey(const Key('mining-relaunch-sheet')), findsNothing);
       expect(repository.saveCount, savesBefore + 1);
-      expect(find.byKey(const Key('stellar-map-screen')), findsOneWidget);
+      expect(find.byKey(const Key('star-map-screen')), findsOneWidget);
       expect(
         effects.playedAssets.where((path) => path == 'audio/milestone.wav'),
         isEmpty,
@@ -1250,9 +1250,9 @@ void main() {
         audioManager: audio,
       );
 
-      await tester.tap(find.byKey(const Key('mining-nav-stellarMap')));
+      await tester.tap(find.byKey(const Key('mining-nav-starMap')));
       await tester.pump();
-      final action = find.byKey(const Key('stellar-map-relaunch-action'));
+      final action = find.byKey(const Key('star-map-relaunch-action'));
       await tester.ensureVisible(action);
       await tester.pump();
       await tester.tap(action);
@@ -1271,7 +1271,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('mining-relaunch-sheet')), findsNothing);
-      // The panel carries the busy message; the stellar-map planet cards
+      // The panel carries the busy message; the star-map planet cards
       // legitimately render their own busy labels once the shell rebuild
       // refreshes them with the queued save's busy state.
       expect(
@@ -1331,10 +1331,10 @@ void main() {
       await tester.pump();
       await tester.tap(find.byKey(const ValueKey<String>('b1')));
       await tester.pump();
-      await tester.tap(find.byKey(const Key('mining-nav-stellarMap')));
+      await tester.tap(find.byKey(const Key('mining-nav-starMap')));
       await tester.pump();
       final travel = find.byKey(
-        const Key('mining-stellar-map-travel-lunarFrontier'),
+        const Key('mining-star-map-travel-lunarFrontier'),
       );
       await tester.ensureVisible(travel);
       await tester.tap(travel);
@@ -1381,10 +1381,10 @@ void main() {
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey<String>('b1')));
     await tester.pump();
-    await tester.tap(find.byKey(const Key('mining-nav-stellarMap')));
+    await tester.tap(find.byKey(const Key('mining-nav-starMap')));
     await tester.pump();
     final unlock = find.byKey(
-      const Key('mining-stellar-map-unlock-lunarFrontier'),
+      const Key('mining-star-map-unlock-lunarFrontier'),
     );
     await tester.ensureVisible(unlock);
     await tester.tap(unlock);
@@ -3654,11 +3654,11 @@ void main() {
 
   group('non-blocking result feedback', () {
     testWidgets(
-      'the first tap opens the Stellar Map while spawn feedback is visible '
+      'the first tap opens the Star map while spawn feedback is visible '
       'at 390x844',
       (tester) async {
         // HPA-1086: the old floating SnackBar covered part of the bottom
-        // nav, so tapping the lower half of the Stellar Map destination
+        // nav, so tapping the lower half of the Star map destination
         // while feedback was visible swallowed the tap. The panel must pass
         // every tap through to the nav.
         final repository = CountingMiningSaveRepository();
@@ -3679,12 +3679,12 @@ void main() {
         expect(find.text('T1 rig spawned.'), findsOneWidget);
         await tapNavPortion(
           tester,
-          find.byKey(const Key('mining-nav-stellarMap')),
+          find.byKey(const Key('mining-nav-starMap')),
           upper: false,
         );
         await tester.pump();
 
-        expect(find.byKey(const Key('stellar-map-screen')), findsOneWidget);
+        expect(find.byKey(const Key('star-map-screen')), findsOneWidget);
         expect(find.byKey(const Key('site-deck-scroll')), findsNothing);
       },
     );
@@ -3775,7 +3775,7 @@ void main() {
       final label = '${size.width.toInt()}x${size.height.toInt()}';
       for (final destination in const [
         MiningNavigationDestination.siteDeck,
-        MiningNavigationDestination.stellarMap,
+        MiningNavigationDestination.starMap,
       ]) {
         testWidgets(
           'feedback keeps the ${destination.name} lower-half first tap '
@@ -4092,7 +4092,7 @@ void main() {
       });
     }
 
-    testWidgets('feedback clears Stellar Map chrome', (tester) async {
+    testWidgets('feedback clears Star map chrome', (tester) async {
       final repository = CountingMiningSaveRepository();
       await repository.save(MiningSave.initial(nowUtc: _start));
       await pumpShell(
@@ -4105,11 +4105,11 @@ void main() {
       await showRejectionFeedback(tester);
       await tapNavPortion(
         tester,
-        find.byKey(const Key('mining-nav-stellarMap')),
+        find.byKey(const Key('mining-nav-starMap')),
         upper: true,
       );
       await tester.pump();
-      expect(find.byKey(const Key('stellar-map-screen')), findsOneWidget);
+      expect(find.byKey(const Key('star-map-screen')), findsOneWidget);
       expect(_resultPanel, findsOneWidget);
 
       for (final key in const [
@@ -6192,10 +6192,10 @@ void main() {
         await tester.pump();
         await pumpMiningTick(tester, clock);
 
-        await tester.tap(find.byKey(const Key('mining-nav-stellarMap')));
+        await tester.tap(find.byKey(const Key('mining-nav-starMap')));
         await tester.pump();
         final travel = find.byKey(
-          const Key('mining-stellar-map-travel-lunarFrontier'),
+          const Key('mining-star-map-travel-lunarFrontier'),
         );
         await tester.ensureVisible(travel);
         await tester.tap(travel);
@@ -7009,7 +7009,7 @@ void main() {
       },
     );
 
-    testWidgets('a planet goal opens the Stellar Map', (tester) async {
+    testWidgets('a planet goal opens the Star map', (tester) async {
       final repository = CountingMiningSaveRepository();
       await repository.save(
         homeworldMasteredState(_start, surveying: 3, cash: 3_000),
@@ -7023,7 +7023,7 @@ void main() {
       await tester.tap(find.byKey(const Key('site-deck-next-goal')));
       await tester.pump();
 
-      expect(find.byKey(const Key('stellar-map-screen')), findsOneWidget);
+      expect(find.byKey(const Key('star-map-screen')), findsOneWidget);
       expect(find.byKey(const Key('site-deck-next-goal')), findsNothing);
     });
 
@@ -8164,14 +8164,14 @@ void main() {
       expect(_resultPanel, findsNothing);
 
       final after = shellHandles(tester).controller.state;
-      final requirements = StellarMapView.from(
+      final requirements = StarMapView.from(
         state: after,
         content: MiningContentRegistry.stellarMining(),
       ).planet(MiningPlanetId.lunarFrontier).requirements;
       expect(requirements, isNotEmpty);
       expect(requirements.any((gate) => gate.isSatisfied), isTrue);
       expect(requirements.any((gate) => !gate.isSatisfied), isTrue);
-      // The Stellar Map projection keeps its authored labels; only the card
+      // The Star map projection keeps its authored labels; only the card
       // uses the mockup's mastery wording.
       expect(requirements.first.label, 'Homeworld sites 3/3');
       for (var i = 0; i < requirements.length; i++) {
@@ -8267,7 +8267,7 @@ void main() {
 
       expect(find.byKey(const Key('planet-mastery-card')), findsNothing);
       expect(find.byKey(const Key('mine-site-screen')), findsOneWidget);
-      expect(find.byKey(const Key('stellar-map-screen')), findsNothing);
+      expect(find.byKey(const Key('star-map-screen')), findsNothing);
       expect(find.text('Rig deployed.'), findsNothing);
     });
 
@@ -8478,7 +8478,7 @@ void main() {
       await pumpSheet(tester);
 
       expect(find.byKey(const Key('planet-mastery-card')), findsNothing);
-      expect(find.byKey(const Key('stellar-map-screen')), findsOneWidget);
+      expect(find.byKey(const Key('star-map-screen')), findsOneWidget);
     });
 
     testWidgets('failed mastery persistence never shows the mastery card', (
@@ -8573,10 +8573,10 @@ void main() {
         expect(controller.state.cash, 1_000_000 + reward);
 
         // Confirm still follows the existing relaunch reset path.
-        await tester.tap(find.byKey(const Key('mining-nav-stellarMap')));
+        await tester.tap(find.byKey(const Key('mining-nav-starMap')));
         await tester.pump();
         final relaunchAction = find.byKey(
-          const Key('stellar-map-relaunch-action'),
+          const Key('star-map-relaunch-action'),
         );
         await tester.ensureVisible(relaunchAction);
         await tester.pump();
@@ -8775,9 +8775,9 @@ void main() {
 
       expect(find.byKey(const Key('planet-mastery-card')), findsNothing);
       expect(find.byKey(const Key('mining-technology-sheet')), findsNothing);
-      expect(find.byKey(const Key('stellar-map-screen')), findsOneWidget);
+      expect(find.byKey(const Key('star-map-screen')), findsOneWidget);
       final shellRoute = ModalRoute.of(
-        tester.element(find.byKey(const Key('stellar-map-screen'))),
+        tester.element(find.byKey(const Key('star-map-screen'))),
       );
       expect(shellRoute!.isCurrent, isTrue);
     });
@@ -8957,15 +8957,15 @@ void main() {
       expect(MiningSimulation.debugProjectionCount, 0);
     });
 
-    testWidgets('Stellar Map never projects the hidden deck', (tester) async {
+    testWidgets('Star map never projects the hidden deck', (tester) async {
       final clock = TestClock(_start);
       await pumpDeployedShell(tester, clock: clock);
 
       MiningSimulation.debugProjectionCount = 0;
-      await tester.tap(find.byKey(const Key('mining-nav-stellarMap')));
+      await tester.tap(find.byKey(const Key('mining-nav-starMap')));
       await tester.pump();
 
-      expect(find.byKey(const Key('stellar-map-screen')), findsOneWidget);
+      expect(find.byKey(const Key('star-map-screen')), findsOneWidget);
       expect(MiningSimulation.debugProjectionCount, 0);
 
       await pumpMiningTick(tester, clock);

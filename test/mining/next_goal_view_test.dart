@@ -1066,21 +1066,21 @@ void main() {
       expect(goal.detail, 'Ready in Technology.');
     });
 
-    test('next planet unlock points at the Stellar Map', () {
+    test('next planet unlock points at the Star map', () {
       final goal = _goal(_homeworldMastered(cash: 1_000, surveying: 3));
 
       expect(goal.kind, MiningGoalKind.unlockPlanet);
       expect(goal.title, 'Unlock Lunar Frontier');
-      expect(goal.detail, 'Unlock it from the Stellar Map.');
+      expect(goal.detail, 'Unlock it from the Star map.');
       expect(goal.cashCost, 200000);
       expect(goal.cashLabel, '1,000 / 200,000');
-      expect(goal.target, const MiningGoalTarget.stellarMap());
+      expect(goal.target, const MiningGoalTarget.starMap());
     });
 
     test('ready planet unlock says so', () {
       final goal = _goal(_homeworldMastered(cash: 200_000, surveying: 3));
 
-      expect(goal.detail, 'Ready on the Stellar Map.');
+      expect(goal.detail, 'Ready on the Star map.');
     });
 
     test('a cash pair straddling a million reads in one compact family', () {
@@ -1130,7 +1130,7 @@ void main() {
       expect(goal.kind, MiningGoalKind.returnToFrontier);
       expect(goal.title, 'Return to Lunar Frontier');
       expect(goal.detail, '1/3 sites commissioned.');
-      expect(goal.target, const MiningGoalTarget.stellarMap());
+      expect(goal.target, const MiningGoalTarget.starMap());
     });
 
     test('the last Mars site no longer names a reward', () {
@@ -1186,7 +1186,7 @@ void main() {
       expect(goal.title, 'Unlock Ceres Frontier');
       expect(goal.cashCost, 30000000);
       expect(goal.cashLabel, '1.00M / 30.00M');
-      expect(goal.target, const MiningGoalTarget.stellarMap());
+      expect(goal.target, const MiningGoalTarget.starMap());
     });
 
     test('Ceres mastery points at the Io unlock', () {
@@ -1217,7 +1217,7 @@ void main() {
         _content.planet(MiningPlanetId.ioFrontier).unlockCashCost,
       );
       expect(goal.cashLabel, '1.00M / 90.00M');
-      expect(goal.target, const MiningGoalTarget.stellarMap());
+      expect(goal.target, const MiningGoalTarget.starMap());
     });
 
     test('the Ceres ladder walks its sites in order', () {
@@ -1385,7 +1385,7 @@ void main() {
     });
 
     test(
-      'mastering every frontier points at a relaunch on the Stellar Map',
+      'mastering every frontier points at a relaunch on the Star map',
       () {
         final goal = _goal(
           _stateWith(
@@ -1398,7 +1398,7 @@ void main() {
         expect(goal.kind, MiningGoalKind.relaunch);
         expect(goal.title, 'Relaunch');
         expect(goal.detail, 'Start again with sales ×1.5.');
-        expect(goal.target, const MiningGoalTarget.stellarMap());
+        expect(goal.target, const MiningGoalTarget.starMap());
       },
     );
 
@@ -1415,7 +1415,7 @@ void main() {
       expect(goal.kind, MiningGoalKind.relaunch);
       expect(goal.title, 'Relaunch');
       expect(goal.detail, 'Start again with sales ×2.');
-      expect(goal.target, const MiningGoalTarget.stellarMap());
+      expect(goal.target, const MiningGoalTarget.starMap());
     });
 
     test('a locked Surveying gate falls back to its unlock-site goal', () {
@@ -1473,7 +1473,7 @@ void main() {
       );
       expect(
         const MiningGoalTarget.technology(TechnologyTrack.surveying),
-        isNot(const MiningGoalTarget.stellarMap()),
+        isNot(const MiningGoalTarget.starMap()),
       );
       expect(
         basin.toString(),

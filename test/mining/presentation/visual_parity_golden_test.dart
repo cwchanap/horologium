@@ -14,7 +14,7 @@ import 'package:horologium/mining/mining_state.dart';
 import 'package:horologium/mining/presentation/mine_site_screen.dart';
 import 'package:horologium/mining/presentation/mining_visuals.dart';
 import 'package:horologium/mining/presentation/site_deck_screen.dart';
-import 'package:horologium/mining/presentation/stellar_map_screen.dart';
+import 'package:horologium/mining/presentation/star_map_screen.dart';
 import 'package:horologium/mining/site_deck_view.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -824,14 +824,14 @@ void main() {
   }, skip: kIsWeb || !Platform.isLinux);
 
   testWidgets(
-    'Stellar Map portrait visual contract',
+    'Star map portrait visual contract',
     (tester) async {
       final state = MiningSave.initial(nowUtc: _now);
       await _pumpSurface(
         tester,
         size: const Size(430, 932),
-        child: StellarMapScreen(
-          view: StellarMapView.from(state: state, content: _content),
+        child: StarMapScreen(
+          view: StarMapView.from(state: state, content: _content),
           content: _content,
           onUnlock: (_) {},
           onTravel: (_) {},
@@ -840,13 +840,13 @@ void main() {
       );
 
       await expectLater(
-        find.byType(StellarMapScreen),
+        find.byType(StarMapScreen),
         matchesGoldenFile('goldens/stellar_map_430x932.png'),
       );
     },
     // HPA-285: golden stale after 815d17c restructured non-active planet
     // cards into a single sequential Column; regenerate on Linux (FreeType).
-    // Structural coverage lives in stellar_map_screen_test.dart.
+    // Structural coverage lives in star_map_screen_test.dart.
     skip: true,
   );
 }

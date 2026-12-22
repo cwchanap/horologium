@@ -1512,7 +1512,7 @@ _playRun(JourneyPlayer player, Duration cadence) async {
   }
 
   expect(
-    StellarMapView.from(
+    StarMapView.from(
       state: controller.state,
       content: content,
     ).isRelaunchUnlocked,

@@ -11,7 +11,7 @@ import 'package:horologium/mining/mining_state.dart';
 import 'package:horologium/mining/presentation/mining_hex.dart';
 import 'package:horologium/mining/presentation/mining_navigation.dart';
 import 'package:horologium/mining/presentation/mining_theme.dart';
-import 'package:horologium/mining/presentation/stellar_map_screen.dart';
+import 'package:horologium/mining/presentation/star_map_screen.dart';
 
 import '../../support/test_fonts.dart';
 
@@ -69,7 +69,7 @@ const _productionBodyTextStyle = TextStyle(
 
 Future<void> _pumpMap(
   WidgetTester tester, {
-  required StellarMapView view,
+  required StarMapView view,
   ValueChanged<MiningPlanetId>? onUnlock,
   ValueChanged<MiningPlanetId>? onTravel,
   VoidCallback? onRelaunch,
@@ -85,7 +85,7 @@ Future<void> _pumpMap(
     tester.view.resetPhysicalSize();
     tester.view.resetDevicePixelRatio();
   });
-  final screen = StellarMapScreen(
+  final screen = StarMapScreen(
     view: view,
     content: _content,
     onUnlock: onUnlock ?? (_) {},
@@ -124,7 +124,7 @@ Future<void> _expectNameClearOfArt(
   MiningPlanetId planet, {
   bool? isActive,
 }) async {
-  final card = find.byKey(Key('mining-stellar-map-planet-${planet.name}'));
+  final card = find.byKey(Key('mining-star-map-planet-${planet.name}'));
   await tester.ensureVisible(card);
   await tester.pump();
 
@@ -135,7 +135,7 @@ Future<void> _expectNameClearOfArt(
   expect(name, findsOneWidget);
   final paragraph = tester.renderObject<RenderParagraph>(name);
   final art = tester.getRect(
-    find.byKey(Key('mining-stellar-map-planet-${planet.name}-art')),
+    find.byKey(Key('mining-star-map-planet-${planet.name}-art')),
   );
   final nameRect = tester.getRect(name);
   expect(
@@ -161,10 +161,10 @@ void main() {
   setUpAll(loadProductionTestFonts);
   tearDownAll(restoreProductionFontsInWebTests);
 
-  testWidgets('matches the authored 402x874 Stellar Map composition', (
+  testWidgets('matches the authored 402x874 Star map composition', (
     tester,
   ) async {
-    final view = StellarMapView.from(
+    final view = StarMapView.from(
       state: MiningSave.initial(nowUtc: _start),
       content: _content,
     );
@@ -177,78 +177,78 @@ void main() {
 
     expect(
       tester.getRect(
-        find.byKey(const Key('mining-stellar-map-planet-homeworld')),
+        find.byKey(const Key('mining-star-map-planet-homeworld')),
       ),
       const Rect.fromLTWH(14, 146, 374, 264),
     );
     expect(
       tester.getRect(
-        find.byKey(const Key('mining-stellar-map-planet-homeworld-art')),
+        find.byKey(const Key('mining-star-map-planet-homeworld-art')),
       ),
       const Rect.fromLTWH(242, 104, 172, 172),
     );
   });
 
   testWidgets('fresh map includes the prototype Mars teaser', (tester) async {
-    final view = StellarMapView.from(
+    final view = StarMapView.from(
       state: MiningSave.initial(nowUtc: _start),
       content: _content,
     );
     await _pumpMap(tester, view: view, viewport: const Size(402, 874));
 
-    expect(find.byKey(const Key('stellar-map-screen')), findsOneWidget);
-    expect(find.byKey(const Key('stellar-map-scroll')), findsOneWidget);
+    expect(find.byKey(const Key('star-map-screen')), findsOneWidget);
+    expect(find.byKey(const Key('star-map-scroll')), findsOneWidget);
     expect(
-      find.byKey(const Key('mining-stellar-map-planet-homeworld')),
+      find.byKey(const Key('mining-star-map-planet-homeworld')),
       findsOneWidget,
     );
     expect(
-      find.byKey(const Key('mining-stellar-map-planet-lunarFrontier')),
+      find.byKey(const Key('mining-star-map-planet-lunarFrontier')),
       findsOneWidget,
     );
     expect(
-      find.byKey(const Key('mining-stellar-map-planet-marsFrontier')),
+      find.byKey(const Key('mining-star-map-planet-marsFrontier')),
       findsNothing,
     );
     expect(
-      find.byKey(const Key('mining-stellar-map-teaser-marsFrontier')),
+      find.byKey(const Key('mining-star-map-teaser-marsFrontier')),
       findsOneWidget,
     );
     expect(find.text('Mars Frontier'), findsOneWidget);
     expect(
-      find.byKey(const Key('stellar-map-site-lunarFrontier-frostShelf')),
+      find.byKey(const Key('star-map-site-lunarFrontier-frostShelf')),
       findsNothing,
     );
     expect(
       tester
           .getRect(
-            find.byKey(const Key('mining-stellar-map-teaser-marsFrontier')),
+            find.byKey(const Key('mining-star-map-teaser-marsFrontier')),
           )
           .bottom,
       lessThan(775),
     );
     expect(
       tester.getRect(
-        find.byKey(const Key('mining-stellar-map-teaser-marsFrontier')),
+        find.byKey(const Key('mining-star-map-teaser-marsFrontier')),
       ),
       const Rect.fromLTWH(14, 623, 374, 104),
     );
     expect(
-      find.byKey(const Key('stellar-map-site-homeworld-landingBasin')),
+      find.byKey(const Key('star-map-site-homeworld-landingBasin')),
       findsOneWidget,
     );
     expect(
-      find.byKey(const Key('stellar-map-site-homeworld-carbonRidge')),
+      find.byKey(const Key('star-map-site-homeworld-carbonRidge')),
       findsOneWidget,
     );
     expect(
-      find.byKey(const Key('stellar-map-site-homeworld-graniteCrater')),
+      find.byKey(const Key('star-map-site-homeworld-graniteCrater')),
       findsOneWidget,
     );
     expect(
       tester
           .widget<Image>(
-            find.byKey(const Key('mining-stellar-map-planet-homeworld-art')),
+            find.byKey(const Key('mining-star-map-planet-homeworld-art')),
           )
           .image,
       isA<AssetImage>(),
@@ -259,47 +259,47 @@ void main() {
   testWidgets('keeps each planet globe inside its compact card', (
     tester,
   ) async {
-    final view = StellarMapView.from(
+    final view = StarMapView.from(
       state: MiningSave.initial(nowUtc: _start),
       content: _content,
     );
     await _pumpMap(tester, view: view, viewport: const Size(430, 932));
 
-    expect(find.byKey(const Key('stellar-map-route')), findsNothing);
+    expect(find.byKey(const Key('star-map-route')), findsNothing);
     final homeworldArt = tester.widget<Image>(
-      find.byKey(const Key('mining-stellar-map-planet-homeworld-art')),
+      find.byKey(const Key('mining-star-map-planet-homeworld-art')),
     );
     expect(homeworldArt.fit, BoxFit.contain);
     expect(homeworldArt.opacity?.value, anyOf(isNull, equals(1)));
     expect(
       tester
           .getSize(
-            find.byKey(const Key('mining-stellar-map-planet-homeworld-art')),
+            find.byKey(const Key('mining-star-map-planet-homeworld-art')),
           )
           .shortestSide,
       greaterThanOrEqualTo(96),
     );
     final card = tester.getRect(
-      find.byKey(const Key('mining-stellar-map-planet-homeworld')),
+      find.byKey(const Key('mining-star-map-planet-homeworld')),
     );
     final art = tester.getRect(
-      find.byKey(const Key('mining-stellar-map-planet-homeworld-art')),
+      find.byKey(const Key('mining-star-map-planet-homeworld-art')),
     );
     expect(card.contains(art.center), isTrue);
     expect(card.height, lessThanOrEqualTo(270));
     expect(
-      find.byKey(const Key('stellar-map-planet-homeworld-summary')),
+      find.byKey(const Key('star-map-planet-homeworld-summary')),
       findsOneWidget,
     );
     expect(
       tester.widget(
-        find.byKey(const Key('stellar-map-planet-homeworld-summary')),
+        find.byKey(const Key('star-map-planet-homeworld-summary')),
       ),
       isA<Row>(),
     );
     expect(
       find.descendant(
-        of: find.byKey(const Key('stellar-map-planet-homeworld-summary')),
+        of: find.byKey(const Key('star-map-planet-homeworld-summary')),
         matching: find.text('0/3'),
       ),
       findsOneWidget,
@@ -310,7 +310,7 @@ void main() {
   testWidgets('Lunar unlock shows exact Mars Frontier requirements and state', (
     tester,
   ) async {
-    final view = StellarMapView.from(
+    final view = StarMapView.from(
       state: _stateWith(
         unlockedPlanets: {
           MiningPlanetId.homeworld,
@@ -323,7 +323,7 @@ void main() {
     await _pumpMap(tester, view: view);
 
     final mars = find.byKey(
-      const Key('mining-stellar-map-planet-marsFrontier'),
+      const Key('mining-star-map-planet-marsFrontier'),
     );
     expect(mars, findsOneWidget);
     expect(
@@ -358,15 +358,15 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.byKey(const Key('stellar-map-site-marsFrontier-ochreBasin')),
+      find.byKey(const Key('star-map-site-marsFrontier-ochreBasin')),
       findsNothing,
     );
     expect(
-      find.byKey(const Key('stellar-map-site-marsFrontier-silicaDunes')),
+      find.byKey(const Key('star-map-site-marsFrontier-silicaDunes')),
       findsNothing,
     );
     expect(
-      find.byKey(const Key('stellar-map-site-marsFrontier-cobaltChasm')),
+      find.byKey(const Key('star-map-site-marsFrontier-cobaltChasm')),
       findsNothing,
     );
   });
@@ -374,7 +374,7 @@ void main() {
   testWidgets('an unlocked paid planet keeps its cash requirement ticked', (
     tester,
   ) async {
-    final view = StellarMapView.from(
+    final view = StarMapView.from(
       state: _stateWith(
         cash: 0,
         technology: const TechnologyLevels(surveying: 5),
@@ -402,7 +402,7 @@ void main() {
     await _pumpMap(tester, view: view);
 
     final mars = find.byKey(
-      const Key('mining-stellar-map-planet-marsFrontier'),
+      const Key('mining-star-map-planet-marsFrontier'),
     );
     await tester.ensureVisible(mars);
     await tester.pump();
@@ -429,7 +429,7 @@ void main() {
     'locked card keeps requirements and busy notice above its action',
     (tester) async {
       // Three requirements and a busy notice must fit above the action.
-      final view = StellarMapView.from(
+      final view = StarMapView.from(
         state: _stateWith(
           unlockedPlanets: {
             MiningPlanetId.homeworld,
@@ -442,7 +442,7 @@ void main() {
       await _pumpMap(tester, view: view);
 
       final mars = find.byKey(
-        const Key('mining-stellar-map-planet-marsFrontier'),
+        const Key('mining-star-map-planet-marsFrontier'),
       );
       final requirementBottom = [
         tester
@@ -465,7 +465,7 @@ void main() {
       ].reduce(math.max);
       final actionTop = tester
           .getRect(
-            find.byKey(const Key('mining-stellar-map-unlock-marsFrontier')),
+            find.byKey(const Key('mining-star-map-unlock-marsFrontier')),
           )
           .top;
       expect(requirementBottom, lessThanOrEqualTo(actionTop));
@@ -487,7 +487,7 @@ void main() {
         );
       }
     }
-    final view = StellarMapView.from(
+    final view = StarMapView.from(
       state: _stateWith(
         cash: 16_000_000,
         technology: const TechnologyLevels(surveying: 5),
@@ -509,14 +509,14 @@ void main() {
     );
 
     final marsUnlock = find.byKey(
-      const Key('mining-stellar-map-unlock-marsFrontier'),
+      const Key('mining-star-map-unlock-marsFrontier'),
     );
     expect(marsUnlock, findsOneWidget);
     expect(tester.getSize(marsUnlock).height, greaterThanOrEqualTo(48));
     await tester.ensureVisible(marsUnlock);
     await tester.tap(marsUnlock);
     final lunarTravel = find.byKey(
-      const Key('mining-stellar-map-travel-lunarFrontier'),
+      const Key('mining-star-map-travel-lunarFrontier'),
     );
     await tester.ensureVisible(lunarTravel);
     await tester.tap(lunarTravel);
@@ -530,7 +530,7 @@ void main() {
       'unlocked non-current planets pair a TRAVEL label beside a play-arrow '
       'hex at ${viewport.width.toInt()}x${viewport.height.toInt()}',
       (tester) async {
-        final view = StellarMapView.from(
+        final view = StarMapView.from(
           state: _stateWith(
             unlockedPlanets: {
               MiningPlanetId.homeworld,
@@ -542,16 +542,16 @@ void main() {
         await _pumpMap(tester, view: view, viewport: viewport);
 
         final homeworldCard = tester.getRect(
-          find.byKey(const Key('mining-stellar-map-planet-homeworld')),
+          find.byKey(const Key('mining-star-map-planet-homeworld')),
         );
         final lunarCard = tester.getRect(
-          find.byKey(const Key('mining-stellar-map-planet-lunarFrontier')),
+          find.byKey(const Key('mining-star-map-planet-lunarFrontier')),
         );
         final activeTravel = find.byKey(
-          const Key('mining-stellar-map-travel-homeworld'),
+          const Key('mining-star-map-travel-homeworld'),
         );
         final lunarTravel = find.byKey(
-          const Key('mining-stellar-map-travel-lunarFrontier'),
+          const Key('mining-star-map-travel-lunarFrontier'),
         );
         await tester.ensureVisible(lunarTravel);
         await tester.pump();
@@ -612,7 +612,7 @@ void main() {
 
         // Locked planets keep their full-width unlock affordance.
         final marsUnlock = find.byKey(
-          const Key('mining-stellar-map-unlock-marsFrontier'),
+          const Key('mining-star-map-unlock-marsFrontier'),
         );
         await tester.ensureVisible(marsUnlock);
         await tester.pump();
@@ -632,7 +632,7 @@ void main() {
 
   testWidgets('travel controls route their planet and stay inert on current or '
       'busy cards', (tester) async {
-    final view = StellarMapView.from(
+    final view = StarMapView.from(
       state: _stateWith(
         unlockedPlanets: {
           MiningPlanetId.homeworld,
@@ -652,7 +652,7 @@ void main() {
     final semantics = tester.ensureSemantics();
 
     final lunarTravel = find.byKey(
-      const Key('mining-stellar-map-travel-lunarFrontier'),
+      const Key('mining-star-map-travel-lunarFrontier'),
     );
     await tester.ensureVisible(lunarTravel);
     await tester.pump();
@@ -695,7 +695,7 @@ void main() {
 
     // The current planet keeps its disabled hex and never travels.
     final activeTravel = find.byKey(
-      const Key('mining-stellar-map-travel-homeworld'),
+      const Key('mining-star-map-travel-homeworld'),
     );
     await tester.ensureVisible(activeTravel);
     await tester.pump();
@@ -716,7 +716,7 @@ void main() {
     expect(traveled, hasLength(3));
 
     // A busy planet still shows the label and hex, but both are inert.
-    final busyView = StellarMapView.from(
+    final busyView = StarMapView.from(
       state: _stateWith(
         unlockedPlanets: {
           MiningPlanetId.homeworld,
@@ -734,7 +734,7 @@ void main() {
       onTravel: traveled.add,
     );
     final busyTravel = find.byKey(
-      const Key('mining-stellar-map-travel-lunarFrontier'),
+      const Key('mining-star-map-travel-lunarFrontier'),
     );
     await tester.ensureVisible(busyTravel);
     await tester.pump();
@@ -762,7 +762,7 @@ void main() {
   testWidgets(
     'travel control takes Tab focus and activates with Enter or Space',
     (tester) async {
-      final view = StellarMapView.from(
+      final view = StarMapView.from(
         state: _stateWith(
           unlockedPlanets: {
             MiningPlanetId.homeworld,
@@ -780,7 +780,7 @@ void main() {
       );
 
       final travel = find.byKey(
-        const Key('mining-stellar-map-travel-lunarFrontier'),
+        const Key('mining-star-map-travel-lunarFrontier'),
       );
       await tester.ensureVisible(travel);
       await tester.pump();
@@ -814,7 +814,7 @@ void main() {
   testWidgets('busy travel cannot take keyboard focus or activate', (
     tester,
   ) async {
-    final view = StellarMapView.from(
+    final view = StarMapView.from(
       state: _stateWith(
         unlockedPlanets: {
           MiningPlanetId.homeworld,
@@ -833,7 +833,7 @@ void main() {
     );
 
     final travel = find.byKey(
-      const Key('mining-stellar-map-travel-lunarFrontier'),
+      const Key('mining-star-map-travel-lunarFrontier'),
     );
     await tester.ensureVisible(travel);
     await tester.pump();
@@ -860,7 +860,7 @@ void main() {
 
   testWidgets('874x402 landscape keeps the travel label beside its hex at text '
       'scale 1.3', (tester) async {
-    final view = StellarMapView.from(
+    final view = StarMapView.from(
       state: _stateWith(
         unlockedPlanets: {
           MiningPlanetId.homeworld,
@@ -878,7 +878,7 @@ void main() {
     );
 
     final travel = find.byKey(
-      const Key('mining-stellar-map-travel-lunarFrontier'),
+      const Key('mining-star-map-travel-lunarFrontier'),
     );
     await tester.ensureVisible(travel);
     await tester.pump();
@@ -896,7 +896,7 @@ void main() {
     );
     expect(tester.getSize(travel).height, greaterThanOrEqualTo(48));
     final card = tester.getRect(
-      find.byKey(const Key('mining-stellar-map-planet-lunarFrontier')),
+      find.byKey(const Key('mining-star-map-planet-lunarFrontier')),
     );
     expect(card.contains(tester.getRect(label).center), isTrue);
     expect(card.contains(tester.getRect(hex).center), isTrue);
@@ -907,14 +907,14 @@ void main() {
   });
 
   testWidgets('fresh map teases Ceres behind Mars', (tester) async {
-    final view = StellarMapView.from(
+    final view = StarMapView.from(
       state: MiningSave.initial(nowUtc: _start),
       content: _content,
     );
     await _pumpMap(tester, view: view);
 
     final ceres = find.byKey(
-      const Key('mining-stellar-map-teaser-ceresFrontier'),
+      const Key('mining-star-map-teaser-ceresFrontier'),
     );
     expect(ceres, findsOneWidget);
     expect(
@@ -922,7 +922,7 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.byKey(const Key('mining-stellar-map-planet-ceresFrontier')),
+      find.byKey(const Key('mining-star-map-planet-ceresFrontier')),
       findsNothing,
     );
     expect(tester.takeException(), isNull);
@@ -931,7 +931,7 @@ void main() {
   for (final viewport in const [Size(360, 640), Size(430, 932)]) {
     testWidgets('Mars mastery shows a ready Ceres card with compact cash at '
         '${viewport.width.toInt()}x${viewport.height.toInt()}', (tester) async {
-      final view = StellarMapView.from(
+      final view = StarMapView.from(
         state: _stateWith(
           cash: 30000000,
           technology: const TechnologyLevels(surveying: 5),
@@ -965,7 +965,7 @@ void main() {
       );
 
       final ceres = find.byKey(
-        const Key('mining-stellar-map-planet-ceresFrontier'),
+        const Key('mining-star-map-planet-ceresFrontier'),
       );
       expect(ceres, findsOneWidget);
       expect(
@@ -985,13 +985,13 @@ void main() {
       );
       expect(find.textContaining('30000000'), findsNothing);
       expect(
-        find.byKey(const Key('mining-stellar-map-teaser-ceresFrontier')),
+        find.byKey(const Key('mining-star-map-teaser-ceresFrontier')),
         findsNothing,
       );
       expect(tester.takeException(), isNull);
 
       final unlock = find.byKey(
-        const Key('mining-stellar-map-unlock-ceresFrontier'),
+        const Key('mining-star-map-unlock-ceresFrontier'),
       );
       await tester.ensureVisible(unlock);
       await tester.pump();
@@ -1001,20 +1001,20 @@ void main() {
   }
 
   testWidgets('fresh map teases Io behind Ceres', (tester) async {
-    final view = StellarMapView.from(
+    final view = StarMapView.from(
       state: MiningSave.initial(nowUtc: _start),
       content: _content,
     );
     await _pumpMap(tester, view: view);
 
-    final io = find.byKey(const Key('mining-stellar-map-teaser-ioFrontier'));
+    final io = find.byKey(const Key('mining-star-map-teaser-ioFrontier'));
     expect(io, findsOneWidget);
     expect(
       find.descendant(of: io, matching: find.text('UNLOCK CERES FIRST')),
       findsOneWidget,
     );
     expect(
-      find.byKey(const Key('mining-stellar-map-planet-ioFrontier')),
+      find.byKey(const Key('mining-star-map-planet-ioFrontier')),
       findsNothing,
     );
     expect(tester.takeException(), isNull);
@@ -1023,7 +1023,7 @@ void main() {
   for (final viewport in const [Size(360, 640), Size(430, 932)]) {
     testWidgets('Ceres mastery shows a ready Io card with compact cash at '
         '${viewport.width.toInt()}x${viewport.height.toInt()}', (tester) async {
-      final view = StellarMapView.from(
+      final view = StarMapView.from(
         state: _stateWith(
           cash: _content.planet(MiningPlanetId.ioFrontier).unlockCashCost,
           technology: const TechnologyLevels(surveying: 5),
@@ -1058,7 +1058,7 @@ void main() {
         onUnlock: (id) => unlocked = id,
       );
 
-      final io = find.byKey(const Key('mining-stellar-map-planet-ioFrontier'));
+      final io = find.byKey(const Key('mining-star-map-planet-ioFrontier'));
       expect(io, findsOneWidget);
       expect(
         find.descendant(of: io, matching: find.text('Io Frontier')),
@@ -1074,13 +1074,13 @@ void main() {
       );
       expect(find.textContaining('90000000'), findsNothing);
       expect(
-        find.byKey(const Key('mining-stellar-map-teaser-ioFrontier')),
+        find.byKey(const Key('mining-star-map-teaser-ioFrontier')),
         findsNothing,
       );
       expect(tester.takeException(), isNull);
 
       final unlock = find.byKey(
-        const Key('mining-stellar-map-unlock-ioFrontier'),
+        const Key('mining-star-map-unlock-ioFrontier'),
       );
       await tester.ensureVisible(unlock);
       await tester.pump();
@@ -1095,7 +1095,7 @@ void main() {
     final state = _stateWith(
       unlockedPlanets: {MiningPlanetId.homeworld, MiningPlanetId.lunarFrontier},
     );
-    final view = StellarMapView.from(state: state, content: _content);
+    final view = StarMapView.from(state: state, content: _content);
     for (final viewport in [const Size(360, 640), const Size(430, 932)]) {
       await _pumpMap(tester, view: view, viewport: viewport);
       expect(tester.takeException(), isNull);
@@ -1112,14 +1112,14 @@ void main() {
       }
       for (final planet in view.planets) {
         final card = find.byKey(
-          Key('mining-stellar-map-planet-${planet.id.name}'),
+          Key('mining-star-map-planet-${planet.id.name}'),
         );
         expect(card, findsOneWidget);
         final indicators = find.byWidgetPredicate(
           (widget) =>
               widget.key is ValueKey<String> &&
               (widget.key! as ValueKey<String>).value.startsWith(
-                'stellar-map-site-${planet.id.name}-',
+                'star-map-site-${planet.id.name}-',
               ),
         );
         expect(indicators, findsNWidgets(planet.isUnlocked ? 3 : 0));
@@ -1133,7 +1133,7 @@ void main() {
     // The active card and an unlocked non-active card both end their
     // indicator row above the 60px travel hex at bottom: 14. Assert
     // indicator.bottom <= action.top for every indicator on both cards.
-    final view = StellarMapView.from(
+    final view = StarMapView.from(
       state: _stateWith(
         unlockedPlanets: {
           MiningPlanetId.homeworld,
@@ -1146,13 +1146,13 @@ void main() {
 
     for (final planet in view.planets.where((planet) => planet.isUnlocked)) {
       final action = find.byKey(
-        Key('mining-stellar-map-travel-${planet.id.name}'),
+        Key('mining-star-map-travel-${planet.id.name}'),
       );
       expect(action, findsOneWidget);
       final actionTop = tester.getRect(action).top;
       for (final site in _content.planet(planet.id).sites) {
         final indicator = find.byKey(
-          Key('stellar-map-site-${planet.id.name}-${site.id.name}'),
+          Key('star-map-site-${planet.id.name}-${site.id.name}'),
         );
         expect(indicator, findsOneWidget);
         expect(
@@ -1189,14 +1189,14 @@ void main() {
         tester.view.resetDevicePixelRatio();
         tester.view.resetPadding();
       });
-      final view = StellarMapView.from(
+      final view = StarMapView.from(
         state: MiningSave.initial(nowUtc: _start),
         content: _content,
       );
       await tester.pumpWidget(
         MaterialApp(
           theme: ThemeData(brightness: Brightness.dark, fontFamily: 'Orbitron'),
-          home: StellarMapScreen(
+          home: StarMapScreen(
             view: view,
             content: _content,
             onUnlock: (_) {},
@@ -1211,7 +1211,7 @@ void main() {
       final cash = tester.getRect(find.byKey(const Key('mining-cash-chip')));
       final cargo = tester.getRect(find.byKey(const Key('mining-cargo-gauge')));
       final scroll = tester.getRect(
-        find.byKey(const Key('stellar-map-scroll')),
+        find.byKey(const Key('star-map-scroll')),
       );
       final nav = tester.getRect(
         find.byKey(const Key('mining-bottom-navigation')),
@@ -1228,21 +1228,21 @@ void main() {
   testWidgets('fresh map shows no relaunch card or status line', (
     tester,
   ) async {
-    final view = StellarMapView.from(
+    final view = StarMapView.from(
       state: MiningSave.initial(nowUtc: _start),
       content: _content,
     );
     await _pumpMap(tester, view: view, viewport: const Size(402, 874));
 
-    expect(find.byKey(const Key('stellar-map-relaunch')), findsNothing);
-    expect(find.byKey(const Key('stellar-map-relaunch-status')), findsNothing);
+    expect(find.byKey(const Key('star-map-relaunch')), findsNothing);
+    expect(find.byKey(const Key('star-map-relaunch-status')), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
   testWidgets('final-planet mastery shows an enabled relaunch card', (
     tester,
   ) async {
-    final view = StellarMapView.from(state: _masteredSave(), content: _content);
+    final view = StarMapView.from(state: _masteredSave(), content: _content);
     var relaunchCalls = 0;
     await _pumpMap(
       tester,
@@ -1251,29 +1251,29 @@ void main() {
       onRelaunch: () => relaunchCalls++,
     );
 
-    final card = find.byKey(const Key('stellar-map-relaunch'));
+    final card = find.byKey(const Key('star-map-relaunch'));
     expect(card, findsOneWidget);
-    final action = find.byKey(const Key('stellar-map-relaunch-action'));
+    final action = find.byKey(const Key('star-map-relaunch-action'));
     expect(tester.widget<ElevatedButton>(action).onPressed, isNotNull);
     await tester.ensureVisible(action);
     await tester.tap(action);
     expect(relaunchCalls, 1);
-    expect(find.byKey(const Key('stellar-map-relaunch-status')), findsNothing);
+    expect(find.byKey(const Key('star-map-relaunch-status')), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
   testWidgets('busy map keeps the relaunch card with a disabled action', (
     tester,
   ) async {
-    final view = StellarMapView.from(
+    final view = StarMapView.from(
       state: _masteredSave(),
       content: _content,
       isBusy: true,
     );
     await _pumpMap(tester, view: view, viewport: const Size(402, 874));
 
-    expect(find.byKey(const Key('stellar-map-relaunch')), findsOneWidget);
-    final action = find.byKey(const Key('stellar-map-relaunch-action'));
+    expect(find.byKey(const Key('star-map-relaunch')), findsOneWidget);
+    final action = find.byKey(const Key('star-map-relaunch-action'));
     expect(tester.widget<ElevatedButton>(action).onPressed, isNull);
     expect(tester.takeException(), isNull);
   });
@@ -1281,13 +1281,13 @@ void main() {
   testWidgets('after a relaunch the status line leads the map scroll', (
     tester,
   ) async {
-    final view = StellarMapView.from(
+    final view = StarMapView.from(
       state: MiningSave.initial(nowUtc: _start, relaunchCount: 1),
       content: _content,
     );
     await _pumpMap(tester, view: view, viewport: const Size(402, 874));
 
-    final scroll = find.byKey(const Key('stellar-map-scroll'));
+    final scroll = find.byKey(const Key('star-map-scroll'));
     final status = find.descendant(
       of: scroll,
       matching: find.text('RELAUNCH 1 · SALES ×1.5'),
@@ -1298,7 +1298,7 @@ void main() {
       lessThan(
         tester
             .getRect(
-              find.byKey(const Key('mining-stellar-map-planet-homeworld')),
+              find.byKey(const Key('mining-star-map-planet-homeworld')),
             )
             .top,
       ),
@@ -1309,13 +1309,13 @@ void main() {
   for (final viewport in const [Size(360, 640), Size(430, 932)]) {
     testWidgets('mastered map with the relaunch card fits '
         '${viewport.width.toInt()}x${viewport.height.toInt()}', (tester) async {
-      final view = StellarMapView.from(
+      final view = StarMapView.from(
         state: _masteredSave(),
         content: _content,
       );
       await _pumpMap(tester, view: view, viewport: viewport);
 
-      expect(find.byKey(const Key('stellar-map-relaunch')), findsOneWidget);
+      expect(find.byKey(const Key('star-map-relaunch')), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }
@@ -1324,7 +1324,7 @@ void main() {
     for (final viewport in const [Size(360, 640), Size(390, 844)]) {
       testWidgets('at ${viewport.width.toInt()}x${viewport.height.toInt()} '
           'text scale 1.3', (tester) async {
-        final view = StellarMapView.from(
+        final view = StarMapView.from(
           state: _stateWith(
             // Every planet unlocked avoids the authored locked-card gate
             // column, which is not what this name/art regression measures.
@@ -1361,7 +1361,7 @@ void main() {
         fontSize: 14,
         letterSpacing: 1.5,
       );
-      final view = StellarMapView.from(
+      final view = StarMapView.from(
         state: _stateWith(unlockedPlanets: {...MiningPlanetId.values}),
         content: _content,
       );
@@ -1379,7 +1379,7 @@ void main() {
     testWidgets(
       'active long-named planet uses vertical clearance on narrow phones',
       (tester) async {
-        final view = StellarMapView.from(
+        final view = StarMapView.from(
           state: _stateWith(
             unlockedPlanets: {...MiningPlanetId.values},
             activePlanet: MiningPlanetId.lunarFrontier,
@@ -1399,15 +1399,15 @@ void main() {
           isActive: true,
         );
         final card = tester.getRect(
-          find.byKey(const Key('mining-stellar-map-planet-lunarFrontier')),
+          find.byKey(const Key('mining-star-map-planet-lunarFrontier')),
         );
         final art = tester.getRect(
-          find.byKey(const Key('mining-stellar-map-planet-lunarFrontier-art')),
+          find.byKey(const Key('mining-star-map-planet-lunarFrontier-art')),
         );
         final chip = tester.getRect(
           find.descendant(
             of: find.byKey(
-              const Key('mining-stellar-map-planet-lunarFrontier'),
+              const Key('mining-star-map-planet-lunarFrontier'),
             ),
             matching: find.text('ACTIVE'),
           ),
@@ -1443,7 +1443,7 @@ void main() {
           '$name at ${viewport.width.toInt()}x${viewport.height.toInt()}',
           (tester) async {
             final semantics = tester.ensureSemantics();
-            final view = StellarMapView.from(state: state, content: _content);
+            final view = StarMapView.from(state: state, content: _content);
             await _pumpMap(
               tester,
               view: view,
@@ -1458,7 +1458,7 @@ void main() {
             );
 
             final card = find.byKey(
-              Key('mining-stellar-map-planet-${id.name}'),
+              Key('mining-star-map-planet-${id.name}'),
             );
             await tester.ensureVisible(card);
             await tester.pump();
@@ -1487,7 +1487,7 @@ void main() {
             );
 
             final action = find.byKey(
-              Key('mining-stellar-map-unlock-${id.name}'),
+              Key('mining-star-map-unlock-${id.name}'),
             );
             final actionRect = tester.getRect(action);
             expect(actionRect.height, 48);
