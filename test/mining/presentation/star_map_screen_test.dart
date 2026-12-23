@@ -1,5 +1,6 @@
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -987,6 +988,29 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('mobile Page Down works with bottom navigation focused', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      await _pumpMap(
+        tester,
+        view: StarMapView.from(
+          state: _lunarHeldMarsSurveyed(cash: 9500000),
+          content: _content,
+        ),
+      );
+      final nav = find.byKey(const Key('mining-nav-siteDeck'));
+      final navFocus = Focus.maybeOf(tester.element(nav));
+      expect(navFocus, isNotNull);
+      navFocus!.requestFocus();
+      await tester.pump();
+      expect(navFocus.hasFocus, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('busy actions cannot take keyboard focus or activate', (
       tester,
     ) async {
@@ -1562,6 +1586,15 @@ void main() {
           _rect(tester, 'mining-bottom-navigation'),
           'sheet vs nav at scale $textScale',
         );
+        final sheetScroll = find.descendant(
+          of: find.byKey(const Key('star-map-sheet')),
+          matching: find.byType(Scrollable),
+        );
+        final position = tester.state<ScrollableState>(sheetScroll).position;
+        expect(position.maxScrollExtent, greaterThan(0));
+        position.jumpTo(position.maxScrollExtent);
+        await tester.pump();
+        expect(tester.takeException(), isNull);
       }
     });
 
