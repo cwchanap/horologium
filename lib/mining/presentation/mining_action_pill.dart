@@ -26,9 +26,9 @@ class MiningActionPill extends StatelessWidget {
   final Color foregroundColor;
   final Color disabledForegroundColor;
 
-  static const double _pillPadding = 8;
-  static const double _iconTextGap = 4;
-  static const double _borderWidth = 1;
+  static const double horizontalPadding = 8;
+  static const double iconTextGap = 4;
+  static const double borderWidth = 1;
 
   @override
   Widget build(BuildContext context) {
@@ -56,7 +56,9 @@ class MiningActionPill extends StatelessWidget {
             borderRadius: BorderRadius.circular(22),
             child: Container(
               constraints: const BoxConstraints(minHeight: 44),
-              padding: const EdgeInsets.symmetric(horizontal: _pillPadding),
+              padding: const EdgeInsets.symmetric(
+                horizontal: horizontalPadding,
+              ),
               decoration: BoxDecoration(
                 color: enabled
                     ? backgroundColor
@@ -64,14 +66,14 @@ class MiningActionPill extends StatelessWidget {
                 borderRadius: BorderRadius.circular(22),
                 border: Border.all(
                   color: backgroundColor.withAlpha(200),
-                  width: _borderWidth,
+                  width: borderWidth,
                 ),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   ...icons,
-                  const SizedBox(width: _iconTextGap),
+                  const SizedBox(width: iconTextGap),
                   Flexible(
                     child: Text(
                       text,
@@ -109,8 +111,8 @@ class MiningTapChip extends StatelessWidget {
   /// names the value.
   final String? semanticLabel;
 
-  static const double _horizontalPadding = 5;
-  static const double _borderWidth = 1;
+  static const double horizontalPadding = 5;
+  static const double borderWidth = 1;
 
   @override
   Widget build(BuildContext context) {
@@ -123,7 +125,7 @@ class MiningTapChip extends StatelessWidget {
         message: tooltip,
         child: Container(
           padding: const EdgeInsets.symmetric(
-            horizontal: _horizontalPadding,
+            horizontal: horizontalPadding,
             vertical: 5,
           ),
           decoration: BoxDecoration(
@@ -131,7 +133,7 @@ class MiningTapChip extends StatelessWidget {
             borderRadius: BorderRadius.circular(10),
             border: Border.all(
               color: borderColor.withAlpha(90),
-              width: _borderWidth,
+              width: borderWidth,
             ),
           ),
           child: child,

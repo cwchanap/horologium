@@ -107,6 +107,11 @@ Future<void> _pumpMap(
   EdgeInsets padding = EdgeInsets.zero,
   double textScale = 1.0,
   bool? disableAnimations,
+  int cash = 0,
+  double cargo = 0,
+  double capacity = 0,
+  int projectedValue = 0,
+  bool productionWrapper = false,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = viewport;
@@ -114,28 +119,48 @@ Future<void> _pumpMap(
     tester.view.resetPhysicalSize();
     tester.view.resetDevicePixelRatio();
   });
-  Widget screen = StarMapScreen(
+  final screen = StarMapScreen(
     view: view,
     content: _content,
+    cash: cash,
+    cargo: cargo,
+    capacity: capacity,
+    projectedValue: projectedValue,
     onSurvey: onSurvey ?? (_) {},
     onUnlock: onUnlock ?? (_) {},
     onTravel: onTravel ?? (_) {},
     onRelaunch: onRelaunch ?? () {},
     onDestinationSelected: onDestinationSelected ?? (_) {},
   );
+  final mediaQuery = MediaQuery(
+    data: MediaQueryData(
+      size: viewport,
+      padding: padding,
+      textScaler: TextScaler.linear(textScale),
+      disableAnimations: disableAnimations ?? false,
+    ),
+    child: screen,
+  );
   await tester.pumpWidget(
     MaterialApp(
       key: const Key('star-map-test-app'),
       theme: ThemeData(brightness: Brightness.dark, fontFamily: 'Orbitron'),
-      home: MediaQuery(
-        data: MediaQueryData(
-          size: viewport,
-          padding: padding,
-          textScaler: TextScaler.linear(textScale),
-          disableAnimations: disableAnimations ?? false,
-        ),
-        child: screen,
-      ),
+      home: productionWrapper
+          ? Scaffold(
+              backgroundColor: const Color(0xFF07111E),
+              body: Stack(
+                children: [
+                  Positioned.fill(
+                    child: Listener(
+                      behavior: HitTestBehavior.opaque,
+                      onPointerDown: (_) {},
+                      child: mediaQuery,
+                    ),
+                  ),
+                ],
+              ),
+            )
+          : mediaQuery,
     ),
   );
   await tester.pump();
@@ -181,6 +206,115 @@ String _pipsKey(MiningPlanetId id) => 'star-map-pips-${id.name}';
 
 void _expectNoOverlap(Rect first, Rect second, String reason) {
   expect(first.overlaps(second), isFalse, reason: '$reason: $first vs $second');
+}
+
+Future<void> _expectLandscapeClear(WidgetTester tester, Size viewport) async {
+  final scrollFinder = find.byKey(const Key('star-map-scroll'));
+  final scroll = tester.getRect(scrollFinder);
+  final chrome = <String, Rect>{
+    'relaunch': _rect(tester, 'star-map-relaunch'),
+    'cash': _rect(tester, 'mining-cash-chip'),
+    'cargo': _rect(tester, 'mining-cargo-gauge'),
+    'title': _rect(tester, 'star-map-title'),
+    'sheet': _rect(tester, 'star-map-sheet'),
+    'nav': _rect(tester, 'mining-bottom-navigation'),
+  };
+  final screen = Offset.zero & viewport;
+  for (final entry in chrome.entries) {
+    final rect = entry.value;
+    expect(
+      rect.left,
+      greaterThanOrEqualTo(screen.left - .5),
+      reason: '${entry.key} leaves the left edge',
+    );
+    expect(
+      rect.right,
+      lessThanOrEqualTo(screen.right + .5),
+      reason: '${entry.key} leaves the right edge',
+    );
+    expect(
+      rect.top,
+      greaterThanOrEqualTo(screen.top - .5),
+      reason: '${entry.key} leaves the top edge',
+    );
+    expect(
+      rect.bottom,
+      lessThanOrEqualTo(screen.bottom + .5),
+      reason: '${entry.key} leaves the bottom edge',
+    );
+    _expectNoOverlap(scroll, rect, 'canvas viewport vs ${entry.key}');
+  }
+  final io = MiningPlanetId.ioFrontier;
+  final ioRects = <String, Rect>{
+    'node': tester.getRect(find.byKey(Key(_nodeKey(io)))),
+    'pin': tester.getRect(find.byKey(const Key('star-map-pin-ioFrontier'))),
+    'name': tester.getRect(find.byKey(Key(_nameKey(io)))),
+    'pips': tester.getRect(find.byKey(Key(_pipsKey(io)))),
+  };
+  for (final entry in ioRects.entries) {
+    final rect = entry.value;
+    expect(rect.left, greaterThanOrEqualTo(scroll.left - .5));
+    expect(rect.right, lessThanOrEqualTo(scroll.right + .5));
+    expect(rect.top, greaterThanOrEqualTo(scroll.top - .5));
+    expect(rect.bottom, lessThanOrEqualTo(scroll.bottom + .5));
+    for (final chromeEntry in chrome.entries) {
+      _expectNoOverlap(
+        rect,
+        chromeEntry.value,
+        'Io ${entry.key} vs ${chromeEntry.key}',
+      );
+    }
+  }
+  final bodyFinders = <String, Finder>{};
+  for (final id in MiningPlanetId.values) {
+    for (final key in [
+      _nodeKey(id),
+      _nameKey(id),
+      _pipsKey(id),
+      'star-map-pin-${id.name}',
+    ]) {
+      final finder = find.byKey(Key(key));
+      if (finder.evaluate().isNotEmpty) bodyFinders[key] = finder;
+    }
+  }
+  final checked = <String>{};
+  void checkVisible() {
+    for (final entry in bodyFinders.entries) {
+      final visible = tester.getRect(entry.value).intersect(scroll);
+      if (visible.width <= 0 || visible.height <= 0) continue;
+      checked.add(entry.key);
+      for (final chromeEntry in chrome.entries) {
+        _expectNoOverlap(
+          visible,
+          chromeEntry.value,
+          '${entry.key} visible vs ${chromeEntry.key}',
+        );
+      }
+    }
+  }
+
+  checkVisible();
+  final position = tester
+      .state<ScrollableState>(
+        find.descendant(of: scrollFinder, matching: find.byType(Scrollable)),
+      )
+      .position;
+  if (position.maxScrollExtent > 0) {
+    position.jumpTo(position.maxScrollExtent);
+    await tester.pump();
+    final bottomScroll = tester.getRect(scrollFinder);
+    expect(bottomScroll, scroll);
+    expect(_rect(tester, 'star-map-sheet'), chrome['sheet']);
+    expect(_rect(tester, 'mining-bottom-navigation'), chrome['nav']);
+    checkVisible();
+    position.jumpTo(0);
+    await tester.pump();
+  }
+  expect(
+    checked,
+    containsAll(bodyFinders.keys),
+    reason: 'every body node, name, pips and pin must be checked when visible',
+  );
 }
 
 FocusNode _buttonFocusNode(WidgetTester tester, Finder button) {
@@ -299,6 +433,45 @@ void main() {
       await tester.tap(survey);
       await tester.pump();
       expect(surveyed, [MiningPlanetId.lunarFrontier]);
+      semantics.dispose();
+    });
+
+    testWidgets('fresh balance disabled survey announces its action, price '
+        'and blocked reason', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final surveyed = <MiningPlanetId>[];
+      await _pumpMap(
+        tester,
+        view: StarMapView.from(
+          state: MiningSave.initial(nowUtc: _start),
+          content: _content,
+        ),
+        onSurvey: surveyed.add,
+      );
+      final survey = find.byKey(
+        const Key('mining-star-map-survey-lunarFrontier'),
+      );
+      final node = tester.getSemantics(survey);
+      expect(
+        node.label,
+        'Survey Lunar Frontier for 10,000 cash. Not enough cash.',
+      );
+      expect(
+        node.getSemanticsData().flagsCollection.isEnabled,
+        ui.Tristate.isFalse,
+      );
+      final tooltip = tester.widget<Tooltip>(
+        find.ancestor(of: survey, matching: find.byType(Tooltip)),
+      );
+      expect(
+        tooltip.message,
+        'Survey Lunar Frontier for 10,000 cash. Not enough cash.',
+      );
+      expect(find.text('10K'), findsOneWidget);
+      await tester.tap(survey);
+      await tester.pump();
+      expect(surveyed, isEmpty);
+      expect(tester.takeException(), isNull);
       semantics.dispose();
     });
 
@@ -926,7 +1099,10 @@ void main() {
         const Key('mining-star-map-unlock-marsFrontier'),
       );
       final rocketSemantics = tester.getSemantics(rocket);
-      expect(rocketSemantics.label, 'Not enough cash.');
+      expect(
+        rocketSemantics.label,
+        'Unlock Mars Frontier for 9.50M cash. Not enough cash.',
+      );
       expect(
         rocketSemantics.getSemanticsData().flagsCollection.isEnabled,
         ui.Tristate.isFalse,
@@ -991,6 +1167,7 @@ void main() {
       final rocketSemantics = tester.getSemantics(rocket);
       expect(
         rocketSemantics.label,
+        'Unlock Mars Frontier for 9.50M cash. '
         'Commission every Lunar Frontier site first.',
       );
       expect(
@@ -1134,6 +1311,103 @@ void main() {
         );
       },
     );
+
+    testWidgets('568x320 text 1.3 surveyed sheet fits one unmet requirement', (
+      tester,
+    ) async {
+      await _pumpMap(
+        tester,
+        view: StarMapView.from(
+          state: _lunarHeldMarsSurveyed(cash: 9500000),
+          content: _content,
+        ),
+        viewport: const Size(568, 320),
+        textScale: 1.3,
+      );
+      expect(tester.takeException(), isNull);
+      expect(
+        find.byKey(const Key('star-map-bar-marsFrontier-mastery')),
+        findsOneWidget,
+      );
+      final sheet = _rect(tester, 'star-map-sheet');
+      final rocket = find.byKey(
+        const Key('mining-star-map-unlock-marsFrontier'),
+      );
+      expect(rocket, findsOneWidget);
+      final rocketRect = tester.getRect(rocket);
+      expect(rocketRect.width, greaterThanOrEqualTo(52));
+      expect(rocketRect.height, greaterThanOrEqualTo(44));
+      final screen = Offset.zero & const Size(568, 320);
+      for (final entry in {'sheet': sheet, 'rocket': rocketRect}.entries) {
+        final rect = entry.value;
+        expect(
+          rect.left,
+          greaterThanOrEqualTo(screen.left - .5),
+          reason: '${entry.key} leaves the left edge',
+        );
+        expect(
+          rect.right,
+          lessThanOrEqualTo(screen.right + .5),
+          reason: '${entry.key} leaves the right edge',
+        );
+        expect(
+          rect.top,
+          greaterThanOrEqualTo(screen.top - .5),
+          reason: '${entry.key} leaves the top edge',
+        );
+        expect(
+          rect.bottom,
+          lessThanOrEqualTo(screen.bottom + .5),
+          reason: '${entry.key} leaves the bottom edge',
+        );
+      }
+    });
+
+    testWidgets('390x844 text 0.85 keeps at least the 124dp sheet slot', (
+      tester,
+    ) async {
+      await _pumpMap(
+        tester,
+        view: StarMapView.from(
+          state: _lunarHeldMarsSurveyed(cash: 8200000),
+          content: _content,
+        ),
+        viewport: const Size(390, 844),
+        textScale: 0.85,
+      );
+      expect(tester.takeException(), isNull);
+      final sheet = _rect(tester, 'star-map-sheet');
+      expect(sheet.height, greaterThanOrEqualTo(124));
+      final rocket = tester.getRect(
+        find.byKey(const Key('mining-star-map-unlock-marsFrontier')),
+      );
+      expect(rocket.left, greaterThanOrEqualTo(sheet.left - .5));
+      expect(rocket.right, lessThanOrEqualTo(sheet.right + .5));
+      expect(rocket.top, greaterThanOrEqualTo(sheet.top - .5));
+      expect(rocket.bottom, lessThanOrEqualTo(sheet.bottom + .5));
+      expect(rocket.bottom, lessThanOrEqualTo(844 + .5));
+    });
+
+    for (final viewport in const [Size(640, 360), Size(568, 320)]) {
+      testWidgets(
+        'landscape ${viewport.width.toInt()}x${viewport.height.toInt()} '
+        'text 1.3 real cash clears every body and chrome',
+        (tester) async {
+          await _pumpMap(
+            tester,
+            view: StarMapView.from(state: _allMastered(), content: _content),
+            viewport: viewport,
+            textScale: 1.3,
+            cash: 214600000,
+            productionWrapper: true,
+          );
+          expect(tester.takeException(), isNull);
+          await _expectLandscapeClear(tester, viewport);
+          expect(find.byKey(const Key('star-map-relaunch')), findsOneWidget);
+          expect(find.text(formatMiningCash(214600000)), findsOneWidget);
+        },
+      );
+    }
 
     testWidgets('renders identically with animations disabled', (tester) async {
       final view = StarMapView.from(

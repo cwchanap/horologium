@@ -22,15 +22,20 @@ const double _sheetLandscapeTop = 72;
 const double _canvasMinHeight = 240;
 const double _portraitCanvasTop = 112;
 const double _landscapeCanvasTop = 56;
+const double _requirementIconSize = 16;
+const double _requirementIconGap = 7;
 
 double _textScale(TextScaler textScaler) => textScaler.scale(12) / 12;
 
 /// The one sheet-slot rectangle shared by the Star map screen and the shell's
-/// result-panel bounds. The slot height is fixed per text scale so selecting a
-/// body never moves the map.
+/// result-panel bounds. The slot height is fixed per text scale (at least the
+/// 124dp base) so selecting a body never moves the map.
 Rect starMapSheetRect(Size size, EdgeInsets padding, TextScaler textScaler) {
   final landscape = size.width > size.height;
-  final height = _sheetBaseHeight * _textScale(textScaler);
+  final height = math.max(
+    _sheetBaseHeight,
+    _sheetBaseHeight * _textScale(textScaler),
+  );
   if (!landscape) {
     final bottom =
         size.height -
@@ -178,28 +183,43 @@ class _StarMapScreenState extends State<StarMapScreen> {
               ),
             ),
           ),
-          Positioned(
-            left: canvasRect.left,
-            top: canvasRect.top,
-            width: math.max(0, canvasRect.width),
-            height: math.max(0, canvasRect.height),
-            child: SingleChildScrollView(
-              key: const Key('star-map-scroll'),
-              child: _StarMapCanvas(
+          if (landscape)
+            Positioned.fill(
+              child: _LandscapeMapLayer(
                 view: view,
                 content: widget.content,
                 selectedBodyId: effectiveSelectedId,
-                landscape: landscape,
                 textScaler: textScaler,
-                width: math.max(0, canvasRect.width),
-                availableHeight: math.max(0, canvasRect.height),
+                padding: padding,
+                sheetRect: sheetRect,
+                cash: widget.cash,
+                cargo: widget.cargo,
+                capacity: widget.capacity,
+                projectedValue: widget.projectedValue,
+                onRelaunch: widget.onRelaunch,
                 onSelect: (id) => setState(() => _selectedBodyId = id),
               ),
-            ),
-          ),
-          if (landscape)
-            _landscapeHud(context, view)
+            )
           else ...[
+            Positioned(
+              left: canvasRect.left,
+              top: canvasRect.top,
+              width: math.max(0, canvasRect.width),
+              height: math.max(0, canvasRect.height),
+              child: SingleChildScrollView(
+                key: const Key('star-map-scroll'),
+                child: _StarMapCanvas(
+                  view: view,
+                  content: widget.content,
+                  selectedBodyId: effectiveSelectedId,
+                  landscape: landscape,
+                  textScaler: textScaler,
+                  width: math.max(0, canvasRect.width),
+                  availableHeight: math.max(0, canvasRect.height),
+                  onSelect: (id) => setState(() => _selectedBodyId = id),
+                ),
+              ),
+            ),
             Positioned(
               top: padding.top + 54,
               left: padding.left,
@@ -224,7 +244,7 @@ class _StarMapScreenState extends State<StarMapScreen> {
               Positioned(
                 left: padding.left + 14,
                 top: padding.top + 138,
-                child: _relaunchPill(view),
+                child: _RelaunchPill(view: view, onRelaunch: widget.onRelaunch),
               ),
           ],
           Positioned(
@@ -255,48 +275,16 @@ class _StarMapScreenState extends State<StarMapScreen> {
       ),
     );
   }
+}
 
-  Widget _landscapeHud(BuildContext context, StarMapView view) {
-    final padding = MediaQuery.paddingOf(context);
-    return Positioned(
-      left: padding.left,
-      right: padding.right + 12,
-      top: padding.top + 6,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: MiningCashChip(cash: widget.cash),
-          ),
-          const SizedBox(width: 12),
-          Padding(
-            padding: const EdgeInsets.only(top: 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _MapTitle(view: view),
-                if (view.isRelaunchUnlocked) ...[
-                  const SizedBox(height: 8),
-                  _relaunchPill(view),
-                ],
-              ],
-            ),
-          ),
-          const Spacer(),
-          MiningCargoGauge(
-            cargo: widget.cargo,
-            capacity: widget.capacity,
-            projectedValue: widget.projectedValue,
-            size: 58,
-          ),
-        ],
-      ),
-    );
-  }
+class _RelaunchPill extends StatelessWidget {
+  const _RelaunchPill({required this.view, required this.onRelaunch});
 
-  Widget _relaunchPill(StarMapView view) {
+  final StarMapView view;
+  final VoidCallback onRelaunch;
+
+  @override
+  Widget build(BuildContext context) {
     final enabled = view.canRelaunch;
     final foreground = enabled
         ? const Color(0xFF04121A)
@@ -311,12 +299,225 @@ class _StarMapScreenState extends State<StarMapScreen> {
             'Relaunch the run at '
             '${formatSaleMultiplier(view.nextSaleMultiplier)} sales',
         enabled: enabled,
-        onTap: enabled ? widget.onRelaunch : null,
+        onTap: enabled ? onRelaunch : null,
         backgroundColor: MiningTheme.highlight,
         foregroundColor: const Color(0xFF04121A),
       ),
     );
   }
+}
+
+enum _LandscapeSlot { canvas, cash, title, relaunch, cargo }
+
+/// Landscape canvas plus HUD laid out together so the canvas can reserve the
+/// HUD band only when a body node would collide with it, keeping the 874x402
+/// composition unchanged while narrow canvases stay clear of the HUD.
+class _LandscapeMapLayer extends StatelessWidget {
+  const _LandscapeMapLayer({
+    required this.view,
+    required this.content,
+    required this.selectedBodyId,
+    required this.textScaler,
+    required this.padding,
+    required this.sheetRect,
+    required this.cash,
+    required this.cargo,
+    required this.capacity,
+    required this.projectedValue,
+    required this.onRelaunch,
+    required this.onSelect,
+  });
+
+  final StarMapView view;
+  final MiningContentRegistry content;
+  final MiningPlanetId selectedBodyId;
+  final TextScaler textScaler;
+  final EdgeInsets padding;
+  final Rect sheetRect;
+  final int cash;
+  final double cargo;
+  final double capacity;
+  final int projectedValue;
+  final VoidCallback onRelaunch;
+  final ValueChanged<MiningPlanetId> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final relaunchUnlocked = view.isRelaunchUnlocked;
+    return CustomMultiChildLayout(
+      delegate: _LandscapeMapLayoutDelegate(
+        view: view,
+        padding: padding,
+        textScaler: textScaler,
+        sheetRect: sheetRect,
+        relaunchUnlocked: relaunchUnlocked,
+      ),
+      children: [
+        LayoutId(
+          id: _LandscapeSlot.canvas,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final width = constraints.hasBoundedWidth
+                  ? math.max(0.0, constraints.maxWidth)
+                  : 0.0;
+              final availableHeight = constraints.hasBoundedHeight
+                  ? math.max(0.0, constraints.maxHeight)
+                  : 0.0;
+              return SingleChildScrollView(
+                key: const Key('star-map-scroll'),
+                child: _StarMapCanvas(
+                  view: view,
+                  content: content,
+                  selectedBodyId: selectedBodyId,
+                  landscape: true,
+                  textScaler: textScaler,
+                  width: width,
+                  availableHeight: availableHeight,
+                  onSelect: onSelect,
+                ),
+              );
+            },
+          ),
+        ),
+        LayoutId(
+          id: _LandscapeSlot.cash,
+          child: Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: MiningCashChip(cash: cash),
+          ),
+        ),
+        LayoutId(
+          id: _LandscapeSlot.title,
+          child: _MapTitle(view: view),
+        ),
+        if (relaunchUnlocked)
+          LayoutId(
+            id: _LandscapeSlot.relaunch,
+            child: _RelaunchPill(view: view, onRelaunch: onRelaunch),
+          ),
+        LayoutId(
+          id: _LandscapeSlot.cargo,
+          child: MiningCargoGauge(
+            cargo: cargo,
+            capacity: capacity,
+            projectedValue: projectedValue,
+            size: 58,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _LandscapeMapLayoutDelegate extends MultiChildLayoutDelegate {
+  _LandscapeMapLayoutDelegate({
+    required this.view,
+    required this.padding,
+    required this.textScaler,
+    required this.sheetRect,
+    required this.relaunchUnlocked,
+  });
+
+  final StarMapView view;
+  final EdgeInsets padding;
+  final TextScaler textScaler;
+  final Rect sheetRect;
+  final bool relaunchUnlocked;
+
+  @override
+  Size getSize(BoxConstraints constraints) => constraints.biggest;
+
+  @override
+  void performLayout(Size size) {
+    final cash = layoutChild(_LandscapeSlot.cash, BoxConstraints.loose(size));
+    final cashOffset = Offset(padding.left, padding.top + 6);
+    positionChild(_LandscapeSlot.cash, cashOffset);
+    final cashRect = cashOffset & cash;
+
+    final titleLeft = cashOffset.dx + cash.width + 12;
+    final titleOffset = Offset(titleLeft, padding.top + 6 + 20);
+    final title = layoutChild(
+      _LandscapeSlot.title,
+      BoxConstraints.loose(
+        Size(math.max(0.0, size.width - titleLeft), size.height),
+      ),
+    );
+    positionChild(_LandscapeSlot.title, titleOffset);
+    final titleRect = titleOffset & title;
+
+    Rect? relaunchRect;
+    if (relaunchUnlocked) {
+      final relaunchOffset = Offset(
+        titleLeft,
+        titleOffset.dy + title.height + 8,
+      );
+      final relaunch = layoutChild(
+        _LandscapeSlot.relaunch,
+        BoxConstraints.loose(
+          Size(math.max(0.0, size.width - titleLeft), size.height),
+        ),
+      );
+      positionChild(_LandscapeSlot.relaunch, relaunchOffset);
+      relaunchRect = relaunchOffset & relaunch;
+    }
+
+    final cargo = layoutChild(_LandscapeSlot.cargo, BoxConstraints.loose(size));
+    final cargoOffset = Offset(
+      size.width - (padding.right + 12) - cargo.width,
+      padding.top + 6,
+    );
+    positionChild(_LandscapeSlot.cargo, cargoOffset);
+    final cargoRect = cargoOffset & cargo;
+
+    final navTop = size.height - padding.bottom - MiningNavigationBar.height;
+    final canvasLeft = padding.left;
+    final canvasWidth = math.max(
+      0.0,
+      sheetRect.left - _sheetLandscapeGap - canvasLeft,
+    );
+    final candidateTop = padding.top + _landscapeCanvasTop;
+    final candidateHeight = math.max(0.0, navTop - candidateTop);
+    final metrics = _StarMapMetrics.resolve(
+      view: view,
+      width: canvasWidth,
+      availableHeight: candidateHeight,
+      landscape: true,
+      textScaler: textScaler,
+    );
+    final hudRects = [
+      cashRect,
+      titleRect,
+      if (relaunchRect != null) relaunchRect,
+      cargoRect,
+    ];
+    final candidateOrigin = Offset(canvasLeft, candidateTop);
+    final overlapsHud = view.bodies.any((body) {
+      final column = metrics.columnRect(body).shift(candidateOrigin);
+      return hudRects.any(column.overlaps);
+    });
+    var canvasTop = candidateTop;
+    if (overlapsHud) {
+      final hudBottom = hudRects.fold<double>(
+        0,
+        (bottom, rect) => math.max(bottom, rect.bottom),
+      );
+      canvasTop = math.max(candidateTop, hudBottom);
+    }
+    final canvasHeight = math.max(0.0, navTop - canvasTop);
+    layoutChild(
+      _LandscapeSlot.canvas,
+      BoxConstraints.tightFor(width: canvasWidth, height: canvasHeight),
+    );
+    positionChild(_LandscapeSlot.canvas, Offset(canvasLeft, canvasTop));
+  }
+
+  @override
+  bool shouldRelayout(_LandscapeMapLayoutDelegate oldDelegate) =>
+      oldDelegate.view != view ||
+      oldDelegate.padding != padding ||
+      oldDelegate.textScaler != textScaler ||
+      oldDelegate.sheetRect != sheetRect ||
+      oldDelegate.relaunchUnlocked != relaunchUnlocked;
 }
 
 class _MapTitle extends StatelessWidget {
@@ -363,6 +564,73 @@ class _MapTitle extends StatelessWidget {
   );
 }
 
+/// The deterministic map geometry shared by the canvas and the landscape HUD
+/// overlap check, so node placement and the reserved HUD band cannot drift.
+class _StarMapMetrics {
+  const _StarMapMetrics({
+    required this.contentHeight,
+    required this.discSize,
+    required this.labelWidth,
+    required this.lineHeight,
+    required this.centers,
+  });
+
+  factory _StarMapMetrics.resolve({
+    required StarMapView view,
+    required double width,
+    required double availableHeight,
+    required bool landscape,
+    required TextScaler textScaler,
+  }) {
+    final contentHeight = math.max(_canvasMinHeight, availableHeight);
+    final scale = _textScale(textScaler);
+    final discSize = contentHeight > 330 ? 60.0 : 44.0;
+    final topInset = landscape ? 22.0 : 42.0;
+    final lineHeight = 11 * 1.2 * scale;
+    final bottomInset = discSize + 18 + 2 * lineHeight;
+    final span = math.max(0.0, contentHeight - topInset - bottomInset);
+    final insetX = math.min(50 * scale, width * .3);
+    final labelWidth = 96 * scale;
+    final usableWidth = math.max(0.0, width - 2 * insetX);
+    final centers = <MiningPlanetId, Offset>{
+      for (final body in view.bodies)
+        body.id: Offset(
+          insetX + body.position.dx * usableWidth,
+          topInset + body.position.dy * span + discSize / 2,
+        ),
+    };
+    return _StarMapMetrics(
+      contentHeight: contentHeight,
+      discSize: discSize,
+      labelWidth: labelWidth,
+      lineHeight: lineHeight,
+      centers: centers,
+    );
+  }
+
+  final double contentHeight;
+  final double discSize;
+  final double labelWidth;
+  final double lineHeight;
+  final Map<MiningPlanetId, Offset> centers;
+
+  /// The full node column (pin slot, disc, name and pips) for [body], relative
+  /// to the canvas top-left.
+  Rect columnRect(StarMapBodyView body) {
+    final center = centers[body.id]!;
+    final top = center.dy - discSize / 2 - 21;
+    final left = center.dx - labelWidth / 2;
+    final known = body.state != PlanetBodyState.unknown;
+    var height = 21 + discSize;
+    if (known) {
+      final lines = body.name.contains(' ') ? 2 : 1;
+      height += 4 + lines * lineHeight;
+      if (body.state == PlanetBodyState.reached) height += 4 + 6;
+    }
+    return Rect.fromLTWH(left, top, labelWidth, height);
+  }
+}
+
 class _StarMapCanvas extends StatelessWidget {
   const _StarMapCanvas({
     required this.view,
@@ -386,26 +654,16 @@ class _StarMapCanvas extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final contentHeight = math.max(_canvasMinHeight, availableHeight);
-    final scale = _textScale(textScaler);
-    final discSize = contentHeight > 330 ? 60.0 : 44.0;
-    final topInset = landscape ? 22.0 : 42.0;
-    final lineHeight = 11 * 1.2 * scale;
-    final bottomInset = discSize + 18 + 2 * lineHeight;
-    final span = math.max(0.0, contentHeight - topInset - bottomInset);
-    final insetX = math.min(50 * scale, width * .3);
-    final labelWidth = 96 * scale;
-    final usableWidth = math.max(0.0, width - 2 * insetX);
-    final centers = <MiningPlanetId, Offset>{};
-    for (final body in view.bodies) {
-      centers[body.id] = Offset(
-        insetX + body.position.dx * usableWidth,
-        topInset + body.position.dy * span + discSize / 2,
-      );
-    }
+    final metrics = _StarMapMetrics.resolve(
+      view: view,
+      width: width,
+      availableHeight: availableHeight,
+      landscape: landscape,
+      textScaler: textScaler,
+    );
     return SizedBox(
       width: width,
-      height: contentHeight,
+      height: metrics.contentHeight,
       child: Stack(
         clipBehavior: Clip.none,
         children: [
@@ -414,22 +672,22 @@ class _StarMapCanvas extends StatelessWidget {
               key: const Key('star-map-routes'),
               painter: _StarMapRoutePainter(
                 routes: view.routes,
-                centers: centers,
+                centers: metrics.centers,
               ),
             ),
           ),
           for (final body in view.bodies)
             Positioned(
-              left: centers[body.id]!.dx - labelWidth / 2,
-              top: centers[body.id]!.dy - discSize / 2 - 21,
-              width: labelWidth,
+              left: metrics.centers[body.id]!.dx - metrics.labelWidth / 2,
+              top: metrics.centers[body.id]!.dy - metrics.discSize / 2 - 21,
+              width: metrics.labelWidth,
               child: _BodyNode(
                 body: body,
                 content: content,
                 active: view.activeBodyId == body.id,
                 selected: selectedBodyId == body.id,
-                discSize: discSize,
-                labelWidth: labelWidth,
+                discSize: metrics.discSize,
+                labelWidth: metrics.labelWidth,
                 onSelect: () => onSelect(body.id),
               ),
             ),
@@ -894,12 +1152,8 @@ class _BodySheet extends StatelessWidget {
     final foreground = enabled
         ? const Color(0xFF04121A)
         : MiningTheme.secondaryText;
-    final label = enabled
-        ? 'Survey ${body.name} for ${formatMiningCash(cost)} cash'
-        : body.blockedReason ??
-              (view.isBusy
-                  ? 'Finishing previous action…'
-                  : 'Survey ${body.name} for ${formatMiningCash(cost)} cash');
+    final action = 'Survey ${body.name} for ${formatMiningCash(cost)} cash';
+    final label = enabled ? action : _blockedLabel(action);
     return MiningActionPill(
       buttonKey: Key('mining-star-map-survey-${body.id.name}'),
       icons: [Icon(Icons.radar_rounded, size: 15, color: foreground)],
@@ -1098,7 +1352,7 @@ class _BodySheet extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           leading,
-          const SizedBox(width: 7),
+          const SizedBox(width: _requirementIconGap),
           const Icon(Icons.check, color: MiningTheme.accent, size: 18),
         ],
       );
@@ -1106,10 +1360,10 @@ class _BodySheet extends StatelessWidget {
       final fraction = requirement.need <= 0
           ? 1.0
           : (requirement.have / requirement.need).clamp(0.0, 1.0).toDouble();
-      content = Row(
+      final barRow = Row(
         children: [
           leading,
-          const SizedBox(width: 7),
+          const SizedBox(width: _requirementIconGap),
           Expanded(
             child: SizedBox(
               height: 5,
@@ -1137,6 +1391,26 @@ class _BodySheet extends StatelessWidget {
           ),
         ],
       );
+      // Wide chips keep the original full-width bar; tight ones scale the
+      // leading icon and bar together instead of overflowing the row.
+      content = LayoutBuilder(
+        builder: (context, constraints) {
+          final minWidth = _requirementIconSize + _requirementIconGap;
+          if (!constraints.hasBoundedWidth ||
+              constraints.maxWidth >= minWidth) {
+            return barRow;
+          }
+          return FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: SizedBox(
+              width: minWidth,
+              height: constraints.hasBoundedHeight ? constraints.maxHeight : 24,
+              child: barRow,
+            ),
+          );
+        },
+      );
     }
     return MiningTapChip(
       key: Key('star-map-requirement-${body.id.name}-${requirement.kind.name}'),
@@ -1150,10 +1424,18 @@ class _BodySheet extends StatelessWidget {
   Widget _assetIcon(String asset, IconData fallback, Color color) =>
       Image.asset(
         asset,
-        width: 16,
-        height: 16,
-        errorBuilder: (_, _, _) => Icon(fallback, size: 16, color: color),
+        width: _requirementIconSize,
+        height: _requirementIconSize,
+        errorBuilder: (_, _, _) =>
+            Icon(fallback, size: _requirementIconSize, color: color),
       );
+
+  String _blockedLabel(String action) {
+    final reason = body.blockedReason;
+    if (reason != null) return '$action. $reason';
+    if (view.isBusy) return 'Finishing previous action…';
+    return action;
+  }
 
   Widget _rocketAction() {
     final enabled = body.canAct;
@@ -1161,12 +1443,9 @@ class _BodySheet extends StatelessWidget {
         .where((requirement) => requirement.kind == StarMapRequirementKind.cash)
         .map((requirement) => requirement.need)
         .firstOrNull;
-    final label = enabled
-        ? 'Unlock ${body.name} for ${formatMiningCash(cost ?? 0)} cash'
-        : body.blockedReason ??
-              (view.isBusy
-                  ? 'Finishing previous action…'
-                  : 'Unlock ${body.name}');
+    final action =
+        'Unlock ${body.name} for ${formatMiningCash(cost ?? 0)} cash';
+    final label = enabled ? action : _blockedLabel(action);
     return _SquareAction(
       buttonKey: Key('mining-star-map-unlock-${body.id.name}'),
       icon: Icons.rocket_launch_rounded,
