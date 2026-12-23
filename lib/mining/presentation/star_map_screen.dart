@@ -1078,42 +1078,27 @@ class _BodySheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (body.state == PlanetBodyState.unknown) return const SizedBox.shrink();
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final compact =
-            constraints.hasBoundedHeight &&
-            constraints.maxHeight < _sheetBaseHeight;
-        return Container(
-          decoration: BoxDecoration(
-            color: const Color(0xFF0E1828),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: const Color(0xFF24526A), width: 1.5),
+    return Container(
+      decoration: BoxDecoration(
+        color: const Color(0xFF0E1828),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFF24526A), width: 1.5),
+      ),
+      padding: const EdgeInsets.all(12),
+      child: LayoutBuilder(
+        builder: (context, inner) => SingleChildScrollView(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minHeight: inner.hasBoundedHeight ? inner.maxHeight : 0,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [_header(), const SizedBox(height: 9), _footer()],
+            ),
           ),
-          padding: const EdgeInsets.all(12),
-          child: compact
-              ? LayoutBuilder(
-                  builder: (context, inner) => SingleChildScrollView(
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(minHeight: inner.maxHeight),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          _header(),
-                          const SizedBox(height: 9),
-                          _footer(),
-                        ],
-                      ),
-                    ),
-                  ),
-                )
-              : Column(
-                  mainAxisSize: MainAxisSize.max,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [_header(), const SizedBox(height: 9), _footer()],
-                ),
-        );
-      },
+        ),
+      ),
     );
   }
 
