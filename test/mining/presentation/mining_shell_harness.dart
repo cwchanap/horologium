@@ -104,11 +104,11 @@ MiningSave finalPlanetMasteredState(DateTime now) {
 
 /// Homeworld's last site is unlocked but uncommissioned: one deploy masters
 /// Homeworld and surfaces the next-frontier mastery card.
-MiningSave nearHomeworldMasteryState(DateTime now) {
-  final base = homeworldMasteredState(
-    now,
-    surveyedPlanets: const {MiningPlanetId.lunarFrontier},
-  );
+MiningSave nearHomeworldMasteryState(
+  DateTime now, {
+  Set<MiningPlanetId> surveyedPlanets = const {MiningPlanetId.lunarFrontier},
+}) {
+  final base = homeworldMasteredState(now, surveyedPlanets: surveyedPlanets);
   return base.copyWith(
     sites: {
       ...base.sites,

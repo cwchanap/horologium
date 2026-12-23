@@ -1767,6 +1767,31 @@ void main() {
       );
     }
 
+    testWidgets('padded 568x320 landscape keeps Relaunch clear of the sheet', (
+      tester,
+    ) async {
+      await _pumpMap(
+        tester,
+        view: StarMapView.from(state: _allMastered(), content: _content),
+        viewport: const Size(568, 320),
+        padding: const EdgeInsets.symmetric(horizontal: 48),
+        textScale: 1.3,
+        cash: 214600000,
+        productionWrapper: true,
+      );
+      expect(tester.takeException(), isNull);
+      final relaunch = _rect(tester, 'star-map-relaunch');
+      final sheet = _rect(tester, 'star-map-sheet');
+      expect(
+        relaunch.right,
+        lessThanOrEqualTo(sheet.left - 6 + .5),
+        reason:
+            'Relaunch must preserve the landscape sheet gap: '
+            '$relaunch vs $sheet',
+      );
+      await _expectLandscapeClear(tester, const Size(568, 320));
+    });
+
     testWidgets('padded 568x320 landscape keeps body names clear of other '
         'discs', (tester) async {
       await _pumpMap(

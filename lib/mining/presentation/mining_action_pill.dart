@@ -38,6 +38,7 @@ class MiningActionPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final foreground = enabled ? foregroundColor : disabledForegroundColor;
+    final effectiveOnTap = enabled ? onTap : null;
     return Tooltip(
       message: semanticLabel,
       child: Semantics(
@@ -45,13 +46,13 @@ class MiningActionPill extends StatelessWidget {
         excludeSemantics: true,
         button: true,
         enabled: enabled,
-        onTap: onTap,
+        onTap: effectiveOnTap,
         label: semanticLabel,
         child: Material(
           color: Colors.transparent,
           child: InkWell(
             key: buttonKey,
-            onTap: onTap,
+            onTap: effectiveOnTap,
             borderRadius: BorderRadius.circular(22),
             child: Container(
               constraints: const BoxConstraints(minHeight: 44),
