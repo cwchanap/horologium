@@ -219,6 +219,16 @@ Future<void> _expectLandscapeClear(WidgetTester tester, Size viewport) async {
     'sheet': _rect(tester, 'star-map-sheet'),
     'nav': _rect(tester, 'mining-bottom-navigation'),
   };
+  final chromeEntries = chrome.entries.toList();
+  for (var i = 0; i < chromeEntries.length; i++) {
+    for (var j = i + 1; j < chromeEntries.length; j++) {
+      _expectNoOverlap(
+        chromeEntries[i].value,
+        chromeEntries[j].value,
+        '${chromeEntries[i].key} vs ${chromeEntries[j].key}',
+      );
+    }
+  }
   final screen = Offset.zero & viewport;
   for (final entry in chrome.entries) {
     final rect = entry.value;
@@ -1322,6 +1332,16 @@ void main() {
               );
             }
           }
+          final chromeEntries = chrome.entries.toList();
+          for (var i = 0; i < chromeEntries.length; i++) {
+            for (var j = i + 1; j < chromeEntries.length; j++) {
+              _expectNoOverlap(
+                chromeEntries[i].value,
+                chromeEntries[j].value,
+                '${chromeEntries[i].key} vs ${chromeEntries[j].key}',
+              );
+            }
+          }
           for (final id in MiningPlanetId.values) {
             final r = rects['${id.name} node']!;
             expect(r.width, greaterThanOrEqualTo(44 - 1e-6));
@@ -1406,11 +1426,15 @@ void main() {
         textScale: 1.3,
       );
       expect(tester.takeException(), isNull);
-      expect(
-        find.byKey(const Key('star-map-bar-marsFrontier-mastery')),
-        findsOneWidget,
-      );
+      final bar = find.byKey(const Key('star-map-bar-marsFrontier-mastery'));
+      expect(bar, findsOneWidget);
+      expect(tester.getRect(bar).width, greaterThan(0));
       final sheet = _rect(tester, 'star-map-sheet');
+      _expectNoOverlap(
+        sheet,
+        _rect(tester, 'mining-cargo-gauge'),
+        'sheet vs cargo gauge',
+      );
       final rocket = find.byKey(
         const Key('mining-star-map-unlock-marsFrontier'),
       );
@@ -1467,6 +1491,41 @@ void main() {
       expect(rocket.top, greaterThanOrEqualTo(sheet.top - .5));
       expect(rocket.bottom, lessThanOrEqualTo(sheet.bottom + .5));
       expect(rocket.bottom, lessThanOrEqualTo(844 + .5));
+    });
+
+    testWidgets('short viewports at text 0.85 keep the sheet clear of HUD', (
+      tester,
+    ) async {
+      for (final (viewport, landscape) in [
+        (const Size(568, 280), true),
+        (const Size(360, 400), false),
+      ]) {
+        await _pumpMap(
+          tester,
+          view: StarMapView.from(state: _allMastered(), content: _content),
+          viewport: viewport,
+          textScale: 0.85,
+          cash: 214600000,
+          productionWrapper: true,
+        );
+        expect(tester.takeException(), isNull);
+        final sheet = _rect(tester, 'star-map-sheet');
+        for (final key
+            in landscape
+                ? const ['mining-cargo-gauge']
+                : const ['star-map-relaunch']) {
+          _expectNoOverlap(
+            sheet,
+            _rect(tester, key),
+            'sheet vs $key at ${viewport.width}x${viewport.height}',
+          );
+        }
+        _expectNoOverlap(
+          sheet,
+          _rect(tester, 'mining-bottom-navigation'),
+          'sheet vs nav at ${viewport.width}x${viewport.height}',
+        );
+      }
     });
 
     for (final viewport in const [Size(640, 360), Size(568, 320)]) {

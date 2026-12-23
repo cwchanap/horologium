@@ -18,12 +18,17 @@ const double _sheetLandscapeRightMargin = 12;
 const double _sheetLandscapeGap = 6;
 const double _sheetLandscapeMaxWidth = 320;
 const double _sheetLandscapeWidthFraction = .42;
-const double _sheetLandscapeTop = 72;
+const double _landscapeHudInset = 6;
+const double _landscapeCargoSize = 58;
+const double _landscapeHudBottom = _landscapeHudInset + _landscapeCargoSize;
+const double _sheetLandscapeTop = _landscapeHudBottom + 8;
+const double _sheetLandscapeBottomGap = 4;
 const double _canvasMinHeight = 240;
 const double _portraitCanvasTop = 112;
 const double _landscapeCanvasTop = 56;
 const double _requirementIconSize = 16;
 const double _requirementIconGap = 7;
+const double _requirementMinBarWidth = 24;
 
 double _textScale(TextScaler textScaler) => textScaler.scale(12) / 12;
 
@@ -58,8 +63,11 @@ Rect starMapSheetRect(Size size, EdgeInsets padding, TextScaler textScaler) {
   );
   final navTop = size.height - padding.bottom - MiningNavigationBar.height;
   final top = math.max(
-    padding.top,
-    math.min(padding.top + _sheetLandscapeTop, navTop - height - 8),
+    padding.top + _landscapeHudBottom,
+    math.min(
+      padding.top + _sheetLandscapeTop,
+      navTop - height - _sheetLandscapeBottomGap,
+    ),
   );
   return Rect.fromLTWH(
     size.width - padding.right - _sheetLandscapeRightMargin - width,
@@ -243,7 +251,10 @@ class _StarMapScreenState extends State<StarMapScreen> {
             if (view.isRelaunchUnlocked)
               Positioned(
                 left: padding.left + 14,
-                top: padding.top + 138,
+                top: math.min(
+                  padding.top + 138,
+                  math.max(padding.top + 112, sheetRect.top - 44),
+                ),
                 child: _RelaunchPill(view: view, onRelaunch: widget.onRelaunch),
               ),
           ],
@@ -401,7 +412,7 @@ class _LandscapeMapLayer extends StatelessWidget {
             cargo: cargo,
             capacity: capacity,
             projectedValue: projectedValue,
-            size: 58,
+            size: _landscapeCargoSize,
           ),
         ),
       ],
@@ -464,7 +475,7 @@ class _LandscapeMapLayoutDelegate extends MultiChildLayoutDelegate {
     final cargo = layoutChild(_LandscapeSlot.cargo, BoxConstraints.loose(size));
     final cargoOffset = Offset(
       size.width - (padding.right + 12) - cargo.width,
-      padding.top + 6,
+      padding.top + _landscapeHudInset,
     );
     positionChild(_LandscapeSlot.cargo, cargoOffset);
     final cargoRect = cargoOffset & cargo;
@@ -1395,7 +1406,10 @@ class _BodySheet extends StatelessWidget {
       // leading icon and bar together instead of overflowing the row.
       content = LayoutBuilder(
         builder: (context, constraints) {
-          final minWidth = _requirementIconSize + _requirementIconGap;
+          final minWidth =
+              _requirementIconSize +
+              _requirementIconGap +
+              _requirementMinBarWidth;
           if (!constraints.hasBoundedWidth ||
               constraints.maxWidth >= minWidth) {
             return barRow;
