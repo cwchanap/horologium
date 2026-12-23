@@ -12,6 +12,10 @@ import 'package:horologium/mining/presentation/mining_visuals.dart';
 import 'package:horologium/mining/star_map_view.dart';
 
 const double _sheetBaseHeight = 124;
+
+/// Landscape sheets narrower than [_sheetLandscapeMaxWidth] stack the resource
+/// tiles under the title, which needs one more row.
+const double _sheetNarrowLandscapeBaseHeight = 162;
 const double _sheetPortraitMargin = 10;
 const double _sheetPortraitBottomGap = 8;
 const double _portraitHeaderTop = 112;
@@ -26,11 +30,18 @@ const double _landscapeHudBottom = _landscapeHudInset + _landscapeCargoSize;
 const double _sheetLandscapeTop = _landscapeHudBottom + 8;
 const double _sheetLandscapeBottomGap = 4;
 const double _canvasMinHeight = 240;
+
+/// The largest label text the smallest supported canvas holds without names
+/// covering other bodies. Larger canvases allow proportionally more, and the
+/// sheet still names the selected body at the full text scale.
+const double _mapLabelMaxScale = 1.3;
+const Size _mapLabelMaxScaleCanvas = Size(360, 272);
 const double _portraitCanvasTop = 112;
 const double _landscapeCanvasTop = 56;
 const double _compactLandscapeCanvasWidth = 320;
 const double _compactLandscapeLeftEdgeInset = 36;
 const double _compactLandscapeRightEdgeInset = 26;
+const double _surveyIconSize = 15;
 const double _requirementIconSize = 16;
 const double _requirementIconGap = 7;
 const double _requirementMinBarWidth = 24;
@@ -74,15 +85,14 @@ double _measureTextWidth(BuildContext context, String text, TextStyle style) {
 }
 
 /// The one sheet-slot rectangle shared by the Star map screen and the shell's
-/// result-panel bounds. The slot height is fixed per text scale (at least the
-/// 124dp base) so selecting a body never moves the map.
+/// result-panel bounds. The slot height is fixed per viewport and text scale
+/// (at least the 124dp base, taller for a narrow landscape sheet) so selecting
+/// a body never moves the map.
 Rect starMapSheetRect(Size size, EdgeInsets padding, TextScaler textScaler) {
   final landscape = size.width > size.height;
-  final height = math.max(
-    _sheetBaseHeight,
-    _sheetBaseHeight * _textScale(textScaler),
-  );
+  final growth = math.max(1.0, _textScale(textScaler));
   if (!landscape) {
+    final height = _sheetBaseHeight * growth;
     final bottom =
         size.height -
         padding.bottom -
@@ -103,6 +113,11 @@ Rect starMapSheetRect(Size size, EdgeInsets padding, TextScaler textScaler) {
     _sheetLandscapeMaxWidth,
     usableWidth * _sheetLandscapeWidthFraction,
   );
+  final height =
+      growth *
+      (width < _sheetLandscapeMaxWidth
+          ? _sheetNarrowLandscapeBaseHeight
+          : _sheetBaseHeight);
   final navTop = size.height - padding.bottom - MiningNavigationBar.height;
   final hudBottom = padding.top + _landscapeHudBottom;
   final fittedHeight = math.max(
@@ -206,6 +221,14 @@ class _StarMapScreenState extends State<StarMapScreen> {
       },
     );
   }
+
+  /// Pins the acted-on body, so the sheet does not jump to the next suggestion
+  /// once the action settles.
+  ValueChanged<MiningPlanetId> _pinned(ValueChanged<MiningPlanetId> action) =>
+      (id) {
+        setState(() => _selectedBodyId = id);
+        action(id);
+      };
 
   Widget _buildScreen(BuildContext context, MediaQueryData media, Size size) {
     final padding = media.padding;
@@ -312,9 +335,9 @@ class _StarMapScreenState extends State<StarMapScreen> {
               body: selectedBody,
               view: view,
               content: widget.content,
-              onSurvey: widget.onSurvey,
-              onUnlock: widget.onUnlock,
-              onTravel: widget.onTravel,
+              onSurvey: _pinned(widget.onSurvey),
+              onUnlock: _pinned(widget.onUnlock),
+              onTravel: _pinned(widget.onTravel),
             ),
           ),
           Positioned(
@@ -624,6 +647,7 @@ class _MapTitle extends StatelessWidget {
 class _StarMapMetrics {
   const _StarMapMetrics({
     required this.contentHeight,
+    required this.textScaler,
     required this.discSize,
     required this.labelWidth,
     required this.lineHeight,
@@ -638,7 +662,14 @@ class _StarMapMetrics {
     required TextScaler textScaler,
   }) {
     final contentHeight = math.max(_canvasMinHeight, availableHeight);
-    final scale = _textScale(textScaler);
+    final canvasGrowth = math.min(
+      width / _mapLabelMaxScaleCanvas.width,
+      contentHeight / _mapLabelMaxScaleCanvas.height,
+    );
+    final labelScaler = textScaler.clamp(
+      maxScaleFactor: _mapLabelMaxScale * math.max(1, canvasGrowth),
+    );
+    final scale = _textScale(labelScaler);
     final discSize = contentHeight > 330 ? 60.0 : 44.0;
     final compactPortrait = !landscape && discSize == 44;
     final topInset = landscape ? 22.0 : (compactPortrait ? 24.0 : 42.0);
@@ -666,6 +697,7 @@ class _StarMapMetrics {
     };
     return _StarMapMetrics(
       contentHeight: contentHeight,
+      textScaler: labelScaler,
       discSize: discSize,
       labelWidth: labelWidth,
       lineHeight: lineHeight,
@@ -674,6 +706,9 @@ class _StarMapMetrics {
   }
 
   final double contentHeight;
+
+  /// The ambient scaler, capped so names never cover other bodies.
+  final TextScaler textScaler;
   final double discSize;
   final double labelWidth;
   final double lineHeight;
@@ -753,6 +788,7 @@ class _StarMapCanvas extends StatelessWidget {
                 selected: selectedBodyId == body.id,
                 discSize: metrics.discSize,
                 labelWidth: metrics.labelWidth,
+                textScaler: metrics.textScaler,
                 onSelect: () => onSelect(body.id),
               ),
             ),
@@ -770,6 +806,7 @@ class _BodyNode extends StatelessWidget {
     required this.selected,
     required this.discSize,
     required this.labelWidth,
+    required this.textScaler,
     required this.onSelect,
   });
 
@@ -779,6 +816,7 @@ class _BodyNode extends StatelessWidget {
   final bool selected;
   final double discSize;
   final double labelWidth;
+  final TextScaler textScaler;
   final VoidCallback onSelect;
 
   @override
@@ -890,6 +928,7 @@ class _BodyNode extends StatelessWidget {
           Text(
             _displayName,
             key: Key('star-map-name-${body.id.name}'),
+            textScaler: textScaler,
             textAlign: TextAlign.center,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
@@ -1135,25 +1174,66 @@ class _BodySheet extends StatelessWidget {
       ),
       padding: const EdgeInsets.all(12),
       child: LayoutBuilder(
-        builder: (context, inner) => SingleChildScrollView(
-          primary: false,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              minHeight: inner.hasBoundedHeight ? inner.maxHeight : 0,
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [_header(), const SizedBox(height: 9), _footer()],
-            ),
-          ),
-        ),
+        builder: (context, inner) {
+          final stacked = _stacksHeader(context, inner.maxWidth);
+          final header = _header(stacked: stacked);
+          const gap = SizedBox(height: 9);
+          final footer = _footer(stacked: stacked, width: inner.maxWidth);
+          // Only a split-screen sliver has no room beside the pinned action.
+          if (inner.maxHeight <= 44 + 9) {
+            return SingleChildScrollView(
+              primary: false,
+              child: Column(children: [header, gap, footer]),
+            );
+          }
+          return Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Flexible(
+                child: SingleChildScrollView(primary: false, child: header),
+              ),
+              gap,
+              footer,
+            ],
+          );
+        },
       ),
     );
   }
 
-  Widget _header() {
-    final detected = body.state == PlanetBodyState.detected;
+  bool get _detected => body.state == PlanetBodyState.detected;
+
+  TextStyle get _titleStyle => TextStyle(
+    fontFamily: 'Orbitron',
+    fontSize: 15,
+    fontWeight: FontWeight.w700,
+    height: 1.15,
+    color: _detected ? const Color(0xFFC6D2E2) : Colors.white,
+  );
+
+  /// Whether the title's longest word does not fit beside the art and the
+  /// trailing survey pill or resource tiles.
+  bool _stacksHeader(BuildContext context, double width) {
+    final trailingWidth = _detected
+        ? MiningActionPill.horizontalPadding * 2 +
+              MiningActionPill.borderWidth * 2 +
+              _surveyIconSize +
+              MiningActionPill.iconTextGap +
+              _measureTextWidth(
+                context,
+                formatMiningCompact(_surveyCost),
+                MiningActionPill.textStyle,
+              )
+        : body.resources.length * 32.0 +
+              math.max(0, body.resources.length - 1) * 7.0;
+    final longestWordWidth = body.name
+        .split(' ')
+        .map((word) => _measureTextWidth(context, word, _titleStyle))
+        .reduce(math.max);
+    return width < 42 + 10 + 8 + trailingWidth + longestWordWidth;
+  }
+
+  Widget _header({required bool stacked}) {
     Image planetArt(double size) => Image.asset(
       content.planet(body.id).planetAsset,
       width: size,
@@ -1162,22 +1242,15 @@ class _BodySheet extends StatelessWidget {
       errorBuilder: (_, _, _) =>
           const Icon(Icons.public_rounded, color: Colors.white24, size: 36),
     );
-    final art = planetArt(42);
-    final titleStyle = TextStyle(
-      fontFamily: 'Orbitron',
-      fontSize: 15,
-      fontWeight: FontWeight.w700,
-      height: 1.15,
-      color: detected ? const Color(0xFFC6D2E2) : Colors.white,
-    );
+    final art = planetArt(stacked ? 36 : 42);
     final title = Text(
       body.name,
       key: const Key('star-map-sheet-title'),
       maxLines: 2,
       overflow: TextOverflow.ellipsis,
-      style: titleStyle,
+      style: _titleStyle,
     );
-    final leadingArt = detected
+    final leadingArt = _detected
         ? ColorFiltered(
             colorFilter: const ColorFilter.matrix([
               .3,
@@ -1204,76 +1277,37 @@ class _BodySheet extends StatelessWidget {
             child: art,
           )
         : art;
-    if (detected) {
-      return ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 44),
-        child: Row(
-          children: [
-            leadingArt,
-            const SizedBox(width: 10),
-            Expanded(child: title),
+    final titleRow = ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 44),
+      child: Row(
+        children: [
+          leadingArt,
+          SizedBox(width: stacked ? 8 : 10),
+          Expanded(child: title),
+          if (!stacked) ...[
             const SizedBox(width: 8),
-            _surveyPill(),
+            _detected ? _surveyPill() : _resourceTiles(),
           ],
-        ),
-      );
-    }
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final resourcesWidth =
-            body.resources.length * 32.0 +
-            math.max(0, body.resources.length - 1) * 7.0;
-        var longestWordWidth = 0.0;
-        for (final word in body.name.split(' ')) {
-          longestWordWidth = math.max(
-            longestWordWidth,
-            _measureTextWidth(context, word, titleStyle),
-          );
-        }
-        final singleRowWidth = 42 + 10 + 8 + resourcesWidth + longestWordWidth;
-        if (!constraints.hasBoundedWidth ||
-            constraints.maxWidth >= singleRowWidth) {
-          return ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 44),
-            child: Row(
-              children: [
-                leadingArt,
-                const SizedBox(width: 10),
-                Expanded(child: title),
-                const SizedBox(width: 8),
-                _resourceTiles(),
-              ],
-            ),
-          );
-        }
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 44),
-              child: Row(
-                children: [
-                  planetArt(36),
-                  const SizedBox(width: 8),
-                  Expanded(child: title),
-                ],
-              ),
-            ),
-            const SizedBox(height: 6),
-            _resourceTiles(),
-          ],
-        );
-      },
+        ],
+      ),
+    );
+    // A stacked detected body keeps its survey pill in the pinned footer.
+    if (!stacked || _detected) return titleRow;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [titleRow, const SizedBox(height: 6), _resourceTiles()],
     );
   }
 
+  int get _surveyCost => body.requirements
+      .firstWhere(
+        (requirement) => requirement.kind == StarMapRequirementKind.survey,
+      )
+      .need;
+
   Widget _surveyPill() {
-    final cost = body.requirements
-        .firstWhere(
-          (requirement) => requirement.kind == StarMapRequirementKind.survey,
-        )
-        .need;
+    final cost = _surveyCost;
     final enabled = body.canAct;
     final foreground = enabled
         ? const Color(0xFF04121A)
@@ -1282,7 +1316,9 @@ class _BodySheet extends StatelessWidget {
     final label = enabled ? action : _blockedLabel(action);
     return MiningActionPill(
       buttonKey: Key('mining-star-map-survey-${body.id.name}'),
-      icons: [Icon(Icons.radar_rounded, size: 15, color: foreground)],
+      icons: [
+        Icon(Icons.radar_rounded, size: _surveyIconSize, color: foreground),
+      ],
       text: formatMiningCompact(cost),
       semanticLabel: label,
       enabled: enabled,
@@ -1353,16 +1389,34 @@ class _BodySheet extends StatelessWidget {
     );
   }
 
-  Widget _footer() {
+  Widget _footer({required bool stacked, required double width}) {
     switch (body.state) {
       case PlanetBodyState.detected:
         return SizedBox(
           height: 44,
           child: Row(
             children: [
-              for (var index = 0; index < body.siteCount; index++) ...[
-                _unknownSiteTile(index),
-                if (index != body.siteCount - 1) const SizedBox(width: 7),
+              Expanded(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Row(
+                    children: [
+                      for (var index = 0; index < body.siteCount; index++) ...[
+                        _unknownSiteTile(index),
+                        if (index != body.siteCount - 1)
+                          const SizedBox(width: 7),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              if (stacked) ...[
+                const SizedBox(width: 8),
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: math.max(0, width - 8)),
+                  child: _surveyPill(),
+                ),
               ],
             ],
           ),
@@ -1655,24 +1709,24 @@ class _BodySheet extends StatelessWidget {
     ),
   );
 
-  Widget _reachedInfo() => Row(
-    children: [
-      Flexible(
-        child: _infoChip(
+  Widget _reachedInfo() => FittedBox(
+    fit: BoxFit.scaleDown,
+    alignment: Alignment.centerLeft,
+    child: Row(
+      children: [
+        _infoChip(
           key: Key('star-map-sites-${body.id.name}'),
           icon: Icons.grid_view_rounded,
           text: '${body.commissionedCount}/${body.siteCount}',
         ),
-      ),
-      const SizedBox(width: 7),
-      Flexible(
-        child: _infoChip(
+        const SizedBox(width: 7),
+        _infoChip(
           key: Key('star-map-rate-${body.id.name}'),
           icon: Icons.speed_rounded,
           text: '${body.rate.toStringAsFixed(1)}/s',
         ),
-      ),
-    ],
+      ],
+    ),
   );
 
   Widget _infoChip({
@@ -1693,17 +1747,14 @@ class _BodySheet extends StatelessWidget {
       children: [
         Icon(icon, color: MiningTheme.accent, size: 16),
         const SizedBox(width: 6),
-        Flexible(
-          child: Text(
-            text,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontFamily: 'Orbitron',
-              color: Colors.white70,
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-            ),
+        Text(
+          text,
+          maxLines: 1,
+          style: const TextStyle(
+            fontFamily: 'Orbitron',
+            color: Colors.white70,
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
           ),
         ),
       ],

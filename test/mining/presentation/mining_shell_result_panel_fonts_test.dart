@@ -797,6 +797,53 @@ void main() {
     },
   );
 
+  for (final textScale in const [1.7, 2.0]) {
+    testWidgets('a small portrait Star map at text $textScale shows its whole '
+        'result message', (tester) async {
+      swallowOnlyChromeOverflows();
+      final repository = CountingMiningSaveRepository();
+      await repository.save(
+        homeworldMasteredState(
+          miningShellTestStart,
+          surveying: 3,
+          cash: 200000,
+        ),
+      );
+      await pumpShell(
+        tester,
+        repository: repository,
+        viewport: const Size(320, 568),
+        safeArea: const EdgeInsets.only(top: 20),
+        useViewSafeArea: true,
+        textScale: textScale,
+      );
+      await tester.tap(find.byKey(const Key('mining-nav-starMap')));
+      await tester.pump();
+      await tester.tap(
+        find.byKey(const Key('mining-star-map-survey-lunarFrontier')),
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+
+      final message = find.text('Lunar Frontier surveyed.');
+      expect(message, findsOneWidget);
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find.descendant(of: message, matching: find.byType(RichText)),
+      );
+      expect(paragraph.didExceedMaxLines, isFalse);
+      expect(
+        paragraph.size.height,
+        greaterThanOrEqualTo(
+          paragraph.getMaxIntrinsicHeight(paragraph.size.width) - .5,
+        ),
+      );
+      expectPanelClearOf(
+        tester,
+        find.byKey(const Key('mining-bottom-navigation')),
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   // The gold commissioning message with the real Orbitron wrapping: a rig that
   // just reached the Motherlode's lowest row stays visible beside it wherever
   // the player had scrolled that row to.

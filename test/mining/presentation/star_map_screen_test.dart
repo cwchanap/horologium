@@ -11,6 +11,7 @@ import 'package:horologium/mining/presentation/mining_navigation.dart';
 import 'package:horologium/mining/presentation/star_map_screen.dart';
 import 'package:horologium/mining/star_map_view.dart';
 
+import '../../support/mining_grid_fixtures.dart';
 import '../../support/test_fonts.dart';
 
 final _content = MiningContentRegistry.stellarMining();
@@ -1159,6 +1160,67 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    for (final (action, before, after) in [
+      (
+        'survey',
+        _stateWith(
+          cash: 200000,
+          technology: const TechnologyLevels(surveying: 3),
+          sites: _commissioned(MiningPlanetId.homeworld),
+        ),
+        _stateWith(
+          cash: 190000,
+          technology: const TechnologyLevels(surveying: 3),
+          surveyedPlanets: const {MiningPlanetId.lunarFrontier},
+          sites: _commissioned(MiningPlanetId.homeworld),
+        ),
+      ),
+      (
+        'unlock',
+        _stateWith(
+          cash: 190000,
+          technology: const TechnologyLevels(surveying: 3),
+          surveyedPlanets: const {MiningPlanetId.lunarFrontier},
+          sites: _commissioned(MiningPlanetId.homeworld),
+        ),
+        _stateWith(
+          technology: const TechnologyLevels(surveying: 3),
+          unlockedPlanets: const {
+            MiningPlanetId.homeworld,
+            MiningPlanetId.lunarFrontier,
+          },
+          activePlanet: MiningPlanetId.lunarFrontier,
+          sites: _commissioned(MiningPlanetId.homeworld),
+        ),
+      ),
+      (
+        'travel',
+        _lunarHeldMarsSurveyed(active: MiningPlanetId.homeworld),
+        _lunarHeldMarsSurveyed(),
+      ),
+    ]) {
+      testWidgets('$action from the suggested sheet keeps showing that body', (
+        tester,
+      ) async {
+        Text title() =>
+            tester.widget(find.byKey(const Key('star-map-sheet-title')));
+        await _pumpMap(
+          tester,
+          view: StarMapView.from(state: before, content: _content),
+        );
+        expect(title().data, 'Lunar Frontier');
+        await tester.tap(
+          find.byKey(Key('mining-star-map-$action-lunarFrontier')),
+        );
+        await _pumpMap(
+          tester,
+          view: StarMapView.from(state: after, content: _content),
+        );
+        expect(title().data, 'Lunar Frontier');
+        expect(tester.takeException(), isNull);
+      });
+    }
+
     testWidgets('one cash short shows exact grouped numbers in the bubble '
         'and semantics, with a disabled rocket', (tester) async {
       final semantics = tester.ensureSemantics();
@@ -1610,6 +1672,7 @@ void main() {
         (const Size(568, 280), 0.85),
         (const Size(360, 400), 0.85),
         (const Size(360, 380), 0.85),
+        (const Size(320, 330), 0.85),
       ]) {
         await _pumpMap(
           tester,
@@ -1787,6 +1850,248 @@ void main() {
         );
       }
     });
+
+    for (final (viewport, padding) in const [
+      (Size(568, 320), EdgeInsets.zero),
+      (Size(640, 360), EdgeInsets.symmetric(horizontal: 48)),
+      (Size(568, 320), EdgeInsets.symmetric(horizontal: 48)),
+    ]) {
+      testWidgets('small landscape $viewport $padding shows the whole surveyed '
+          'sheet and a tappable rocket', (tester) async {
+        final unlocks = <MiningPlanetId>[];
+        await _pumpMap(
+          tester,
+          view: StarMapView.from(
+            state: _lunarHeldMarsSurveyed(cash: 9500000, lunarCommissioned: 3),
+            content: _content,
+          ),
+          viewport: viewport,
+          padding: padding,
+          onUnlock: unlocks.add,
+          productionWrapper: true,
+        );
+        expect(tester.takeException(), isNull);
+        final sheet = _rect(tester, 'star-map-sheet');
+        for (final key in [
+          'star-map-sheet-title',
+          for (final site in _content.planet(MiningPlanetId.marsFrontier).sites)
+            'star-map-resource-marsFrontier-${site.resource.name}',
+          'mining-star-map-unlock-marsFrontier',
+        ]) {
+          final rect = _rect(tester, key);
+          expect(rect.top, greaterThanOrEqualTo(sheet.top), reason: key);
+          expect(rect.bottom, lessThanOrEqualTo(sheet.bottom), reason: key);
+        }
+        _expectNoOverlap(
+          sheet,
+          _rect(tester, 'mining-cargo-gauge'),
+          'sheet vs cargo gauge',
+        );
+        _expectNoOverlap(
+          sheet,
+          _rect(tester, 'mining-bottom-navigation'),
+          'sheet vs navigation',
+        );
+        await tester.tap(
+          find.byKey(const Key('mining-star-map-unlock-marsFrontier')),
+        );
+        expect(unlocks, [MiningPlanetId.marsFrontier]);
+      });
+    }
+
+    testWidgets('the sheet action stays inside the sheet when its header has '
+        'to scroll', (tester) async {
+      for (final (viewport, textScale) in const [
+        (Size(568, 280), 1.5),
+        (Size(568, 320), 2.0),
+        (Size(360, 380), 1.0),
+      ]) {
+        final unlocks = <MiningPlanetId>[];
+        await _pumpMap(
+          tester,
+          view: StarMapView.from(
+            state: _lunarHeldMarsSurveyed(cash: 9500000, lunarCommissioned: 3),
+            content: _content,
+          ),
+          viewport: viewport,
+          textScale: textScale,
+          onUnlock: unlocks.add,
+          productionWrapper: true,
+        );
+        expect(tester.takeException(), isNull);
+        final sheet = _rect(tester, 'star-map-sheet');
+        final rocket = _rect(tester, 'mining-star-map-unlock-marsFrontier');
+        expect(rocket.top, greaterThanOrEqualTo(sheet.top));
+        expect(rocket.bottom, lessThanOrEqualTo(sheet.bottom));
+        await tester.tap(
+          find.byKey(const Key('mining-star-map-unlock-marsFrontier')),
+        );
+        expect(unlocks, [MiningPlanetId.marsFrontier]);
+      }
+    });
+
+    for (final (padding, textScale) in const [
+      (EdgeInsets.symmetric(horizontal: 48), 1.0),
+      (EdgeInsets.zero, 1.3),
+      (EdgeInsets.symmetric(horizontal: 48), 2.0),
+      (EdgeInsets.symmetric(horizontal: 48), 3.0),
+    ]) {
+      testWidgets('568x320 $padding text $textScale keeps a detected name '
+          'readable beside a reachable survey pill', (tester) async {
+        final surveys = <MiningPlanetId>[];
+        await _pumpMap(
+          tester,
+          view: StarMapView.from(
+            state: _stateWith(
+              cash: 9500000,
+              unlockedPlanets: const {
+                MiningPlanetId.homeworld,
+                MiningPlanetId.lunarFrontier,
+              },
+              activePlanet: MiningPlanetId.lunarFrontier,
+              sites: _commissioned(MiningPlanetId.homeworld),
+            ),
+            content: _content,
+          ),
+          viewport: const Size(568, 320),
+          padding: padding,
+          textScale: textScale,
+          onSurvey: surveys.add,
+          productionWrapper: true,
+        );
+        expect(tester.takeException(), isNull);
+        final title = find.byKey(const Key('star-map-sheet-title'));
+        expect(tester.widget<Text>(title).data, 'Mars Frontier');
+        // Text 2.0 and up cannot fit the word beside any art in this sheet.
+        if (textScale < 2) {
+          final paragraph = tester.renderObject<RenderParagraph>(
+            find.descendant(of: title, matching: find.byType(RichText)),
+          );
+          expect(
+            paragraph.size.width,
+            greaterThanOrEqualTo(
+              paragraph.getMinIntrinsicWidth(double.infinity) - .5,
+            ),
+          );
+          expect(paragraph.didExceedMaxLines, isFalse);
+        }
+        final sheet = _rect(tester, 'star-map-sheet');
+        final pill = _rect(tester, 'mining-star-map-survey-marsFrontier');
+        expect(pill.height, greaterThanOrEqualTo(44));
+        expect(pill.left, greaterThanOrEqualTo(sheet.left));
+        expect(pill.right, lessThanOrEqualTo(sheet.right));
+        expect(pill.top, greaterThanOrEqualTo(sheet.top));
+        expect(pill.bottom, lessThanOrEqualTo(sheet.bottom));
+        await tester.tap(
+          find.byKey(const Key('mining-star-map-survey-marsFrontier')),
+        );
+        expect(surveys, [MiningPlanetId.marsFrontier]);
+      });
+    }
+
+    testWidgets('small landscape sheets never truncate the site count or '
+        'production rate', (tester) async {
+      final landing = _content.site(MiningSiteId.landingBasin);
+      final state = _stateWith(
+        sites: {
+          MiningSiteId.landingBasin: SiteProgress(
+            stage: MiningSiteStage.built,
+            commissioned: false,
+            storedAmount: 0,
+            rigPlacements: [
+              MiningRigPlacement(
+                tier: RigTier.t5,
+                cell: deployableMiningCells(landing).first,
+              ),
+            ],
+          ),
+        },
+      );
+      for (final (viewport, padding, textScale) in const [
+        (Size(568, 320), EdgeInsets.zero, 1.0),
+        (Size(640, 360), EdgeInsets.symmetric(horizontal: 48), 1.0),
+        (Size(667, 375), EdgeInsets.zero, 1.3),
+        (Size(568, 320), EdgeInsets.zero, 1.3),
+      ]) {
+        await _pumpMap(
+          tester,
+          view: StarMapView.from(state: state, content: _content),
+          viewport: viewport,
+          padding: padding,
+          textScale: textScale,
+          productionWrapper: true,
+        );
+        await tester.tap(find.byKey(Key(_nodeKey(MiningPlanetId.homeworld))));
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        for (final chip in const ['sites', 'rate']) {
+          final paragraph = tester.renderObject<RenderParagraph>(
+            find.descendant(
+              of: find.descendant(
+                of: find.byKey(Key('star-map-$chip-homeworld')),
+                matching: find.byType(Text),
+              ),
+              matching: find.byType(RichText),
+            ),
+          );
+          expect(
+            paragraph.size.width,
+            greaterThanOrEqualTo(
+              paragraph.getMaxIntrinsicWidth(double.infinity) - .5,
+            ),
+            reason: '$chip at $viewport $padding text $textScale',
+          );
+        }
+        _expectNoOverlap(
+          _rect(tester, 'star-map-rate-homeworld'),
+          _rect(tester, 'mining-star-map-here-homeworld'),
+          'rate vs here marker',
+        );
+      }
+    });
+
+    for (final (viewport, padding) in const [
+      (Size(360, 640), EdgeInsets.only(top: 24)),
+      (Size(320, 568), EdgeInsets.only(top: 20)),
+      (Size(390, 844), EdgeInsets.zero),
+      (Size(430, 932), EdgeInsets.zero),
+      (Size(768, 1024), EdgeInsets.zero),
+      (Size(874, 402), EdgeInsets.zero),
+      (Size(1180, 820), EdgeInsets.zero),
+    ]) {
+      testWidgets('large accessibility text keeps map names clear at '
+          '$viewport', (tester) async {
+        for (final textScale in const [1.0, 1.3, 1.5, 2.0, 3.0]) {
+          await _pumpMap(
+            tester,
+            view: StarMapView.from(state: _allMastered(), content: _content),
+            viewport: viewport,
+            padding: padding,
+            textScale: textScale,
+            productionWrapper: true,
+          );
+          // Only the map is under test; HUD chips have their own limits.
+          tester.takeException();
+          final overlaps = <String>[];
+          for (final named in MiningPlanetId.values) {
+            final name = _rect(tester, _nameKey(named));
+            for (final other in MiningPlanetId.values) {
+              if (other == named) continue;
+              for (final key in [
+                _nodeKey(other),
+                _nameKey(other),
+                _pipsKey(other),
+              ]) {
+                if (name.overlaps(_rect(tester, key))) {
+                  overlaps.add('${named.name} name vs $key: $name');
+                }
+              }
+            }
+          }
+          expect(overlaps, isEmpty, reason: 'text $textScale');
+        }
+      });
+    }
 
     testWidgets('renders identically with animations disabled', (tester) async {
       final view = StarMapView.from(

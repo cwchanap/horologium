@@ -1892,6 +1892,23 @@ class _MiningShellState extends State<MiningShell>
       if (bottomChromeTop != null) {
         maxPanelHeight = math.max(0.0, bottomChromeTop - 8 - top);
       }
+      if (portrait &&
+          _selectedDestination == MiningNavigationDestination.starMap &&
+          MiningShell.measureMessageHeight(
+                    _message!,
+                    panelWidth: panelWidth,
+                    textScaler: media.textScaler,
+                    boldText: media.boldText,
+                  ) +
+                  MiningShell._panelVerticalChrome >
+              maxPanelHeight) {
+        // Large text on a small phone leaves no readable run above the sheet;
+        // taps pass through, so the message may cover the sheet's top instead.
+        maxPanelHeight = math.max(
+          0.0,
+          media.size.height - pad.bottom - MiningNavigationBar.height - 8 - top,
+        );
+      }
       if (portrait && _openSiteId != null) {
         // The portrait twin of the landscape left-of-Sell fallback: when the
         // capped run above the Sell column cannot hold the frame plus a text

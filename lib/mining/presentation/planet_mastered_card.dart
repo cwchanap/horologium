@@ -301,7 +301,11 @@ class PlanetMasteredCard extends StatelessWidget {
             key: Key('planet-mastery-requirement-$index'),
             label: _requirementLabel(requirement),
             detail: _requirementDetail(requirement),
-            met: requirement.met,
+            // A survey row only exists while the survey is still to do; `met`
+            // means affordable, so it must not read as done.
+            met:
+                requirement.met &&
+                requirement.kind != StarMapRequirementKind.survey,
             compact: compact,
             fontSize: compact ? 12 : 12 + spacious,
             spacious: spacious,

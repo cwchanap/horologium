@@ -29,16 +29,15 @@ class MiningActionPill extends StatelessWidget {
   static const double horizontalPadding = 8;
   static const double iconTextGap = 4;
   static const double borderWidth = 1;
+  static const TextStyle textStyle = TextStyle(
+    fontFamily: 'Orbitron',
+    fontSize: 13,
+    fontWeight: FontWeight.w900,
+  );
 
   @override
   Widget build(BuildContext context) {
     final foreground = enabled ? foregroundColor : disabledForegroundColor;
-    final textStyle = TextStyle(
-      fontFamily: 'Orbitron',
-      fontSize: 13,
-      fontWeight: FontWeight.w900,
-      color: foreground,
-    );
     return Tooltip(
       message: semanticLabel,
       child: Semantics(
@@ -79,7 +78,7 @@ class MiningActionPill extends StatelessWidget {
                       text,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: textStyle,
+                      style: textStyle.copyWith(color: foreground),
                     ),
                   ),
                 ],
