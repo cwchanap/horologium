@@ -1152,7 +1152,7 @@ class _BodySheet extends StatelessWidget {
     final foreground = enabled
         ? const Color(0xFF04121A)
         : MiningTheme.secondaryText;
-    final action = 'Survey ${body.name} for ${formatMiningCash(cost)} cash';
+    final action = 'Survey ${body.name} for ${groupMiningThousands(cost)} cash';
     final label = enabled ? action : _blockedLabel(action);
     return MiningActionPill(
       buttonKey: Key('mining-star-map-survey-${body.id.name}'),
@@ -1431,9 +1431,9 @@ class _BodySheet extends StatelessWidget {
       );
 
   String _blockedLabel(String action) {
+    if (view.isBusy) return 'Finishing previous action…';
     final reason = body.blockedReason;
     if (reason != null) return '$action. $reason';
-    if (view.isBusy) return 'Finishing previous action…';
     return action;
   }
 
@@ -1444,7 +1444,7 @@ class _BodySheet extends StatelessWidget {
         .map((requirement) => requirement.need)
         .firstOrNull;
     final action =
-        'Unlock ${body.name} for ${formatMiningCash(cost ?? 0)} cash';
+        'Unlock ${body.name} for ${groupMiningThousands(cost ?? 0)} cash';
     final label = enabled ? action : _blockedLabel(action);
     return _SquareAction(
       buttonKey: Key('mining-star-map-unlock-${body.id.name}'),
