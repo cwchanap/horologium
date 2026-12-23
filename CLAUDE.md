@@ -75,9 +75,15 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
   live sheet scene; `StockpileSheetView` reads `MiningSalePlan` and
   `discoveredResources` without owning state.
 - The Star map screen and the shell share `starMapSheetRect` as the one
-  sheet-slot layout function. On the Star map the pass-through shell message
-  panel ends above the slot in portrait and left of the slot plus above the
-  navigation in landscape; taps still pass through. `StarMapView` and
+  sheet-slot layout function; a landscape sheet narrower than its 320dp maximum
+  gets a taller slot for its stacked header. The sheet's action footer stays
+  pinned while only its header scrolls, and survey, unlock or travel keeps the
+  acted-on body selected. Map label text is capped by canvas size so names never
+  cover other bodies; the sheet names the selected body at full text scale. On
+  the Star map the pass-through shell message panel ends above the slot in
+  portrait (covering the sheet only when the message would not fit there) and
+  left of the slot plus above the navigation in landscape; taps still pass
+  through. `StarMapView` and
   `planetBodyState` derive each body's `unknown`/`detected`/`surveyed`/`reached`
   state from the saved sets and routes; the read model supplies the suggested
   selection and per-body requirements with the first controller-ordered

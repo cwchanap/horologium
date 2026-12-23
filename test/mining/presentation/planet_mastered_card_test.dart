@@ -2331,53 +2331,57 @@ void main() {
     _expectGate(tester, index: 1, label: 'Homeworld mastered', satisfied: true);
   });
 
-  testWidgets('a detected successor shows one survey row at 10,000 cash', (
-    tester,
-  ) async {
-    final initial = MiningSave.initial(nowUtc: _start);
-    final sites = <MiningSiteId, SiteProgress>{...initial.sites};
-    for (final site in _content.planet(MiningPlanetId.homeworld).sites) {
-      sites[site.id] = SiteProgress(
-        stage: MiningSiteStage.built,
-        commissioned: true,
-        storedAmount: 0,
-        rigPlacements: const [],
+  for (final cash in const [0, 12000]) {
+    testWidgets('a detected successor shows one pending survey row with $cash '
+        'cash', (tester) async {
+      final initial = MiningSave.initial(nowUtc: _start);
+      final sites = <MiningSiteId, SiteProgress>{...initial.sites};
+      for (final site in _content.planet(MiningPlanetId.homeworld).sites) {
+        sites[site.id] = SiteProgress(
+          stage: MiningSiteStage.built,
+          commissioned: true,
+          storedAmount: 0,
+          rigPlacements: const [],
+        );
+      }
+      final view = StarMapView.from(
+        state: initial.copyWith(cash: cash, sites: sites),
+        content: _content,
       );
-    }
-    final view = StarMapView.from(
-      state: initial.copyWith(sites: sites),
-      content: _content,
-    );
-    final successor = view.body(MiningPlanetId.lunarFrontier);
-    expect(successor.state, PlanetBodyState.detected);
-    expect(successor.requirements, hasLength(1));
-    expect(successor.requirements.single.kind, StarMapRequirementKind.survey);
-    await _pumpCard(
-      tester,
-      size: const Size(390, 844),
-      textScale: 1.0,
-      card: PlanetMasteredCard(
-        masteredPlanet: _content.planet(MiningPlanetId.homeworld),
-        successorName: successor.name,
-        requirements: successor.requirements,
-        nextSaleMultiplier: view.nextSaleMultiplier,
-        onContinue: () {},
-        onOpenMap: () {},
-      ),
-    );
+      final successor = view.body(MiningPlanetId.lunarFrontier);
+      expect(successor.state, PlanetBodyState.detected);
+      expect(successor.requirements, hasLength(1));
+      expect(successor.requirements.single.kind, StarMapRequirementKind.survey);
+      await _pumpCard(
+        tester,
+        size: const Size(390, 844),
+        textScale: 1.0,
+        card: PlanetMasteredCard(
+          masteredPlanet: _content.planet(MiningPlanetId.homeworld),
+          successorName: successor.name,
+          requirements: successor.requirements,
+          nextSaleMultiplier: view.nextSaleMultiplier,
+          onContinue: () {},
+          onOpenMap: () {},
+        ),
+      );
 
-    _expectGate(
-      tester,
-      index: 0,
-      label: 'Survey for 10,000 cash',
-      satisfied: false,
-    );
-    expect(find.text('Homeworld mastered'), findsNothing);
-    expect(find.text('Surveying 3'), findsNothing);
-    expect(find.text('190,000 cash'), findsNothing);
-    expect(find.byKey(const Key('planet-mastery-requirement-1')), findsNothing);
-    expect(tester.takeException(), isNull);
-  });
+      _expectGate(
+        tester,
+        index: 0,
+        label: 'Survey for 10,000 cash',
+        satisfied: false,
+      );
+      expect(find.text('Homeworld mastered'), findsNothing);
+      expect(find.text('Surveying 3'), findsNothing);
+      expect(find.text('190,000 cash'), findsNothing);
+      expect(
+        find.byKey(const Key('planet-mastery-requirement-1')),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('a successor surveyed early shows its three unlock rows', (
     tester,
