@@ -1493,38 +1493,45 @@ void main() {
       expect(rocket.bottom, lessThanOrEqualTo(844 + .5));
     });
 
-    testWidgets('short viewports at text 0.85 keep the sheet clear of HUD', (
+    testWidgets('short viewports fit the sheet clear of HUD and navigation', (
       tester,
     ) async {
-      for (final (viewport, landscape) in [
-        (const Size(568, 280), true),
-        (const Size(360, 400), false),
+      for (final (viewport, textScale) in [
+        (const Size(568, 280), 1.3),
+        (const Size(568, 280), 0.85),
+        (const Size(360, 400), 0.85),
+        (const Size(360, 380), 0.85),
       ]) {
         await _pumpMap(
           tester,
           view: StarMapView.from(state: _allMastered(), content: _content),
           viewport: viewport,
-          textScale: 0.85,
+          textScale: textScale,
           cash: 214600000,
           productionWrapper: true,
         );
         expect(tester.takeException(), isNull);
         final sheet = _rect(tester, 'star-map-sheet');
-        for (final key
-            in landscape
-                ? const ['mining-cargo-gauge']
-                : const ['star-map-relaunch']) {
-          _expectNoOverlap(
-            sheet,
-            _rect(tester, key),
-            'sheet vs $key at ${viewport.width}x${viewport.height}',
-          );
+        expect(sheet.height, greaterThan(0));
+        final chrome = {
+          'relaunch': _rect(tester, 'star-map-relaunch'),
+          'cash': _rect(tester, 'mining-cash-chip'),
+          'cargo': _rect(tester, 'mining-cargo-gauge'),
+          'title': _rect(tester, 'star-map-title'),
+          'sheet': sheet,
+          'nav': _rect(tester, 'mining-bottom-navigation'),
+        };
+        final entries = chrome.entries.toList();
+        for (var i = 0; i < entries.length; i++) {
+          for (var j = i + 1; j < entries.length; j++) {
+            _expectNoOverlap(
+              entries[i].value,
+              entries[j].value,
+              '${entries[i].key} vs ${entries[j].key} at '
+              '${viewport.width}x${viewport.height} scale $textScale',
+            );
+          }
         }
-        _expectNoOverlap(
-          sheet,
-          _rect(tester, 'mining-bottom-navigation'),
-          'sheet vs nav at ${viewport.width}x${viewport.height}',
-        );
       }
     });
 
