@@ -1535,6 +1535,36 @@ void main() {
       }
     });
 
+    testWidgets('568x280 text 1.4 and 1.5 surveyed sheets scroll without '
+        'overflow', (tester) async {
+      for (final textScale in const [1.4, 1.5]) {
+        await _pumpMap(
+          tester,
+          view: StarMapView.from(
+            state: _lunarHeldMarsSurveyed(cash: 9500000),
+            content: _content,
+          ),
+          viewport: const Size(568, 280),
+          textScale: textScale,
+          cash: 9500000,
+          productionWrapper: true,
+        );
+        expect(tester.takeException(), isNull);
+        final sheet = _rect(tester, 'star-map-sheet');
+        expect(sheet.height, greaterThan(0));
+        _expectNoOverlap(
+          sheet,
+          _rect(tester, 'mining-cargo-gauge'),
+          'sheet vs cargo at scale $textScale',
+        );
+        _expectNoOverlap(
+          sheet,
+          _rect(tester, 'mining-bottom-navigation'),
+          'sheet vs nav at scale $textScale',
+        );
+      }
+    });
+
     for (final viewport in const [Size(640, 360), Size(568, 320)]) {
       testWidgets(
         'landscape ${viewport.width.toInt()}x${viewport.height.toInt()} '
