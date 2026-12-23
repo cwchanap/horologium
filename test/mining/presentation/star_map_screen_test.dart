@@ -1398,6 +1398,88 @@ void main() {
       }
     }
 
+    testWidgets('compact portrait pins clear every body name and pips', (
+      tester,
+    ) async {
+      for (final active in MiningPlanetId.values) {
+        await _pumpMap(
+          tester,
+          view: StarMapView.from(
+            state: _allMastered(active: active),
+            content: _content,
+          ),
+          viewport: const Size(360, 640),
+          padding: const EdgeInsets.only(top: 24),
+          textScale: 1.3,
+        );
+        expect(tester.takeException(), isNull);
+        final pin = tester.getRect(
+          find.byKey(Key('star-map-pin-${active.name}')),
+        );
+        for (final id in MiningPlanetId.values) {
+          _expectNoOverlap(
+            pin,
+            tester.getRect(find.byKey(Key(_nodeKey(id)))),
+            '${active.name} pin vs ${id.name} node',
+          );
+          _expectNoOverlap(
+            pin,
+            tester.getRect(find.byKey(Key(_nameKey(id)))),
+            '${active.name} pin vs ${id.name} name',
+          );
+          _expectNoOverlap(
+            pin,
+            tester.getRect(find.byKey(Key(_pipsKey(id)))),
+            '${active.name} pin vs ${id.name} pips',
+          );
+        }
+      }
+    });
+
+    testWidgets('padded 568x320 landscape keeps the unmet bar and rocket '
+        'visible', (tester) async {
+      for (final padding in const [
+        EdgeInsets.symmetric(horizontal: 24),
+        EdgeInsets.symmetric(horizontal: 48),
+      ]) {
+        await _pumpMap(
+          tester,
+          view: StarMapView.from(
+            state: _lunarHeldMarsSurveyed(cash: 9500000),
+            content: _content,
+          ),
+          viewport: const Size(568, 320),
+          padding: padding,
+          textScale: 1.3,
+          productionWrapper: true,
+        );
+        expect(tester.takeException(), isNull);
+        final bar = find.byKey(const Key('star-map-bar-marsFrontier-mastery'));
+        expect(bar, findsOneWidget);
+        expect(tester.getRect(bar).width, greaterThan(0));
+        final rocket = tester.getRect(
+          find.byKey(const Key('mining-star-map-unlock-marsFrontier')),
+        );
+        expect(rocket.width, greaterThanOrEqualTo(52));
+        expect(rocket.height, greaterThanOrEqualTo(44));
+        final screen = Offset.zero & const Size(568, 320);
+        for (final entry in {
+          'sheet': _rect(tester, 'star-map-sheet'),
+          'rocket': rocket,
+        }.entries) {
+          expect(entry.value.left, greaterThanOrEqualTo(screen.left - .5));
+          expect(entry.value.right, lessThanOrEqualTo(screen.right + .5));
+          expect(entry.value.top, greaterThanOrEqualTo(screen.top - .5));
+          expect(entry.value.bottom, lessThanOrEqualTo(screen.bottom + .5));
+        }
+        _expectNoOverlap(
+          _rect(tester, 'star-map-sheet'),
+          _rect(tester, 'mining-bottom-navigation'),
+          'sheet vs nav at padding ${padding.left}',
+        );
+      }
+    });
+
     testWidgets(
       '568x320 text 1.3 overflows nothing, only the canvas scrolls, and the '
       'sheet and navigation stay fixed',
