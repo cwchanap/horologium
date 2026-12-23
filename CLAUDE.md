@@ -77,7 +77,11 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
 - The Star map screen and the shell share `starMapSheetRect` as the one
   sheet-slot layout function. On the Star map the pass-through shell message
   panel ends above the slot in portrait and left of the slot plus above the
-  navigation in landscape; taps still pass through.
+  navigation in landscape; taps still pass through. `StarMapView` and
+  `planetBodyState` derive each body's `unknown`/`detected`/`surveyed`/`reached`
+  state from the saved sets and routes; the read model supplies the suggested
+  selection and per-body requirements with the first controller-ordered
+  `blockedReason`.
 - `MiningShell` owns the one transient drag source beside the tap-selected bay;
   `MineSiteScreen` holds only raw hover geometry. Both views rebuild from live
   display state, so legal targets and release copy come from the existing view
@@ -385,7 +389,10 @@ Technology purchases require the gate site's `built` stage in both the
 controller and the Technology sheet.
 The gate label reads `Build <site>` (or `Unlock <planet>` for a planet-locked
 starter site), and the refusal reason reads `Build the <site> site first.` (or
-`Unlock <planet> first.`).
+`Unlock <planet> first.`). An unsurveyed frontier's next goal uses
+`MiningGoalKind.surveyPlanet`; until the body is surveyed, Technology's
+Surveying effect line names it as `Needed for an unsurveyed body` or
+`Permits an unsurveyed body`.
 
 Rig tier and Extraction determine rate. `MiningContentRegistry.rigCost` is
 the single rig-price formula (planet `rigSpawnCost` × 2^tier index), shared
@@ -582,8 +589,9 @@ bodies, build, sell, research, unlock, travel, reward, and reload through Io
 Frontier — the final authored planet — then relaunch and replay a complete,
 faster second run through Io again. Each body unlock surveys and then unlocks
 at the same instant as one purchase whose cost is `surveyCost +
-unlockCashCost`; goal checks before the survey expect `Survey <planet>`, and
-the purchase log keeps `Unlock <planet>`. Run both existing visit cadences (2h
+unlockCashCost`; goal checks before the survey expect `Survey <planet>`; the
+progression target keeps `Unlock <planet>`, while the purchase log records
+`unlock <planet>`. Run both existing visit cadences (2h
 and 6h) with their timing bands unchanged. On the frozen policy, run1 masters
 Io at 104.22h with 2h visits and 312.22h with 6h visits; second-run ratios are
 0.750 and 0.712.

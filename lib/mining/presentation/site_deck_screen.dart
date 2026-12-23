@@ -796,11 +796,8 @@ class _SiteStepRowState extends State<_SiteStepRow> {
 
   static const _pillForeground = Color(0xFF04121A);
   static const _chipGap = 5.0;
-  static const _chipHorizontalPadding = 5.0;
   static const _chipIconSize = 14.0;
   static const _chipIconGap = 4.0;
-  static const _chipBorderWidth = 1.0;
-  static const _pillBorderWidth = 1.0;
   // Reserves a readable pill for long prerequisite names that ellipsize.
   static const _minPillWidth = 88.0;
   static const _chipTextStyle = TextStyle(
@@ -865,8 +862,6 @@ class _SiteStepRowState extends State<_SiteStepRow> {
         : MiningTheme.secondaryText;
     const iconSize = 15.0;
     const iconGap = 4.0;
-    const iconTextGap = 4.0;
-    const pillPadding = 8.0;
     final pillIcons = <Widget>[];
     final String pillText;
     if (blockedBySite) {
@@ -910,11 +905,11 @@ class _SiteStepRowState extends State<_SiteStepRow> {
     final pillReservedWidth =
         (blockedBySite
             ? _minPillWidth
-            : pillPadding * 2 +
+            : MiningActionPill.horizontalPadding * 2 +
                   pillIconsWidth +
-                  iconTextGap +
+                  MiningActionPill.iconTextGap +
                   _textWidth(context, pillText, pillTextStyle)) +
-        _pillBorderWidth * 2;
+        MiningActionPill.borderWidth * 2;
     final yieldChip = MiningTapChip(
       key: Key('site-card-${card.id.name}-yield'),
       tooltip: yieldValue == null
@@ -1019,10 +1014,10 @@ class _SiteStepRowState extends State<_SiteStepRow> {
   }
 
   double _chipWidth(BuildContext context, String text) =>
-      _chipHorizontalPadding * 2 +
+      MiningTapChip.horizontalPadding * 2 +
       _chipIconSize +
       _chipIconGap +
-      _chipBorderWidth * 2 +
+      MiningTapChip.borderWidth * 2 +
       _textWidth(context, text, _chipTextStyle);
 
   double _textWidth(BuildContext context, String text, TextStyle style) {
