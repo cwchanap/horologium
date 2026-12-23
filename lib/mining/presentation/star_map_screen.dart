@@ -14,6 +14,8 @@ import 'package:horologium/mining/star_map_view.dart';
 const double _sheetBaseHeight = 124;
 const double _sheetPortraitMargin = 10;
 const double _sheetPortraitBottomGap = 8;
+const double _portraitHeaderTop = 112;
+const double _portraitHeaderFloor = 186;
 const double _sheetLandscapeRightMargin = 12;
 const double _sheetLandscapeGap = 6;
 const double _sheetLandscapeMaxWidth = 320;
@@ -49,11 +51,12 @@ Rect starMapSheetRect(Size size, EdgeInsets padding, TextScaler textScaler) {
         _sheetPortraitBottomGap;
     final width =
         size.width - padding.left - padding.right - _sheetPortraitMargin * 2;
+    final top = math.max(padding.top + _portraitHeaderFloor, bottom - height);
     return Rect.fromLTWH(
       padding.left + _sheetPortraitMargin,
-      bottom - height,
+      top,
       math.max(0, width),
-      height,
+      math.max(0, bottom - top),
     );
   }
   final usableWidth = size.width - padding.left - padding.right;
@@ -62,18 +65,23 @@ Rect starMapSheetRect(Size size, EdgeInsets padding, TextScaler textScaler) {
     usableWidth * _sheetLandscapeWidthFraction,
   );
   final navTop = size.height - padding.bottom - MiningNavigationBar.height;
+  final hudBottom = padding.top + _landscapeHudBottom;
+  final fittedHeight = math.max(
+    0.0,
+    math.min(height, navTop - _sheetLandscapeBottomGap - hudBottom),
+  );
   final top = math.max(
-    padding.top + _landscapeHudBottom,
+    hudBottom,
     math.min(
       padding.top + _sheetLandscapeTop,
-      navTop - height - _sheetLandscapeBottomGap,
+      navTop - fittedHeight - _sheetLandscapeBottomGap,
     ),
   );
   return Rect.fromLTWH(
     size.width - padding.right - _sheetLandscapeRightMargin - width,
     top,
     width,
-    height,
+    fittedHeight,
   );
 }
 
@@ -245,16 +253,13 @@ class _StarMapScreenState extends State<StarMapScreen> {
             ),
             Positioned(
               left: padding.left + 16,
-              top: padding.top + 112,
+              top: padding.top + _portraitHeaderTop,
               child: _MapTitle(view: view),
             ),
             if (view.isRelaunchUnlocked)
               Positioned(
                 left: padding.left + 14,
-                top: math.min(
-                  padding.top + 138,
-                  math.max(padding.top + 112, sheetRect.top - 44),
-                ),
+                top: padding.top + 138,
                 child: _RelaunchPill(view: view, onRelaunch: widget.onRelaunch),
               ),
           ],
@@ -1073,18 +1078,42 @@ class _BodySheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (body.state == PlanetBodyState.unknown) return const SizedBox.shrink();
-    return Container(
-      decoration: BoxDecoration(
-        color: const Color(0xFF0E1828),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFF24526A), width: 1.5),
-      ),
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        mainAxisSize: MainAxisSize.max,
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [_header(), const SizedBox(height: 9), _footer()],
-      ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact =
+            constraints.hasBoundedHeight &&
+            constraints.maxHeight < _sheetBaseHeight;
+        return Container(
+          decoration: BoxDecoration(
+            color: const Color(0xFF0E1828),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: const Color(0xFF24526A), width: 1.5),
+          ),
+          padding: const EdgeInsets.all(12),
+          child: compact
+              ? LayoutBuilder(
+                  builder: (context, inner) => SingleChildScrollView(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(minHeight: inner.maxHeight),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          _header(),
+                          const SizedBox(height: 9),
+                          _footer(),
+                        ],
+                      ),
+                    ),
+                  ),
+                )
+              : Column(
+                  mainAxisSize: MainAxisSize.max,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [_header(), const SizedBox(height: 9), _footer()],
+                ),
+        );
+      },
     );
   }
 
