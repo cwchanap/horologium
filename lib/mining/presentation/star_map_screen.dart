@@ -1087,6 +1087,7 @@ class _BodySheet extends StatelessWidget {
       padding: const EdgeInsets.all(12),
       child: LayoutBuilder(
         builder: (context, inner) => SingleChildScrollView(
+          primary: false,
           child: ConstrainedBox(
             constraints: BoxConstraints(
               minHeight: inner.hasBoundedHeight ? inner.maxHeight : 0,
