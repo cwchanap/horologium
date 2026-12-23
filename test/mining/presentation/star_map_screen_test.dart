@@ -992,23 +992,26 @@ void main() {
       tester,
     ) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
-      addTearDown(() => debugDefaultTargetPlatformOverride = null);
-      await _pumpMap(
-        tester,
-        view: StarMapView.from(
-          state: _lunarHeldMarsSurveyed(cash: 9500000),
-          content: _content,
-        ),
-      );
-      final nav = find.byKey(const Key('mining-nav-siteDeck'));
-      final navFocus = Focus.maybeOf(tester.element(nav));
-      expect(navFocus, isNotNull);
-      navFocus!.requestFocus();
-      await tester.pump();
-      expect(navFocus.hasFocus, isTrue);
-      await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
-      await tester.pump();
-      expect(tester.takeException(), isNull);
+      try {
+        await _pumpMap(
+          tester,
+          view: StarMapView.from(
+            state: _lunarHeldMarsSurveyed(cash: 9500000),
+            content: _content,
+          ),
+        );
+        final nav = find.byKey(const Key('mining-nav-siteDeck'));
+        final navFocus = Focus.maybeOf(tester.element(nav));
+        expect(navFocus, isNotNull);
+        navFocus!.requestFocus();
+        await tester.pump();
+        expect(navFocus.hasFocus, isTrue);
+        await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
     });
 
     testWidgets('busy actions cannot take keyboard focus or activate', (
