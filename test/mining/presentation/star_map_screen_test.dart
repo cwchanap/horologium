@@ -271,10 +271,11 @@ Future<void> _expectLandscapeClear(WidgetTester tester, Size viewport) async {
       _nodeKey(id),
       _nameKey(id),
       _pipsKey(id),
-      'star-map-pin-${id.name}',
+      if (id == io) 'star-map-pin-${id.name}',
     ]) {
       final finder = find.byKey(Key(key));
-      if (finder.evaluate().isNotEmpty) bodyFinders[key] = finder;
+      expect(finder, findsOneWidget, reason: '$key should be present');
+      bodyFinders[key] = finder;
     }
   }
   final checked = <String>{};
@@ -471,6 +472,53 @@ void main() {
       await tester.tap(survey);
       await tester.pump();
       expect(surveyed, isEmpty);
+      expect(tester.takeException(), isNull);
+      semantics.dispose();
+    });
+
+    testWidgets('blocked survey announces an exact million-plus price', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      await _pumpMap(
+        tester,
+        view: StarMapView.from(
+          state: _stateWith(
+            cash: 0,
+            unlockedPlanets: const {
+              MiningPlanetId.homeworld,
+              MiningPlanetId.lunarFrontier,
+              MiningPlanetId.marsFrontier,
+            },
+            activePlanet: MiningPlanetId.marsFrontier,
+            sites: {
+              ..._commissioned(MiningPlanetId.homeworld),
+              ..._commissioned(MiningPlanetId.lunarFrontier),
+              ..._commissioned(MiningPlanetId.marsFrontier),
+            },
+          ),
+          content: _content,
+        ),
+      );
+      expect(
+        tester.widget<Text>(find.byKey(const Key('star-map-sheet-title'))).data,
+        'Ceres Frontier',
+      );
+      final survey = find.byKey(
+        const Key('mining-star-map-survey-ceresFrontier'),
+      );
+      expect(
+        tester.getSemantics(survey).label,
+        'Survey Ceres Frontier for 1,500,000 cash. Not enough cash.',
+      );
+      final tooltip = tester.widget<Tooltip>(
+        find.ancestor(of: survey, matching: find.byType(Tooltip)),
+      );
+      expect(
+        tooltip.message,
+        'Survey Ceres Frontier for 1,500,000 cash. Not enough cash.',
+      );
+      expect(find.text('1.50M'), findsOneWidget);
       expect(tester.takeException(), isNull);
       semantics.dispose();
     });
@@ -703,6 +751,39 @@ void main() {
       await tester.tap(relaunch);
       await tester.pump();
       expect(relaunches, 0);
+      expect(tester.takeException(), isNull);
+      semantics.dispose();
+    });
+
+    testWidgets('busy copy takes priority over a blocked reason', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      await _pumpMap(
+        tester,
+        view: StarMapView.from(
+          state: MiningSave.initial(nowUtc: _start),
+          content: _content,
+          isBusy: true,
+        ),
+      );
+      final survey = find.byKey(
+        const Key('mining-star-map-survey-lunarFrontier'),
+      );
+      expect(tester.getSemantics(survey).label, 'Finishing previous action…');
+
+      await _pumpMap(
+        tester,
+        view: StarMapView.from(
+          state: _lunarHeldMarsSurveyed(cash: 9500000, lunarCommissioned: 1),
+          content: _content,
+          isBusy: true,
+        ),
+      );
+      final unlock = find.byKey(
+        const Key('mining-star-map-unlock-marsFrontier'),
+      );
+      expect(tester.getSemantics(unlock).label, 'Finishing previous action…');
       expect(tester.takeException(), isNull);
       semantics.dispose();
     });
@@ -1101,7 +1182,7 @@ void main() {
       final rocketSemantics = tester.getSemantics(rocket);
       expect(
         rocketSemantics.label,
-        'Unlock Mars Frontier for 9.50M cash. Not enough cash.',
+        'Unlock Mars Frontier for 9,500,000 cash. Not enough cash.',
       );
       expect(
         rocketSemantics.getSemanticsData().flagsCollection.isEnabled,
@@ -1167,7 +1248,7 @@ void main() {
       final rocketSemantics = tester.getSemantics(rocket);
       expect(
         rocketSemantics.label,
-        'Unlock Mars Frontier for 9.50M cash. '
+        'Unlock Mars Frontier for 9,500,000 cash. '
         'Commission every Lunar Frontier site first.',
       );
       expect(
