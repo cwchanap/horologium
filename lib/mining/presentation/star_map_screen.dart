@@ -1154,14 +1154,15 @@ class _BodySheet extends StatelessWidget {
 
   Widget _header() {
     final detected = body.state == PlanetBodyState.detected;
-    final art = Image.asset(
+    Image planetArt(double size) => Image.asset(
       content.planet(body.id).planetAsset,
-      width: 42,
-      height: 42,
+      width: size,
+      height: size,
       fit: BoxFit.contain,
       errorBuilder: (_, _, _) =>
           const Icon(Icons.public_rounded, color: Colors.white24, size: 36),
     );
+    final art = planetArt(42);
     final titleStyle = TextStyle(
       fontFamily: 'Orbitron',
       fontSize: 15,
@@ -1253,8 +1254,8 @@ class _BodySheet extends StatelessWidget {
               constraints: const BoxConstraints(minHeight: 44),
               child: Row(
                 children: [
-                  leadingArt,
-                  const SizedBox(width: 10),
+                  planetArt(36),
+                  const SizedBox(width: 8),
                   Expanded(child: title),
                 ],
               ),

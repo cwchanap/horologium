@@ -1740,39 +1740,52 @@ void main() {
 
     testWidgets('padded 568x320 landscape gives the sheet title room for its '
         'longest word', (tester) async {
-      await _pumpMap(
-        tester,
-        view: StarMapView.from(
-          state: _lunarHeldMarsSurveyed(cash: 9500000),
-          content: _content,
-        ),
-        viewport: const Size(568, 320),
-        padding: const EdgeInsets.symmetric(horizontal: 48),
-        textScale: 1.3,
-        productionWrapper: true,
-      );
-      expect(tester.takeException(), isNull);
-      const style = TextStyle(
-        fontFamily: 'Orbitron',
-        fontSize: 15,
-        fontWeight: FontWeight.w700,
-        height: 1.15,
-      );
-      var longestWordWidth = 0.0;
-      for (final word in 'Mars Frontier'.split(' ')) {
-        final painter = TextPainter(
-          text: TextSpan(text: word, style: style),
-          textDirection: ui.TextDirection.ltr,
-          textScaler: const TextScaler.linear(1.3),
-        )..layout();
-        longestWordWidth = longestWordWidth < painter.width
-            ? painter.width
-            : longestWordWidth;
+      double longestWordWidth(String name) {
+        const style = TextStyle(
+          fontFamily: 'Orbitron',
+          fontSize: 15,
+          fontWeight: FontWeight.w700,
+          height: 1.15,
+        );
+        var width = 0.0;
+        for (final word in name.split(' ')) {
+          final painter = TextPainter(
+            text: TextSpan(text: word, style: style),
+            textDirection: ui.TextDirection.ltr,
+            textScaler: const TextScaler.linear(1.3),
+          )..layout();
+          width = width < painter.width ? painter.width : width;
+          painter.dispose();
+        }
+        return width;
       }
-      expect(
-        _rect(tester, 'star-map-sheet-title').width,
-        greaterThanOrEqualTo(longestWordWidth),
-      );
+
+      for (final (state, name) in [
+        (_lunarHeldMarsSurveyed(cash: 9500000), 'Mars Frontier'),
+        (
+          _stateWith(
+            unlockedPlanets: MiningPlanetId.values.toSet(),
+            activePlanet: MiningPlanetId.ioFrontier,
+          ),
+          'Homeworld',
+        ),
+      ]) {
+        await _pumpMap(
+          tester,
+          view: StarMapView.from(state: state, content: _content),
+          viewport: const Size(568, 320),
+          padding: const EdgeInsets.symmetric(horizontal: 48),
+          textScale: 1.3,
+          productionWrapper: true,
+        );
+        expect(tester.takeException(), isNull);
+        final title = find.byKey(const Key('star-map-sheet-title'));
+        expect(tester.widget<Text>(title).data, name);
+        expect(
+          tester.getRect(title).width,
+          greaterThanOrEqualTo(longestWordWidth(name)),
+        );
+      }
     });
 
     testWidgets('renders identically with animations disabled', (tester) async {
