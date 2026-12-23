@@ -49,16 +49,19 @@ const double _requirementChipGap = 7;
 const double _requirementCheckSize = 18;
 const double _requirementChipHorizontalPadding =
     MiningTapChip.horizontalPadding * 2;
+const double _requirementChipBorderWidth = MiningTapChip.borderWidth * 2;
 const double _requirementMetChipWidth =
     _requirementIconSize +
     _requirementIconGap +
     _requirementCheckSize +
-    _requirementChipHorizontalPadding;
+    _requirementChipHorizontalPadding +
+    _requirementChipBorderWidth;
 const double _requirementUnmetChipWidth =
     _requirementIconSize +
     _requirementIconGap +
     _requirementMinBarWidth +
-    _requirementChipHorizontalPadding;
+    _requirementChipHorizontalPadding +
+    _requirementChipBorderWidth;
 
 double _textScale(TextScaler textScaler) => textScaler.scale(12) / 12;
 
@@ -139,26 +142,15 @@ Rect starMapSheetRect(Size size, EdgeInsets padding, TextScaler textScaler) {
   );
 }
 
-/// The map canvas rectangle: between the HUD/title band and the sheet/nav.
-Rect starMapCanvasRect(Size size, EdgeInsets padding, TextScaler textScaler) {
-  final landscape = size.width > size.height;
+/// The portrait map canvas rectangle: between the HUD/title band and the sheet.
+Rect _portraitCanvasRect(Size size, EdgeInsets padding, TextScaler textScaler) {
   final sheet = starMapSheetRect(size, padding, textScaler);
-  final navTop = size.height - padding.bottom - MiningNavigationBar.height;
-  if (!landscape) {
-    final top = padding.top + _portraitCanvasTop;
-    return Rect.fromLTRB(
-      padding.left,
-      top,
-      size.width - padding.right,
-      math.max(top, sheet.top),
-    );
-  }
-  final top = padding.top + _landscapeCanvasTop;
+  final top = padding.top + _portraitCanvasTop;
   return Rect.fromLTRB(
     padding.left,
     top,
-    math.max(padding.left, sheet.left - _sheetLandscapeGap),
-    math.max(top, navTop),
+    size.width - padding.right,
+    math.max(top, sheet.top),
   );
 }
 
@@ -235,7 +227,7 @@ class _StarMapScreenState extends State<StarMapScreen> {
     final textScaler = media.textScaler;
     final landscape = size.width > size.height;
     final sheetRect = starMapSheetRect(size, padding, textScaler);
-    final canvasRect = starMapCanvasRect(size, padding, textScaler);
+    late final canvasRect = _portraitCanvasRect(size, padding, textScaler);
     final view = widget.view;
     final selectedId = _selectedBodyId;
     final effectiveSelectedId =
@@ -525,16 +517,29 @@ class _LandscapeMapLayoutDelegate extends MultiChildLayoutDelegate {
 
     Rect? relaunchRect;
     if (relaunchUnlocked) {
-      final relaunchOffset = Offset(
-        titleLeft,
-        titleOffset.dy + title.height + 8,
-      );
+      final relaunchRight = sheetRect.left - _sheetLandscapeGap;
       final relaunch = layoutChild(
         _LandscapeSlot.relaunch,
         BoxConstraints.loose(
-          Size(math.max(0.0, size.width - titleLeft), size.height),
+          Size(
+            math.max(
+              0.0,
+              math.min(size.width - titleLeft, relaunchRight - padding.left),
+            ),
+            size.height,
+          ),
         ),
       );
+      var relaunchLeft = titleLeft;
+      var relaunchTop = titleOffset.dy + title.height + 8;
+      if (relaunchLeft + relaunch.width > relaunchRight) {
+        relaunchLeft = math.max(padding.left, relaunchRight - relaunch.width);
+        if (relaunchLeft < cashRect.right &&
+            relaunchLeft + relaunch.width > cashRect.left) {
+          relaunchTop = math.max(relaunchTop, cashRect.bottom + 8);
+        }
+      }
+      final relaunchOffset = Offset(relaunchLeft, relaunchTop);
       positionChild(_LandscapeSlot.relaunch, relaunchOffset);
       relaunchRect = relaunchOffset & relaunch;
     }

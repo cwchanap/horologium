@@ -8586,6 +8586,37 @@ void main() {
       expect(find.byKey(const Key('star-map-screen')), findsOneWidget);
     });
 
+    testWidgets('unsurveyed successor mastery shows its survey gate and opens '
+        'the Star map', (tester) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(
+        nearHomeworldMasteryState(_start, surveyedPlanets: const {}),
+      );
+      await pumpShell(tester, repository: repository);
+
+      await deployIntoMastery(
+        tester,
+        MiningSiteId.graniteCrater,
+        _graniteCraterDeployCell,
+      );
+
+      expect(find.text('Survey for 10,000 cash'), findsOneWidget);
+      expect(
+        find.byKey(const Key('planet-mastery-requirement-1')),
+        findsNothing,
+      );
+
+      await tester.ensureVisible(
+        find.byKey(const Key('planet-mastery-open-map')),
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('planet-mastery-open-map')));
+      await pumpSheet(tester);
+
+      expect(find.byKey(const Key('planet-mastery-card')), findsNothing);
+      expect(find.byKey(const Key('star-map-screen')), findsOneWidget);
+    });
+
     testWidgets('failed mastery persistence never shows the mastery card', (
       tester,
     ) async {
