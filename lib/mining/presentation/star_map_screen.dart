@@ -31,6 +31,20 @@ const double _landscapeCanvasTop = 56;
 const double _requirementIconSize = 16;
 const double _requirementIconGap = 7;
 const double _requirementMinBarWidth = 24;
+const double _requirementChipGap = 7;
+const double _requirementCheckSize = 18;
+const double _requirementChipHorizontalPadding =
+    MiningTapChip.horizontalPadding * 2;
+const double _requirementMetChipWidth =
+    _requirementIconSize +
+    _requirementIconGap +
+    _requirementCheckSize +
+    _requirementChipHorizontalPadding;
+const double _requirementUnmetChipWidth =
+    _requirementIconSize +
+    _requirementIconGap +
+    _requirementMinBarWidth +
+    _requirementChipHorizontalPadding;
 
 double _textScale(TextScaler textScaler) => textScaler.scale(12) / 12;
 
@@ -601,9 +615,12 @@ class _StarMapMetrics {
     final contentHeight = math.max(_canvasMinHeight, availableHeight);
     final scale = _textScale(textScaler);
     final discSize = contentHeight > 330 ? 60.0 : 44.0;
-    final topInset = landscape ? 22.0 : 42.0;
+    final compactPortrait = !landscape && discSize == 44;
+    final topInset = landscape ? 22.0 : (compactPortrait ? 24.0 : 42.0);
     final lineHeight = 11 * 1.2 * scale;
-    final bottomInset = discSize + 18 + 2 * lineHeight;
+    final bottomInset = compactPortrait
+        ? discSize + 14 + 2 * lineHeight
+        : discSize + 18 + 2 * lineHeight;
     final span = math.max(0.0, contentHeight - topInset - bottomInset);
     final insetX = math.min(50 * scale, width * .3);
     final labelWidth = 96 * scale;
@@ -1320,22 +1337,55 @@ class _BodySheet extends StatelessWidget {
 
   Widget _requirementChips() {
     final requirements = body.requirements;
-    final anyShort = requirements.any((requirement) => !requirement.met);
+    final unmetCount = requirements
+        .where((requirement) => !requirement.met)
+        .length;
+    final metCount = requirements.length - unmetCount;
     final chips = <Widget>[];
     for (var index = 0; index < requirements.length; index++) {
       final requirement = requirements[index];
       final chip = _requirementChip(requirement);
       chips.add(requirement.met ? chip : Expanded(child: chip));
       if (index != requirements.length - 1) {
-        chips.add(const SizedBox(width: 7));
+        chips.add(const SizedBox(width: _requirementChipGap));
       }
     }
     final row = Row(children: chips);
-    if (anyShort) return row;
-    return FittedBox(
-      fit: BoxFit.scaleDown,
-      alignment: Alignment.centerLeft,
-      child: row,
+    if (unmetCount == 0) {
+      return FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerLeft,
+        child: row,
+      );
+    }
+    final minWidth =
+        metCount * _requirementMetChipWidth +
+        unmetCount * _requirementUnmetChipWidth +
+        (requirements.length - 1) * _requirementChipGap;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (!constraints.hasBoundedWidth || constraints.maxWidth >= minWidth) {
+          return row;
+        }
+        final compact = <Widget>[];
+        for (var index = 0; index < requirements.length; index++) {
+          final requirement = requirements[index];
+          final chip = _requirementChip(requirement);
+          compact.add(
+            requirement.met
+                ? chip
+                : SizedBox(width: _requirementUnmetChipWidth, child: chip),
+          );
+          if (index != requirements.length - 1) {
+            compact.add(const SizedBox(width: _requirementChipGap));
+          }
+        }
+        return FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Row(mainAxisSize: MainAxisSize.min, children: compact),
+        );
+      },
     );
   }
 
@@ -1379,7 +1429,11 @@ class _BodySheet extends StatelessWidget {
         children: [
           leading,
           const SizedBox(width: _requirementIconGap),
-          const Icon(Icons.check, color: MiningTheme.accent, size: 18),
+          const Icon(
+            Icons.check,
+            color: MiningTheme.accent,
+            size: _requirementCheckSize,
+          ),
         ],
       );
     } else {
