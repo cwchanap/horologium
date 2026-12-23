@@ -1704,6 +1704,77 @@ void main() {
       );
     }
 
+    testWidgets('padded 568x320 landscape keeps body names clear of other '
+        'discs', (tester) async {
+      await _pumpMap(
+        tester,
+        view: StarMapView.from(
+          state: _stateWith(unlockedPlanets: MiningPlanetId.values.toSet()),
+          content: _content,
+        ),
+        viewport: const Size(568, 320),
+        padding: const EdgeInsets.symmetric(horizontal: 48),
+        textScale: 1.3,
+        productionWrapper: true,
+      );
+      expect(tester.takeException(), isNull);
+      final scroll = tester.getRect(find.byKey(const Key('star-map-scroll')));
+      final overlaps = <String>[];
+      for (final namedBody in MiningPlanetId.values) {
+        final name = tester.getRect(find.byKey(Key(_nameKey(namedBody))));
+        expect(name.left, greaterThanOrEqualTo(scroll.left - .5));
+        expect(name.right, lessThanOrEqualTo(scroll.right + .5));
+        for (final discBody in MiningPlanetId.values) {
+          if (discBody == namedBody) continue;
+          final disc = tester.getRect(find.byKey(Key(_nodeKey(discBody))));
+          if (name.overlaps(disc)) {
+            overlaps.add(
+              '${namedBody.name} name vs ${discBody.name} disc: '
+              '$name vs $disc',
+            );
+          }
+        }
+      }
+      expect(overlaps, isEmpty);
+    });
+
+    testWidgets('padded 568x320 landscape gives the sheet title room for its '
+        'longest word', (tester) async {
+      await _pumpMap(
+        tester,
+        view: StarMapView.from(
+          state: _lunarHeldMarsSurveyed(cash: 9500000),
+          content: _content,
+        ),
+        viewport: const Size(568, 320),
+        padding: const EdgeInsets.symmetric(horizontal: 48),
+        textScale: 1.3,
+        productionWrapper: true,
+      );
+      expect(tester.takeException(), isNull);
+      const style = TextStyle(
+        fontFamily: 'Orbitron',
+        fontSize: 15,
+        fontWeight: FontWeight.w700,
+        height: 1.15,
+      );
+      var longestWordWidth = 0.0;
+      for (final word in 'Mars Frontier'.split(' ')) {
+        final painter = TextPainter(
+          text: TextSpan(text: word, style: style),
+          textDirection: ui.TextDirection.ltr,
+          textScaler: const TextScaler.linear(1.3),
+        )..layout();
+        longestWordWidth = longestWordWidth < painter.width
+            ? painter.width
+            : longestWordWidth;
+      }
+      expect(
+        _rect(tester, 'star-map-sheet-title').width,
+        greaterThanOrEqualTo(longestWordWidth),
+      );
+    });
+
     testWidgets('renders identically with animations disabled', (tester) async {
       final view = StarMapView.from(
         state: _lunarHeldMarsSurveyed(),

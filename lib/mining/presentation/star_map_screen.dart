@@ -28,6 +28,9 @@ const double _sheetLandscapeBottomGap = 4;
 const double _canvasMinHeight = 240;
 const double _portraitCanvasTop = 112;
 const double _landscapeCanvasTop = 56;
+const double _compactLandscapeCanvasWidth = 320;
+const double _compactLandscapeLeftEdgeInset = 36;
+const double _compactLandscapeRightEdgeInset = 26;
 const double _requirementIconSize = 16;
 const double _requirementIconGap = 7;
 const double _requirementMinBarWidth = 24;
@@ -47,6 +50,28 @@ const double _requirementUnmetChipWidth =
     _requirementChipHorizontalPadding;
 
 double _textScale(TextScaler textScaler) => textScaler.scale(12) / 12;
+
+double _measureTextWidth(BuildContext context, String text, TextStyle style) {
+  var effective = DefaultTextStyle.of(context).style.merge(style);
+  if (MediaQuery.boldTextOf(context)) {
+    effective = effective.merge(const TextStyle(fontWeight: FontWeight.bold));
+  }
+  effective = effective.merge(
+    TextStyle(
+      letterSpacing: MediaQuery.maybeLetterSpacingOverrideOf(context),
+      wordSpacing: MediaQuery.maybeWordSpacingOverrideOf(context),
+    ),
+  );
+  final painter = TextPainter(
+    text: TextSpan(text: text, style: effective),
+    maxLines: 1,
+    textDirection: Directionality.of(context),
+    textScaler: MediaQuery.textScalerOf(context),
+  )..layout();
+  final width = painter.width;
+  painter.dispose();
+  return width;
+}
 
 /// The one sheet-slot rectangle shared by the Star map screen and the shell's
 /// result-panel bounds. The slot height is fixed per text scale (at least the
@@ -623,12 +648,19 @@ class _StarMapMetrics {
         : discSize + 18 + 2 * lineHeight;
     final span = math.max(0.0, contentHeight - topInset - bottomInset);
     final insetX = math.min(50 * scale, width * .3);
+    final compactLandscape = landscape && width < _compactLandscapeCanvasWidth;
+    final insetLeft = compactLandscape
+        ? math.max(discSize / 2, _compactLandscapeLeftEdgeInset * scale)
+        : insetX;
+    final insetRight = compactLandscape
+        ? math.max(discSize / 2, _compactLandscapeRightEdgeInset * scale)
+        : insetX;
     final labelWidth = 96 * scale;
-    final usableWidth = math.max(0.0, width - 2 * insetX);
+    final usableWidth = math.max(0.0, width - insetLeft - insetRight);
     final centers = <MiningPlanetId, Offset>{
       for (final body in view.bodies)
         body.id: Offset(
-          insetX + body.position.dx * usableWidth,
+          insetLeft + body.position.dx * usableWidth,
           topInset + body.position.dy * span + discSize / 2,
         ),
     };
@@ -1130,58 +1162,108 @@ class _BodySheet extends StatelessWidget {
       errorBuilder: (_, _, _) =>
           const Icon(Icons.public_rounded, color: Colors.white24, size: 36),
     );
-    return ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 44),
-      child: Row(
-        children: [
-          if (detected)
-            ColorFiltered(
-              colorFilter: const ColorFilter.matrix([
-                .3,
-                .59,
-                .11,
-                0,
-                0,
-                .3,
-                .59,
-                .11,
-                0,
-                0,
-                .3,
-                .59,
-                .11,
-                0,
-                0,
-                0,
-                0,
-                0,
-                .75,
-                0,
-              ]),
-              child: art,
-            )
-          else
-            art,
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              body.name,
-              key: const Key('star-map-sheet-title'),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontFamily: 'Orbitron',
-                fontSize: 15,
-                fontWeight: FontWeight.w700,
-                height: 1.15,
-                color: detected ? const Color(0xFFC6D2E2) : Colors.white,
+    final titleStyle = TextStyle(
+      fontFamily: 'Orbitron',
+      fontSize: 15,
+      fontWeight: FontWeight.w700,
+      height: 1.15,
+      color: detected ? const Color(0xFFC6D2E2) : Colors.white,
+    );
+    final title = Text(
+      body.name,
+      key: const Key('star-map-sheet-title'),
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: titleStyle,
+    );
+    final leadingArt = detected
+        ? ColorFiltered(
+            colorFilter: const ColorFilter.matrix([
+              .3,
+              .59,
+              .11,
+              0,
+              0,
+              .3,
+              .59,
+              .11,
+              0,
+              0,
+              .3,
+              .59,
+              .11,
+              0,
+              0,
+              0,
+              0,
+              0,
+              .75,
+              0,
+            ]),
+            child: art,
+          )
+        : art;
+    if (detected) {
+      return ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 44),
+        child: Row(
+          children: [
+            leadingArt,
+            const SizedBox(width: 10),
+            Expanded(child: title),
+            const SizedBox(width: 8),
+            _surveyPill(),
+          ],
+        ),
+      );
+    }
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final resourcesWidth =
+            body.resources.length * 32.0 +
+            math.max(0, body.resources.length - 1) * 7.0;
+        var longestWordWidth = 0.0;
+        for (final word in body.name.split(' ')) {
+          longestWordWidth = math.max(
+            longestWordWidth,
+            _measureTextWidth(context, word, titleStyle),
+          );
+        }
+        final singleRowWidth = 42 + 10 + 8 + resourcesWidth + longestWordWidth;
+        if (!constraints.hasBoundedWidth ||
+            constraints.maxWidth >= singleRowWidth) {
+          return ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 44),
+            child: Row(
+              children: [
+                leadingArt,
+                const SizedBox(width: 10),
+                Expanded(child: title),
+                const SizedBox(width: 8),
+                _resourceTiles(),
+              ],
+            ),
+          );
+        }
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 44),
+              child: Row(
+                children: [
+                  leadingArt,
+                  const SizedBox(width: 10),
+                  Expanded(child: title),
+                ],
               ),
             ),
-          ),
-          const SizedBox(width: 8),
-          if (detected) _surveyPill() else _resourceTiles(),
-        ],
-      ),
+            const SizedBox(height: 6),
+            _resourceTiles(),
+          ],
+        );
+      },
     );
   }
 
