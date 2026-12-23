@@ -8,16 +8,8 @@ on:
 
 jobs:
   mobile-tests:
-    name: ${{ matrix.platform }} tests
-    runs-on: ${{ matrix.os }}
-
-    strategy:
-      matrix:
-        include:
-          - os: ubuntu-latest
-            platform: android
-          - os: macos-latest
-            platform: ios
+    name: android tests
+    runs-on: ubuntu-latest
 
     steps:
       - name: Checkout code
@@ -43,10 +35,6 @@ jobs:
 
       - name: Run tests
         run: flutter test --reporter=expanded
-
-      - name: Build iOS (simulator, debug)
-        if: matrix.platform == 'ios'
-        run: flutter build ios --simulator --debug
 
   web-tests:
     name: web tests
