@@ -204,13 +204,28 @@ class MiningSiteStepPill extends StatefulWidget {
   /// same text and icon run the pill paints.
   static double reservedWidth(BuildContext context, MiningSiteCardView card) {
     final content = _StepPillContent.of(card);
+    return _width(context, content, blockedFloor: true);
+  }
+
+  /// The width the pill paints at [context]'s text scale with nothing
+  /// constraining it. Unlike [reservedWidth], which floors site-blocked
+  /// pills at [_minPillWidth], this measures the real prerequisite name —
+  /// hosts that reflow on the pill's true need use it instead.
+  static double naturalWidth(BuildContext context, MiningSiteCardView card) =>
+      _width(context, _StepPillContent.of(card), blockedFloor: false);
+
+  static double _width(
+    BuildContext context,
+    _StepPillContent content, {
+    required bool blockedFloor,
+  }) {
     final textStyle = TextStyle(
       fontFamily: 'Orbitron',
       fontSize: 13,
       fontWeight: FontWeight.w900,
       color: content.foreground,
     );
-    return (content.blockedBySite
+    return (content.blockedBySite && blockedFloor
             ? _minPillWidth
             : MiningActionPill.horizontalPadding * 2 +
                   content.iconsWidth +

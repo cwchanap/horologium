@@ -114,7 +114,7 @@ class _WorldMapScreenState extends State<WorldMapScreen> {
   /// room to move; a landscape extent of zero makes this a no-op.
   void _scrollToSite(MiningSiteId id, {bool animate = true}) {
     if (!_scroll.hasClients) return;
-    final layout = worldMapCanvasLayout(_layout());
+    final layout = _layout();
     final pin = WorldMapView.from(
       widget.view,
     ).pins.where((pin) => pin.id == id).firstOrNull;
@@ -134,8 +134,10 @@ class _WorldMapScreenState extends State<WorldMapScreen> {
   }
 
   /// The map's own scroll semantics: the real scrollable is excluded so
-  /// this node is the only scrollable in the tree, and it walks the window
-  /// the way a screen reader expects — scrollLeft toward the west edge.
+  /// this node is the only scrollable in the tree. It follows the stock
+  /// LTR contract — scrollLeft is the forward action, increasing the
+  /// offset toward the eastern edge — and each action is exposed only
+  /// while the map can actually move that way.
   void _semanticScroll(int direction) {
     if (!_scroll.hasClients) return;
     final position = _scroll.position;
@@ -170,13 +172,16 @@ class _WorldMapScreenState extends State<WorldMapScreen> {
   @override
   Widget build(BuildContext context) {
     final layout = _layout();
-    final canvas = worldMapCanvasLayout(layout);
     final mapView = WorldMapView.from(widget.view);
     final pad = MediaQuery.paddingOf(context);
     final landscape = layout.landscape;
+    // The slot docks over the map's bottom-left corner in landscape, but
+    // the painted window, image, pins and scroll viewport all keep the
+    // full computed projection — the slot's opaque panel simply covers
+    // whatever it overlaps.
     final contentWidth = math.max(
-      canvas.map.width,
-      canvas.image.left + canvas.image.width,
+      layout.map.width,
+      layout.image.left + layout.image.width,
     );
     final toggle = widget.view.hasMap
         ? MiningViewToggle(
@@ -186,6 +191,14 @@ class _WorldMapScreenState extends State<WorldMapScreen> {
             onTap: widget.onShowSiteDeck,
           )
         : null;
+    // Scroll actions mirror the stock scrollable: each is offered only
+    // while the offset can actually move that way.
+    final canScrollForward =
+        _scroll.hasClients &&
+        _scroll.position.pixels < _scroll.position.maxScrollExtent;
+    final canScrollBackward =
+        _scroll.hasClients &&
+        _scroll.position.pixels > _scroll.position.minScrollExtent;
     return ColoredBox(
       color: landscape ? const Color(0xFF07111E) : const Color(0xFF060A10),
       child: Stack(
@@ -218,23 +231,27 @@ class _WorldMapScreenState extends State<WorldMapScreen> {
                 mapToggle: toggle,
               ),
             ),
-          // The canvas marker is the band clear of the slot: in landscape the
-          // slot docks over the map's bottom-left corner, so the painted map
-          // ends at the slot's top edge there.
+          // The canvas marker is the painted map window in full: the slot
+          // docks over its bottom-left corner in landscape, so part of the
+          // window is intentionally covered there.
           Positioned.fromRect(
-            rect: canvas.map,
+            rect: layout.map,
             child: IgnorePointer(
               child: SizedBox.expand(key: const Key('world-map-canvas')),
             ),
           ),
           Positioned.fromRect(
-            rect: canvas.map,
+            rect: layout.map,
             child: ClipRect(
               child: Semantics(
                 container: true,
                 label: 'Map',
-                onScrollLeft: () => _semanticScroll(-1),
-                onScrollRight: () => _semanticScroll(1),
+                onScrollLeft: canScrollForward
+                    ? () => _semanticScroll(1)
+                    : null,
+                onScrollRight: canScrollBackward
+                    ? () => _semanticScroll(-1)
+                    : null,
                 child: Stack(
                   children: [
                     // The scrollable's own semantics are excluded so the
@@ -250,11 +267,11 @@ class _WorldMapScreenState extends State<WorldMapScreen> {
                           controller: _scroll,
                           child: SizedBox(
                             width: contentWidth,
-                            height: canvas.map.height,
+                            height: layout.map.height,
                             child: Stack(
                               children: [
                                 Positioned.fromRect(
-                                  rect: canvas.image,
+                                  rect: layout.image,
                                   child: _MapImage(mapAsset: mapView.mapAsset),
                                 ),
                               ],
@@ -271,7 +288,7 @@ class _WorldMapScreenState extends State<WorldMapScreen> {
                         pin: pin,
                         card: widget.view.cards[pin.id],
                         selected: pin.id == _selectedId,
-                        layout: canvas,
+                        layout: layout,
                         scrollPixels: _pixels,
                         onTap: () => _selectPin(pin.id),
                       ),
@@ -600,7 +617,7 @@ class _PinTag extends StatelessWidget {
 /// the same [MiningSiteCardView] the Site Deck list does, so every shipped
 /// control — step pill with its double-tap guard, chips, cargo bar, Enter —
 /// behaves identically here.
-class _SiteSheet extends StatelessWidget {
+class _SiteSheet extends StatefulWidget {
   const _SiteSheet({
     required this.card,
     required this.onEnter,
@@ -614,8 +631,44 @@ class _SiteSheet extends StatelessWidget {
   final VoidCallback onBuild;
 
   @override
+  State<_SiteSheet> createState() => _SiteSheetState();
+}
+
+class _SiteSheetState extends State<_SiteSheet> {
+  // The compact reflow below swaps the row roots, which would remount the
+  // pill and drop the survey guard armed inside it. The GlobalKey
+  // reparents the pill's element — State included — across the swap, the
+  // same trick MiningSiteStepRow uses.
+  final GlobalKey _pillKey = GlobalKey();
+
+  @override
   Widget build(BuildContext context) {
+    final card = widget.card;
     final built = card.isBuilt;
+    final icon = MiningResourceIcon(
+      resource: card.definition.resource,
+      content: MiningContentRegistry.stellarMining(),
+      size: 34,
+    );
+    final name = Text(
+      card.name,
+      key: const Key('world-map-sheet-name'),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(
+        color: MiningTheme.primaryText,
+        fontSize: 15,
+        fontWeight: FontWeight.w800,
+      ),
+    );
+    final pill = MiningSiteStepPill(
+      key: _pillKey,
+      card: card,
+      onSurvey: widget.onSurvey,
+      onBuild: widget.onBuild,
+    );
+    final yieldChip = MiningSiteYieldChip(card: card);
+    final saleChip = MiningSiteSaleChip(card: card);
     return Container(
       key: const Key('world-map-sheet'),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -624,61 +677,67 @@ class _SiteSheet extends StatelessWidget {
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: MiningTheme.accent.withAlpha(110)),
       ),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Row(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          // The classic row splits what the icon leaves evenly between the
+          // name and the pill, so a site-blocked pill — two icons plus the
+          // prerequisite name — collapses to a sliver in a 220dp slot. When
+          // that share cannot hold the pill's natural width the sheet
+          // reflows the way MiningSiteStepRow does: chips join the name row
+          // and the pill takes a full-width second row, keeping the blocked
+          // reason readable at every slot width.
+          final compact =
+              !built &&
+              constraints.hasBoundedWidth &&
+              constraints.maxWidth <
+                  MiningSiteStepPill.naturalWidth(context, card) * 2 + 50;
+          return Column(
+            mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              MiningResourceIcon(
-                resource: card.definition.resource,
-                content: MiningContentRegistry.stellarMining(),
-                size: 34,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  card.name,
-                  key: const Key('world-map-sheet-name'),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: MiningTheme.primaryText,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              if (built)
-                MiningSquareAction(
-                  buttonKey: Key('world-map-enter-${card.id.name}'),
-                  icon: Icons.play_arrow_rounded,
-                  enabled: card.canEnter,
-                  semanticLabel: 'Enter ${card.name}',
-                  onTap: card.canEnter ? onEnter : null,
+              if (compact)
+                Row(
+                  children: [
+                    icon,
+                    const SizedBox(width: 8),
+                    Expanded(child: name),
+                    const SizedBox(width: 5),
+                    yieldChip,
+                    const SizedBox(width: 5),
+                    saleChip,
+                  ],
                 )
               else
-                Flexible(
-                  child: MiningSiteStepPill(
-                    card: card,
-                    onSurvey: onSurvey,
-                    onBuild: onBuild,
-                  ),
+                Row(
+                  children: [
+                    icon,
+                    const SizedBox(width: 8),
+                    Expanded(child: name),
+                    const SizedBox(width: 8),
+                    if (built)
+                      MiningSquareAction(
+                        buttonKey: Key('world-map-enter-${card.id.name}'),
+                        icon: Icons.play_arrow_rounded,
+                        enabled: card.canEnter,
+                        semanticLabel: 'Enter ${card.name}',
+                        onTap: card.canEnter ? widget.onEnter : null,
+                      )
+                    else
+                      Flexible(child: pill),
+                  ],
                 ),
+              const SizedBox(height: 6),
+              if (built)
+                MiningSiteCargoBar(card: card)
+              else if (compact)
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [Flexible(child: pill)],
+                )
+              else
+                Row(children: [yieldChip, const SizedBox(width: 5), saleChip]),
             ],
-          ),
-          const SizedBox(height: 6),
-          if (built)
-            MiningSiteCargoBar(card: card)
-          else
-            Row(
-              children: [
-                MiningSiteYieldChip(card: card),
-                const SizedBox(width: 5),
-                MiningSiteSaleChip(card: card),
-              ],
-            ),
-        ],
+          );
+        },
       ),
     );
   }

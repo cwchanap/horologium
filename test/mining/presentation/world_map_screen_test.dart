@@ -213,7 +213,13 @@ void main() {
             lessThanOrEqualTo(size.width - padding.right + .01),
           );
           expect(canvas.top, greaterThanOrEqualTo(padding.top - .01));
-          expect(canvas.bottom, lessThanOrEqualTo(slot.top + .01));
+          // Portrait's slot ends the map; in landscape the slot docks over
+          // the map's bottom-left corner, so the painted window may reach
+          // the navigation but never the safe edge.
+          expect(
+            canvas.bottom,
+            lessThanOrEqualTo((landscape ? nav.top : slot.top) + .01),
+          );
           expect(slot.bottom, lessThanOrEqualTo(nav.top + .01));
           expect(
             nav.bottom,
@@ -340,6 +346,28 @@ void main() {
           reason: '${id.name} target must clear the slot',
         );
       }
+
+      // The slot may cover part of the map but must not shrink or
+      // reproject it: the painted window keeps the specified 228dp height
+      // (360 - 74 header - 58 nav) and the art keeps its 180/136 projection.
+      final canvas = _rect(tester, const Key('world-map-canvas'));
+      final image = _rect(tester, const Key('world-map-image'));
+      expect(canvas.height, closeTo(228, 0.5));
+      expect(image.height, closeTo(canvas.height * 180 / 136, 1));
+
+      // Granite Crater sits deepest south, so its pin proves the pins use
+      // the same full-map geometry rather than the slot-cleared band.
+      final granite = tester.getCenter(
+        find.byKey(const Key('world-map-pin-graniteCrater')),
+      );
+      expect(
+        granite.dy,
+        closeTo(canvas.top + canvas.height * (78 - (-27)) / 136, 1.5),
+      );
+      expect(
+        granite.dx,
+        closeTo(image.left + image.width * (27.5 + 180) / 360, 1.5),
+      );
     });
 
     testWidgets('a failed map image leaves working pins', (tester) async {
@@ -445,9 +473,11 @@ void main() {
       var carbon = _rect(tester, const Key('world-map-pin-carbonRidge'));
       expect(carbon.right, lessThan(canvas.left));
 
-      // Scroll semantics walk the window back until the pin is inside.
+      // Scroll semantics walk the window back until the pin is inside:
+      // scrollRight is the backward action for an LTR map, decreasing the
+      // offset toward the western edge where Carbon Ridge sits.
       for (var attempt = 0; attempt < 12; attempt++) {
-        tester.semantics.scrollLeft(scrollable: find.semantics.scrollable());
+        tester.semantics.scrollRight(scrollable: find.semantics.scrollable());
         await tester.pumpAndSettle();
         carbon = _rect(tester, const Key('world-map-pin-carbonRidge'));
         if (carbon.overlaps(canvas)) break;
@@ -469,6 +499,43 @@ void main() {
       expect(find.byKey(const Key('world-map-sheet')), findsOneWidget);
       expect(surveyed, isEmpty);
       expect(built, isEmpty);
+      semantics.dispose();
+    });
+
+    testWidgets('scroll actions appear only while the map can move', (
+      tester,
+    ) async {
+      await _pumpMap(
+        tester,
+        view: _freshDeck(),
+        size: const Size(430, 932),
+        padding: const EdgeInsets.only(top: 59, bottom: 34),
+        nextGoal: _goalFor(_stateWith(cash: 100)),
+      );
+      final semantics = tester.ensureSemantics();
+      SemanticsData canvasData() =>
+          find.semantics.scrollable().evaluate().single.getSemanticsData();
+
+      // Initial centring leaves room both ways: both actions are offered.
+      var data = canvasData();
+      expect(data.hasAction(SemanticsAction.scrollLeft), isTrue);
+      expect(data.hasAction(SemanticsAction.scrollRight), isTrue);
+
+      // Parked at the far edge only the backward action remains; a
+      // screen-reader swipe forward must not pretend it can advance.
+      final scrollable = tester.state<ScrollableState>(find.byType(Scrollable));
+      scrollable.position.jumpTo(scrollable.position.maxScrollExtent);
+      await tester.pump();
+      data = canvasData();
+      expect(data.hasAction(SemanticsAction.scrollLeft), isFalse);
+      expect(data.hasAction(SemanticsAction.scrollRight), isTrue);
+
+      // At the start only the forward action remains.
+      scrollable.position.jumpTo(scrollable.position.minScrollExtent);
+      await tester.pump();
+      data = canvasData();
+      expect(data.hasAction(SemanticsAction.scrollLeft), isTrue);
+      expect(data.hasAction(SemanticsAction.scrollRight), isFalse);
       semantics.dispose();
     });
   });
@@ -751,6 +818,62 @@ void main() {
         expect(built, <MiningSiteId>[MiningSiteId.graniteCrater]);
       },
     );
+  });
+
+  group('the site sheet at landscape sizes', () {
+    for (final (size, padding, scale) in [
+      (const Size(640, 360), EdgeInsets.zero, 1.0),
+      (const Size(640, 360), EdgeInsets.zero, 1.3),
+      (
+        const Size(874, 402),
+        const EdgeInsets.only(left: 59, right: 59, bottom: 21),
+        1.0,
+      ),
+      (
+        const Size(874, 402),
+        const EdgeInsets.only(left: 59, right: 59, bottom: 21),
+        1.3,
+      ),
+    ]) {
+      testWidgets('a locked pill keeps its blocker readable at '
+          '${size.width}x${size.height} scale $scale', (tester) async {
+        await _pumpMap(
+          tester,
+          view: _freshDeck(),
+          size: size,
+          padding: padding,
+          textScale: scale,
+          nextGoal: _goalFor(_stateWith(cash: 100)),
+        );
+        expect(tester.takeException(), isNull);
+
+        await tester.tap(find.byKey(const Key('world-map-pin-graniteCrater')));
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+
+        // The reflow gives the pill the slot's content width instead of
+        // the ~72dp the shared first row left it at 640x360, so the
+        // prerequisite name stops collapsing to a sliver. The pill keeps
+        // its natural width right-aligned — well past the old flex share —
+        // and the reason text renders wide enough to read.
+        final pill = _rect(tester, const Key('site-card-graniteCrater-survey'));
+        expect(pill.width, greaterThanOrEqualTo(140 - .01));
+        final reason = tester.getRect(find.text('Carbon Ridge'));
+        expect(reason.width, greaterThanOrEqualTo(80 - .01));
+
+        // The rest of the sheet contract is unchanged: name, chips and
+        // the inert pill all still render.
+        expect(_sheetName(tester), 'Granite Crater');
+        expect(
+          find.byKey(const Key('site-card-graniteCrater-yield')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('site-card-graniteCrater-sale')),
+          findsOneWidget,
+        );
+      });
+    }
   });
 
   group('the next goal', () {

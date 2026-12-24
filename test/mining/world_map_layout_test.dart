@@ -164,4 +164,41 @@ void main() {
       expect(west.dy, layout.map.height * 78 / 136);
     });
   });
+
+  group('canvas band', () {
+    test('landscape clips the map window to the band clear of the slot', () {
+      final layout = worldMapLayout(
+        const Size(640, 360),
+        EdgeInsets.zero,
+        TextScaler.linear(1),
+      );
+      final canvas = worldMapCanvasLayout(layout);
+
+      // The band is a bounds helper for overlays (the shell's message
+      // panel): it ends at the slot's top edge but keeps the full map's
+      // width and top.
+      expect(canvas.map.left, layout.map.left);
+      expect(canvas.map.top, layout.map.top);
+      expect(canvas.map.right, layout.map.right);
+      expect(canvas.map.bottom, layout.slot.top);
+      expect(canvas.map.height, lessThan(layout.map.height));
+      // The slot and the full projection are untouched.
+      expect(canvas.slot, layout.slot);
+      expect(canvas.image, isNot(layout.image));
+    });
+
+    test('portrait returns the layout unchanged', () {
+      final layout = worldMapLayout(
+        const Size(430, 932),
+        const EdgeInsets.only(top: 59, bottom: 34),
+        TextScaler.linear(1),
+      );
+
+      final canvas = worldMapCanvasLayout(layout);
+      expect(canvas.map, layout.map);
+      expect(canvas.image, layout.image);
+      expect(canvas.slot, layout.slot);
+      expect(canvas.pinSize, layout.pinSize);
+    });
+  });
 }
