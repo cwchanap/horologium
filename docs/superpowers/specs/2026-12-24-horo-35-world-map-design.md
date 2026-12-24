@@ -3,7 +3,7 @@
 **Status:** design for review. This commit changes no runtime code.  
 **Plane:** [HORO-35](https://app.plane.so/cwchanap/browse/HORO-35/) (moved from Linear HPA-964)  
 **Baseline:** main at `32ecfef` (HPA-962 survey then build and HPA-967 Star map are merged).  
-**Mockup:** `world-map-horo-35-mockup.png` and `.html`, seven frames, attached to the ticket. It shows today's three sites and wins over frames B1 to B3 where they differ. B1 to B3 show the later 50-site Earth.  
+**Mockup:** `world-map-horo-35-mockup.png`, seven frames, attached to the ticket, which also links the HTML version. It shows today's three sites and wins over frames B1 to B3 where they differ. B1 to B3 show the later 50-site Earth.  
 **Delivery:** this draft PR becomes the single implementation PR.  
 **Needs first:** art PR [#73](https://github.com/cwchanap/horologium/pull/73). HORO-34 is Done in Plane, but `assets/images/mining/maps/earth.png` is not on `main` until #73 merges.
 
