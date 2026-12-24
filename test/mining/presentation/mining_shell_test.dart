@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -13465,15 +13466,20 @@ void main() {
     testWidgets('sheet survey, build and enter match the Site Deck taps', (
       tester,
     ) async {
-      final repository = CountingMiningSaveRepository();
-      await repository.save(
-        MiningSave.initial(nowUtc: _start).copyWith(cash: 1000),
-      );
+      // The same three actions run twice from identical seeds — once through
+      // the map's pin sheet, once through the Site Deck cards — and the
+      // persisted saves are compared after each step.
+      MiningSave seed() =>
+          MiningSave.initial(nowUtc: _start).copyWith(cash: 1000);
+
+      final mapRepository = CountingMiningSaveRepository();
+      await mapRepository.save(seed());
       await pumpShell(
         tester,
-        repository: repository,
+        repository: mapRepository,
         homeView: MiningHomeView.map,
         useViewSafeArea: true,
+        shellKey: const ValueKey('parity-map'),
       );
 
       await tester.tap(find.byKey(const Key('world-map-pin-carbonRidge')));
@@ -13482,29 +13488,75 @@ void main() {
 
       await tester.tap(find.byKey(const Key('site-card-carbonRidge-survey')));
       await tester.pump(const Duration(milliseconds: 300));
-      var state = shellHandles(tester).controller.state;
+      final mapAfterSurvey = await mapRepository.load(nowUtc: _start);
       expect(
-        state.sites[MiningSiteId.carbonRidge]!.stage,
+        mapAfterSurvey.state.sites[MiningSiteId.carbonRidge]!.stage,
         MiningSiteStage.surveyed,
       );
-      expect(state.cash, 960);
+      expect(mapAfterSurvey.state.cash, 960);
 
       // The survey-to-build swap keeps the shipped double-tap guard armed
       // for its window, so Build waits it out like a second deliberate tap.
       await tester.pump(const Duration(milliseconds: 400));
       await tester.tap(find.byKey(const Key('site-card-carbonRidge-build')));
       await tester.pump(const Duration(milliseconds: 300));
-      state = shellHandles(tester).controller.state;
+      final mapAfterBuild = await mapRepository.load(nowUtc: _start);
       expect(
-        state.sites[MiningSiteId.carbonRidge]!.stage,
+        mapAfterBuild.state.sites[MiningSiteId.carbonRidge]!.stage,
         MiningSiteStage.built,
       );
-      expect(state.cash, 750);
+      expect(mapAfterBuild.state.cash, 750);
 
       await tester.tap(find.byKey(const Key('world-map-enter-carbonRidge')));
       await tester.pump();
       expect(find.byKey(const Key('mine-site-screen')), findsOneWidget);
-      expect(state.activePlanetId, MiningPlanetId.homeworld);
+      final mapAfterEnter = await mapRepository.load(nowUtc: _start);
+      expect(mapAfterEnter.state.activePlanetId, MiningPlanetId.homeworld);
+
+      // Unmount and drain the map shell: its dispose checkpoint writes the
+      // post-enter save on the way out, and it must land before the deck
+      // leg re-seeds or the deck shell would load this leg's state.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final deckRepository = CountingMiningSaveRepository();
+      await deckRepository.save(seed());
+      await pumpShell(
+        tester,
+        repository: deckRepository,
+        homeView: MiningHomeView.sites,
+        useViewSafeArea: true,
+        shellKey: const ValueKey('parity-deck'),
+      );
+
+      final survey = find.byKey(const Key('site-card-carbonRidge-survey'));
+      await tester.ensureVisible(survey);
+      await tester.pump();
+      await tester.tap(survey);
+      await tester.pump(const Duration(milliseconds: 300));
+      final deckAfterSurvey = await deckRepository.load(nowUtc: _start);
+
+      await tester.pump(const Duration(milliseconds: 400));
+      final build = find.byKey(const Key('site-card-carbonRidge-build'));
+      await tester.ensureVisible(build);
+      await tester.pump();
+      await tester.tap(build);
+      await tester.pump(const Duration(milliseconds: 300));
+      final deckAfterBuild = await deckRepository.load(nowUtc: _start);
+
+      final enter = find.byKey(const Key('site-card-carbonRidge-enter'));
+      await tester.ensureVisible(enter);
+      await tester.pump();
+      await tester.tap(enter);
+      await tester.pump();
+      expect(find.byKey(const Key('mine-site-screen')), findsOneWidget);
+      final deckAfterEnter = await deckRepository.load(nowUtc: _start);
+
+      expect(deckAfterSurvey.state, mapAfterSurvey.state);
+      expect(deckAfterBuild.state, mapAfterBuild.state);
+      expect(deckAfterEnter.state, mapAfterEnter.state);
     });
 
     testWidgets('the compact sheet pill keeps a 44dp target', (tester) async {
@@ -13817,10 +13869,79 @@ void main() {
 
       final panel = find.byKey(const Key('mining-result-panel'));
       expect(panel, findsOneWidget);
-      final message = tester.getSize(
-        find.descendant(of: panel, matching: find.byType(Text)),
+      final text = find.descendant(of: panel, matching: find.byType(Text));
+      final paragraph = tester.renderObject<RenderParagraph>(text.first);
+      expect(
+        paragraph.didExceedMaxLines,
+        isFalse,
+        reason: 'the whole sale line must paint at 360x640 text 1.3',
       );
-      expect(message.height, greaterThanOrEqualTo(15));
+      // One scaled line's height, measured with the panel's own metrics:
+      // the rendered text must be at least that tall to show a full line.
+      final lineHeight = MiningShell.measureMessageHeight(
+        'S',
+        panelWidth: tester.getSize(panel).width,
+        textScaler: const TextScaler.linear(1.3),
+      );
+      expect(
+        tester.getSize(text.first).height,
+        greaterThanOrEqualTo(lineHeight - .5),
+        reason: 'a complete scaled line must be visible',
+      );
+
+      // Unmount and drain this shell before re-seeding: its dispose
+      // checkpoint writes the post-sale save on the way out.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // The longest authored message at a scale that cannot fit the
+      // slot-free band forces the portrait fallback: the panel extends
+      // toward the navigation instead of ellipsizing away.
+      SharedPreferences.setMockInitialValues({
+        MiningSaveRepository.saveKey: '{ malformed mining json',
+      });
+      await pumpShell(
+        tester,
+        repository: CountingMiningSaveRepository(),
+        homeView: MiningHomeView.map,
+        useViewSafeArea: true,
+        viewport: const Size(360, 640),
+        textScale: 2.0,
+        pumpCycles: 12,
+        shellKey: const ValueKey('map-msg-large-text'),
+      );
+
+      final recovery = find.text(
+        'Mining progress could not be loaded, so a fresh mining save was '
+        'started.',
+      );
+      expect(recovery, findsOneWidget);
+      final fallbackPanel = tester.getRect(
+        find.byKey(const Key('mining-result-panel')),
+      );
+      final canvasBottom = tester
+          .getRect(find.byKey(const Key('world-map-canvas')))
+          .bottom;
+      expect(
+        fallbackPanel.bottom,
+        greaterThan(canvasBottom),
+        reason: 'the panel must use the run below the slot-free band',
+      );
+      final navTop = tester
+          .getRect(find.byKey(const Key('mining-bottom-navigation')))
+          .top;
+      expect(
+        fallbackPanel.bottom,
+        lessThanOrEqualTo(navTop + .5),
+        reason: 'the panel must stay clear of the navigation',
+      );
+      expect(
+        tester.renderObject<RenderParagraph>(recovery).didExceedMaxLines,
+        isFalse,
+        reason: 'every scaled line of the recovery notice must paint',
+      );
     });
   });
 }

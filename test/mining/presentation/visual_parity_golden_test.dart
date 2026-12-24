@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -18,6 +19,7 @@ import 'package:horologium/mining/presentation/site_deck_screen.dart';
 import 'package:horologium/mining/presentation/star_map_screen.dart';
 import 'package:horologium/mining/presentation/world_map_screen.dart';
 import 'package:horologium/mining/site_deck_view.dart';
+import 'package:horologium/mining/world_map_view.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/mining_grid_fixtures.dart';
@@ -234,7 +236,10 @@ MiningSave _starMapState() {
 
 /// Homeworld active with Landing Basin commissioned but unstaffed — its pin
 /// carries the IDLE tag — beside a prospect and a site locked behind it:
-/// the reviewed world-map golden state.
+/// the reviewed world-map golden state. Commissioning is only legal once
+/// the Motherlode band is open, so the fixture carries the minimum
+/// exhaustion history; with no rigs there is no cargo capacity, so no
+/// cargo is stored.
 MiningSave _worldMapState() {
   final initial = MiningSave.initial(nowUtc: _now);
   return initial.copyWith(
@@ -242,7 +247,7 @@ MiningSave _worldMapState() {
     sites: {
       ...initial.sites,
       MiningSiteId.landingBasin: initial.sites[MiningSiteId.landingBasin]!
-          .copyWith(commissioned: true, storedAmount: 640),
+          .copyWith(commissioned: true, mines: openMotherlodeHistory(_landing)),
     },
   );
 }
@@ -943,4 +948,26 @@ void main() {
           !Platform.version.contains('linux_x64'),
     );
   }
+
+  // The golden fixture must be a save the strict decoder accepts as-is —
+  // not a state the repository would reject or normalize away — and the
+  // pin it paints must carry the IDLE tag the frame was reviewed for.
+  test('world map fixture round-trips the strict save decoder', () {
+    final state = _worldMapState();
+    final decoded = MiningSaveRepository(
+      content: _content,
+    ).decodeForTesting(jsonEncode(state.toJson()));
+    expect(decoded, state);
+
+    final deck = SiteDeckView.from(
+      state: decoded,
+      content: _content,
+      isBusy: false,
+    );
+    final pin = WorldMapView.from(
+      deck,
+    ).pins.firstWhere((pin) => pin.id == MiningSiteId.landingBasin);
+    expect(pin.state, WorldMapPinState.commissioned);
+    expect(pin.alert, WorldMapPinAlert.idle);
+  });
 }
