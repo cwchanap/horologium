@@ -13937,10 +13937,28 @@ void main() {
         lessThanOrEqualTo(navTop + .5),
         reason: 'the panel must stay clear of the navigation',
       );
+      final recoveryParagraph = tester.renderObject<RenderParagraph>(recovery);
       expect(
-        tester.renderObject<RenderParagraph>(recovery).didExceedMaxLines,
+        recoveryParagraph.didExceedMaxLines,
         isFalse,
         reason: 'every scaled line of the recovery notice must paint',
+      );
+      // didExceedMaxLines cannot see vertical clipping, so prove the first
+      // scaled line's whole box sits inside the panel's visible interior:
+      // the text's measured top inset (border + padding) sets the inner
+      // bottom edge, and the line height comes from the panel's own message
+      // metrics at the same scale — not an arbitrary constant.
+      final textRect = tester.getRect(recovery);
+      final textInset = textRect.top - fallbackPanel.top;
+      final firstLineHeight = MiningShell.measureMessageHeight(
+        'S',
+        panelWidth: fallbackPanel.width,
+        textScaler: const TextScaler.linear(2.0),
+      );
+      expect(
+        textRect.top + firstLineHeight,
+        lessThanOrEqualTo(fallbackPanel.bottom - textInset + .5),
+        reason: 'the first scaled line must fit inside the panel',
       );
     });
   });
