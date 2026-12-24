@@ -1463,6 +1463,93 @@ void main() {
       }
     }
 
+    testWidgets('compact portrait scrolling keeps visible bodies clear of the '
+        'title chrome', (tester) async {
+      await _pumpMap(
+        tester,
+        view: StarMapView.from(
+          state: _allMastered(relaunchCount: 1),
+          content: _content,
+        ),
+        viewport: const Size(320, 568),
+        padding: const EdgeInsets.only(top: 20),
+        textScale: 1.5,
+        productionWrapper: true,
+      );
+      expect(tester.takeException(), isNull);
+      final scrollFinder = find.byKey(const Key('star-map-scroll'));
+      final scroll = tester.getRect(scrollFinder);
+      final fixedChrome = <String, Rect>{
+        'sheet': _rect(tester, 'star-map-sheet'),
+        'cash': _rect(tester, 'mining-cash-chip'),
+        'nav': _rect(tester, 'mining-bottom-navigation'),
+      };
+      final headerChrome = <String, Finder>{
+        'relaunch': find.byKey(const Key('star-map-relaunch')),
+        'title': find.byKey(const Key('star-map-title')),
+      };
+      final bodyFinders = <String, Finder>{};
+      for (final id in MiningPlanetId.values) {
+        for (final key in [_nodeKey(id), _nameKey(id), _pipsKey(id)]) {
+          bodyFinders[key] = find.byKey(Key(key));
+        }
+      }
+      bodyFinders['star-map-pin-ioFrontier'] = find.byKey(
+        const Key('star-map-pin-ioFrontier'),
+      );
+      final checked = <String>{};
+
+      void expectVisibleBodiesClear() {
+        for (final entry in bodyFinders.entries) {
+          final visibleBody = tester.getRect(entry.value).intersect(scroll);
+          if (visibleBody.width <= 0 || visibleBody.height <= 0) continue;
+          checked.add(entry.key);
+          for (final chromeEntry in fixedChrome.entries) {
+            _expectNoOverlap(
+              visibleBody,
+              chromeEntry.value,
+              '${entry.key} visible vs ${chromeEntry.key}',
+            );
+          }
+          for (final chromeEntry in headerChrome.entries) {
+            final visibleChrome = tester
+                .getRect(chromeEntry.value)
+                .intersect(scroll);
+            if (visibleChrome.width <= 0 || visibleChrome.height <= 0) {
+              continue;
+            }
+            _expectNoOverlap(
+              visibleBody,
+              visibleChrome,
+              '${entry.key} visible vs ${chromeEntry.key}',
+            );
+          }
+        }
+      }
+
+      expectVisibleBodiesClear();
+      final position = tester
+          .state<ScrollableState>(
+            find.descendant(
+              of: scrollFinder,
+              matching: find.byType(Scrollable),
+            ),
+          )
+          .position;
+      expect(position.maxScrollExtent, greaterThan(0));
+      position.jumpTo(position.maxScrollExtent);
+      await tester.pump();
+      expectVisibleBodiesClear();
+      position.jumpTo(0);
+      await tester.pump();
+      expect(
+        checked,
+        containsAll(bodyFinders.keys),
+        reason:
+            'every body node, name, pips and pin must be checked when visible',
+      );
+    });
+
     testWidgets('compact portrait pins clear every body name and pips', (
       tester,
     ) async {

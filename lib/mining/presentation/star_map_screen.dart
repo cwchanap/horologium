@@ -18,7 +18,6 @@ const double _sheetBaseHeight = 124;
 const double _sheetNarrowLandscapeBaseHeight = 162;
 const double _sheetPortraitMargin = 10;
 const double _sheetPortraitBottomGap = 8;
-const double _portraitHeaderTop = 112;
 const double _portraitHeaderFloor = 186;
 const double _sheetLandscapeRightMargin = 12;
 const double _sheetLandscapeGap = 6;
@@ -278,15 +277,30 @@ class _StarMapScreenState extends State<StarMapScreen> {
               height: math.max(0, canvasRect.height),
               child: SingleChildScrollView(
                 key: const Key('star-map-scroll'),
-                child: _StarMapCanvas(
-                  view: view,
-                  content: widget.content,
-                  selectedBodyId: effectiveSelectedId,
-                  landscape: landscape,
-                  textScaler: textScaler,
-                  width: math.max(0, canvasRect.width),
-                  availableHeight: math.max(0, canvasRect.height),
-                  onSelect: (id) => setState(() => _selectedBodyId = id),
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    _StarMapCanvas(
+                      view: view,
+                      content: widget.content,
+                      selectedBodyId: effectiveSelectedId,
+                      landscape: landscape,
+                      textScaler: textScaler,
+                      width: math.max(0, canvasRect.width),
+                      availableHeight: math.max(0, canvasRect.height),
+                      onSelect: (id) => setState(() => _selectedBodyId = id),
+                    ),
+                    Positioned(left: 16, top: 0, child: _MapTitle(view: view)),
+                    if (view.isRelaunchUnlocked)
+                      Positioned(
+                        left: 14,
+                        top: 26,
+                        child: _RelaunchPill(
+                          view: view,
+                          onRelaunch: widget.onRelaunch,
+                        ),
+                      ),
+                  ],
                 ),
               ),
             ),
@@ -305,17 +319,6 @@ class _StarMapScreenState extends State<StarMapScreen> {
                 size: 80,
               ),
             ),
-            Positioned(
-              left: padding.left + 16,
-              top: padding.top + _portraitHeaderTop,
-              child: _MapTitle(view: view),
-            ),
-            if (view.isRelaunchUnlocked)
-              Positioned(
-                left: padding.left + 14,
-                top: padding.top + 138,
-                child: _RelaunchPill(view: view, onRelaunch: widget.onRelaunch),
-              ),
           ],
           Positioned(
             left: sheetRect.left,
