@@ -14,10 +14,12 @@ enum MiningGoalKind {
   relaunch,
 }
 
-enum MiningGoalTargetKind { mineSite, technology, starMap, none }
+enum MiningGoalTargetKind { mineSite, technology, starMap, siteStep }
 
 /// Where tapping the next-goal strip navigates. Navigation only: a target
-/// never names a mutation.
+/// never names a mutation. A `siteStep` target names the site whose survey
+/// or build step the goal asks for; the world map consumes it to select the
+/// pin, while the Site Deck and shell treat it as informational.
 class MiningGoalTarget {
   const MiningGoalTarget.mineSite(MiningSiteId this.siteId)
     : kind = MiningGoalTargetKind.mineSite,
@@ -29,16 +31,13 @@ class MiningGoalTarget {
     : kind = MiningGoalTargetKind.starMap,
       siteId = null,
       track = null;
-  const MiningGoalTarget.none()
-    : kind = MiningGoalTargetKind.none,
-      siteId = null,
+  const MiningGoalTarget.siteStep(MiningSiteId this.siteId)
+    : kind = MiningGoalTargetKind.siteStep,
       track = null;
 
   final MiningGoalTargetKind kind;
   final MiningSiteId? siteId;
   final TechnologyTrack? track;
-
-  bool get isNavigable => kind != MiningGoalTargetKind.none;
 
   @override
   bool operator ==(Object other) =>
@@ -248,18 +247,18 @@ class _GoalLadder {
         kind: MiningGoalKind.buildSite,
         title: 'Build ${site.name}',
         cost: site.buildCost,
-        defaultDetail: 'Build it on its site card.',
-        readyDetail: 'Ready: build it on its site card.',
-        target: const MiningGoalTarget.none(),
+        defaultDetail: 'Build it next.',
+        readyDetail: 'Ready to build.',
+        target: MiningGoalTarget.siteStep(site.id),
       );
     }
     return _cashGoal(
       kind: MiningGoalKind.surveySite,
       title: 'Survey ${site.name}',
       cost: site.surveyCost,
-      defaultDetail: 'Survey it on its site card.',
-      readyDetail: 'Ready: survey it on its site card.',
-      target: const MiningGoalTarget.none(),
+      defaultDetail: 'Survey it next.',
+      readyDetail: 'Ready to survey.',
+      target: MiningGoalTarget.siteStep(site.id),
     );
   }
 

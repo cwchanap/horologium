@@ -471,20 +471,87 @@ class _MiningSiteStepRowState extends State<MiningSiteStepRow> {
   }
 }
 
+/// The Map/Sites view switch shared by both home headers. It names the view
+/// it switches to; [buttonKey] lets each surface key its own instance.
+class MiningViewToggle extends StatelessWidget {
+  const MiningViewToggle({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.buttonKey,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final Key? buttonKey;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    container: true,
+    excludeSemantics: true,
+    button: true,
+    label: label,
+    onTap: onTap,
+    child: Material(
+      color: Colors.transparent,
+      child: InkWell(
+        key: buttonKey,
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          height: 44,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(
+            color: const Color(0xB8060A10),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: MiningTheme.accent.withAlpha(140)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 16, color: MiningTheme.accent),
+              const SizedBox(width: 5),
+              Text(
+                label.toUpperCase(),
+                maxLines: 1,
+                style: const TextStyle(
+                  color: MiningTheme.accent,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: .6,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 /// The portrait Site Deck header chrome — hero art, cash chip, cargo gauge,
 /// planet progress and Sell — shared with the world map screen so switching
 /// views never moves it. Place it with `Positioned.fill` inside a [Stack].
+/// [mapToggle] is the optional Map/Sites switch: it sits left of Sell, the
+/// gauge shrinks to 58dp and the progress row widens to make room.
 class SiteDeckPortraitHeader extends StatelessWidget {
   const SiteDeckPortraitHeader({
     super.key,
     required this.view,
     required this.cash,
     required this.onSellCargo,
+    this.mapToggle,
   });
 
   final SiteDeckView view;
   final int cash;
   final VoidCallback onSellCargo;
+
+  /// The Map/Sites switch shown left of Sell; null keeps the Site Deck's
+  /// authored geometry on bodies without a map.
+  final Widget? mapToggle;
 
   @override
   Widget build(BuildContext context) {
@@ -533,12 +600,12 @@ class SiteDeckPortraitHeader extends StatelessWidget {
             cargo: view.totalCargo,
             capacity: view.totalCapacity,
             projectedValue: view.projectedValue,
-            size: 80,
+            size: mapToggle == null ? 80 : 58,
           ),
         ),
         Positioned(
           left: 16,
-          right: 104,
+          right: mapToggle == null ? 104 : 16,
           top: 108 + pad.top,
           height: 48,
           child: Row(
@@ -549,7 +616,11 @@ class SiteDeckPortraitHeader extends StatelessWidget {
                   view: view,
                 ),
               ),
-              const SizedBox(width: 8),
+              if (mapToggle case final toggle?) ...[
+                const SizedBox(width: 8),
+                toggle,
+                const SizedBox(width: 6),
+              ],
               SizedBox(
                 width: 80,
                 height: 48,
@@ -568,17 +639,22 @@ class SiteDeckPortraitHeader extends StatelessWidget {
 
 /// The landscape Site Deck header row — [MiningHud] with Sell beside it —
 /// shared with the world map screen so switching views never moves it.
+/// [mapToggle] slots between the planet text and the gauge and shrinks it.
 class SiteDeckLandscapeHeader extends StatelessWidget {
   const SiteDeckLandscapeHeader({
     super.key,
     required this.view,
     required this.cash,
     required this.onSellCargo,
+    this.mapToggle,
   });
 
   final SiteDeckView view;
   final int cash;
   final VoidCallback onSellCargo;
+
+  /// The Map/Sites switch inside the HUD; null keeps today's geometry.
+  final Widget? mapToggle;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -597,6 +673,7 @@ class SiteDeckLandscapeHeader extends StatelessWidget {
             capacity: view.totalCapacity,
             cargoValue: view.projectedValue,
             rate: view.totalRate,
+            mapToggle: mapToggle,
           ),
         ),
         const SizedBox(width: 8),

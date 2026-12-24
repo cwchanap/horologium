@@ -20,8 +20,8 @@ const _commissionGoal = MiningNextGoalView(
 const _unlockGoal = MiningNextGoalView(
   kind: MiningGoalKind.surveySite,
   title: 'Survey Carbon Ridge',
-  detail: 'Survey it on its site card.',
-  target: MiningGoalTarget.none(),
+  detail: 'Survey it next.',
+  target: MiningGoalTarget.siteStep(MiningSiteId.carbonRidge),
   cash: 100,
   cashCost: 250,
 );
@@ -30,8 +30,9 @@ Future<void> _pumpStrip(
   WidgetTester tester,
   MiningNextGoalView goal, {
   ValueChanged<MiningGoalTarget>? onSelected,
-  bool compact = false,
+  MiningNextGoalStripLayout layout = MiningNextGoalStripLayout.standard,
   double width = 332,
+  double? height,
   double textScale = 1,
 }) async {
   await tester.pumpWidget(
@@ -43,9 +44,10 @@ Future<void> _pumpStrip(
           body: Center(
             child: SizedBox(
               width: width,
+              height: height,
               child: MiningNextGoalStrip(
                 goal: goal,
-                compact: compact,
+                layout: layout,
                 onSelected: onSelected ?? (_) {},
               ),
             ),
@@ -142,36 +144,41 @@ void main() {
     semantics.dispose();
   });
 
-  testWidgets('untargeted goal has no chevron, button flag, or tap', (
-    tester,
-  ) async {
+  testWidgets('a site-step goal reports its site target', (tester) async {
     final selected = <MiningGoalTarget>[];
     await _pumpStrip(tester, _unlockGoal, onSelected: selected.add);
     final semantics = tester.ensureSemantics();
 
-    expect(find.byKey(const Key('next-goal-chevron')), findsNothing);
+    expect(find.byKey(const Key('next-goal-chevron')), findsOneWidget);
     final node = tester
         .getSemantics(find.byType(MiningNextGoalStrip))
         .getSemanticsData();
     expect(
       node.label,
-      'Next goal: Survey Carbon Ridge. Survey it on its site card. '
+      'Next goal: Survey Carbon Ridge. Survey it next. '
       '100 of 250 cash.',
     );
-    expect(node.flagsCollection.isButton, isFalse);
-    expect(node.hasAction(SemanticsAction.tap), isFalse);
+    expect(node.flagsCollection.isButton, isTrue);
+    expect(node.hasAction(SemanticsAction.tap), isTrue);
 
     await tester.tap(find.byType(MiningNextGoalStrip));
     await tester.pump();
-    expect(selected, isEmpty);
+    expect(selected, [
+      const MiningGoalTarget.siteStep(MiningSiteId.carbonRidge),
+    ]);
     semantics.dispose();
   });
 
   testWidgets('compact variant is a 48 px summary', (tester) async {
-    await _pumpStrip(tester, _unlockGoal, compact: true, width: 760);
+    await _pumpStrip(
+      tester,
+      _unlockGoal,
+      layout: MiningNextGoalStripLayout.compact,
+      width: 760,
+    );
 
     expect(tester.getSize(find.byType(MiningNextGoalStrip)).height, 48);
-    expect(find.textContaining('Survey it on its site card.'), findsOneWidget);
+    expect(find.textContaining('Survey it next.'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -186,7 +193,13 @@ void main() {
       cash: 0,
       rewardCash: 90_000_000,
     );
-    await _pumpStrip(tester, goal, compact: true, width: 350, textScale: 1.3);
+    await _pumpStrip(
+      tester,
+      goal,
+      layout: MiningNextGoalStripLayout.compact,
+      width: 350,
+      textScale: 1.3,
+    );
 
     final reward = find.byKey(const Key('next-goal-reward'));
     expect(reward, findsOneWidget);
@@ -229,12 +242,16 @@ void main() {
   ) async {
     for (final textScale in [1.5, 2.0, 3.0]) {
       for (final goal in [_commissionGoal, _unlockGoal]) {
-        for (final compact in [false, true]) {
-          final reason = '$textScale ${goal.title} compact=$compact';
+        for (final layout in [
+          MiningNextGoalStripLayout.standard,
+          MiningNextGoalStripLayout.compact,
+        ]) {
+          final compact = layout == MiningNextGoalStripLayout.compact;
+          final reason = '$textScale ${goal.title} layout=$layout';
           await _pumpStrip(
             tester,
             goal,
-            compact: compact,
+            layout: layout,
             width: compact ? 850 : 332,
             textScale: textScale,
           );
@@ -272,8 +289,8 @@ void main() {
     const goal = MiningNextGoalView(
       kind: MiningGoalKind.surveySite,
       title: 'Survey Cobalt Chasm',
-      detail: 'Survey it on its site card.',
-      target: MiningGoalTarget.none(),
+      detail: 'Survey it next.',
+      target: MiningGoalTarget.siteStep(MiningSiteId.cobaltChasm),
       cash: 25_000,
       cashCost: 30_000,
     );
@@ -310,15 +327,18 @@ void main() {
       cashCost: 25_000,
       rewardCash: 90_000_000,
     );
-    for (final compact in [false, true]) {
+    for (final layout in [
+      MiningNextGoalStripLayout.standard,
+      MiningNextGoalStripLayout.compact,
+    ]) {
       await _pumpStrip(
         tester,
         longGoal,
-        compact: compact,
-        width: compact ? 850 : 332,
+        layout: layout,
+        width: layout == MiningNextGoalStripLayout.compact ? 850 : 332,
         textScale: 1.3,
       );
-      expect(tester.takeException(), isNull, reason: 'compact=$compact');
+      expect(tester.takeException(), isNull, reason: 'layout=$layout');
     }
   });
 
@@ -372,7 +392,13 @@ void main() {
       );
     }
 
-    await _pumpStrip(tester, goal, compact: true, width: 850, textScale: 1.3);
+    await _pumpStrip(
+      tester,
+      goal,
+      layout: MiningNextGoalStripLayout.compact,
+      width: 850,
+      textScale: 1.3,
+    );
     expect(tester.takeException(), isNull);
     expect(tester.getSize(find.byType(MiningNextGoalStrip)).height, 48);
     expect(
@@ -385,4 +411,73 @@ void main() {
       reason: 'the compact landscape strip stays a single line',
     );
   }, skip: kIsWeb);
+
+  group('slot layout', () {
+    testWidgets('fills the slot with title and detail on own lines', (
+      tester,
+    ) async {
+      await _pumpStrip(
+        tester,
+        _unlockGoal,
+        layout: MiningNextGoalStripLayout.slot,
+        width: 332,
+        height: 104,
+      );
+
+      expect(tester.takeException(), isNull);
+      expect(
+        tester.getSize(find.byType(MiningNextGoalStrip)),
+        const Size(332, 104),
+      );
+      final title = tester.getRect(find.textContaining('Survey Carbon Ridge'));
+      final detail = tester.getRect(find.text('Survey it next.'));
+      final strip = tester.getRect(find.byType(MiningNextGoalStrip));
+      expect(detail.top, greaterThan(title.bottom - 1));
+      expect(detail.bottom, lessThanOrEqualTo(strip.bottom));
+      expect(
+        tester.getCenter(find.byKey(const Key('next-goal-cash'))).dy,
+        lessThan(detail.top),
+        reason: 'the cash suffix rides the title row, not the detail line',
+      );
+    });
+
+    testWidgets('scales down only when the copy cannot fit', (tester) async {
+      const longGoal = MiningNextGoalView(
+        kind: MiningGoalKind.commissionSite,
+        title: 'Reach the Osmium Caldera Motherlode',
+        detail:
+            'Exhaust 2 more lodes: recall a rig and deploy it on an '
+            'unexhausted lode.',
+        target: MiningGoalTarget.mineSite(MiningSiteId.osmiumCaldera),
+        cash: 12_000,
+        cashCost: 25_000,
+        rewardCash: 90_000_000,
+      );
+      for (final (width, textScale) in [(332.0, 1.0), (220.0, 1.3)]) {
+        final reason = '$width at $textScale';
+        await _pumpStrip(
+          tester,
+          longGoal,
+          layout: MiningNextGoalStripLayout.slot,
+          width: width,
+          height: 104,
+          textScale: textScale,
+        );
+
+        expect(tester.takeException(), isNull, reason: reason);
+        final strip = tester.getRect(find.byType(MiningNextGoalStrip));
+        expect(strip.size, Size(width, 104), reason: reason);
+        expect(
+          find.byKey(const Key('next-goal-reward')),
+          findsOneWidget,
+          reason: reason,
+        );
+        expect(
+          find.byKey(const Key('next-goal-cash')),
+          findsOneWidget,
+          reason: reason,
+        );
+      }
+    });
+  });
 }

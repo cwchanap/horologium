@@ -7126,10 +7126,7 @@ void main() {
       final clock = TestClock(_start);
       await pumpShell(tester, repository: repository, clock: clock);
 
-      expect(
-        _inGoalStrip(find.text('Survey it on its site card.')),
-        findsOneWidget,
-      );
+      expect(_inGoalStrip(find.text('Survey it next.')), findsOneWidget);
 
       // The pocket produces 0.125/s and dries at 60 s (600 HP at 10 per
       // second): 7.5 gold is worth 30 cash, and 20 + 30 covers the 40
@@ -7142,10 +7139,7 @@ void main() {
 
       await tester.tap(find.byKey(const Key('site-deck-sell')));
       await tester.pump(const Duration(milliseconds: 300));
-      expect(
-        _inGoalStrip(find.text('Ready: survey it on its site card.')),
-        findsOneWidget,
-      );
+      expect(_inGoalStrip(find.text('Ready to survey.')), findsOneWidget);
       expect(shellHandles(tester).controller.state.cash, 50);
     });
 
@@ -7165,10 +7159,7 @@ void main() {
       // so the kept-adjusted sale value cannot afford it.
       await pumpMiningTick(tester, clock, elapsed: const Duration(seconds: 60));
       expect(_inGoalStrip(find.text('Sell cargo to afford it.')), findsNothing);
-      expect(
-        _inGoalStrip(find.text('Survey it on its site card.')),
-        findsOneWidget,
-      );
+      expect(_inGoalStrip(find.text('Survey it next.')), findsOneWidget);
     });
   });
 

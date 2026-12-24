@@ -1159,7 +1159,9 @@ class _MiningShellState extends State<MiningShell>
         openTechnology(initialTrack: target.track);
       case MiningGoalTargetKind.starMap:
         _handleNavigation(MiningNavigationDestination.starMap);
-      case MiningGoalTargetKind.none:
+      // A site step belongs to the world map's pin; the Site Deck never
+      // reports one, so reaching it here is a no-op.
+      case MiningGoalTargetKind.siteStep:
         return;
     }
   }

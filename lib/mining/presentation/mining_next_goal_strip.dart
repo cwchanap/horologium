@@ -2,6 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:horologium/mining/next_goal_view.dart';
 import 'package:horologium/mining/presentation/mining_theme.dart';
 
+/// The strip's three chrome forms: the Site Deck's 76px portrait row, its
+/// 48px landscape summary, and the world map's slot, which fills the shared
+/// goal/site-sheet rectangle and scales its copy down only when it cannot
+/// fit.
+enum MiningNextGoalStripLayout { standard, compact, slot }
+
 /// Site Deck strip naming the one next progression goal. It only reports the
 /// goal's target through [onSelected]; it never derives goal legality.
 class MiningNextGoalStrip extends StatelessWidget {
@@ -9,7 +15,7 @@ class MiningNextGoalStrip extends StatelessWidget {
     super.key,
     required this.goal,
     required this.onSelected,
-    this.compact = false,
+    this.layout = MiningNextGoalStripLayout.standard,
   });
 
   final MiningNextGoalView goal;
@@ -17,9 +23,9 @@ class MiningNextGoalStrip extends StatelessWidget {
   /// Null leaves the strip informational: no chevron, button role, or tap.
   final ValueChanged<MiningGoalTarget>? onSelected;
 
-  /// Compact 48 px variant for the landscape Site Deck: title row and one
-  /// guidance line, scaled down only when both cannot fit at the text cap.
-  final bool compact;
+  /// Which chrome form to render; [MiningNextGoalStripLayout.slot] expects a
+  /// bounded height — the world map's shared slot supplies it.
+  final MiningNextGoalStripLayout layout;
 
   /// The strip is fixed-height chrome: its text grows up to the largest scale
   /// at which the title and detail lines both fit the 76 px portrait slot.
@@ -46,9 +52,7 @@ class MiningNextGoalStrip extends StatelessWidget {
 
   Widget _buildStrip(BuildContext context) {
     final select = onSelected;
-    final onTap = goal.target.isNavigable && select != null
-        ? () => select(goal.target)
-        : null;
+    final onTap = select != null ? () => select(goal.target) : null;
     final navigable = onTap != null;
     final detailStyle = TextStyle(
       color: goal.sellWouldAfford
@@ -90,104 +94,140 @@ class MiningNextGoalStrip extends StatelessWidget {
     // Landscape keeps the title on its own line and gives the guidance the
     // full width below it; one shared line always elided the instruction.
     // The scale-down keeps both lines inside the fixed 48 px slot at 1.3x.
-    final body = compact
-        ? LayoutBuilder(
-            builder: (context, constraints) => FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
-              child: SizedBox(
-                width: constraints.maxWidth,
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
+    final compact = layout == MiningNextGoalStripLayout.compact;
+    final body = switch (layout) {
+      MiningNextGoalStripLayout.compact => LayoutBuilder(
+        builder: (context, constraints) => FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: SizedBox(
+            width: constraints.maxWidth,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
                   children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text.rich(
-                            TextSpan(
-                              children: [
-                                const TextSpan(
-                                  text: 'NEXT GOAL  ',
-                                  style: _labelStyle,
-                                ),
-                                TextSpan(text: goal.title, style: _titleStyle),
-                              ],
+                    Expanded(
+                      child: Text.rich(
+                        TextSpan(
+                          children: [
+                            const TextSpan(
+                              text: 'NEXT GOAL  ',
+                              style: _labelStyle,
                             ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
+                            TextSpan(text: goal.title, style: _titleStyle),
+                          ],
                         ),
-                        if (reward != null) ...[
-                          const SizedBox(width: 6),
-                          reward,
-                        ],
-                        if (cash != null) ...[const SizedBox(width: 6), cash],
-                      ],
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
-                    Text(
-                      goal.detail,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: detailStyle,
-                    ),
+                    if (reward != null) ...[const SizedBox(width: 6), reward],
+                    if (cash != null) ...[const SizedBox(width: 6), cash],
                   ],
                 ),
-              ),
+                Text(
+                  goal.detail,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: detailStyle,
+                ),
+              ],
             ),
-          )
-        : Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.start,
+          ),
+        ),
+      ),
+      MiningNextGoalStripLayout.slot => FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerLeft,
+        // FittedBox lays its child out unbounded, so the copy keeps its
+        // natural size and the scale-down engages exactly when it cannot
+        // fit the slot — a fixed width would overflow the Row instead.
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text.rich(
+                  TextSpan(
+                    children: [
+                      const TextSpan(text: 'NEXT GOAL  ', style: _labelStyle),
+                      TextSpan(text: goal.title, style: _titleStyle),
+                    ],
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                if (reward != null) ...[const SizedBox(width: 6), reward],
+                if (cash != null) ...[const SizedBox(width: 6), cash],
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              goal.detail,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: detailStyle,
+            ),
+          ],
+        ),
+      ),
+      MiningNextGoalStripLayout.standard => Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text.rich(
+            TextSpan(
+              children: [
+                const TextSpan(text: 'NEXT GOAL  ', style: _labelStyle),
+                TextSpan(text: goal.title, style: _titleStyle),
+              ],
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          Row(
             children: [
-              Text.rich(
-                TextSpan(
+              Expanded(
+                child: Text(
+                  goal.detail,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: detailStyle,
+                ),
+              ),
+              if (reward != null && cash != null) ...[
+                const SizedBox(width: 6),
+                // At narrow widths two independent 150px caps can consume
+                // the whole detail row. Stacking them costs no extra row:
+                // the detail already reserves two lines, while their shared
+                // width is only the wider label.
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    const TextSpan(text: 'NEXT GOAL  ', style: _labelStyle),
-                    TextSpan(text: goal.title, style: _titleStyle),
+                    _SuffixCap(child: reward),
+                    _SuffixCap(child: cash),
                   ],
                 ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      goal.detail,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: detailStyle,
-                    ),
-                  ),
-                  if (reward != null && cash != null) ...[
-                    const SizedBox(width: 6),
-                    // At narrow widths two independent 150px caps can consume
-                    // the whole detail row. Stacking them costs no extra row:
-                    // the detail already reserves two lines, while their shared
-                    // width is only the wider label.
-                    Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        _SuffixCap(child: reward),
-                        _SuffixCap(child: cash),
-                      ],
-                    ),
-                  ] else ...[
-                    if (reward != null) ...[
-                      const SizedBox(width: 6),
-                      _SuffixCap(child: reward),
-                    ],
-                    if (cash != null) ...[
-                      const SizedBox(width: 6),
-                      _SuffixCap(child: cash),
-                    ],
-                  ],
+              ] else ...[
+                if (reward != null) ...[
+                  const SizedBox(width: 6),
+                  _SuffixCap(child: reward),
                 ],
-              ),
+                if (cash != null) ...[
+                  const SizedBox(width: 6),
+                  _SuffixCap(child: cash),
+                ],
+              ],
             ],
-          );
+          ),
+        ],
+      ),
+    };
 
     return Semantics(
       container: true,
@@ -201,12 +241,20 @@ class MiningNextGoalStrip extends StatelessWidget {
           onTap: onTap,
           borderRadius: BorderRadius.circular(8),
           child: Container(
-            height: compact ? 48 : 76,
+            // The slot form fills the map's shared rectangle; the Site Deck
+            // forms keep their fixed heights.
+            height: switch (layout) {
+              MiningNextGoalStripLayout.compact => 48.0,
+              MiningNextGoalStripLayout.standard => 76.0,
+              MiningNextGoalStripLayout.slot => null,
+            },
             padding: EdgeInsets.fromLTRB(
-              10,
-              compact ? 2 : 4,
-              navigable ? 4 : 10,
-              compact ? 2 : 4,
+              layout == MiningNextGoalStripLayout.slot ? 12 : 10,
+              compact ? 2 : (layout == MiningNextGoalStripLayout.slot ? 8 : 4),
+              navigable
+                  ? (layout == MiningNextGoalStripLayout.slot ? 8 : 4)
+                  : (layout == MiningNextGoalStripLayout.slot ? 12 : 10),
+              compact ? 2 : (layout == MiningNextGoalStripLayout.slot ? 8 : 4),
             ),
             decoration: BoxDecoration(
               color: MiningTheme.panel,

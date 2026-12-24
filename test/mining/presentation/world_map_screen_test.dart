@@ -1,0 +1,877 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:horologium/mining/mining_content.dart';
+import 'package:horologium/mining/mining_state.dart';
+import 'package:horologium/mining/next_goal_view.dart';
+import 'package:horologium/mining/presentation/mining_navigation.dart';
+import 'package:horologium/mining/presentation/world_map_screen.dart';
+import 'package:horologium/mining/site_deck_view.dart';
+
+import '../../support/mining_grid_fixtures.dart';
+
+final _start = DateTime.utc(2026, 8, 26, 12);
+final _content = MiningContentRegistry.stellarMining();
+
+/// Landing Basin's authored Motherlode cell: one T1 rig there holds 3,600
+/// capacity, so storing 3,600 makes the pin cargo-full.
+final _motherlodeCell = () {
+  final site = _content.site(MiningSiteId.landingBasin);
+  return site.perimeterCellsByDeposit[site.deposits.last]!.first;
+}();
+
+SiteProgress _fullLandingBasin() => _progress(
+  stage: MiningSiteStage.built,
+  commissioned: true,
+  storedAmount: 3600,
+  mines: openMotherlodeHistory(_content.site(MiningSiteId.landingBasin)),
+  rigs: [MiningRigPlacement(tier: RigTier.t1, cell: _motherlodeCell)],
+);
+
+MiningSave _stateWith({
+  int? cash,
+  TechnologyLevels? technology,
+  Map<MiningSiteId, SiteProgress>? sites,
+  Set<MiningPlanetId>? unlockedPlanetIds,
+  MiningPlanetId? activePlanetId,
+}) {
+  final initial = MiningSave.initial(nowUtc: _start);
+  return initial.copyWith(
+    cash: cash,
+    technology: technology,
+    unlockedPlanetIds: unlockedPlanetIds,
+    activePlanetId: activePlanetId,
+    sites: sites == null ? null : {...initial.sites, ...sites},
+  );
+}
+
+SiteProgress _progress({
+  MiningSiteStage stage = MiningSiteStage.prospect,
+  bool commissioned = false,
+  double storedAmount = 0,
+  List<MiningRigPlacement> rigs = const [],
+  List<MineProgress>? mines,
+}) => SiteProgress(
+  stage: stage,
+  commissioned: commissioned,
+  storedAmount: storedAmount,
+  rigPlacements: rigs,
+  mines: mines,
+);
+
+SiteDeckView _deckView(MiningSave state, {bool isBusy = false}) =>
+    SiteDeckView.from(state: state, content: _content, isBusy: isBusy);
+
+MiningNextGoalView _goalFor(MiningSave state) => MiningNextGoalView.from(
+  state: state,
+  content: _content,
+  sellableValue: _deckView(state).sale.projectedValue,
+);
+
+const _surveyCarbonGoal = MiningNextGoalView(
+  kind: MiningGoalKind.surveySite,
+  title: 'Survey Carbon Ridge',
+  detail: 'Survey it next.',
+  target: MiningGoalTarget.siteStep(MiningSiteId.carbonRidge),
+  cash: 100,
+  cashCost: 40,
+);
+
+class _MissingMapBundle extends CachingAssetBundle {
+  @override
+  Future<ByteData> load(String key) {
+    if (key == 'assets/images/mining/maps/earth.png') {
+      return Future.error(FlutterError('Missing $key'));
+    }
+    return rootBundle.load(key);
+  }
+}
+
+Future<void> _pumpMap(
+  WidgetTester tester, {
+  required SiteDeckView view,
+  Size size = const Size(360, 640),
+  EdgeInsets padding = EdgeInsets.zero,
+  double textScale = 1,
+  AssetBundle? assetBundle,
+  List<MiningSiteId>? entered,
+  List<MiningSiteId>? surveyed,
+  List<MiningSiteId>? built,
+  List<Object?>? shownDeck,
+  List<MiningNavigationDestination>? destinations,
+  MiningNextGoalView? nextGoal,
+  List<MiningGoalTarget>? goals,
+  MiningSiteId? initialSiteId,
+  bool reducedMotion = false,
+}) async {
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = size;
+  tester.view.padding = FakeViewPadding(
+    left: padding.left,
+    top: padding.top,
+    right: padding.right,
+    bottom: padding.bottom,
+  );
+  addTearDown(() {
+    tester.view.resetPhysicalSize();
+    tester.view.resetDevicePixelRatio();
+    tester.view.resetPadding();
+  });
+  Widget home = WorldMapScreen(
+    view: view,
+    cash: 100,
+    onEnterSite: (id) => entered?.add(id),
+    onSurveySite: (id) => surveyed?.add(id),
+    onBuildSite: (id) => built?.add(id),
+    onSellCargo: () {},
+    onShowSiteDeck: () => shownDeck?.add(null),
+    onDestinationSelected: (d) => destinations?.add(d),
+    nextGoal: nextGoal,
+    onGoalSelected: goals?.add,
+    initialSiteId: initialSiteId,
+    reducedMotion: reducedMotion,
+  );
+  if (assetBundle != null) {
+    home = DefaultAssetBundle(bundle: assetBundle, child: home);
+  }
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: ThemeData(brightness: Brightness.dark, fontFamily: 'Orbitron'),
+      home: home,
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(
+          context,
+        ).copyWith(textScaler: TextScaler.linear(textScale)),
+        child: child!,
+      ),
+    ),
+  );
+  await tester.pump();
+}
+
+/// The fresh Homeworld save: Landing Basin built, Carbon Ridge prospect,
+/// Granite Crater locked behind it.
+SiteDeckView _freshDeck({int cash = 100, bool isBusy = false}) =>
+    _deckView(_stateWith(cash: cash), isBusy: isBusy);
+
+Rect _rect(WidgetTester tester, Key key) => tester.getRect(find.byKey(key));
+
+String _sheetName(WidgetTester tester) =>
+    tester.widget<Text>(find.byKey(const Key('world-map-sheet-name'))).data!;
+
+double _scrollOffset(WidgetTester tester) =>
+    tester.state<ScrollableState>(find.byType(Scrollable)).position.pixels;
+
+void main() {
+  // Real Orbitron metrics keep the chrome checks honest at 1.3 text scale.
+  setUpAll(() async {
+    if (kIsWeb) return;
+    final loader = FontLoader('Orbitron')
+      ..addFont(
+        File(
+          'assets/fonts/Orbitron-Variable.ttf',
+        ).readAsBytes().then(ByteData.sublistView),
+      );
+    await loader.load();
+  });
+
+  group('chrome geometry', () {
+    for (final (size, padding) in [
+      (const Size(360, 640), const EdgeInsets.only(top: 24)),
+      (const Size(390, 844), const EdgeInsets.only(top: 47, bottom: 34)),
+      (const Size(430, 932), const EdgeInsets.only(top: 59, bottom: 34)),
+      (
+        const Size(874, 402),
+        const EdgeInsets.only(left: 59, right: 59, bottom: 21),
+      ),
+    ]) {
+      for (final textScale in [1.0, 1.3]) {
+        testWidgets('header, map, slot and navigation never overlap at '
+            '${size.width}x${size.height} scale $textScale', (tester) async {
+          await _pumpMap(
+            tester,
+            view: _freshDeck(),
+            size: size,
+            padding: padding,
+            textScale: textScale,
+            nextGoal: _goalFor(_stateWith(cash: 100)),
+          );
+          expect(tester.takeException(), isNull);
+
+          final landscape = size.width > size.height;
+          final canvas = _rect(tester, const Key('world-map-canvas'));
+          final slot = _rect(tester, const Key('world-map-next-goal'));
+          final nav = _rect(tester, const Key('mining-bottom-navigation'));
+
+          expect(canvas.left, greaterThanOrEqualTo(padding.left - .01));
+          expect(
+            canvas.right,
+            lessThanOrEqualTo(size.width - padding.right + .01),
+          );
+          expect(canvas.top, greaterThanOrEqualTo(padding.top - .01));
+          expect(canvas.bottom, lessThanOrEqualTo(slot.top + .01));
+          expect(slot.bottom, lessThanOrEqualTo(nav.top + .01));
+          expect(
+            nav.bottom,
+            lessThanOrEqualTo(size.height - padding.bottom + .01),
+          );
+
+          if (landscape) {
+            final hud = _rect(tester, const Key('mining-hud'));
+            expect(hud.bottom, lessThanOrEqualTo(canvas.top + .01));
+            expect(slot.left, greaterThanOrEqualTo(padding.left - .01));
+            expect(slot.width, greaterThanOrEqualTo(220 - .01));
+            expect(slot.width, lessThanOrEqualTo(300 + .01));
+          } else {
+            // The gauge shrinks to 58 and Sell slides under it for the
+            // toggle; every header control still clears the map.
+            final gauge = _rect(tester, const Key('mining-cargo-gauge'));
+            final sell = _rect(tester, const Key('site-deck-sell'));
+            final cash = _rect(tester, const Key('mining-cash-chip'));
+            expect(gauge.size, const Size.square(58));
+            expect(gauge.bottom, lessThanOrEqualTo(canvas.top + .01));
+            expect(sell.bottom, lessThanOrEqualTo(canvas.top + .01));
+            expect(cash.bottom, lessThanOrEqualTo(canvas.top + .01));
+            expect(slot.left, greaterThanOrEqualTo(padding.left + 14 - .01));
+            expect(
+              slot.right,
+              lessThanOrEqualTo(size.width - padding.right - 14 + .01),
+            );
+          }
+        });
+      }
+    }
+  });
+
+  group('map image and pins', () {
+    for (final (size, padding) in [
+      (const Size(430, 932), const EdgeInsets.only(top: 59, bottom: 34)),
+      (
+        const Size(874, 402),
+        const EdgeInsets.only(left: 59, right: 59, bottom: 21),
+      ),
+    ]) {
+      testWidgets('the painted image puts Landing Basin at its pin centre at '
+          '${size.width}x${size.height}', (tester) async {
+        await _pumpMap(
+          tester,
+          view: _freshDeck(),
+          size: size,
+          padding: padding,
+          nextGoal: _goalFor(_stateWith(cash: 100)),
+        );
+        expect(tester.takeException(), isNull);
+
+        final image = _rect(tester, const Key('world-map-image'));
+        final canvas = _rect(tester, const Key('world-map-canvas'));
+        final pin = tester.getCenter(
+          find.byKey(const Key('world-map-pin-landingBasin')),
+        );
+
+        expect(
+          pin.dx,
+          closeTo(image.left + image.width * (64.6 + 180) / 360, 1.5),
+          reason: 'longitude 64.6 must land on the pin centre',
+        );
+        expect(
+          pin.dy,
+          closeTo(canvas.top + canvas.height * (78 - 41.5) / 136, 1.5),
+          reason: 'latitude 41.5 must land on the pin centre',
+        );
+      });
+    }
+
+    for (final size in [const Size(1024, 768), const Size(600, 500)]) {
+      for (final textScale in [1.0, 1.3]) {
+        testWidgets(
+          'landscape ${size.width}x${size.height} keeps both longitude edges '
+          'inside the safe width and pins clear of the slot at $textScale',
+          (tester) async {
+            await _pumpMap(
+              tester,
+              view: _freshDeck(),
+              size: size,
+              textScale: textScale,
+              nextGoal: _goalFor(_stateWith(cash: 100)),
+            );
+            expect(tester.takeException(), isNull);
+
+            final image = _rect(tester, const Key('world-map-image'));
+            expect(image.left, greaterThanOrEqualTo(-.01));
+            expect(image.right, lessThanOrEqualTo(size.width + .01));
+
+            final slot = _rect(tester, const Key('world-map-next-goal'));
+            for (final id in MiningSiteId.values.take(3)) {
+              final target = _rect(tester, Key('world-map-pin-${id.name}'));
+              expect(target.width, greaterThanOrEqualTo(44 - .01));
+              expect(target.height, greaterThanOrEqualTo(44 - .01));
+              expect(
+                target.overlaps(slot),
+                isFalse,
+                reason: '${id.name} target must clear the slot',
+              );
+            }
+          },
+        );
+      }
+    }
+
+    testWidgets('640x360 landscape overflows nothing and clears the slot', (
+      tester,
+    ) async {
+      await _pumpMap(
+        tester,
+        view: _freshDeck(),
+        size: const Size(640, 360),
+        nextGoal: _goalFor(_stateWith(cash: 100)),
+      );
+      expect(tester.takeException(), isNull);
+
+      final slot = _rect(tester, const Key('world-map-next-goal'));
+      for (final id in MiningSiteId.values.take(3)) {
+        final target = _rect(tester, Key('world-map-pin-${id.name}'));
+        expect(
+          target.overlaps(slot),
+          isFalse,
+          reason: '${id.name} target must clear the slot',
+        );
+      }
+    });
+
+    testWidgets('a failed map image leaves working pins', (tester) async {
+      final surveyed = <MiningSiteId>[];
+      await _pumpMap(
+        tester,
+        view: _freshDeck(),
+        assetBundle: _MissingMapBundle(),
+        surveyed: surveyed,
+        nextGoal: _goalFor(_stateWith(cash: 100)),
+      );
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.byKey(const Key('world-map-pin-carbonRidge')));
+      await tester.pump();
+
+      expect(find.byKey(const Key('world-map-sheet')), findsOneWidget);
+      expect(_sheetName(tester), 'Carbon Ridge');
+    });
+  });
+
+  group('pins', () {
+    testWidgets('every pin is a 44dp button with its state label', (
+      tester,
+    ) async {
+      final state = _stateWith(
+        cash: 100,
+        sites: {MiningSiteId.landingBasin: _fullLandingBasin()},
+      );
+      await _pumpMap(
+        tester,
+        view: _deckView(state),
+        size: const Size(430, 932),
+        padding: const EdgeInsets.only(top: 59, bottom: 34),
+        nextGoal: _goalFor(state),
+      );
+      final semantics = tester.ensureSemantics();
+
+      for (final (id, label) in [
+        (MiningSiteId.landingBasin, 'Landing Basin, commissioned, full'),
+        (MiningSiteId.carbonRidge, 'Carbon Ridge, prospect'),
+        (MiningSiteId.graniteCrater, 'Granite Crater, locked'),
+      ]) {
+        final target = _rect(tester, Key('world-map-pin-${id.name}'));
+        expect(target.width, greaterThanOrEqualTo(44 - .01), reason: id.name);
+        expect(target.height, greaterThanOrEqualTo(44 - .01), reason: id.name);
+        final node = tester
+            .getSemantics(find.byKey(Key('world-map-pin-${id.name}')))
+            .getSemanticsData();
+        expect(node.label, label, reason: id.name);
+        expect(node.flagsCollection.isButton, isTrue, reason: id.name);
+        expect(node.hasAction(SemanticsAction.tap), isTrue, reason: id.name);
+      }
+      semantics.dispose();
+    });
+
+    testWidgets('the alert tag rides above a full pin', (tester) async {
+      final state = _stateWith(
+        cash: 100,
+        sites: {MiningSiteId.landingBasin: _fullLandingBasin()},
+      );
+      await _pumpMap(
+        tester,
+        view: _deckView(state),
+        size: const Size(430, 932),
+        padding: const EdgeInsets.only(top: 59, bottom: 34),
+      );
+
+      expect(
+        find.byKey(const Key('world-map-pin-landingBasin-tag')),
+        findsOneWidget,
+      );
+      expect(find.text('FULL'), findsOneWidget);
+      expect(
+        find.byKey(const Key('world-map-pin-carbonRidge-tag')),
+        findsNothing,
+      );
+    });
+
+    testWidgets('scrolling a pin out and back works through scroll semantics', (
+      tester,
+    ) async {
+      final surveyed = <MiningSiteId>[];
+      final built = <MiningSiteId>[];
+      await _pumpMap(
+        tester,
+        view: _freshDeck(),
+        size: const Size(430, 932),
+        padding: const EdgeInsets.only(top: 59, bottom: 34),
+        surveyed: surveyed,
+        built: built,
+        nextGoal: _goalFor(_stateWith(cash: 100)),
+      );
+      final semantics = tester.ensureSemantics();
+
+      final scrollable = tester.state<ScrollableState>(find.byType(Scrollable));
+      scrollable.position.jumpTo(scrollable.position.maxScrollExtent);
+      await tester.pump();
+
+      // Carbon Ridge sits left of the scrolled window: its 44dp target is
+      // fully outside the canvas.
+      final canvas = _rect(tester, const Key('world-map-canvas'));
+      var carbon = _rect(tester, const Key('world-map-pin-carbonRidge'));
+      expect(carbon.right, lessThan(canvas.left));
+
+      // Scroll semantics walk the window back until the pin is inside.
+      for (var attempt = 0; attempt < 12; attempt++) {
+        tester.semantics.scrollLeft(scrollable: find.semantics.scrollable());
+        await tester.pumpAndSettle();
+        carbon = _rect(tester, const Key('world-map-pin-carbonRidge'));
+        if (carbon.overlaps(canvas)) break;
+      }
+      expect(carbon.overlaps(canvas), isTrue);
+
+      final node = tester
+          .getSemantics(find.byKey(const Key('world-map-pin-carbonRidge')))
+          .getSemanticsData();
+      expect(node.flagsCollection.isButton, isTrue);
+      expect(node.hasAction(SemanticsAction.tap), isTrue);
+
+      tester.semantics.performAction(
+        find.semantics.byLabel('Carbon Ridge, prospect'),
+        SemanticsAction.tap,
+      );
+      await tester.pump();
+
+      expect(find.byKey(const Key('world-map-sheet')), findsOneWidget);
+      expect(surveyed, isEmpty);
+      expect(built, isEmpty);
+      semantics.dispose();
+    });
+  });
+
+  group('the slot', () {
+    testWidgets('selecting a pin opens its sheet without moving the map', (
+      tester,
+    ) async {
+      await _pumpMap(
+        tester,
+        view: _freshDeck(),
+        size: const Size(430, 932),
+        padding: const EdgeInsets.only(top: 59, bottom: 34),
+        nextGoal: _goalFor(_stateWith(cash: 100)),
+      );
+      final before = _scrollOffset(tester);
+
+      await tester.tap(find.byKey(const Key('world-map-pin-carbonRidge')));
+      await tester.pump();
+
+      expect(find.byKey(const Key('world-map-sheet')), findsOneWidget);
+      expect(find.byKey(const Key('world-map-next-goal')), findsNothing);
+      expect(_scrollOffset(tester), before);
+
+      // Tapping the selected pin again closes the sheet back to the goal.
+      await tester.tap(find.byKey(const Key('world-map-pin-carbonRidge')));
+      await tester.pump();
+      expect(find.byKey(const Key('world-map-sheet')), findsNothing);
+      expect(find.byKey(const Key('world-map-next-goal')), findsOneWidget);
+      expect(_scrollOffset(tester), before);
+
+      // Tapping the empty map closes it the same way.
+      await tester.tap(find.byKey(const Key('world-map-pin-carbonRidge')));
+      await tester.pump();
+      expect(find.byKey(const Key('world-map-sheet')), findsOneWidget);
+      final canvas = _rect(tester, const Key('world-map-canvas'));
+      await tester.tapAt(Offset(canvas.center.dx + 60, canvas.top + 12));
+      await tester.pump();
+      expect(find.byKey(const Key('world-map-sheet')), findsNothing);
+      expect(_scrollOffset(tester), before);
+    });
+
+    testWidgets('switching pins re-points the one sheet', (tester) async {
+      await _pumpMap(
+        tester,
+        view: _freshDeck(),
+        size: const Size(430, 932),
+        padding: const EdgeInsets.only(top: 59, bottom: 34),
+      );
+
+      await tester.tap(find.byKey(const Key('world-map-pin-carbonRidge')));
+      await tester.pump();
+      expect(_sheetName(tester), 'Carbon Ridge');
+
+      await tester.tap(find.byKey(const Key('world-map-pin-graniteCrater')));
+      await tester.pump();
+      expect(_sheetName(tester), 'Granite Crater');
+    });
+
+    testWidgets('a prospect pin offers Survey and calls it once', (
+      tester,
+    ) async {
+      final surveyed = <MiningSiteId>[];
+      final built = <MiningSiteId>[];
+      await _pumpMap(
+        tester,
+        view: _freshDeck(),
+        size: const Size(430, 932),
+        padding: const EdgeInsets.only(top: 59, bottom: 34),
+        surveyed: surveyed,
+        built: built,
+      );
+
+      await tester.tap(find.byKey(const Key('world-map-pin-carbonRidge')));
+      await tester.pump();
+
+      expect(find.byKey(const Key('world-map-sheet')), findsOneWidget);
+      expect(
+        find.byKey(const Key('site-card-carbonRidge-yield')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('site-card-carbonRidge-sale')),
+        findsOneWidget,
+      );
+      final survey = find.byKey(const Key('site-card-carbonRidge-survey'));
+      expect(survey, findsOneWidget);
+
+      await tester.tap(survey);
+      await tester.pump();
+      expect(surveyed, <MiningSiteId>[MiningSiteId.carbonRidge]);
+      expect(built, isEmpty);
+    });
+
+    testWidgets('a cash-blocked prospect shows the shipped reason', (
+      tester,
+    ) async {
+      final surveyed = <MiningSiteId>[];
+      await _pumpMap(
+        tester,
+        view: _freshDeck(cash: 0),
+        size: const Size(430, 932),
+        padding: const EdgeInsets.only(top: 59, bottom: 34),
+        surveyed: surveyed,
+      );
+
+      await tester.tap(find.byKey(const Key('world-map-pin-carbonRidge')));
+      await tester.pump();
+
+      final semantics = tester.ensureSemantics();
+      final node = tester
+          .getSemantics(find.byKey(const Key('site-card-carbonRidge-survey')))
+          .getSemanticsData();
+      expect(node.label, contains('Need'));
+      expect(node.hasAction(SemanticsAction.tap), isFalse);
+
+      await tester.tap(find.byKey(const Key('site-card-carbonRidge-survey')));
+      await tester.pump();
+      expect(surveyed, isEmpty);
+      semantics.dispose();
+    });
+
+    testWidgets('a locked pin shows its blocker and stays inert', (
+      tester,
+    ) async {
+      final surveyed = <MiningSiteId>[];
+      final built = <MiningSiteId>[];
+      await _pumpMap(
+        tester,
+        view: _freshDeck(),
+        size: const Size(430, 932),
+        padding: const EdgeInsets.only(top: 59, bottom: 34),
+        surveyed: surveyed,
+        built: built,
+      );
+
+      await tester.tap(find.byKey(const Key('world-map-pin-graniteCrater')));
+      await tester.pump();
+
+      expect(find.byKey(const Key('world-map-sheet')), findsOneWidget);
+      // The pill names the site Granite Crater waits on.
+      expect(find.text('Carbon Ridge'), findsWidgets);
+      final survey = find.byKey(const Key('site-card-graniteCrater-survey'));
+      expect(survey, findsOneWidget);
+
+      await tester.tap(survey);
+      await tester.pump();
+      expect(surveyed, isEmpty);
+      expect(built, isEmpty);
+    });
+
+    testWidgets('a surveyed pin offers Build and calls it once', (
+      tester,
+    ) async {
+      final built = <MiningSiteId>[];
+      final state = _stateWith(
+        cash: 1000,
+        sites: {
+          MiningSiteId.carbonRidge: _progress(stage: MiningSiteStage.surveyed),
+        },
+      );
+      await _pumpMap(
+        tester,
+        view: _deckView(state),
+        size: const Size(430, 932),
+        padding: const EdgeInsets.only(top: 59, bottom: 34),
+        built: built,
+      );
+
+      await tester.tap(find.byKey(const Key('world-map-pin-carbonRidge')));
+      await tester.pump();
+
+      final build = find.byKey(const Key('site-card-carbonRidge-build'));
+      expect(build, findsOneWidget);
+      await tester.tap(build);
+      await tester.pump();
+      expect(built, <MiningSiteId>[MiningSiteId.carbonRidge]);
+    });
+
+    testWidgets('a built pin offers Enter through the play action', (
+      tester,
+    ) async {
+      final entered = <MiningSiteId>[];
+      await _pumpMap(
+        tester,
+        view: _freshDeck(),
+        size: const Size(430, 932),
+        padding: const EdgeInsets.only(top: 59, bottom: 34),
+        entered: entered,
+      );
+
+      await tester.tap(find.byKey(const Key('world-map-pin-landingBasin')));
+      await tester.pump();
+
+      expect(
+        find.byKey(const Key('site-card-landingBasin-yield')),
+        findsNothing,
+      );
+      final enter = find.byKey(const Key('world-map-enter-landingBasin'));
+      expect(enter, findsOneWidget);
+
+      await tester.tap(enter);
+      await tester.pump();
+      expect(entered, <MiningSiteId>[MiningSiteId.landingBasin]);
+    });
+
+    testWidgets(
+      'the survey-to-build swap keeps the pin selected and swallows the '
+      'double tap',
+      (tester) async {
+        final prospectView = _deckView(
+          _stateWith(
+            cash: 1000,
+            sites: {
+              MiningSiteId.carbonRidge: _progress(),
+              MiningSiteId.graniteCrater: _progress(
+                stage: MiningSiteStage.surveyed,
+              ),
+            },
+          ),
+        );
+        final surveyedView = _deckView(
+          _stateWith(
+            cash: 1000,
+            sites: {
+              MiningSiteId.carbonRidge: _progress(
+                stage: MiningSiteStage.surveyed,
+              ),
+              MiningSiteId.graniteCrater: _progress(
+                stage: MiningSiteStage.surveyed,
+              ),
+            },
+          ),
+        );
+        final surveyed = <MiningSiteId>[];
+        final built = <MiningSiteId>[];
+        await _pumpMap(
+          tester,
+          view: prospectView,
+          size: const Size(430, 932),
+          padding: const EdgeInsets.only(top: 59, bottom: 34),
+          surveyed: surveyed,
+          built: built,
+        );
+
+        await tester.tap(find.byKey(const Key('world-map-pin-carbonRidge')));
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('site-card-carbonRidge-survey')));
+        await tester.pump();
+        expect(surveyed, <MiningSiteId>[MiningSiteId.carbonRidge]);
+
+        // The controller's survey lands: the same sheet now offers Build,
+        // and the shipped guard swallows the trailing half of the double tap.
+        await _pumpMap(
+          tester,
+          view: surveyedView,
+          size: const Size(430, 932),
+          padding: const EdgeInsets.only(top: 59, bottom: 34),
+          surveyed: surveyed,
+          built: built,
+        );
+        expect(find.byKey(const Key('world-map-sheet')), findsOneWidget);
+        expect(
+          find.byKey(const Key('site-card-carbonRidge-build')),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.byKey(const Key('site-card-carbonRidge-build')));
+        await tester.pump();
+        expect(built, isEmpty);
+
+        // Switching to another surveyed pin clears the guard: its Build tap
+        // lands inside the same window.
+        await tester.tap(find.byKey(const Key('world-map-pin-graniteCrater')));
+        await tester.pump();
+        await tester.tap(
+          find.byKey(const Key('site-card-graniteCrater-build')),
+        );
+        await tester.pump();
+        expect(built, <MiningSiteId>[MiningSiteId.graniteCrater]);
+      },
+    );
+  });
+
+  group('the next goal', () {
+    testWidgets('a site-step goal selects its pin and scrolls to it', (
+      tester,
+    ) async {
+      final goals = <MiningGoalTarget>[];
+      await _pumpMap(
+        tester,
+        view: _freshDeck(),
+        size: const Size(430, 932),
+        padding: const EdgeInsets.only(top: 59, bottom: 34),
+        nextGoal: _surveyCarbonGoal,
+        goals: goals,
+      );
+
+      await tester.tap(find.byKey(const Key('world-map-next-goal')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('world-map-sheet')), findsOneWidget);
+      expect(_sheetName(tester), 'Carbon Ridge');
+      expect(goals, isEmpty, reason: 'the map consumes site-step targets');
+
+      // Carbon Ridge's content x is 671.1 of 1214.1; centring it in the
+      // 430 viewport lands the scroll at 456.1 of the 784.1 extent.
+      expect(_scrollOffset(tester), closeTo(456.1, 2));
+    });
+
+    testWidgets('other goal targets forward to the caller', (tester) async {
+      final goals = <MiningGoalTarget>[];
+      await _pumpMap(
+        tester,
+        view: _freshDeck(),
+        size: const Size(430, 932),
+        padding: const EdgeInsets.only(top: 59, bottom: 34),
+        nextGoal: _goalFor(_stateWith(cash: 100)),
+        goals: goals,
+      );
+
+      await tester.tap(find.byKey(const Key('world-map-next-goal')));
+      await tester.pump();
+
+      expect(goals, hasLength(1));
+      expect(goals.single.kind, isNot(MiningGoalTargetKind.siteStep));
+    });
+
+    testWidgets('with animations disabled the goal scroll jumps', (
+      tester,
+    ) async {
+      await _pumpMap(
+        tester,
+        view: _freshDeck(),
+        size: const Size(430, 932),
+        padding: const EdgeInsets.only(top: 59, bottom: 34),
+        nextGoal: _surveyCarbonGoal,
+        reducedMotion: true,
+      );
+
+      await tester.tap(find.byKey(const Key('world-map-next-goal')));
+      await tester.pump();
+
+      // jumpTo lands inside the first frame; an animation would still be
+      // travelling.
+      expect(_scrollOffset(tester), closeTo(456.1, 2));
+      expect(find.byKey(const Key('world-map-sheet')), findsOneWidget);
+    });
+  });
+
+  group('chrome', () {
+    testWidgets('the view toggle reports the Sites switch', (tester) async {
+      final shown = <Object?>[];
+      await _pumpMap(
+        tester,
+        view: _freshDeck(),
+        size: const Size(430, 932),
+        padding: const EdgeInsets.only(top: 59, bottom: 34),
+        shownDeck: shown,
+      );
+
+      final toggle = find.byKey(const Key('world-map-sites-toggle'));
+      expect(toggle, findsOneWidget);
+      expect(
+        _rect(tester, const Key('mining-cargo-gauge')).size,
+        const Size.square(58),
+      );
+
+      await tester.tap(toggle);
+      await tester.pump();
+      expect(shown, hasLength(1));
+    });
+
+    testWidgets('portrait opens centred on the last entered site', (
+      tester,
+    ) async {
+      await _pumpMap(
+        tester,
+        view: _freshDeck(),
+        size: const Size(430, 932),
+        padding: const EdgeInsets.only(top: 59, bottom: 34),
+        initialSiteId: MiningSiteId.graniteCrater,
+      );
+      await tester.pump();
+
+      // Granite Crater's content x is 699.6 of 1214.1; centring it lands
+      // the scroll at 484.6 of the 784.1 extent.
+      expect(_scrollOffset(tester), closeTo(484.6, 2));
+    });
+
+    testWidgets('navigation forwards its destination', (tester) async {
+      final destinations = <MiningNavigationDestination>[];
+      await _pumpMap(
+        tester,
+        view: _freshDeck(),
+        size: const Size(430, 932),
+        padding: const EdgeInsets.only(top: 59, bottom: 34),
+        destinations: destinations,
+      );
+
+      await tester.tap(find.byKey(const Key('mining-nav-technology')));
+      await tester.pump();
+      expect(destinations, [MiningNavigationDestination.technology]);
+    });
+  });
+}

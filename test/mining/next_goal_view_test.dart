@@ -940,18 +940,20 @@ void main() {
         sites: {MiningSiteId.landingBasin: _commissioned()},
       );
 
-      test('short of cash shows progress and the card instruction', () {
+      test('short of cash shows progress and the site-step target', () {
         final goal = _goal(landingOnly(20));
 
         expect(goal.kind, MiningGoalKind.surveySite);
         expect(goal.title, 'Survey Carbon Ridge');
-        expect(goal.detail, 'Survey it on its site card.');
+        expect(goal.detail, 'Survey it next.');
         expect(goal.cashCost, 40);
         expect(goal.progress, closeTo(0.5, 1e-9));
         expect(goal.cashLabel, '20 / 40');
         expect(goal.sellWouldAfford, isFalse);
-        expect(goal.target, const MiningGoalTarget.none());
-        expect(goal.target.isNavigable, isFalse);
+        expect(
+          goal.target,
+          const MiningGoalTarget.siteStep(MiningSiteId.carbonRidge),
+        );
       });
 
       test('says to sell when active cargo would cover the cost', () {
@@ -965,14 +967,14 @@ void main() {
       test('cargo short of the cost keeps the default detail', () {
         final goal = _goal(landingOnly(20), sellableValue: 19);
 
-        expect(goal.detail, 'Survey it on its site card.');
+        expect(goal.detail, 'Survey it next.');
         expect(goal.sellWouldAfford, isFalse);
       });
 
       test('affordable survey is ready', () {
         final goal = _goal(landingOnly(40), sellableValue: 500);
 
-        expect(goal.detail, 'Ready: survey it on its site card.');
+        expect(goal.detail, 'Ready to survey.');
         expect(goal.isReady, isTrue);
         expect(goal.sellWouldAfford, isFalse);
         expect(goal.progress, 1);
@@ -1000,7 +1002,7 @@ void main() {
 
         expect(goal.kind, MiningGoalKind.buildSite);
         expect(goal.title, 'Build Titanium Highlands');
-        expect(goal.detail, 'Build it on its site card.');
+        expect(goal.detail, 'Build it next.');
         expect(goal.cashCost, 210000);
       });
 
@@ -1019,9 +1021,13 @@ void main() {
 
         expect(goal.kind, MiningGoalKind.buildSite);
         expect(goal.title, 'Build Carbon Ridge');
-        expect(goal.detail, 'Build it on its site card.');
+        expect(goal.detail, 'Build it next.');
         expect(goal.cashCost, 210);
         expect(goal.cashLabel, '60 / 210');
+        expect(
+          goal.target,
+          const MiningGoalTarget.siteStep(MiningSiteId.carbonRidge),
+        );
       });
 
       test('progress clamps above the cost', () {
@@ -1493,8 +1499,11 @@ void main() {
 
       expect(goal.kind, MiningGoalKind.surveySite);
       expect(goal.title, 'Survey Landing Basin');
-      expect(goal.detail, 'Ready: survey it on its site card.');
-      expect(goal.target, const MiningGoalTarget.none());
+      expect(goal.detail, 'Ready to survey.');
+      expect(
+        goal.target,
+        const MiningGoalTarget.siteStep(MiningSiteId.landingBasin),
+      );
     });
 
     test('semantics label reads title, detail, and cash progress', () {
@@ -1507,7 +1516,7 @@ void main() {
 
       expect(
         goal.semanticsLabel,
-        'Next goal: Survey Carbon Ridge. Ready: survey it on its site card. '
+        'Next goal: Survey Carbon Ridge. Ready to survey. '
         '100 of 40 cash.',
       );
       expect(
@@ -1536,8 +1545,8 @@ void main() {
         'MiningGoalTarget(mineSite, landingBasin, null)',
       );
       expect(
-        const MiningGoalTarget.none().toString(),
-        'MiningGoalTarget(none, null, null)',
+        const MiningGoalTarget.siteStep(MiningSiteId.carbonRidge).toString(),
+        'MiningGoalTarget(siteStep, carbonRidge, null)',
       );
     });
 

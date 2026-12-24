@@ -1,0 +1,700 @@
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+import 'package:horologium/mining/mining_content.dart';
+import 'package:horologium/mining/next_goal_view.dart';
+import 'package:horologium/mining/presentation/mining_action_pill.dart';
+import 'package:horologium/mining/presentation/mining_dashed_border.dart';
+import 'package:horologium/mining/presentation/mining_navigation.dart';
+import 'package:horologium/mining/presentation/mining_next_goal_strip.dart';
+import 'package:horologium/mining/presentation/mining_site_controls.dart';
+import 'package:horologium/mining/presentation/mining_theme.dart';
+import 'package:horologium/mining/presentation/mining_visuals.dart';
+import 'package:horologium/mining/site_deck_view.dart';
+import 'package:horologium/mining/world_map_layout.dart';
+import 'package:horologium/mining/world_map_view.dart';
+
+/// The world map home view: every site a pin on the body's map art, the
+/// shared goal/site-sheet slot under it, and the same header and navigation
+/// chrome as the Site Deck so switching views never moves them. The screen
+/// owns the selected pin and the scroll position; every action is a
+/// callback — it derives no legality of its own.
+class WorldMapScreen extends StatefulWidget {
+  const WorldMapScreen({
+    super.key,
+    required this.view,
+    required this.cash,
+    required this.onEnterSite,
+    required this.onSurveySite,
+    required this.onBuildSite,
+    required this.onSellCargo,
+    required this.onShowSiteDeck,
+    required this.onDestinationSelected,
+    this.selectedDestination = MiningNavigationDestination.siteDeck,
+    this.nextGoal,
+    this.onGoalSelected,
+    this.initialSiteId,
+    this.reducedMotion = false,
+  });
+
+  final SiteDeckView view;
+  final int cash;
+  final ValueChanged<MiningSiteId> onEnterSite;
+  final ValueChanged<MiningSiteId> onSurveySite;
+  final ValueChanged<MiningSiteId> onBuildSite;
+  final VoidCallback onSellCargo;
+
+  /// The Sites toggle: the shell swaps this view for the Site Deck.
+  final VoidCallback onShowSiteDeck;
+  final ValueChanged<MiningNavigationDestination> onDestinationSelected;
+  final MiningNavigationDestination selectedDestination;
+
+  /// The shared next goal shown in the slot while no pin is selected.
+  final MiningNextGoalView? nextGoal;
+
+  /// Receives every goal target except a site step, which the map consumes
+  /// itself by selecting the pin, scrolling to it and opening its sheet.
+  final ValueChanged<MiningGoalTarget>? onGoalSelected;
+
+  /// The site the portrait map opens centred on; null falls back to the
+  /// body's first site.
+  final MiningSiteId? initialSiteId;
+
+  /// Scrolls to pins by jumping instead of animating.
+  final bool reducedMotion;
+
+  @override
+  State<WorldMapScreen> createState() => _WorldMapScreenState();
+}
+
+class _WorldMapScreenState extends State<WorldMapScreen> {
+  final _scroll = ScrollController();
+  ScrollPosition? _position;
+  MiningSiteId? _selectedId;
+
+  /// The scroll offset the pin overlay is currently drawn at; the pins are
+  /// siblings of the scroll view, not children, so the scrollable's own
+  /// semantics stay excludable.
+  double _pixels = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    // The first frame must lay out before the scroll extent exists.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      _position = _scroll.position..addListener(_syncPixels);
+      final pins = WorldMapView.from(widget.view).pins;
+      final id = widget.initialSiteId ?? pins.firstOrNull?.id;
+      if (id != null) _scrollToSite(id, animate: false);
+      _syncPixels();
+    });
+  }
+
+  @override
+  void dispose() {
+    _position?.removeListener(_syncPixels);
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _syncPixels() {
+    if (!_scroll.hasClients) return;
+    final pixels = _scroll.position.pixels;
+    if (pixels != _pixels) setState(() => _pixels = pixels);
+  }
+
+  WorldMapLayout _layout() => worldMapLayout(
+    MediaQuery.sizeOf(context),
+    MediaQuery.paddingOf(context),
+    MediaQuery.textScalerOf(context),
+  );
+
+  /// Centres [id]'s pin inside the scroll viewport. Portrait only ever has
+  /// room to move; a landscape extent of zero makes this a no-op.
+  void _scrollToSite(MiningSiteId id, {bool animate = true}) {
+    if (!_scroll.hasClients) return;
+    final layout = worldMapCanvasLayout(_layout());
+    final pin = WorldMapView.from(
+      widget.view,
+    ).pins.where((pin) => pin.id == id).firstOrNull;
+    if (pin == null) return;
+    final centre =
+        worldMapPinOffset(pin.location, layout).dx - layout.map.width / 2;
+    final target = centre.clamp(0.0, _scroll.position.maxScrollExtent);
+    if (animate && !widget.reducedMotion) {
+      _scroll.animateTo(
+        target,
+        duration: const Duration(milliseconds: 250),
+        curve: Curves.easeOutCubic,
+      );
+    } else {
+      _scroll.jumpTo(target);
+    }
+  }
+
+  /// The map's own scroll semantics: the real scrollable is excluded so
+  /// this node is the only scrollable in the tree, and it walks the window
+  /// the way a screen reader expects — scrollLeft toward the west edge.
+  void _semanticScroll(int direction) {
+    if (!_scroll.hasClients) return;
+    final position = _scroll.position;
+    final target =
+        (position.pixels + direction * position.viewportDimension * .8).clamp(
+          position.minScrollExtent,
+          position.maxScrollExtent,
+        );
+    position.jumpTo(target);
+  }
+
+  void _onGoalTarget(MiningGoalTarget target) {
+    final siteId = target.siteId;
+    if (target.kind == MiningGoalTargetKind.siteStep && siteId != null) {
+      // The map consumes site steps: select the pin, bring it into view and
+      // open its sheet. The goal itself is never forwarded.
+      setState(() => _selectedId = siteId);
+      _scrollToSite(siteId);
+      return;
+    }
+    widget.onGoalSelected?.call(target);
+  }
+
+  void _selectPin(MiningSiteId id) =>
+      setState(() => _selectedId = _selectedId == id ? null : id);
+
+  void _closeSheet() {
+    if (_selectedId == null) return;
+    setState(() => _selectedId = null);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final layout = _layout();
+    final canvas = worldMapCanvasLayout(layout);
+    final mapView = WorldMapView.from(widget.view);
+    final pad = MediaQuery.paddingOf(context);
+    final landscape = layout.landscape;
+    final contentWidth = math.max(
+      canvas.map.width,
+      canvas.image.left + canvas.image.width,
+    );
+    final toggle = widget.view.hasMap
+        ? MiningViewToggle(
+            icon: Icons.grid_view_rounded,
+            label: 'Sites',
+            buttonKey: const Key('world-map-sites-toggle'),
+            onTap: widget.onShowSiteDeck,
+          )
+        : null;
+    return ColoredBox(
+      color: landscape ? const Color(0xFF07111E) : const Color(0xFF060A10),
+      child: Stack(
+        children: [
+          if (landscape)
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: SafeArea(
+                bottom: false,
+                child: SiteDeckLandscapeHeader(
+                  view: widget.view,
+                  cash: widget.cash,
+                  onSellCargo: widget.onSellCargo,
+                  mapToggle: toggle,
+                ),
+              ),
+            )
+          else
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              height: layout.map.top,
+              child: SiteDeckPortraitHeader(
+                view: widget.view,
+                cash: widget.cash,
+                onSellCargo: widget.onSellCargo,
+                mapToggle: toggle,
+              ),
+            ),
+          // The canvas marker is the band clear of the slot: in landscape the
+          // slot docks over the map's bottom-left corner, so the painted map
+          // ends at the slot's top edge there.
+          Positioned.fromRect(
+            rect: canvas.map,
+            child: IgnorePointer(
+              child: SizedBox.expand(key: const Key('world-map-canvas')),
+            ),
+          ),
+          Positioned.fromRect(
+            rect: canvas.map,
+            child: ClipRect(
+              child: Semantics(
+                container: true,
+                label: 'Map',
+                onScrollLeft: () => _semanticScroll(-1),
+                onScrollRight: () => _semanticScroll(1),
+                child: Stack(
+                  children: [
+                    // The scrollable's own semantics are excluded so the
+                    // canvas node above is the tree's only scrollable; the
+                    // empty-canvas tap is meaningless to screen readers.
+                    ExcludeSemantics(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: _closeSheet,
+                        child: SingleChildScrollView(
+                          key: const Key('world-map-scroll'),
+                          scrollDirection: Axis.horizontal,
+                          controller: _scroll,
+                          child: SizedBox(
+                            width: contentWidth,
+                            height: canvas.map.height,
+                            child: Stack(
+                              children: [
+                                Positioned.fromRect(
+                                  rect: canvas.image,
+                                  child: _MapImage(mapAsset: mapView.mapAsset),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    // Pins ride above the scroll view and track its offset, so
+                    // the scrollable's semantics can be excluded and replaced
+                    // by the canvas node's scroll actions.
+                    for (final pin in mapView.pins)
+                      _MapPin(
+                        pin: pin,
+                        card: widget.view.cards[pin.id],
+                        selected: pin.id == _selectedId,
+                        layout: canvas,
+                        scrollPixels: _pixels,
+                        onTap: () => _selectPin(pin.id),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          Positioned.fromRect(rect: layout.slot, child: _slotContent()),
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: pad.bottom,
+            child: MiningNavigationBar(
+              selected: widget.selectedDestination,
+              onDestinationSelected: widget.onDestinationSelected,
+              compact: landscape,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// The one slot under the map: the next goal at rest, the site sheet once
+  /// a pin is selected. Both fill the same rectangle so the map never moves.
+  Widget _slotContent() {
+    final card = _selectedId == null ? null : widget.view.cards[_selectedId];
+    if (card != null) {
+      return _SiteSheet(
+        card: card,
+        onEnter: () => widget.onEnterSite(card.id),
+        onSurvey: () => widget.onSurveySite(card.id),
+        onBuild: () => widget.onBuildSite(card.id),
+      );
+    }
+    final goal = widget.nextGoal;
+    if (goal == null) return const _EmptySlot();
+    return MiningNextGoalStrip(
+      key: const Key('world-map-next-goal'),
+      goal: goal,
+      layout: MiningNextGoalStripLayout.slot,
+      onSelected: _onGoalTarget,
+    );
+  }
+}
+
+/// The map art with a plain dark panel behind a failed load; pins are
+/// siblings in the same stack, so they keep working either way.
+class _MapImage extends StatelessWidget {
+  const _MapImage({required this.mapAsset});
+
+  final String? mapAsset;
+
+  @override
+  Widget build(BuildContext context) {
+    final asset = mapAsset;
+    if (asset == null) {
+      return const ColoredBox(color: Color(0xFF0A1420));
+    }
+    return Image.asset(
+      key: const Key('world-map-image'),
+      asset,
+      fit: BoxFit.fill,
+      errorBuilder: (_, _, _) => const ColoredBox(color: Color(0xFF0A1420)),
+    );
+  }
+}
+
+/// One site pin: a 44dp button centred on its lon/lat point. The keyed
+/// widget is the whole target, so its centre is always the pin position.
+/// Pins live in an overlay that tracks the scroll offset, keeping them out
+/// of the excluded scrollable's semantics subtree.
+class _MapPin extends StatelessWidget {
+  const _MapPin({
+    required this.pin,
+    required this.card,
+    required this.selected,
+    required this.layout,
+    required this.scrollPixels,
+    required this.onTap,
+  });
+
+  final WorldMapPinView pin;
+  final MiningSiteCardView? card;
+  final bool selected;
+  final WorldMapLayout layout;
+  final double scrollPixels;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final offset = worldMapPinOffset(pin.location, layout);
+    return Positioned(
+      left: offset.dx - scrollPixels - 22,
+      top: offset.dy - 22,
+      width: 44,
+      height: 44,
+      child: _PinButton(
+        key: Key('world-map-pin-${pin.id.name}'),
+        pin: pin,
+        card: card,
+        selected: selected,
+        diameter: layout.pinSize,
+        onTap: onTap,
+      ),
+    );
+  }
+}
+
+/// The pin's accessible button plus its painted marker: state ring, alert
+/// tag and the selected halo. Children are excluded so the node's label is
+/// the whole "Name, state, alert" announcement.
+class _PinButton extends StatelessWidget {
+  const _PinButton({
+    super.key,
+    required this.pin,
+    required this.card,
+    required this.selected,
+    required this.diameter,
+    required this.onTap,
+  });
+
+  final WorldMapPinView pin;
+  final MiningSiteCardView? card;
+  final bool selected;
+  final double diameter;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final alert = pin.alert;
+    final label = StringBuffer(pin.name)
+      ..write(', ')
+      ..write(switch (pin.state) {
+        WorldMapPinState.locked => 'locked',
+        WorldMapPinState.prospect => 'prospect',
+        WorldMapPinState.surveyed => 'surveyed',
+        WorldMapPinState.built => 'built',
+        WorldMapPinState.commissioned => 'commissioned',
+      });
+    if (alert != null) {
+      label
+        ..write(', ')
+        ..write(alert == WorldMapPinAlert.full ? 'full' : 'idle');
+    }
+    return Semantics(
+      container: true,
+      excludeSemantics: true,
+      button: true,
+      label: label.toString(),
+      onTap: onTap,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: SizedBox.expand(
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Center(
+                child: _PinMarker(
+                  pin: pin,
+                  card: card,
+                  selected: selected,
+                  diameter: diameter,
+                ),
+              ),
+              if (alert != null)
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: _PinTag(alert: alert, siteId: pin.id),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The painted marker inside a pin's 44dp target: a dark disc whose ring
+/// carries the pin state, the resource art or padlock at its centre, the
+/// dashed prospect ring, the commissioned double ring, and the selected
+/// halo and quarter-size growth.
+class _PinMarker extends StatelessWidget {
+  const _PinMarker({
+    required this.pin,
+    required this.card,
+    required this.selected,
+    required this.diameter,
+  });
+
+  final WorldMapPinView pin;
+  final MiningSiteCardView? card;
+  final bool selected;
+  final double diameter;
+
+  @override
+  Widget build(BuildContext context) {
+    final alert = pin.alert;
+    final ringColor = alert != null
+        ? MiningTheme.gate
+        : switch (pin.state) {
+            WorldMapPinState.locked => const Color(0xFF46586B),
+            WorldMapPinState.prospect => MiningTheme.accent,
+            WorldMapPinState.surveyed => Colors.white70,
+            WorldMapPinState.built => MiningTheme.accent,
+            WorldMapPinState.commissioned => MiningTheme.warning,
+          };
+    final dashed = pin.state == WorldMapPinState.prospect && alert == null;
+    final doubleRing =
+        pin.state == WorldMapPinState.commissioned && alert == null;
+    final d = diameter;
+    final siteCard = card;
+    final glyph = pin.state == WorldMapPinState.locked || siteCard == null
+        ? Icon(Icons.lock_rounded, size: d * .55, color: MiningTheme.mutedText)
+        : MiningResourceIcon(
+            resource: siteCard.definition.resource,
+            content: MiningContentRegistry.stellarMining(),
+            size: d * .55,
+          );
+    Widget marker = SizedBox(
+      width: d,
+      height: d,
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: Container(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: const Color(0xE60A1420),
+                border: dashed
+                    ? null
+                    : Border.all(color: ringColor, width: 1.8),
+              ),
+            ),
+          ),
+          if (dashed)
+            Positioned.fill(
+              child: CustomPaint(
+                foregroundPainter: MiningDashedRoundedBorderPainter(
+                  color: ringColor,
+                  radius: d / 2,
+                  strokeWidth: 1.6,
+                ),
+              ),
+            ),
+          if (doubleRing)
+            Center(
+              child: Container(
+                width: d * .78,
+                height: d * .78,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: MiningTheme.warning, width: 1.2),
+                ),
+              ),
+            ),
+          Center(child: glyph),
+        ],
+      ),
+    );
+    if (selected) {
+      marker = Transform.scale(scale: 1.25, child: marker);
+    }
+    return SizedBox(
+      width: d * (selected ? 1.25 : 1),
+      height: d * (selected ? 1.25 : 1),
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          if (selected)
+            Container(
+              width: d * 1.7,
+              height: d * 1.7,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: ringColor.withAlpha(48),
+              ),
+            ),
+          marker,
+        ],
+      ),
+    );
+  }
+}
+
+/// The "needs you" tag riding above a full or idle pin.
+class _PinTag extends StatelessWidget {
+  const _PinTag({required this.alert, required this.siteId});
+
+  final WorldMapPinAlert alert;
+  final MiningSiteId siteId;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Container(
+        key: Key('world-map-pin-${siteId.name}-tag'),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+        decoration: BoxDecoration(
+          color: const Color(0xE60A1420),
+          borderRadius: BorderRadius.circular(5),
+          border: Border.all(color: MiningTheme.gate.withAlpha(200)),
+        ),
+        child: Text(
+          alert == WorldMapPinAlert.full ? 'FULL' : 'IDLE',
+          maxLines: 1,
+          style: const TextStyle(
+            color: MiningTheme.gate,
+            fontSize: 8,
+            fontWeight: FontWeight.w900,
+            letterSpacing: .5,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The site sheet sharing the slot with the next goal: resource art, name
+/// and the one action on the first row; the yield and sale chips before the
+/// site is built, or the cargo bar with its time to full after. It reads
+/// the same [MiningSiteCardView] the Site Deck list does, so every shipped
+/// control — step pill with its double-tap guard, chips, cargo bar, Enter —
+/// behaves identically here.
+class _SiteSheet extends StatelessWidget {
+  const _SiteSheet({
+    required this.card,
+    required this.onEnter,
+    required this.onSurvey,
+    required this.onBuild,
+  });
+
+  final MiningSiteCardView card;
+  final VoidCallback onEnter;
+  final VoidCallback onSurvey;
+  final VoidCallback onBuild;
+
+  @override
+  Widget build(BuildContext context) {
+    final built = card.isBuilt;
+    return Container(
+      key: const Key('world-map-sheet'),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: MiningTheme.panel,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: MiningTheme.accent.withAlpha(110)),
+      ),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Row(
+            children: [
+              MiningResourceIcon(
+                resource: card.definition.resource,
+                content: MiningContentRegistry.stellarMining(),
+                size: 34,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  card.name,
+                  key: const Key('world-map-sheet-name'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: MiningTheme.primaryText,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              if (built)
+                MiningSquareAction(
+                  buttonKey: Key('world-map-enter-${card.id.name}'),
+                  icon: Icons.play_arrow_rounded,
+                  enabled: card.canEnter,
+                  semanticLabel: 'Enter ${card.name}',
+                  onTap: card.canEnter ? onEnter : null,
+                )
+              else
+                Flexible(
+                  child: MiningSiteStepPill(
+                    card: card,
+                    onSurvey: onSurvey,
+                    onBuild: onBuild,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          if (built)
+            MiningSiteCargoBar(card: card)
+          else
+            Row(
+              children: [
+                MiningSiteYieldChip(card: card),
+                const SizedBox(width: 5),
+                MiningSiteSaleChip(card: card),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The slot while neither a goal nor a sheet has anything to show: the same
+/// panel chrome so the rectangle never changes shape.
+class _EmptySlot extends StatelessWidget {
+  const _EmptySlot();
+
+  @override
+  Widget build(BuildContext context) => Container(
+    decoration: BoxDecoration(
+      color: MiningTheme.panel,
+      borderRadius: BorderRadius.circular(10),
+      border: Border.all(color: MiningTheme.accent.withAlpha(110)),
+    ),
+  );
+}

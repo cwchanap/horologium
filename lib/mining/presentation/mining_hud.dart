@@ -14,6 +14,7 @@ class MiningHud extends StatelessWidget {
     required this.capacity,
     required this.cargoValue,
     required this.rate,
+    this.mapToggle,
   });
 
   final String planetName;
@@ -26,6 +27,10 @@ class MiningHud extends StatelessWidget {
   final double capacity;
   final int cargoValue;
   final double rate;
+
+  /// The optional Map/Sites switch between the planet text and the gauge;
+  /// its presence shrinks the gauge from 72dp to 58dp.
+  final Widget? mapToggle;
 
   @override
   Widget build(BuildContext context) {
@@ -65,11 +70,16 @@ class MiningHud extends StatelessWidget {
               ],
             ),
           ),
+          if (mapToggle case final toggle?) ...[
+            const SizedBox(width: 7),
+            toggle,
+          ],
           const SizedBox(width: 7),
           MiningCargoGauge(
             cargo: cargo,
             capacity: capacity,
             projectedValue: cargoValue,
+            size: mapToggle == null ? 72 : 58,
           ),
         ],
       ),

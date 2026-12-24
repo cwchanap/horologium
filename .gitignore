@@ -63,3 +63,4 @@ web/flutter_bootstrap.js
 
 # Generated output / comparison artifacts
 output/
+test/**/failures/

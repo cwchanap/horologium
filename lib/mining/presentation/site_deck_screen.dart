@@ -77,8 +77,8 @@ class SiteDeckScreen extends StatelessWidget {
                 child: MiningNextGoalStrip(
                   key: const Key('site-deck-next-goal'),
                   goal: goal,
-                  compact: true,
-                  onSelected: onGoalSelected,
+                  layout: MiningNextGoalStripLayout.compact,
+                  onSelected: _stripHandler(goal, onGoalSelected),
                 ),
               ),
             Expanded(
@@ -192,7 +192,7 @@ class _PortraitSiteDeck extends StatelessWidget {
               child: MiningNextGoalStrip(
                 key: const Key('site-deck-next-goal'),
                 goal: goal,
-                onSelected: onGoalSelected,
+                onSelected: _stripHandler(goal, onGoalSelected),
               ),
             ),
           Positioned(
@@ -209,6 +209,14 @@ class _PortraitSiteDeck extends StatelessWidget {
     );
   }
 }
+
+/// The Site Deck's goal strip reports every target except a site step: the
+/// survey/build pin lives on the world map, so those goals stay informational
+/// here exactly as the untargeted ones did.
+ValueChanged<MiningGoalTarget>? _stripHandler(
+  MiningNextGoalView goal,
+  ValueChanged<MiningGoalTarget>? onGoalSelected,
+) => goal.target.kind == MiningGoalTargetKind.siteStep ? null : onGoalSelected;
 
 /// Top edge of the Site Deck's bottom chrome, which the pass-through result
 /// panel must stay above. Landscape hosts the full navigation inside the safe
