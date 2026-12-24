@@ -14,6 +14,7 @@ class MiningActionPill extends StatelessWidget {
     this.backgroundColor = MiningTheme.warning,
     this.foregroundColor = const Color(0xFF04121A),
     this.disabledForegroundColor = MiningTheme.secondaryText,
+    this.compact = false,
   });
 
   final List<Widget> icons;
@@ -26,12 +27,24 @@ class MiningActionPill extends StatelessWidget {
   final Color foregroundColor;
   final Color disabledForegroundColor;
 
+  /// Tighter padding, text and icon gap for hosts that need the pill
+  /// narrower — the world map sheet opts in; every other caller keeps the
+  /// shipped metrics. Semantics, the 44dp target and [onTap] are identical.
+  final bool compact;
+
   static const double horizontalPadding = 8;
+  static const double compactHorizontalPadding = 3;
   static const double iconTextGap = 4;
+  static const double compactIconTextGap = 2;
   static const double borderWidth = 1;
   static const TextStyle textStyle = TextStyle(
     fontFamily: 'Orbitron',
     fontSize: 13,
+    fontWeight: FontWeight.w900,
+  );
+  static const TextStyle compactTextStyle = TextStyle(
+    fontFamily: 'Orbitron',
+    fontSize: 11,
     fontWeight: FontWeight.w900,
   );
 
@@ -56,8 +69,10 @@ class MiningActionPill extends StatelessWidget {
             borderRadius: BorderRadius.circular(22),
             child: Container(
               constraints: const BoxConstraints(minHeight: 44),
-              padding: const EdgeInsets.symmetric(
-                horizontal: horizontalPadding,
+              padding: EdgeInsets.symmetric(
+                horizontal: compact
+                    ? compactHorizontalPadding
+                    : horizontalPadding,
               ),
               decoration: BoxDecoration(
                 color: enabled
@@ -73,13 +88,15 @@ class MiningActionPill extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   ...icons,
-                  const SizedBox(width: iconTextGap),
+                  SizedBox(width: compact ? compactIconTextGap : iconTextGap),
                   Flexible(
                     child: Text(
                       text,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: textStyle.copyWith(color: foreground),
+                      style: (compact ? compactTextStyle : textStyle).copyWith(
+                        color: foreground,
+                      ),
                     ),
                   ),
                 ],

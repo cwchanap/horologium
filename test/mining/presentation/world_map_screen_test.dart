@@ -904,11 +904,13 @@ void main() {
       final saleRect = _rect(tester, const Key('site-card-graniteCrater-sale'));
 
       // First row: the art and name sit inside the action's band and the
-      // action ends the content row at the sheet's right padding.
+      // action ends the content row at the sheet's right padding. The
+      // name may stand taller than the pill once it wraps to a second
+      // line, so its check is a shared band, not containment.
       expect(iconRect.top, greaterThanOrEqualTo(pillRect.top - .5));
       expect(iconRect.bottom, lessThanOrEqualTo(pillRect.bottom + .5));
-      expect(nameRect.top, greaterThanOrEqualTo(pillRect.top - .5));
-      expect(nameRect.bottom, lessThanOrEqualTo(pillRect.bottom + .5));
+      expect(nameRect.top, lessThan(pillRect.bottom));
+      expect(nameRect.bottom, greaterThan(pillRect.top));
       expect(pillRect.left, greaterThan(nameRect.right));
       // The 1dp border plus 8dp padding inset the content row.
       expect(pillRect.right, closeTo(sheetRect.right - 9, .5));
@@ -985,6 +987,58 @@ void main() {
         findsOneWidget,
       );
     });
+
+    testWidgets('a locked sheet keeps a readable blocker when the window '
+        'narrows after selection', (tester) async {
+      await _pumpMap(
+        tester,
+        view: _freshDeck(),
+        size: const Size(640, 360),
+        textScale: 1.3,
+        nextGoal: _goalFor(_stateWith(cash: 100)),
+      );
+      // Granite Crater is the only site-blocked pin; at 640 its target
+      // still clears the slot, so it can be selected before narrowing.
+      await tester.tap(find.byKey(const Key('world-map-pin-graniteCrater')));
+      await tester.pump();
+      expect(find.byKey(const Key('world-map-sheet')), findsOneWidget);
+
+      // Below the spec sizes the compact pill still fits at its natural
+      // width, so the blocker reason must stay readable — today it even
+      // paints complete — rather than collapsing to a couple of glyphs
+      // at an 84dp pill, while the name yields to a real prefix.
+      tester.view.physicalSize = const Size(440, 320);
+      await tester.pump();
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const Key('world-map-sheet')), findsOneWidget);
+
+      final pillRect = _rect(
+        tester,
+        const Key('site-card-graniteCrater-survey'),
+      );
+      expect(
+        pillRect.width,
+        greaterThan(130),
+        reason: 'the blocker must keep real width, not an 84dp sliver',
+      );
+      final reason = tester.renderObject<RenderParagraph>(
+        find.text('Carbon Ridge'),
+      );
+      expect(
+        _paintedChars(reason),
+        greaterThanOrEqualTo(9),
+        reason: 'the blocker reason must stay readable',
+      );
+      final namePara = tester.renderObject<RenderParagraph>(
+        find.byKey(const Key('world-map-sheet-name')),
+      );
+      expect(
+        _paintedChars(namePara),
+        greaterThanOrEqualTo(2),
+        reason: 'the site name must still paint a real prefix',
+      );
+    });
   });
 
   group('the site sheet at spec sizes', () {
@@ -1045,30 +1099,30 @@ void main() {
             reason: 'the compact sheet keeps the spec resource art',
           );
 
-          // The reflow gives the pill a full second row at its natural
-          // width, so the prerequisite name must paint complete — width
-          // alone would pass a truncated 'Carbon…'.
+          // The blocker reason must paint every glyph: maxLines alone
+          // would pass a truncated 'Carbon…', so count the glyphs that
+          // really paint.
           final reason = tester.renderObject<RenderParagraph>(
             find.text('Carbon Ridge'),
           );
+          expect(reason.didExceedMaxLines, isFalse);
           expect(
-            reason.didExceedMaxLines,
-            isFalse,
-            reason: 'the blocker name must render complete, not ellipsized',
+            _paintedChars(reason),
+            'Carbon Ridge'.length,
+            reason: 'the blocker reason must paint complete',
           );
 
-          // The name's painted output is measured glyph by glyph. The
-          // spec's row order gives it only the width the 300dp slot leaves
-          // after the art and the pill's natural width, so at the tightest
-          // landscape it ellipsizes to a couple of glyphs — but every spec
-          // size must still paint a real prefix, never a blank sliver.
+          // The ticket mockup wraps the site name onto two lines rather
+          // than demanding one, so at every spec size the full name must
+          // paint — measured glyph by glyph, not inferred from width.
           final namePara = tester.renderObject<RenderParagraph>(
             find.byKey(const Key('world-map-sheet-name')),
           );
+          expect(namePara.didExceedMaxLines, isFalse);
           expect(
             _paintedChars(namePara),
-            greaterThanOrEqualTo(2),
-            reason: 'the site name must paint a real prefix',
+            'Granite Crater'.length,
+            reason: 'the wrapped site name must paint complete',
           );
           expect(_sheetName(tester), 'Granite Crater');
 

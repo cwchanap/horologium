@@ -188,17 +188,25 @@ class MiningSiteStepPill extends StatefulWidget {
     required this.card,
     required this.onSurvey,
     required this.onBuild,
+    this.compact = false,
   });
 
   final MiningSiteCardView card;
   final VoidCallback onSurvey;
   final VoidCallback onBuild;
 
+  /// Tighter icons, gap and text for hosts that need the pill narrower —
+  /// the world map sheet opts in. The component, semantics, 44dp target
+  /// and the double-tap guard are identical either way.
+  final bool compact;
+
   static const _pillForeground = Color(0xFF04121A);
   // Reserves a readable pill for long prerequisite names that ellipsize.
   static const _minPillWidth = 88.0;
   static const _iconSize = 15.0;
   static const _iconGap = 4.0;
+  static const _compactIconSize = 12.0;
+  static const _compactIconGap = 2.0;
 
   /// The width the pill reserves at [context]'s text scale, measured with the
   /// same text and icon run the pill paints.
@@ -210,26 +218,40 @@ class MiningSiteStepPill extends StatefulWidget {
   /// The width the pill paints at [context]'s text scale with nothing
   /// constraining it. Unlike [reservedWidth], which floors site-blocked
   /// pills at [_minPillWidth], this measures the real prerequisite name —
-  /// hosts that reflow on the pill's true need use it instead.
-  static double naturalWidth(BuildContext context, MiningSiteCardView card) =>
-      _width(context, _StepPillContent.of(card), blockedFloor: false);
+  /// hosts that reflow on the pill's true need use it instead. [compact]
+  /// must match the pill's own flag so the measurement cannot drift.
+  static double naturalWidth(
+    BuildContext context,
+    MiningSiteCardView card, {
+    bool compact = false,
+  }) => _width(
+    context,
+    _StepPillContent.of(card, compact: compact),
+    blockedFloor: false,
+    compact: compact,
+  );
 
   static double _width(
     BuildContext context,
     _StepPillContent content, {
     required bool blockedFloor,
+    bool compact = false,
   }) {
-    final textStyle = TextStyle(
-      fontFamily: 'Orbitron',
-      fontSize: 13,
-      fontWeight: FontWeight.w900,
-      color: content.foreground,
-    );
+    final textStyle =
+        (compact
+                ? MiningActionPill.compactTextStyle
+                : MiningActionPill.textStyle)
+            .copyWith(color: content.foreground);
     return (content.blockedBySite && blockedFloor
             ? _minPillWidth
-            : MiningActionPill.horizontalPadding * 2 +
+            : (compact
+                          ? MiningActionPill.compactHorizontalPadding
+                          : MiningActionPill.horizontalPadding) *
+                      2 +
                   content.iconsWidth +
-                  MiningActionPill.iconTextGap +
+                  (compact
+                      ? MiningActionPill.compactIconTextGap
+                      : MiningActionPill.iconTextGap) +
                   _measureTextWidth(context, content.text, textStyle)) +
         MiningActionPill.borderWidth * 2;
   }
@@ -274,7 +296,7 @@ class _MiningSiteStepPillState extends State<MiningSiteStepPill> {
   @override
   Widget build(BuildContext context) {
     final card = widget.card;
-    final content = _StepPillContent.of(card);
+    final content = _StepPillContent.of(card, compact: widget.compact);
     final isSurvey = card.stage == MiningSiteStage.prospect;
     final ignoreBuildTap =
         card.stage == MiningSiteStage.surveyed && _ignoreBuildTaps;
@@ -282,14 +304,16 @@ class _MiningSiteStepPillState extends State<MiningSiteStepPill> {
     final action = canTapStep
         ? _stepAction(card, onSurvey: widget.onSurvey, onBuild: widget.onBuild)
         : null;
+    final iconSize = widget.compact
+        ? MiningSiteStepPill._compactIconSize
+        : MiningSiteStepPill._iconSize;
+    final iconGap = widget.compact
+        ? MiningSiteStepPill._compactIconGap
+        : MiningSiteStepPill._iconGap;
     final pillIcons = <Widget>[
       for (var index = 0; index < content.icons.length; index++) ...[
-        if (index > 0) const SizedBox(width: MiningSiteStepPill._iconGap),
-        Icon(
-          content.icons[index],
-          size: MiningSiteStepPill._iconSize,
-          color: content.foreground,
-        ),
+        if (index > 0) SizedBox(width: iconGap),
+        Icon(content.icons[index], size: iconSize, color: content.foreground),
       ],
     ];
     return MiningActionPill(
@@ -301,6 +325,7 @@ class _MiningSiteStepPillState extends State<MiningSiteStepPill> {
       semanticLabel: content.semanticLabel,
       enabled: card.canStep,
       onTap: action,
+      compact: widget.compact,
     );
   }
 }
@@ -325,7 +350,7 @@ class _StepPillContent {
   final Color foreground;
   final bool blockedBySite;
 
-  factory _StepPillContent.of(MiningSiteCardView card) {
+  factory _StepPillContent.of(MiningSiteCardView card, {bool compact = false}) {
     final isSurvey = card.stage == MiningSiteStage.prospect;
     final blockedBySite = card.waitsForSite != null;
     final blockedBySurveying = card.waitsForSurveyingLevel != null;
@@ -354,12 +379,16 @@ class _StepPillContent {
       pillText = formatMiningCompact(card.stepCost);
       pillIcons = [isSurvey ? Icons.radar_rounded : Icons.handyman_rounded];
     }
+    final iconSize = compact
+        ? MiningSiteStepPill._compactIconSize
+        : MiningSiteStepPill._iconSize;
+    final iconGap = compact
+        ? MiningSiteStepPill._compactIconGap
+        : MiningSiteStepPill._iconGap;
     return _StepPillContent(
       text: pillText,
       icons: pillIcons,
-      iconsWidth: pillIcons.length > 1
-          ? MiningSiteStepPill._iconSize * 2 + MiningSiteStepPill._iconGap
-          : MiningSiteStepPill._iconSize,
+      iconsWidth: pillIcons.length > 1 ? iconSize * 2 + iconGap : iconSize,
       semanticLabel: pillLabel,
       foreground: pillForeground,
       blockedBySite: blockedBySite,

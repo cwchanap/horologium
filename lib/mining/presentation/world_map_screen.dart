@@ -672,10 +672,17 @@ class _SiteSheetState extends State<_SiteSheet> {
     final name = Text(
       card.name,
       key: const Key('world-map-sheet-name'),
-      maxLines: 1,
+      // The ticket mockup wraps the name onto two lines rather than
+      // demanding one; ellipsis stays as the last resort for windows too
+      // narrow for even that.
+      maxLines: 2,
       overflow: TextOverflow.ellipsis,
       style: const TextStyle(
         color: MiningTheme.primaryText,
+        // Explicit like the pill's: inherited theme families do not
+        // resolve under test, and the painted-text checks need the real
+        // Orbitron metrics.
+        fontFamily: 'Orbitron',
         fontSize: 15,
         fontWeight: FontWeight.w800,
       ),
@@ -683,6 +690,7 @@ class _SiteSheetState extends State<_SiteSheet> {
     final pill = MiningSiteStepPill(
       key: _pillKey,
       card: card,
+      compact: true,
       onSurvey: widget.onSurvey,
       onBuild: widget.onBuild,
     );
@@ -702,14 +710,15 @@ class _SiteSheetState extends State<_SiteSheet> {
           // one compact action at the right end; row 2 is the yield and
           // sale chips before the site is built, or the cargo bar after.
           // The pill keeps its natural width so a blocked reason paints
-          // complete, and the name takes what remains — ellipsizing is
-          // allowed, a truncated reason is not. Only a slot too narrow
-          // for even that (outside the spec sizes) lets the pill yield
-          // width through Flexible; the keyed pill reparents across the
-          // swap so the survey-to-build guard survives.
+          // complete, the name wraps to a second line when it must, and
+          // only a slot too narrow for even that (outside the spec sizes)
+          // lets the pill yield width through Flexible — weighted toward
+          // the pill so the blocker reason stays readable. The keyed pill
+          // reparents across the swap so the survey-to-build guard
+          // survives.
           final pillWidth = built
               ? 0.0
-              : MiningSiteStepPill.naturalWidth(context, card);
+              : MiningSiteStepPill.naturalWidth(context, card, compact: true);
           final pillFits =
               !constraints.hasBoundedWidth ||
               constraints.maxWidth - _rowFixedWidth >=
@@ -735,6 +744,7 @@ class _SiteSheetState extends State<_SiteSheet> {
                     pill
                   else
                     Flexible(
+                      flex: 4,
                       child: Align(
                         alignment: Alignment.centerRight,
                         child: pill,
