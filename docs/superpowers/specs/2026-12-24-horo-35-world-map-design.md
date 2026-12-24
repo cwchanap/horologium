@@ -34,10 +34,11 @@ One pure function takes the screen size, safe area and text scale. It returns th
 
 | | Portrait | Landscape |
 | --- | --- | --- |
-| Map | full width, from the header to the slot, scrolls sideways | the whole map, right-aligned, from the header to the compact navigation |
-| Slot | above the navigation, 14dp side margins | bottom left, over the empty South Pacific, 220 to 300dp wide |
+| Map | full width, from the header to the slot, scrolls sideways | every longitude, right-aligned, between the header and the compact navigation |
+| Slot | above the navigation, 14dp side margins | bottom left, just above the navigation, over the empty South Pacific, 220 to 300dp wide |
 | Opens on | the last entered site, centred | no scrolling |
 
+- **Landscape height.** The map height is `H = min(free height, safe width × 136 / 360)`, so all longitudes fit at any window shape. When the width is the limit, the map is centred in the free height and the slot stays at the bottom of it.
 - **Crop.** The art is a full 2:1 equirectangular image, 90°N to 90°S. The map shows 78°N to 58°S, which trims 12° off the top and 32° off the bottom, so a centred `BoxFit.cover` would put every pin 10° off its land.
 - **Image rectangle.** For a map of height `H` the image is `180 / 136 × H` tall, twice that wide, and starts `12 / 136 × H` above the map's top edge. It is painted at exactly that rectangle inside a clip.
 - **Pin position.** `x = (lon + 180) / 360` of the image width and `y = (78 − lat) / 136` of the map height. Both come from the same function as the image rectangle, so pins and art cannot drift apart.
@@ -54,13 +55,20 @@ These rules were measured in the HTML mockup with the real Orbitron font, also w
 | 874×402, side insets | 249 / 249 | 20 | none | none |
 | 640×360 landscape | 228 / 228 | 18 | none | 3 to 5 of the 50, none of today's three |
 
-The last row is accepted. It only matters once HORO-37 lands, and the Sites list still reaches every site.
+The 640×360 row is accepted. It only matters once HORO-37 lands, and the Sites list still reaches every site.
+
+Two wider shapes are limited by width instead. With today's three sites, every 44dp target is clear of the slot at both text scales:
+
+| Viewport, no insets | Map | Smallest gap to the slot |
+| --- | --- | --- |
+| 1024×768 | 1024×387 | 286dp |
+| 600×500 | 600×227 | 92dp |
 
 ### Header
 
 - Each orientation has one header widget, used by both views, so the toggle does not move when the view changes.
 - **Portrait** is today's Site Deck header with the toggle left of Sell. To make room, the gauge shrinks from 80dp to 58dp and Sell moves under it.
-- **Landscape** is today's `MiningHud` row with an optional toggle between the planet text and the gauge. The order stays cash, planet, toggle, gauge, Sell. The gauge shrinks from 72dp to 58dp, so the header is 74dp tall on both views. At 640×360 with text 1.3 and six-figure cash the planet name ellipsizes, which the HUD already allows.
+- **Landscape** is today's whole row, `MiningHud` with Sell beside it, plus an optional toggle between the planet text and the gauge. The order stays cash, planet, toggle, gauge, Sell. The gauge shrinks from 72dp to 58dp, so the header is 74dp tall on both views. At 640×360 with text 1.3 and six-figure cash the planet name ellipsizes, which the HUD already allows.
 - A body without a map gets no toggle and keeps today's geometry in both orientations.
 
 ### Pins
@@ -108,7 +116,7 @@ WorldMapScreen owns: the selected pin, the scroll position
 - **One source for the map.** `SiteDeckView` carries `mapAsset` and derives `hasMap` from it. Both screens read that to decide on the toggle, so there is no separate flag and no list of bodies with maps.
 - **Read model.** `WorldMapView.from(SiteDeckView)` needs nothing else. It turns the existing Site Deck cards into pins (state, alert, location). It adds no legality rule. The sheet reads the same card the list does.
 - **Actions.** The screen calls the shell's existing enter, survey, build, sell and goal handlers. The controller, simulation and save are untouched.
-- **Shared widgets.** The step pill with its double-tap guard, the yield and sale chips, the cargo bar and the portrait header move out of the Site Deck so the map reuses them. The Star map's square button joins the other generic buttons in `mining_action_pill.dart`. They look the same afterwards.
+- **Shared widgets.** The step pill with its double-tap guard, the yield and sale chips, the cargo bar and both headers move out of the Site Deck so the map reuses them. The Star map's square button joins the other generic buttons in `mining_action_pill.dart`. They look the same afterwards.
 - **Shell.** Two transient fields: the home view (Map by default, kept while the shell lives) and the last entered site, which falls back to the body's first site. Back from a mine returns to the view the player left.
 - **Clearing the last entered site.** It is cleared whenever the active body changes, which covers unlocking a body as well as travelling, and after a successful Relaunch, which can start and end on Homeworld.
 - **Test seam.** `MiningShell` takes an optional starting view. The existing shell tests start on Sites, so about 270 tests need no rewrite.
@@ -128,7 +136,7 @@ They are real deposits, and all three are in view when a portrait phone opens on
 - Shell messages keep passing taps through, and their limits come from the layout function:
   - **Portrait:** below the header and above the slot. When a large text scale leaves no room there, the message may cover the slot, as it does on the Star map.
   - **Landscape:** right of the slot, from just under the 74dp header, because the map has no goal strip there, down to the compact 54dp navigation.
-- Every pin is a button named with its site, state and alert, such as "Landing Basin, commissioned, full". Pins scrolled out of view stay reachable. The Sites list stays the complete path.
+- Every pin is a button named with its site, state and alert, such as "Landing Basin, commissioned, full". A pin scrolled out of view can be scrolled back and activated with a screen reader. The Sites list stays the complete path.
 - The shell passes its reduced-motion flag to the screen, as it does for the mine. Scrolling to a pin then jumps. Nothing else on the map moves.
 - If the map image fails to load, a plain dark panel takes its place and the pins still work.
 
