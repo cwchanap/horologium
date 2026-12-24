@@ -7,7 +7,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart'
     show
-        RenderAbstractViewport,
+        PaintingContext,
+        RenderAbsorbPointer,
+        RenderAnimatedOpacity,
         RenderAnimatedSize,
         RenderBox,
         RenderClipOval,
@@ -15,17 +17,31 @@ import 'package:flutter/rendering.dart'
         RenderClipRect,
         RenderClipRRect,
         RenderClipRSuperellipse,
+        RenderConstrainedBox,
         RenderConstraintsTransformBox,
+        RenderCustomMultiChildLayoutBox,
+        RenderCustomPaint,
+        RenderDecoratedBox,
         RenderEditable,
+        RenderFittedBox,
         RenderFlex,
         RenderFlow,
+        RenderFractionalTranslation,
+        RenderIgnorePointer,
+        RenderListWheelViewport,
         RenderObject,
+        RenderOffstage,
+        RenderPadding,
         RenderParagraph,
         RenderPhysicalModel,
         RenderPhysicalShape,
+        RenderPointerListener,
+        RenderPositionedBox,
+        RenderProxyBox,
+        RenderRepaintBoundary,
+        RenderSemanticsAnnotations,
         RenderShaderMask,
         RenderStack,
-        RenderTreeSliver,
         RenderWrap;
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
@@ -14032,6 +14048,79 @@ void main() {
         throwsA(isA<TestFailure>()),
       );
     });
+
+    testWidgets(
+      'the first-line visibility check fails closed on unverified paint',
+      (tester) async {
+        // A custom render object whose paint clips the child to the top half
+        // without overriding describeApproximatePaintClip: the null probe must
+        // not be trusted, so the unverified type fails closed even though the
+        // probe reports no clip.
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Center(
+                child: _SecretClip(child: const Text('one whole first line')),
+              ),
+            ),
+          ),
+        );
+        final secretBox = tester.renderObject<_SecretClipBox>(
+          find.byType(_SecretClip),
+        );
+        expect(
+          secretBox.describeApproximatePaintClip(secretBox.child!),
+          isNull,
+          reason: 'the probe reports no clip while paint clips the first line',
+        );
+        expect(
+          () => _expectFirstLineVisible(
+            tester.renderObject<RenderParagraph>(find.byType(Text)),
+            panelContent: tester.getRect(find.byType(_SecretClip)),
+            viewportSize:
+                tester.view.physicalSize / tester.view.devicePixelRatio,
+          ),
+          throwsA(
+            predicate<TestFailure>(
+              (failure) => failure.message?.contains('_SecretClipBox') ?? false,
+              'fails closed on the unverified clipper',
+            ),
+          ),
+        );
+
+        // A ShaderMask can hide the first line anywhere inside its bounds, so
+        // no ShaderMask ancestor is ever treated as verified.
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Center(
+                child: ShaderMask(
+                  shaderCallback: (rect) => const LinearGradient(
+                    colors: [Colors.transparent, Colors.transparent],
+                  ).createShader(rect),
+                  child: const Text('one whole first line'),
+                ),
+              ),
+            ),
+          ),
+        );
+        expect(
+          () => _expectFirstLineVisible(
+            tester.renderObject<RenderParagraph>(find.byType(Text)),
+            panelContent: tester.getRect(find.byType(ShaderMask)),
+            viewportSize:
+                tester.view.physicalSize / tester.view.devicePixelRatio,
+          ),
+          throwsA(
+            predicate<TestFailure>(
+              (failure) =>
+                  failure.message?.contains('RenderShaderMask') ?? false,
+              'fails closed on the unverifiable mask',
+            ),
+          ),
+        );
+      },
+    );
   });
 }
 
@@ -14108,104 +14197,184 @@ Rect _firstLineGlobalBounds(RenderParagraph paragraph) {
 }
 
 /// The intersection of the root [viewportSize] with the exact paint clip of
-/// every ancestor of [node], in global coordinates. Ancestors that do not
-/// clip contribute nothing, so the viewport alone is the bound when no
-/// intermediate clip exists.
+/// every ancestor of [node], in global coordinates. Ancestors that provably
+/// do not clip contribute nothing, so the viewport alone is the bound when
+/// no intermediate clip exists.
 Rect _effectiveClipBounds(RenderObject node, Size viewportSize) {
   var clip = Offset.zero & viewportSize;
-  RenderObject child = node;
   var ancestor = node.parent;
   while (ancestor is RenderObject) {
-    final globalClip = _exactGlobalClip(ancestor, child);
+    final globalClip = _exactGlobalClip(ancestor);
     if (globalClip != null) {
       clip = clip.intersect(globalClip);
     }
-    child = ancestor;
     ancestor = ancestor.parent;
   }
   return clip;
 }
 
-/// The exact paint clip [ancestor] applies to [child], mapped to global
-/// coordinates, or null when [ancestor] does not clip.
+/// Render objects whose paint provably never clips their child, verified
+/// against the pinned Flutter SDK: each either has no `paint` override or its
+/// paint only draws decorations, offsets or alpha around the child. Matched
+/// by exact `runtimeType` identity — an `is` check would also trust subclasses
+/// that can override `paint`.
+const Set<Type> _nonClippingTypes = <Type>{
+  RenderAbsorbPointer,
+  RenderAnimatedOpacity,
+  RenderConstrainedBox,
+  RenderCustomMultiChildLayoutBox,
+  RenderCustomPaint,
+  RenderDecoratedBox,
+  RenderFractionalTranslation,
+  RenderIgnorePointer,
+  RenderOffstage,
+  RenderPadding,
+  RenderPointerListener,
+  RenderPositionedBox,
+  RenderRepaintBoundary,
+  RenderSemanticsAnnotations,
+  RenderTapRegionSurface,
+};
+
+/// Private framework render objects verified the same way, matched by exact
+/// `runtimeType` name because a test cannot reference the private types.
+const Set<String> _nonClippingTypeNames = <String>{
+  '_RenderColoredBox',
+  '_RenderInkFeatures',
+  '_ReusableRenderView',
+};
+
+/// Clip-capable render objects whose paint clip is exactly the render bounds
+/// (`Offset.zero & size`) whenever `clipBehavior != Clip.none`. Verified per
+/// type in the pinned SDK: `Clip.none` is checked explicitly or reaches
+/// `pushClipRect`, which applies no clip; an active clipBehavior clips to the
+/// bounds rect — applied exactly, or moot when the object has no visual
+/// overflow and its children already paint inside those bounds. `RenderViewport`
+/// and `RenderShrinkWrappingViewport` are absent on purpose: their children
+/// are always slivers, so a box descendant can never reach them without a
+/// sliver failing closed first. Public types match by `runtimeType` identity;
+/// private framework types by exact name.
+const Set<Type> _boundsClipTypes = <Type>{
+  RenderAnimatedSize,
+  RenderConstraintsTransformBox,
+  RenderEditable,
+  RenderFittedBox,
+  RenderFlex,
+  RenderFlow,
+  RenderListWheelViewport,
+  RenderStack,
+  RenderWrap,
+};
+
+/// Private bounds-clipping render objects verified the same way.
+const Set<String> _boundsClipTypeNames = <String>{
+  '_RenderSingleChildViewport',
+  '_RenderTheater',
+};
+
+/// `_RenderCustomClip` subclasses whose paint clips only when
+/// `clipBehavior != Clip.none`, to a shape that is not a plain rect.
+const Set<Type> _nonRectClipTypes = <Type>{
+  RenderClipOval,
+  RenderClipPath,
+  RenderClipRRect,
+  RenderClipRSuperellipse,
+  RenderPhysicalShape,
+};
+
+/// The exact paint clip [ancestor] applies, mapped to global coordinates, or
+/// null when [ancestor] provably does not clip.
 ///
-/// `describeApproximatePaintClip` is only a clip/no-clip probe here — its
-/// rect is never trusted. Rectangular clips are evaluated exactly:
-/// [RenderClipRect] uses its clipper's `getClip`, viewports and the
-/// bounds-clipping boxes ([RenderFlex], [RenderStack], [RenderEditable],
-/// [RenderConstraintsTransformBox], [RenderFlow], [RenderAnimatedSize],
-/// [RenderWrap], [RenderShaderMask], [RenderTwoDimensionalViewport]) clip to
-/// their own bounds. Non-rectangular or unknown clip shapes — rounded rects,
-/// super-ellipses, ovals, paths, physical-model shapes, sliver clips, tree-
-/// sliver keep-alive clips, and any clipper the framework only describes
-/// approximately — fail closed with a [TestFailure] instead of trusting
-/// approximate bounds.
-Rect? _exactGlobalClip(RenderObject ancestor, RenderObject child) {
-  // Clip sources the framework never reports through
-  // describeApproximatePaintClip, checked before that probe.
-  if (ancestor is RenderFlow) {
-    return ancestor.clipBehavior == Clip.none
-        ? null
-        : _globalBounds(ancestor, Offset.zero & ancestor.size);
-  }
-  if (ancestor is RenderAnimatedSize) {
-    return ancestor.clipBehavior == Clip.none
-        ? null
-        : _globalBounds(ancestor, Offset.zero & ancestor.size);
-  }
-  if (ancestor is RenderWrap) {
-    return ancestor.clipBehavior == Clip.none
-        ? null
-        : _globalBounds(ancestor, Offset.zero & ancestor.size);
-  }
-  if (ancestor is RenderTwoDimensionalViewport) {
-    return ancestor.clipBehavior == Clip.none
-        ? null
-        : _globalBounds(ancestor, Offset.zero & ancestor.viewportDimension);
-  }
-  if (ancestor is RenderTreeSliver) {
-    throw TestFailure(
-      'cannot evaluate the paint clip of ${ancestor.runtimeType}',
-    );
-  }
-  if (ancestor is RenderShaderMask) {
-    return _globalBounds(ancestor, Offset.zero & ancestor.size);
-  }
-  if (ancestor.describeApproximatePaintClip(child) == null) {
+/// Every ancestor must be verified against the pinned Flutter SDK: either an
+/// exact runtime type whose paint never clips its child, or an exact clip
+/// type whose rectangular clip can be evaluated. `describeApproximatePaintClip`
+/// is never consulted — it is only an approximation, and a custom render
+/// object can clip in `paint` while reporting no clip. Anything unverified —
+/// custom render objects, subclasses of trusted types, [RenderShaderMask]
+/// (whose shader can hide the first line anywhere inside its bounds),
+/// non-rectangular clips, and slivers — fails closed with a [TestFailure].
+Rect? _exactGlobalClip(RenderObject ancestor) {
+  final type = ancestor.runtimeType;
+  final typeName = type.toString();
+
+  if (_nonClippingTypes.contains(type) ||
+      _nonClippingTypeNames.contains(typeName)) {
     return null;
   }
-  if (ancestor is! RenderBox) {
-    throw TestFailure(
-      'cannot evaluate the paint clip of ${ancestor.runtimeType}',
+
+  if (type == RenderClipRect) {
+    final clipRect = ancestor as RenderClipRect;
+    if (clipRect.clipBehavior == Clip.none) {
+      return null;
+    }
+    // The same expression RenderClipRect._updateClip uses for its paint clip.
+    return _globalBounds(
+      clipRect,
+      clipRect.clipper?.getClip(clipRect.size) ?? (Offset.zero & clipRect.size),
     );
   }
-  final Rect localClip;
-  if (ancestor is RenderClipRect) {
-    localClip =
-        ancestor.clipper?.getClip(ancestor.size) ??
-        (Offset.zero & ancestor.size);
-  } else if (ancestor is RenderClipRRect ||
-      ancestor is RenderClipRSuperellipse ||
-      ancestor is RenderClipOval ||
-      ancestor is RenderClipPath ||
-      ancestor is RenderPhysicalModel ||
-      ancestor is RenderPhysicalShape) {
+
+  if (type == RenderPhysicalModel) {
+    final model = ancestor as RenderPhysicalModel;
+    if (model.clipBehavior == Clip.none) {
+      return null;
+    }
+    // An active clipBehavior clips to an RRect, which is exactly the bounds
+    // rect only for a rectangular shape with zero border radius and no
+    // custom clipper; anything else is not rectangular.
+    if (model.clipper == null &&
+        model.shape == BoxShape.rectangle &&
+        _hasZeroBorderRadius(model.borderRadius)) {
+      return _globalBounds(model, Offset.zero & model.size);
+    }
     throw TestFailure(
-      'cannot evaluate the exact paint clip of ${ancestor.runtimeType}',
-    );
-  } else if (ancestor is RenderAbstractViewport ||
-      ancestor is RenderFlex ||
-      ancestor is RenderStack ||
-      ancestor is RenderEditable ||
-      ancestor is RenderConstraintsTransformBox) {
-    localClip = Offset.zero & ancestor.size;
-  } else {
-    throw TestFailure(
-      'unhandled paint clip ${ancestor.runtimeType} above the text',
+      'cannot evaluate the exact paint clip of RenderPhysicalModel '
+      '(shape=${model.shape}, borderRadius=${model.borderRadius}, '
+      'clipper=${model.clipper == null ? 'none' : model.clipper.runtimeType})',
     );
   }
-  return _globalBounds(ancestor, localClip);
+
+  if (type == RenderShaderMask) {
+    throw TestFailure(
+      'cannot verify the paint clip of RenderShaderMask: its shader can hide '
+      'the first line anywhere inside the mask bounds',
+    );
+  }
+
+  if (_boundsClipTypes.contains(type) ||
+      _boundsClipTypeNames.contains(typeName)) {
+    if (_clipBehaviorOf(ancestor) == Clip.none) {
+      return null;
+    }
+    final box = ancestor as RenderBox;
+    return _globalBounds(box, Offset.zero & box.size);
+  }
+
+  if (_nonRectClipTypes.contains(type)) {
+    if (_clipBehaviorOf(ancestor) == Clip.none) {
+      return null;
+    }
+    throw TestFailure('cannot evaluate the exact paint clip of $type');
+  }
+
+  throw TestFailure('cannot verify the paint clip of $type above the text');
 }
+
+/// The `clipBehavior` of [ancestor], which must be a clip-capable type
+/// already verified by exact runtime type. Read dynamically because the
+/// verified clip types share no public `clipBehavior` interface — the
+/// declaring class is private.
+Clip _clipBehaviorOf(RenderObject ancestor) =>
+    (ancestor as dynamic).clipBehavior as Clip;
+
+/// Whether [borderRadius] resolves to zero radii; [RenderPhysicalModel]
+/// treats null as [BorderRadius.zero].
+bool _hasZeroBorderRadius(BorderRadius? borderRadius) =>
+    borderRadius == null ||
+    (borderRadius.topLeft == Radius.zero &&
+        borderRadius.topRight == Radius.zero &&
+        borderRadius.bottomLeft == Radius.zero &&
+        borderRadius.bottomRight == Radius.zero);
 
 /// A clipper whose rect covers only the top half, cutting any one-line
 /// child.
@@ -14217,6 +14386,41 @@ class _TopHalfClip extends CustomClipper<Rect> {
 
   @override
   bool shouldReclip(covariant CustomClipper<Rect> oldClipper) => false;
+}
+
+/// Wraps its child in [_SecretClipBox].
+class _SecretClip extends SingleChildRenderObjectWidget {
+  const _SecretClip({super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _SecretClipBox();
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    covariant _SecretClipBox renderObject,
+  ) {}
+}
+
+/// A render object that clips its child to the top half in `paint` without
+/// overriding `describeApproximatePaintClip`, so the framework's clip probe
+/// reports no clip while the first line is actually cut.
+class _SecretClipBox extends RenderProxyBox {
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final child = this.child;
+    if (child == null) {
+      return;
+    }
+    context.pushClipRect(
+      needsCompositing,
+      offset,
+      Rect.fromLTWH(0, 0, size.width, size.height / 2),
+      (PaintingContext ctx, Offset childOffset) =>
+          ctx.paintChild(child, childOffset),
+      clipBehavior: Clip.hardEdge,
+    );
+  }
 }
 
 /// Positions [top]'s row at the clear band's top so a nearby [bottom] row and
