@@ -386,6 +386,91 @@ double _measureTextWidth(BuildContext context, String text, TextStyle style) {
   return width;
 }
 
+/// Shared non-built card row: yield chip, sale chip and the one compact step
+/// pill. Built cards keep their progress bar and play action.
+class MiningSiteStepRow extends StatefulWidget {
+  const MiningSiteStepRow({
+    super.key,
+    required this.card,
+    required this.onSurvey,
+    required this.onBuild,
+  });
+
+  final MiningSiteCardView card;
+  final VoidCallback onSurvey;
+  final VoidCallback onBuild;
+
+  static const _chipGap = 5.0;
+
+  @override
+  State<MiningSiteStepRow> createState() => _MiningSiteStepRowState();
+}
+
+class _MiningSiteStepRowState extends State<MiningSiteStepRow> {
+  // The reflow below swaps the Row and Column roots, which would remount the
+  // pill and drop the survey guard armed inside it. The GlobalKey reparents
+  // the pill's element — State included — across the swap.
+  final GlobalKey _pillKey = GlobalKey();
+
+  @override
+  Widget build(BuildContext context) {
+    final card = widget.card;
+    final yieldChip = MiningSiteYieldChip(card: card);
+    final saleChip = MiningSiteSaleChip(card: card);
+    final pill = MiningSiteStepPill(
+      key: _pillKey,
+      card: card,
+      onSurvey: widget.onSurvey,
+      onBuild: widget.onBuild,
+    );
+    final stepRowKey = Key('site-card-${card.id.name}-step-row');
+    final chipsWidth =
+        MiningSiteYieldChip.reservedWidth(context, card) +
+        MiningSiteStepRow._chipGap +
+        MiningSiteSaleChip.reservedWidth(context, card);
+    final pillReservedWidth = MiningSiteStepPill.reservedWidth(context, card);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final reflow =
+            constraints.hasBoundedWidth &&
+            chipsWidth + MiningSiteStepRow._chipGap + pillReservedWidth >
+                constraints.maxWidth;
+        if (reflow) {
+          return Column(
+            key: stepRowKey,
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Wrap(
+                spacing: MiningSiteStepRow._chipGap,
+                runSpacing: 4,
+                children: [yieldChip, saleChip],
+              ),
+              const SizedBox(height: 4),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [Flexible(child: pill)],
+              ),
+            ],
+          );
+        }
+        return Row(
+          key: stepRowKey,
+          children: [
+            yieldChip,
+            const SizedBox(width: MiningSiteStepRow._chipGap),
+            saleChip,
+            const SizedBox(width: MiningSiteStepRow._chipGap),
+            Flexible(
+              child: Align(alignment: Alignment.centerRight, child: pill),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
 /// The portrait Site Deck header chrome — hero art, cash chip, cargo gauge,
 /// planet progress and Sell — shared with the world map screen so switching
 /// views never moves it. Place it with `Positioned.fill` inside a [Stack].

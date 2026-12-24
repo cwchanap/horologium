@@ -544,7 +544,7 @@ class _PrototypeSiteCard extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 10),
-                      _SiteStepRow(
+                      MiningSiteStepRow(
                         card: card,
                         onSurvey: onSurvey,
                         onBuild: onBuild,
@@ -626,77 +626,6 @@ class _CommissionedTag extends StatelessWidget {
       ),
     ),
   );
-}
-
-/// Shared non-built card row: yield chip, sale chip and the one compact step
-/// pill. Built cards keep their progress bar and play action.
-class _SiteStepRow extends StatelessWidget {
-  const _SiteStepRow({
-    required this.card,
-    required this.onSurvey,
-    required this.onBuild,
-  });
-
-  final MiningSiteCardView card;
-  final VoidCallback onSurvey;
-  final VoidCallback onBuild;
-
-  static const _chipGap = 5.0;
-
-  @override
-  Widget build(BuildContext context) {
-    final yieldChip = MiningSiteYieldChip(card: card);
-    final saleChip = MiningSiteSaleChip(card: card);
-    final pill = MiningSiteStepPill(
-      card: card,
-      onSurvey: onSurvey,
-      onBuild: onBuild,
-    );
-    final stepRowKey = Key('site-card-${card.id.name}-step-row');
-    final chipsWidth =
-        MiningSiteYieldChip.reservedWidth(context, card) +
-        _chipGap +
-        MiningSiteSaleChip.reservedWidth(context, card);
-    final pillReservedWidth = MiningSiteStepPill.reservedWidth(context, card);
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final reflow =
-            constraints.hasBoundedWidth &&
-            chipsWidth + _chipGap + pillReservedWidth > constraints.maxWidth;
-        if (reflow) {
-          return Column(
-            key: stepRowKey,
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Wrap(
-                spacing: _chipGap,
-                runSpacing: 4,
-                children: [yieldChip, saleChip],
-              ),
-              const SizedBox(height: 4),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [Flexible(child: pill)],
-              ),
-            ],
-          );
-        }
-        return Row(
-          key: stepRowKey,
-          children: [
-            yieldChip,
-            const SizedBox(width: _chipGap),
-            saleChip,
-            const SizedBox(width: _chipGap),
-            Flexible(
-              child: Align(alignment: Alignment.centerRight, child: pill),
-            ),
-          ],
-        );
-      },
-    );
-  }
 }
 
 class _RigBadge extends StatelessWidget {
@@ -1320,7 +1249,7 @@ class _SiteCard extends StatelessWidget {
                   children: [
                     _landscapeTitle(silhouette),
                     const SizedBox(height: 6),
-                    _SiteStepRow(
+                    MiningSiteStepRow(
                       card: card,
                       onSurvey: onSurvey,
                       onBuild: onBuild,
