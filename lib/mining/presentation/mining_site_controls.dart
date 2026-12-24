@@ -242,7 +242,8 @@ class MiningSiteStepPill extends StatefulWidget {
                 ? MiningActionPill.compactTextStyle
                 : MiningActionPill.textStyle)
             .copyWith(color: content.foreground);
-    return (content.blockedBySite && blockedFloor
+    final measured =
+        (content.blockedBySite && blockedFloor
             ? _minPillWidth
             : (compact
                           ? MiningActionPill.compactHorizontalPadding
@@ -254,6 +255,9 @@ class MiningSiteStepPill extends StatefulWidget {
                       : MiningActionPill.iconTextGap) +
                   _measureTextWidth(context, content.text, textStyle)) +
         MiningActionPill.borderWidth * 2;
+    // The compact pill keeps a 44dp target even for a short price, matching
+    // MiningActionPill's compact minimum width.
+    return compact ? math.max(44, measured) : measured;
   }
 
   @override
@@ -408,8 +412,13 @@ VoidCallback? _stepAction(
 
 /// Measures [text] the way the rendered controls lay it out, so reserved
 /// widths use real glyph widths at the ambient text scale.
-double _measureTextWidth(BuildContext context, String text, TextStyle style) {
-  var effective = DefaultTextStyle.of(context).style.merge(style);
+double _measureTextWidth(
+  BuildContext context,
+  String text,
+  TextStyle style, {
+  TextStyle? base,
+}) {
+  var effective = (base ?? DefaultTextStyle.of(context).style).merge(style);
   if (MediaQuery.boldTextOf(context)) {
     effective = effective.merge(const TextStyle(fontWeight: FontWeight.bold));
   }
@@ -515,6 +524,34 @@ class _MiningSiteStepRowState extends State<MiningSiteStepRow> {
   }
 }
 
+const double _viewTogglePadding = 10;
+const double _viewToggleIconSize = 16;
+const double _viewToggleIconGap = 5;
+const TextStyle _viewToggleTextStyle = TextStyle(
+  color: MiningTheme.accent,
+  fontSize: 10,
+  fontWeight: FontWeight.w900,
+  letterSpacing: .6,
+);
+
+/// The one width both Map/Sites toggles take so the header switch keeps a
+/// single rectangle when the view changes: the wider 'SITES' label measured
+/// at the ambient text scale, plus the toggle's fixed icon, gap, padding and
+/// border (a Container folds the border's dimensions into its padding). The
+/// label measures against the theme's bodyMedium — the DefaultTextStyle the
+/// toggle's own Material installs — so the floor matches what renders even
+/// when the caller sits above any Material ancestor.
+double miningViewToggleWidth(BuildContext context) =>
+    (_viewTogglePadding + MiningActionPill.borderWidth) * 2 +
+    _viewToggleIconSize +
+    _viewToggleIconGap +
+    _measureTextWidth(
+      context,
+      'SITES',
+      _viewToggleTextStyle,
+      base: Theme.of(context).textTheme.bodyMedium,
+    );
+
 /// The Map/Sites view switch shared by both home headers. It names the view
 /// it switches to; [buttonKey] lets each surface key its own instance.
 class MiningViewToggle extends StatelessWidget {
@@ -524,12 +561,17 @@ class MiningViewToggle extends StatelessWidget {
     required this.label,
     required this.onTap,
     this.buttonKey,
+    this.minWidth,
   });
 
   final IconData icon;
   final String label;
   final VoidCallback onTap;
   final Key? buttonKey;
+
+  /// Width floor so both directions of the switch paint the same rectangle;
+  /// pass [miningViewToggleWidth].
+  final double? minWidth;
 
   @override
   Widget build(BuildContext context) => Semantics(
@@ -546,26 +588,26 @@ class MiningViewToggle extends StatelessWidget {
         borderRadius: BorderRadius.circular(10),
         child: Container(
           height: 44,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
+          constraints: BoxConstraints(minWidth: minWidth ?? 0),
+          padding: const EdgeInsets.symmetric(horizontal: _viewTogglePadding),
           decoration: BoxDecoration(
             color: const Color(0xB8060A10),
             borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: MiningTheme.accent.withAlpha(140)),
+            border: Border.all(
+              color: MiningTheme.accent.withAlpha(140),
+              width: MiningActionPill.borderWidth,
+            ),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(icon, size: 16, color: MiningTheme.accent),
-              const SizedBox(width: 5),
+              Icon(icon, size: _viewToggleIconSize, color: MiningTheme.accent),
+              const SizedBox(width: _viewToggleIconGap),
               Text(
                 label.toUpperCase(),
                 maxLines: 1,
-                style: const TextStyle(
-                  color: MiningTheme.accent,
-                  fontSize: 10,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: .6,
-                ),
+                style: _viewToggleTextStyle,
               ),
             ],
           ),
@@ -766,20 +808,26 @@ class _PlanetProgress extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 6),
-            Row(
-              children: [
-                for (var index = 0; index < view.siteCount; index++) ...[
-                  Container(
-                    key: Key('site-deck-pip-$index'),
-                    width: 26,
-                    height: 3,
-                    color: index < view.commissionedCount
-                        ? MiningTheme.accent
-                        : Colors.white24,
-                  ),
-                  if (index != view.siteCount - 1) const SizedBox(width: 4),
+            // The pips keep their authored 26dp width until the column
+            // squeezes them — same scale-down the planet name gets.
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Row(
+                children: [
+                  for (var index = 0; index < view.siteCount; index++) ...[
+                    Container(
+                      key: Key('site-deck-pip-$index'),
+                      width: 26,
+                      height: 3,
+                      color: index < view.commissionedCount
+                          ? MiningTheme.accent
+                          : Colors.white24,
+                    ),
+                    if (index != view.siteCount - 1) const SizedBox(width: 4),
+                  ],
                 ],
-              ],
+              ),
             ),
           ],
         ),

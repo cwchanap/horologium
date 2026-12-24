@@ -68,7 +68,11 @@ class MiningActionPill extends StatelessWidget {
             onTap: effectiveOnTap,
             borderRadius: BorderRadius.circular(22),
             child: Container(
-              constraints: const BoxConstraints(minHeight: 44),
+              constraints: BoxConstraints(
+                minHeight: 44,
+                // A short compact price must still offer a 44dp-wide target.
+                minWidth: compact ? 44 : 0,
+              ),
               padding: EdgeInsets.symmetric(
                 horizontal: compact
                     ? compactHorizontalPadding

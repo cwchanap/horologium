@@ -21,6 +21,7 @@ class SiteDeckScreen extends StatelessWidget {
     required this.onSurveySite,
     required this.onBuildSite,
     required this.onSellCargo,
+    required this.onShowWorldMap,
     required this.onDestinationSelected,
     this.cash = 0,
     this.selectedDestination = MiningNavigationDestination.siteDeck,
@@ -33,6 +34,10 @@ class SiteDeckScreen extends StatelessWidget {
   final ValueChanged<MiningSiteId> onSurveySite;
   final ValueChanged<MiningSiteId> onBuildSite;
   final VoidCallback onSellCargo;
+
+  /// The Map toggle: the shell swaps this view for the world map. Shown
+  /// only for a body with a map.
+  final VoidCallback onShowWorldMap;
   final ValueChanged<MiningNavigationDestination> onDestinationSelected;
   final int cash;
   final MiningNavigationDestination selectedDestination;
@@ -45,6 +50,18 @@ class SiteDeckScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
     final landscape = size.width > size.height;
+    // A body without a map keeps today's geometry: no toggle, full-size
+    // gauge. With one, the toggle names the view it switches to and shares
+    // the world map toggle's rectangle so the switch never moves.
+    final mapToggle = view.hasMap
+        ? MiningViewToggle(
+            icon: Icons.map_rounded,
+            label: 'Map',
+            buttonKey: const Key('site-deck-map-toggle'),
+            minWidth: miningViewToggleWidth(context),
+            onTap: onShowWorldMap,
+          )
+        : null;
     if (!landscape) {
       return _PortraitSiteDeck(
         view: view,
@@ -54,6 +71,7 @@ class SiteDeckScreen extends StatelessWidget {
         onSurveySite: onSurveySite,
         onBuildSite: onBuildSite,
         onSellCargo: onSellCargo,
+        mapToggle: mapToggle,
         onDestinationSelected: onDestinationSelected,
         nextGoal: nextGoal,
         onGoalSelected: onGoalSelected,
@@ -70,6 +88,7 @@ class SiteDeckScreen extends StatelessWidget {
               view: view,
               cash: cash,
               onSellCargo: onSellCargo,
+              mapToggle: mapToggle,
             ),
             if (goal != null)
               Padding(
@@ -115,6 +134,7 @@ class _PortraitSiteDeck extends StatelessWidget {
     required this.onSurveySite,
     required this.onBuildSite,
     required this.onSellCargo,
+    required this.mapToggle,
     required this.onDestinationSelected,
     required this.nextGoal,
     required this.onGoalSelected,
@@ -127,6 +147,7 @@ class _PortraitSiteDeck extends StatelessWidget {
   final ValueChanged<MiningSiteId> onSurveySite;
   final ValueChanged<MiningSiteId> onBuildSite;
   final VoidCallback onSellCargo;
+  final Widget? mapToggle;
   final ValueChanged<MiningNavigationDestination> onDestinationSelected;
   final MiningNextGoalView? nextGoal;
   final ValueChanged<MiningGoalTarget>? onGoalSelected;
@@ -153,6 +174,7 @@ class _PortraitSiteDeck extends StatelessWidget {
               view: view,
               cash: cash,
               onSellCargo: onSellCargo,
+              mapToggle: mapToggle,
             ),
           ),
           Positioned(

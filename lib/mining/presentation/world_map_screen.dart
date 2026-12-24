@@ -188,6 +188,7 @@ class _WorldMapScreenState extends State<WorldMapScreen> {
             icon: Icons.grid_view_rounded,
             label: 'Sites',
             buttonKey: const Key('world-map-sites-toggle'),
+            minWidth: miningViewToggleWidth(context),
             onTap: widget.onShowSiteDeck,
           )
         : null;

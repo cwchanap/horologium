@@ -253,6 +253,7 @@ Future<void> _pumpDeck(
     onSurveySite: onSurveySite ?? (_) {},
     onBuildSite: onBuildSite ?? (_) {},
     onSellCargo: onSellCargo ?? () {},
+    onShowWorldMap: () {},
     onDestinationSelected: onDestinationSelected ?? (_) {},
     nextGoal: nextGoal,
     onGoalSelected: onGoalSelected,
@@ -356,7 +357,7 @@ void main() {
     final gauge = tester.getRect(find.byKey(const Key('mining-cargo-gauge')));
     expect(cash.top, 54);
     expect(cash.left, 0);
-    expect(gauge, const Rect.fromLTWH(310, 50, 80, 80));
+    expect(gauge, const Rect.fromLTWH(332, 50, 58, 58));
     expect(
       tester
           .widget<Opacity>(find.byKey(const Key('site-deck-header-art')))
@@ -974,6 +975,7 @@ void main() {
           onSurveySite: (_) {},
           onBuildSite: (_) {},
           onSellCargo: () {},
+          onShowWorldMap: () {},
           onDestinationSelected: (_) {},
         ),
       ),
@@ -1874,7 +1876,7 @@ void main() {
       if (size.width == 402 && size.height == 874) {
         expect(
           sellRect,
-          const Rect.fromLTWH(218, 108, 80, 48),
+          const Rect.fromLTWH(306, 108, 80, 48),
           reason: 'Authored composition pins the Sell rect',
         );
       }
@@ -1909,6 +1911,7 @@ void main() {
             onSurveySite: (_) {},
             onBuildSite: (_) {},
             onSellCargo: () {},
+            onShowWorldMap: () {},
             onDestinationSelected: (_) {},
           ),
           builder: (context, child) => MediaQuery(
@@ -2124,6 +2127,7 @@ void main() {
           onSurveySite: (_) {},
           onBuildSite: (_) {},
           onSellCargo: () {},
+          onShowWorldMap: () {},
           onDestinationSelected: (_) {},
         ),
       ),

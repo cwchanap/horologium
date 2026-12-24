@@ -8,6 +8,7 @@ import 'package:horologium/mining/fleet_dock_view.dart';
 import 'package:horologium/mining/mine_site_view.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_grid.dart';
+import 'package:horologium/mining/next_goal_view.dart';
 import 'package:horologium/mining/star_map_view.dart';
 import 'package:horologium/mining/mining_save_repository.dart';
 import 'package:horologium/mining/mining_state.dart';
@@ -15,6 +16,7 @@ import 'package:horologium/mining/presentation/mine_site_screen.dart';
 import 'package:horologium/mining/presentation/mining_visuals.dart';
 import 'package:horologium/mining/presentation/site_deck_screen.dart';
 import 'package:horologium/mining/presentation/star_map_screen.dart';
+import 'package:horologium/mining/presentation/world_map_screen.dart';
 import 'package:horologium/mining/site_deck_view.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -227,6 +229,21 @@ MiningSave _starMapState() {
     surveyedPlanetIds: const {MiningPlanetId.marsFrontier},
     activePlanetId: MiningPlanetId.lunarFrontier,
     sites: sites,
+  );
+}
+
+/// Homeworld active with Landing Basin commissioned but unstaffed — its pin
+/// carries the IDLE tag — beside a prospect and a site locked behind it:
+/// the reviewed world-map golden state.
+MiningSave _worldMapState() {
+  final initial = MiningSave.initial(nowUtc: _now);
+  return initial.copyWith(
+    cash: 412,
+    sites: {
+      ...initial.sites,
+      MiningSiteId.landingBasin: initial.sites[MiningSiteId.landingBasin]!
+          .copyWith(commissioned: true, storedAmount: 640),
+    },
   );
 }
 
@@ -820,6 +837,7 @@ void main() {
         onSurveySite: (_) {},
         onBuildSite: (_) {},
         onSellCargo: () {},
+        onShowWorldMap: () {},
         onDestinationSelected: (_) {},
       ),
     );
@@ -879,4 +897,50 @@ void main() {
     skip:
         kIsWeb || !Platform.isLinux || !Platform.version.contains('linux_x64'),
   );
+
+  for (final size in const [Size(430, 932), Size(874, 402)]) {
+    testWidgets(
+      'World map ${size.width.toInt()}x${size.height.toInt()} visual contract',
+      (tester) async {
+        final state = _worldMapState();
+        final deck = SiteDeckView.from(
+          state: state,
+          content: _content,
+          isBusy: false,
+        );
+        await _pumpSurface(
+          tester,
+          size: size,
+          child: WorldMapScreen(
+            view: deck,
+            cash: state.cash,
+            onEnterSite: (_) {},
+            onSurveySite: (_) {},
+            onBuildSite: (_) {},
+            onSellCargo: () {},
+            onShowSiteDeck: () {},
+            onDestinationSelected: (_) {},
+            nextGoal: MiningNextGoalView.from(
+              state: state,
+              content: _content,
+              sellableValue: deck.sale.projectedValue,
+            ),
+            onGoalSelected: (_) {},
+            reducedMotion: true,
+          ),
+        );
+
+        await expectLater(
+          find.byType(WorldMapScreen),
+          matchesGoldenFile(
+            'goldens/world_map_${size.width.toInt()}x${size.height.toInt()}.png',
+          ),
+        );
+      },
+      skip:
+          kIsWeb ||
+          !Platform.isLinux ||
+          !Platform.version.contains('linux_x64'),
+    );
+  }
 }

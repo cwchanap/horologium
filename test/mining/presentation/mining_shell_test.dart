@@ -12471,6 +12471,7 @@ void main() {
                         nowUtc: clock.call,
                         audioManager: audio,
                         storageAlerts: alerts,
+                        initialHomeView: MiningHomeView.sites,
                       ),
                     ),
                   ),
@@ -13037,6 +13038,7 @@ void main() {
                         nowUtc: clock.call,
                         audioManager: audio,
                         storageAlerts: alerts,
+                        initialHomeView: MiningHomeView.sites,
                       ),
                     ),
                   ),
@@ -13360,6 +13362,465 @@ void main() {
       expect(audio.count(GameSound.milestone), greaterThan(0));
       expect(audio.count(GameSound.merge), 0);
       expect(reward(), findsNothing);
+    });
+  });
+
+  group('world map home view', () {
+    testWidgets('the production default home view is the map', (tester) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(MiningSave.initial(nowUtc: _start));
+      final audio = RecordingAudioManager();
+      addTearDown(audio.dispose);
+      final alerts = StorageAlerts(platform: FakeStorageAlertPlatform());
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MiningShell(
+            repository: repository,
+            nowUtc: () => _start,
+            audioManager: audio,
+            storageAlerts: alerts,
+          ),
+        ),
+      );
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      await tester.pump();
+
+      expect(find.byKey(const Key('world-map-scroll')), findsOneWidget);
+      expect(find.byKey(const Key('site-deck-scroll')), findsNothing);
+    });
+
+    testWidgets('a fresh game opens on the map and the toggle round-trips', (
+      tester,
+    ) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(MiningSave.initial(nowUtc: _start));
+      await pumpShell(
+        tester,
+        repository: repository,
+        homeView: MiningHomeView.map,
+        useViewSafeArea: true,
+      );
+
+      expect(find.byKey(const Key('world-map-scroll')), findsOneWidget);
+      expect(find.byKey(const Key('site-deck-scroll')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('world-map-sites-toggle')));
+      await tester.pump();
+      expect(find.byKey(const Key('site-deck-scroll')), findsOneWidget);
+      expect(find.byKey(const Key('world-map-scroll')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('site-deck-map-toggle')));
+      await tester.pump();
+      expect(find.byKey(const Key('world-map-scroll')), findsOneWidget);
+      expect(find.byKey(const Key('site-deck-scroll')), findsNothing);
+    });
+
+    testWidgets('the view toggle keeps one rectangle across views', (
+      tester,
+    ) async {
+      for (final viewport in const [Size(360, 640), Size(874, 402)]) {
+        // Same shared-store drain as the message test below: the outgoing
+        // shell's dispose checkpoint must land before this leg's seed.
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pump(const Duration(milliseconds: 100));
+
+        final repository = CountingMiningSaveRepository();
+        await repository.save(MiningSave.initial(nowUtc: _start));
+        await pumpShell(
+          tester,
+          repository: repository,
+          homeView: MiningHomeView.map,
+          useViewSafeArea: true,
+          viewport: viewport,
+          // Each leg gets a fresh shell: without a key the second
+          // pumpWidget would reuse the first leg's State — including the
+          // home view the toggle tap just changed.
+          shellKey: ValueKey(
+            'toggle-rect-${viewport.width}x${viewport.height}',
+          ),
+        );
+
+        final onMap = tester.getRect(
+          find.byKey(const Key('world-map-sites-toggle')),
+        );
+        await tester.tap(find.byKey(const Key('world-map-sites-toggle')));
+        await tester.pump();
+        final onSites = tester.getRect(
+          find.byKey(const Key('site-deck-map-toggle')),
+        );
+        expect(
+          onSites,
+          onMap,
+          reason:
+              'toggle moved between views at ${viewport.width}x'
+              '${viewport.height}',
+        );
+      }
+    });
+
+    testWidgets('sheet survey, build and enter match the Site Deck taps', (
+      tester,
+    ) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(
+        MiningSave.initial(nowUtc: _start).copyWith(cash: 1000),
+      );
+      await pumpShell(
+        tester,
+        repository: repository,
+        homeView: MiningHomeView.map,
+        useViewSafeArea: true,
+      );
+
+      await tester.tap(find.byKey(const Key('world-map-pin-carbonRidge')));
+      await tester.pump();
+      expect(find.byKey(const Key('world-map-sheet')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('site-card-carbonRidge-survey')));
+      await tester.pump(const Duration(milliseconds: 300));
+      var state = shellHandles(tester).controller.state;
+      expect(
+        state.sites[MiningSiteId.carbonRidge]!.stage,
+        MiningSiteStage.surveyed,
+      );
+      expect(state.cash, 960);
+
+      // The survey-to-build swap keeps the shipped double-tap guard armed
+      // for its window, so Build waits it out like a second deliberate tap.
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.byKey(const Key('site-card-carbonRidge-build')));
+      await tester.pump(const Duration(milliseconds: 300));
+      state = shellHandles(tester).controller.state;
+      expect(
+        state.sites[MiningSiteId.carbonRidge]!.stage,
+        MiningSiteStage.built,
+      );
+      expect(state.cash, 750);
+
+      await tester.tap(find.byKey(const Key('world-map-enter-carbonRidge')));
+      await tester.pump();
+      expect(find.byKey(const Key('mine-site-screen')), findsOneWidget);
+      expect(state.activePlanetId, MiningPlanetId.homeworld);
+    });
+
+    testWidgets('the compact sheet pill keeps a 44dp target', (tester) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(MiningSave.initial(nowUtc: _start));
+      await pumpShell(
+        tester,
+        repository: repository,
+        homeView: MiningHomeView.map,
+        useViewSafeArea: true,
+      );
+
+      await tester.tap(find.byKey(const Key('world-map-pin-carbonRidge')));
+      await tester.pump();
+      final pill = find.byKey(const Key('site-card-carbonRidge-survey'));
+      expect(pill, findsOneWidget);
+      final size = tester.getSize(pill);
+      expect(size.width, greaterThanOrEqualTo(44));
+      expect(size.height, greaterThanOrEqualTo(44));
+    });
+
+    testWidgets('back from a mine returns to the map centred on the site', (
+      tester,
+    ) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(deployedCarbonRidgeState(_start));
+      await pumpShell(
+        tester,
+        repository: repository,
+        homeView: MiningHomeView.map,
+        useViewSafeArea: true,
+      );
+
+      await tester.tap(find.byKey(const Key('world-map-pin-carbonRidge')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('world-map-enter-carbonRidge')));
+      await tester.pump();
+      expect(find.byKey(const Key('mine-site-screen')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('mine-site-back')));
+      await tester.pump();
+      for (var i = 0; i < 3; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+
+      expect(find.byKey(const Key('world-map-scroll')), findsOneWidget);
+      final canvas = tester.getRect(find.byKey(const Key('world-map-canvas')));
+      final pin = tester.getCenter(
+        find.byKey(const Key('world-map-pin-carbonRidge')),
+      );
+      expect(pin.dx, closeTo(canvas.center.dx, 1));
+    });
+
+    testWidgets('back from a mine returns to the Sites view the player left', (
+      tester,
+    ) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(deployedCarbonRidgeState(_start));
+      await pumpShell(
+        tester,
+        repository: repository,
+        homeView: MiningHomeView.map,
+        useViewSafeArea: true,
+      );
+      await tester.tap(find.byKey(const Key('world-map-sites-toggle')));
+      await tester.pump();
+      expect(find.byKey(const Key('site-deck-scroll')), findsOneWidget);
+
+      final enter = find.byKey(const Key('site-card-carbonRidge-enter'));
+      await tester.ensureVisible(enter);
+      await tester.pump();
+      await tester.tap(enter);
+      await tester.pump();
+      expect(find.byKey(const Key('mine-site-screen')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('mine-site-back')));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.byKey(const Key('site-deck-scroll')), findsOneWidget);
+      expect(find.byKey(const Key('world-map-scroll')), findsNothing);
+    });
+
+    testWidgets('a pin turns FULL on the one-second refresh', (tester) async {
+      final clock = TestClock(_start);
+      final content = MiningContentRegistry.stellarMining();
+      final capacity =
+          SiteDeckView.from(
+                state: deployedLandingState(_start),
+                content: content,
+                isBusy: false,
+              ).sites
+              .firstWhere((card) => card.id == MiningSiteId.landingBasin)
+              .capacity;
+      final repository = CountingMiningSaveRepository();
+      await repository.save(deployedLandingState(_start, cargo: capacity - 1));
+      await pumpShell(
+        tester,
+        repository: repository,
+        clock: clock,
+        homeView: MiningHomeView.map,
+        useViewSafeArea: true,
+      );
+
+      expect(
+        find.byKey(const Key('world-map-pin-landingBasin-tag')),
+        findsNothing,
+      );
+      await pumpMiningTick(tester, clock, elapsed: const Duration(minutes: 5));
+      final tag = find.byKey(const Key('world-map-pin-landingBasin-tag'));
+      expect(tag, findsOneWidget);
+      expect(
+        tester
+            .widget<Text>(find.descendant(of: tag, matching: find.byType(Text)))
+            .data,
+        'FULL',
+      );
+    });
+
+    testWidgets('returning to Homeworld centres the map on the first site', (
+      tester,
+    ) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(deployedFrozenBasinState(_start));
+      await pumpShell(
+        tester,
+        repository: repository,
+        homeView: MiningHomeView.map,
+        useViewSafeArea: true,
+      );
+
+      // Lunar Frontier has no map: the Site Deck shows with no toggle.
+      expect(find.byKey(const Key('site-deck-scroll')), findsOneWidget);
+      expect(find.byKey(const Key('world-map-scroll')), findsNothing);
+      expect(find.byKey(const Key('site-deck-map-toggle')), findsNothing);
+
+      final enter = find.byKey(const Key('site-card-frozenBasin-enter'));
+      await tester.ensureVisible(enter);
+      await tester.pump();
+      await tester.tap(enter);
+      await tester.pump();
+      expect(find.byKey(const Key('mine-site-screen')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('mine-site-back')));
+      await tester.pump();
+      await tester.pump();
+
+      await tester.tap(find.byKey(const Key('mining-nav-starMap')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('star-map-node-homeworld')));
+      await tester.pump();
+      final travel = find.byKey(const Key('mining-star-map-travel-homeworld'));
+      await tester.ensureVisible(travel);
+      await tester.tap(travel);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.byKey(const Key('mining-nav-siteDeck')));
+      await tester.pump();
+      for (var i = 0; i < 3; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+
+      expect(find.byKey(const Key('world-map-scroll')), findsOneWidget);
+      final canvas = tester.getRect(find.byKey(const Key('world-map-canvas')));
+      final pin = tester.getCenter(
+        find.byKey(const Key('world-map-pin-landingBasin')),
+      );
+      expect(pin.dx, closeTo(canvas.center.dx, 1));
+    });
+
+    testWidgets('a relaunch centres the map on the first site', (tester) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(finalPlanetMasteredState(_start));
+      await pumpShell(
+        tester,
+        repository: repository,
+        homeView: MiningHomeView.map,
+        useViewSafeArea: true,
+      );
+
+      // The final planet has no map; travel to Homeworld first.
+      await tester.tap(find.byKey(const Key('mining-nav-starMap')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('star-map-node-homeworld')));
+      await tester.pump();
+      final travel = find.byKey(const Key('mining-star-map-travel-homeworld'));
+      await tester.ensureVisible(travel);
+      await tester.tap(travel);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.byKey(const Key('mining-nav-siteDeck')));
+      await tester.pump();
+      for (var i = 0; i < 3; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.byKey(const Key('world-map-scroll')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('world-map-pin-carbonRidge')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('world-map-enter-carbonRidge')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('mine-site-back')));
+      await tester.pump();
+      for (var i = 0; i < 3; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+
+      await tester.tap(find.byKey(const Key('mining-nav-starMap')));
+      await tester.pump();
+      final action = find.byKey(const Key('star-map-relaunch-action'));
+      await tester.ensureVisible(action);
+      await tester.pump();
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('relaunch-confirm')));
+      await tester.tap(find.byKey(const Key('relaunch-confirm')));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.byKey(const Key('world-map-scroll')), findsOneWidget);
+      final canvas = tester.getRect(find.byKey(const Key('world-map-canvas')));
+      final pin = tester.getCenter(
+        find.byKey(const Key('world-map-pin-landingBasin')),
+      );
+      expect(pin.dx, closeTo(canvas.center.dx, 1));
+    });
+
+    testWidgets('map messages stay clear of the slot in both orientations', (
+      tester,
+    ) async {
+      for (final viewport in const [Size(360, 640), Size(874, 402)]) {
+        // Every repository shares one persisted store, and the outgoing
+        // shell's dispose checkpoint writes its own state on the way out.
+        // Unmount and drain it before re-seeding, or the checkpoint lands
+        // after this save and the next shell loads the previous leg's
+        // post-sale state instead of the fixture.
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pump(const Duration(milliseconds: 100));
+
+        final repository = CountingMiningSaveRepository();
+        await repository.save(deployedLandingState(_start, cargo: 510));
+        await pumpShell(
+          tester,
+          repository: repository,
+          homeView: MiningHomeView.map,
+          useViewSafeArea: true,
+          viewport: viewport,
+          // Fresh shell per leg: the first leg leaves the pin sheet open
+          // and an unkeyed reuse would keep it selected.
+          shellKey: ValueKey('map-msg-${viewport.width}x${viewport.height}'),
+        );
+
+        await tester.tap(find.byKey(const Key('world-map-pin-landingBasin')));
+        await tester.pump();
+        final sheet = tester.getRect(find.byKey(const Key('world-map-sheet')));
+        await tester.tap(find.byKey(const Key('site-deck-sell')));
+        await tester.pump(const Duration(milliseconds: 300));
+
+        final panel = tester.getRect(
+          find.byKey(const Key('mining-result-panel')),
+        );
+        final canvas = tester.getRect(
+          find.byKey(const Key('world-map-canvas')),
+        );
+        final portrait = viewport.height >= viewport.width;
+        if (portrait) {
+          expect(
+            panel.top,
+            greaterThanOrEqualTo(canvas.top - .5),
+            reason: 'panel covers the header at $viewport',
+          );
+          expect(
+            panel.bottom,
+            lessThanOrEqualTo(sheet.top + .5),
+            reason: 'panel reaches the slot at $viewport',
+          );
+        } else {
+          expect(
+            panel.left,
+            greaterThanOrEqualTo(sheet.right - .5),
+            reason: 'panel reaches the slot at $viewport',
+          );
+          final nav = tester.getRect(
+            find.byKey(const Key('mining-bottom-navigation')),
+          );
+          expect(
+            panel.bottom,
+            lessThanOrEqualTo(nav.top + .5),
+            reason: 'panel dips into the navigation at $viewport',
+          );
+        }
+      }
+    });
+
+    testWidgets('a map message still shows a line at 360x640 text 1.3', (
+      tester,
+    ) async {
+      final repository = CountingMiningSaveRepository();
+      await repository.save(deployedLandingState(_start, cargo: 510));
+      await pumpShell(
+        tester,
+        repository: repository,
+        homeView: MiningHomeView.map,
+        useViewSafeArea: true,
+        viewport: const Size(360, 640),
+        textScale: 1.3,
+      );
+
+      await tester.tap(find.byKey(const Key('site-deck-sell')));
+      await tester.pump(const Duration(milliseconds: 300));
+
+      final panel = find.byKey(const Key('mining-result-panel'));
+      expect(panel, findsOneWidget);
+      final message = tester.getSize(
+        find.descendant(of: panel, matching: find.byType(Text)),
+      );
+      expect(message.height, greaterThanOrEqualTo(15));
     });
   });
 }

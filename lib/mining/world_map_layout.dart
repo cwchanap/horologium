@@ -17,7 +17,7 @@ const _portraitSlotMargin = 14.0;
 
 /// Landscape chrome: the 74dp header row and the compact navigation plus its
 /// gap. The slot docks bottom-left over the empty South Pacific.
-const _landscapeHeaderHeight = 74.0;
+const worldMapLandscapeHeaderHeight = 74.0;
 const _landscapeNavReserve = 58.0;
 const _landscapeSlotInset = 12.0;
 const _landscapeSlotMinWidth = 220.0;
@@ -92,7 +92,7 @@ WorldMapLayout worldMapLayout(
     );
   } else {
     final safeWidth = size.width - padding.left - padding.right;
-    final headerBottom = padding.top + _landscapeHeaderHeight;
+    final headerBottom = padding.top + worldMapLandscapeHeaderHeight;
     final navTop = size.height - padding.bottom - _landscapeNavReserve;
     final freeHeight = math.max(0.0, navTop - headerBottom);
     // All longitudes fit: the height is whichever limit binds first, and a
