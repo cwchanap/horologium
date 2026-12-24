@@ -4,7 +4,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/rendering.dart'
+    show RenderBox, RenderObject, RenderParagraph;
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -13943,25 +13944,94 @@ void main() {
         isFalse,
         reason: 'every scaled line of the recovery notice must paint',
       );
-      // didExceedMaxLines cannot see vertical clipping, so prove the first
-      // scaled line's whole box sits inside the panel's visible interior:
-      // the text's measured top inset (border + padding) sets the inner
-      // bottom edge, and the line height comes from the panel's own message
-      // metrics at the same scale — not an arbitrary constant.
-      final textRect = tester.getRect(recovery);
-      final textInset = textRect.top - fallbackPanel.top;
-      final firstLineHeight = MiningShell.measureMessageHeight(
-        'S',
-        panelWidth: fallbackPanel.width,
-        textScaler: const TextScaler.linear(2.0),
+      // didExceedMaxLines cannot see clipping, so prove geometrically that
+      // the first laid-out line is fully visible: the real first TextBox
+      // (extended by the paragraph's own preferredLineHeight) must sit
+      // inside the paragraph's render bounds, inside the panel's live inner
+      // content rect, and inside every ancestor paint clip down to the test
+      // viewport.
+      final plainText = recoveryParagraph.text.toPlainText();
+      final lineBoxes = recoveryParagraph.getBoxesForSelection(
+        TextSelection(baseOffset: 0, extentOffset: plainText.length),
+      );
+      expect(lineBoxes, isNotEmpty, reason: 'the notice must lay out text');
+      final firstBox = lineBoxes.first;
+      final firstLineLocal = Rect.fromLTRB(
+        firstBox.left,
+        firstBox.top,
+        firstBox.right,
+        firstBox.top + recoveryParagraph.preferredLineHeight,
+      );
+      final firstLine = _globalBounds(recoveryParagraph, firstLineLocal);
+      final paragraphBounds =
+          recoveryParagraph.localToGlobal(Offset.zero) & recoveryParagraph.size;
+      expect(
+        _rectContains(paragraphBounds, firstLine),
+        isTrue,
+        reason: 'the first line must fit inside the paragraph bounds',
+      );
+      final panelWidget = tester.widget<Container>(
+        find.byKey(const Key('mining-result-panel')),
+      );
+      final contentInsets = panelWidget.padding!
+          .add(panelWidget.decoration!.padding)
+          .resolve(TextDirection.ltr);
+      final panelContent = Rect.fromLTRB(
+        fallbackPanel.left + contentInsets.left,
+        fallbackPanel.top + contentInsets.top,
+        fallbackPanel.right - contentInsets.right,
+        fallbackPanel.bottom - contentInsets.bottom,
       );
       expect(
-        textRect.top + firstLineHeight,
-        lessThanOrEqualTo(fallbackPanel.bottom - textInset + .5),
-        reason: 'the first scaled line must fit inside the panel',
+        _rectContains(panelContent, firstLine),
+        isTrue,
+        reason: 'the first line must fit inside the panel content rect',
+      );
+      final viewport = tester.view.physicalSize / tester.view.devicePixelRatio;
+      final effectiveClip = _effectiveClipBounds(recoveryParagraph, viewport);
+      expect(
+        _rectContains(effectiveClip, firstLine),
+        isTrue,
+        reason: 'the first line must survive every ancestor paint clip',
       );
     });
   });
+}
+
+/// Whether [outer] fully contains [inner], allowing half a pixel of layout
+/// slack for floating-point noise.
+bool _rectContains(Rect outer, Rect inner) =>
+    inner.left >= outer.left - .5 &&
+    inner.top >= outer.top - .5 &&
+    inner.right <= outer.right + .5 &&
+    inner.bottom <= outer.bottom + .5;
+
+/// [local], expressed in [node]'s coordinate space, mapped to global
+/// coordinates through the node's paint transform.
+Rect _globalBounds(RenderBox node, Rect local) => Rect.fromPoints(
+  node.localToGlobal(local.topLeft),
+  node.localToGlobal(local.bottomRight),
+);
+
+/// The intersection of the root [viewportSize] with every ancestor paint
+/// clip above [node], in global coordinates. Ancestors that do not clip
+/// contribute nothing, so the viewport alone is the bound when no
+/// intermediate clip exists.
+Rect _effectiveClipBounds(RenderObject node, Size viewportSize) {
+  var clip = Offset.zero & viewportSize;
+  RenderObject child = node;
+  var ancestor = node.parent;
+  while (ancestor is RenderObject) {
+    if (ancestor is RenderBox) {
+      final localClip = ancestor.describeApproximatePaintClip(child);
+      if (localClip != null) {
+        clip = clip.intersect(_globalBounds(ancestor, localClip));
+      }
+    }
+    child = ancestor;
+    ancestor = ancestor.parent;
+  }
+  return clip;
 }
 
 /// Positions [top]'s row at the clear band's top so a nearby [bottom] row and
