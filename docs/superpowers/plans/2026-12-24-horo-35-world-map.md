@@ -3,11 +3,11 @@
 **Design:** [World map screen for choosing sites](../specs/2026-12-24-horo-35-world-map-design.md)  
 **Plane:** [HORO-35](https://app.plane.so/cwchanap/browse/HORO-35/)  
 **Branch:** `claude/project-thread-k0cjoc`  
-**Delivery:** one PR for the spec, plan, implementation and verification, continued on this branch. This commit is planning only, so no gate below has run yet.
+**Delivery:** one PR for the spec, plan, implementation and verification, continued on this branch. So far this PR is planning only, so no gate below has run yet.
 
 ## Before starting
 
-- [ ] Art PR #73 is merged and this branch is rebased on `main`. `pubspec.yaml` cannot name `assets/images/mining/maps/` before the folder exists, because the build fails.
+- [x] This branch is rebased on `62090f4`, which contains the Earth map art (PR #73).
 - [ ] `tool/restore_assets.sh` has restored `maps/earth.png` (3072×1536).
 
 ## Order
@@ -16,36 +16,44 @@ Each task runs test-first and lands as one green commit. The map is reachable on
 
 ### 1. Content and read model
 
-Files: `mining_content.dart`, new `world_map_view.dart`, `pubspec.yaml`, and their tests.
+Files: `mining_content.dart`, `site_deck_view.dart`, new `world_map_view.dart`, `pubspec.yaml`, `mining_visuals_test.dart`, and the content and view tests.
 
-- [ ] Add the optional map asset and site location, author Homeworld's, and add the `maps/` asset entry.
-- [ ] Add `WorldMapView`: pins with state, alert and location, built from `SiteDeckView`.
+- [ ] Add the planet's `mapAsset` and the site's named `lon`/`lat` location, author Homeworld's, and add the `maps/` asset entry. The planet's constructor asserts a location inside the crop for every site when `mapAsset` is set.
+- [ ] Carry `mapAsset` on `SiteDeckView` and derive `hasMap` from it.
+- [ ] Add `WorldMapView.from(SiteDeckView)`: pins with state, alert and location.
 - [ ] Tests:
-  - A body with a map has a location for every site, inside the visible crop. The asset loads in the all-assets test.
+  - A body with a map rejects a missing location and one outside the crop.
+  - The planet loop in `mining_visuals_test.dart` also loads each `mapAsset`.
   - Each pin state, including both locked reasons.
   - Each alert, `FULL` over `IDLE`, and an alert on a commissioned site.
   - A built site with no rigs that is not commissioned has no alert.
 
 ### 2. Shared widgets, with no visual change
 
-Files: `site_deck_screen.dart`, `star_map_screen.dart`, `mining_action_pill.dart`, and a new file for the shared site controls.
+Files: `site_deck_screen.dart`, `star_map_screen.dart`, `mining_action_pill.dart`, a new file for the shared site controls, and a pill test.
 
-- [ ] Move out the step pill with its double-tap guard, the two chips, the cargo bar, the portrait header and the square play button.
+- [ ] Move out the two chips, the cargo bar and the portrait header. Move the Star map's square button into `mining_action_pill.dart`.
+- [ ] Move out the step pill with its double-tap guard. The guard arms only for the same site and clears when the site changes. The pill still reports the width it needs, which the Site Deck row uses to reflow.
+- [ ] Test the pill alone: a prospect replaced by another surveyed site accepts Build at once, and surveying one site then switching to another surveyed site does too.
+- [ ] `MiningHud` stays where it is. Task 3 adds its toggle.
 - [ ] Existing tests pass with only import changes, and every golden is byte-identical. That proves the move changed nothing.
 
 ### 3. Map screen
 
-Files: new `world_map_layout.dart` and `world_map_screen.dart`, `mining_next_goal_strip.dart`, `next_goal_view.dart`, and tests.
+Files: new `world_map_layout.dart` and `world_map_screen.dart`, `mining_hud.dart`, `mining_next_goal_strip.dart`, `next_goal_view.dart`, `site_deck_screen.dart`, `mining_shell.dart`, and tests. The goal change breaks the shell's exhaustive switch and existing copy checks, so all of its callers change in this same commit.
 
-- [ ] Add the pure layout function from the spec.
-- [ ] Add the map, pins, slot, sheet and toggle.
-- [ ] Give the goal strip a form that fills the slot, with the title and detail each on their own lines. Its text scales down only when it does not fit.
-- [ ] Add a goal target for survey and build steps, and the new copy. The Sites list passes no tap handler for that target, so its strip stays informational.
+- [ ] Add the pure layout function from the spec: map, full image, pin size and slot.
+- [ ] Add the map, pins, slot, sheet and toggle. The image is painted at the layout's image rectangle inside a clip. The screen takes `reducedMotion` as an argument.
+- [ ] Add the optional toggle and the 58dp gauge to `MiningHud` and the portrait header. The new screen uses them now, and the Site Deck turns them on in task 4.
+- [ ] Replace the strip's `compact` flag with one layout enum: standard, compact and slot. The slot form puts title and detail on their own lines, and its text scales down only when it does not fit.
+- [ ] Replace `MiningGoalTarget.none()` with a site-step target for survey and build goals, remove `isNavigable`, and add the new copy. The map handles that target itself. The Site Deck passes no tap handler for it, so its strip stays informational, and the shell's switch ignores it.
+- [ ] Update the existing goal checks in `next_goal_view_test.dart`, `mining_next_goal_strip_test.dart` and the three copy checks in `mining_shell_test.dart` (near lines 7130, 7146 and 7169).
 - [ ] Tests:
   - Header, map, slot and navigation do not overlap at 360×640 with a status bar, 390×844, 430×932 and 874×402 with side insets, at text scale 1.0 and 1.3, with the real Orbitron font.
+  - The painted image covers 90°N to 90°S: its rectangle, measured on screen, places Landing Basin's longitude and latitude at the centre of its pin, in both orientations.
   - At 640×360 landscape nothing overflows and today's three pins are clear of the slot.
   - Selecting a pin, or closing the sheet, does not move the map.
-  - The sheet shows the right button and reason for every state, and each button calls its handler once. A double tap on Survey does not build.
+  - The sheet shows the right button and reason for every state, and each button calls its handler once. A double tap on Survey does not build. Moving from a prospect pin to a surveyed pin accepts Build at once.
   - The goal selects its pin and scrolls to it.
   - Every pin has a 44dp target and the spec's label, and one scrolled out of view is still in the semantics tree.
   - A failed map image leaves working pins.
@@ -53,18 +61,23 @@ Files: new `world_map_layout.dart` and `world_map_screen.dart`, `mining_next_goa
 
 ### 4. Shell
 
-Files: `mining_shell.dart`, `site_deck_screen.dart` (the toggle), `mining_shell_harness.dart`, `mining_shell_test.dart`.
+Files: `mining_shell.dart`, `site_deck_screen.dart` (the toggle), `mining_shell_harness.dart`, `mining_shell_test.dart`, `site_deck_screen_test.dart`, `visual_parity_golden_test.dart`.
 
-- [ ] Add the home view and last entered site, and route Homeworld to the map. Existing shell tests start on Sites through the harness.
-- [ ] Bound the message panel by the layout function.
+- [ ] Add the home view and last entered site, route Homeworld to the map, and pass `reducedMotion` to it. Clear the last entered site when the active body changes and after a successful Relaunch.
+- [ ] Turn the toggle on in the Site Deck for a body with a map, in both orientations.
+- [ ] In `_buildResultPanel`, bound the message for the map: under its header, clear of the slot, above the compact navigation in landscape, with the Star map's fallback for large text in portrait.
+- [ ] Existing shell tests start on Sites through the harness. The two tests in `mining_shell_test.dart` that build `MiningShell` directly (near lines 12478 and 13044) pass the starting view themselves.
+- [ ] In `site_deck_screen_test.dart` (near lines 359 and 1877), change Homeworld's gauge and Sell rectangles to the new geometry, and keep the 80dp, no-toggle geometry asserted on Lunar Frontier.
 - [ ] New tests, starting on the Map:
   - A fresh game opens on the Map. The toggle goes to Sites and back.
   - Survey, build and enter from the sheet change the save exactly as the same taps on the Site Deck card do.
   - Back from a mine returns to the view the player left, centred on that site.
   - A pin turns `FULL` on the one-second refresh.
+  - Entering a Lunar site, then returning to Homeworld, centres the map on Landing Basin. So does a Relaunch after entering Carbon Ridge.
+  - The toggle has the same rectangle on Map and Sites, in portrait and landscape.
   - Lunar Frontier shows today's Site Deck with no toggle.
-  - A message stays clear of the slot in both orientations.
-- [ ] Goldens: add `world_map_430x932.png` and `world_map_874x402.png`, and regenerate `exhaustion_g_site_deck_430x932.png`, which gains the toggle and the smaller gauge. Generate them on Linux x64 with Flutter 3.47.4. Every other baseline stays byte-identical.
+  - A message stays clear of the slot in both orientations, and still shows a line of text at 360×640 with text scale 1.3.
+- [ ] Goldens: add `world_map_430x932.png` and `world_map_874x402.png`, with the same Linux x64 skip guard as `star_map_430x932.png`, and regenerate `exhaustion_g_site_deck_430x932.png`, which gains the toggle and the smaller gauge. Generate them on Linux x64 with Flutter 3.47.4. Every other baseline stays byte-identical.
 
 ### 5. Documentation and gates
 
@@ -81,7 +94,7 @@ Seeding works as in HPA-967. The `localStorage` key is `flutter.horologium.merge
 - [ ] **Fresh game.** Homeworld opens on the Map with Landing Basin centred and built, Carbon Ridge a prospect and Granite Crater locked. The slot shows the next goal.
 - [ ] **Survey, build, enter.** Seed 300 cash. Select Carbon Ridge, survey it (cash 260), build it (cash 50) and enter it. Back returns to the Map, centred on Carbon Ridge. Reload: it is still built.
 - [ ] **Locked.** On a fresh game Granite Crater's button is disabled and its label is `Build Carbon Ridge first.`.
-- [ ] **Toggle.** Switch to Sites. The same three sites show the same states, and the toggle is in the same place. Enter a site and go back: Sites is still showing.
+- [ ] **Toggle.** Switch to Sites. The same three sites show the same states, and the toggle is in the same place. Repeat the toggle check at 874×402. Enter a site and go back: Sites is still showing.
 - [ ] **Alerts.** Seed one full site, one with an idle rig and one commissioned and running. The pins read full, idle and commissioned. Sell: the full pin clears.
 - [ ] **Goal.** Seed Landing Basin commissioned with Carbon Ridge unsurveyed. Tapping the goal opens Carbon Ridge's sheet.
 - [ ] **Other bodies.** Seed Lunar Frontier reached and active. It shows the Site Deck with no toggle.

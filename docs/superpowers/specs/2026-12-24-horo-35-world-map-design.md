@@ -2,10 +2,9 @@
 
 **Status:** design for review. This commit changes no runtime code.  
 **Plane:** [HORO-35](https://app.plane.so/cwchanap/browse/HORO-35/) (moved from Linear HPA-964)  
-**Baseline:** main at `32ecfef` (HPA-962 survey then build and HPA-967 Star map are merged).  
+**Baseline:** main at `62090f4`, which has survey then build (HPA-962), the Star map (HPA-967) and the Earth map art (HORO-34, PR #73).  
 **Mockup:** `world-map-horo-35-mockup.png`, seven frames, attached to the ticket, which also links the HTML version. It shows today's three sites and wins over frames B1 to B3 where they differ. B1 to B3 show the later 50-site Earth.  
 **Delivery:** this draft PR becomes the single implementation PR.  
-**Needs first:** art PR [#73](https://github.com/cwchanap/horologium/pull/73). HORO-34 is Done in Plane, but `assets/images/mining/maps/earth.png` is not on `main` until #73 merges.
 
 ## Goal
 
@@ -31,7 +30,7 @@ The ticket's frames leave the next goal out. Without it a new player lands on a 
 
 ### Layout
 
-One pure function takes the screen size, safe area and text scale. It returns the map rectangle, the image width, the pin size and the slot. The screen and the shell's message panel both use it, as `starMapSheetRect` does today.
+One pure function takes the screen size, safe area and text scale. It returns the map rectangle, the full image's rectangle, the pin size and the slot. The screen and the shell's message panel both use it, as `starMapSheetRect` does today.
 
 | | Portrait | Landscape |
 | --- | --- | --- |
@@ -39,7 +38,9 @@ One pure function takes the screen size, safe area and text scale. It returns th
 | Slot | above the navigation, 14dp side margins | bottom left, over the empty South Pacific, 220 to 300dp wide |
 | Opens on | the last entered site, centred | no scrolling |
 
-- **Crop.** The art is a full 2:1 equirectangular image. The view shows 78°N to 58°S, so position is a straight line in both axes: `x = (lon + 180) / 360`, `y = (78 − lat) / 136`.
+- **Crop.** The art is a full 2:1 equirectangular image, 90°N to 90°S. The map shows 78°N to 58°S, which trims 12° off the top and 32° off the bottom, so a centred `BoxFit.cover` would put every pin 10° off its land.
+- **Image rectangle.** For a map of height `H` the image is `180 / 136 × H` tall, twice that wide, and starts `12 / 136 × H` above the map's top edge. It is painted at exactly that rectangle inside a clip.
+- **Pin position.** `x = (lon + 180) / 360` of the image width and `y = (78 − lat) / 136` of the map height. Both come from the same function as the image rectangle, so pins and art cannot drift apart.
 - **Slot height** is 64dp plus 40dp × text scale: 104dp at 1.0 and 116dp at 1.3.
 - **Pin size** is 8% of the map height, at most 30dp, with a 44dp tap target.
 
@@ -50,16 +51,17 @@ These rules were measured in the HTML mockup with the real Orbitron font, also w
 | 360×640, status bar | 236 / 224 | 19 / 18 | none | none |
 | 390×844 | 383 / 371 | 30 | none | none |
 | 430×932 | 459 / 447 | 30 | none | none |
-| 874×402, side insets | 251 / 251 | 20 | none | none |
-| 640×360 landscape | 230 / 230 | 18 | none | 4 to 6 of the 50, none of today's three |
+| 874×402, side insets | 249 / 249 | 20 | none | none |
+| 640×360 landscape | 228 / 228 | 18 | none | 3 to 5 of the 50, none of today's three |
 
 The last row is accepted. It only matters once HORO-37 lands, and the Sites list still reaches every site.
 
 ### Header
 
-- Both views share one header: cash, planet, toggle, Sell and cargo gauge. The toggle does not move when the view changes.
-- In portrait the toggle fits because the gauge shrinks from 80dp to 58dp on a body that has a map. A body without a map gets no toggle and keeps today's geometry.
-- Landscape Sites keeps today's HUD and gains the toggle after the planet name.
+- Each orientation has one header widget, used by both views, so the toggle does not move when the view changes.
+- **Portrait** is today's Site Deck header with the toggle left of Sell. To make room, the gauge shrinks from 80dp to 58dp and Sell moves under it.
+- **Landscape** is today's `MiningHud` row with an optional toggle between the planet text and the gauge. The order stays cash, planet, toggle, gauge, Sell. The gauge shrinks from 72dp to 58dp, so the header is 74dp tall on both views. At 640×360 with text 1.3 and six-figure cash the planet name ellipsizes, which the HUD already allows.
+- A body without a map gets no toggle and keeps today's geometry in both orientations.
 
 ### Pins
 
@@ -84,27 +86,31 @@ The last row is accepted. It only matters once HORO-37 lands, and the Sites list
 - There is no grade chip. Grades arrive with HORO-37.
 - Tapping the selected pin again, or the empty map, closes the sheet and shows the goal.
 - After a survey the pin stays selected and the button becomes Build. The shipped guard that ignores a double tap across that change is kept.
+- One sheet serves every pin, so the guard belongs to one site. It arms only when the same site goes from prospect to surveyed, and switching pins clears it. Otherwise tapping a prospect and then a surveyed pin would swallow the Build tap.
 
 ### Next goal
 
 - Today a survey or build goal says "on its site card" and cannot be tapped. On the map it selects that site's pin and scrolls to it.
 - The copy becomes true in both views: `Survey it next.` and `Ready to survey.`, and the same for Build.
-- On the Sites list the strip stays informational for these goals, as today.
+- These goals get a site-step target that names the site. It replaces the empty `none` target, which then has no use and is deleted.
+- On the Sites list the strip stays informational for these goals, as today, because the list passes no tap handler for them.
 
 ## Architecture
 
 ```text
-MiningSave -> SiteDeckView (unchanged) -> WorldMapView -> WorldMapScreen
-                                      \-> SiteDeckScreen
+MiningSave -> SiteDeckView (gains mapAsset) -> WorldMapView -> WorldMapScreen
+                                           \-> SiteDeckScreen
 MiningShell owns: which home view is showing, the last entered site
 WorldMapScreen owns: the selected pin, the scroll position
 ```
 
-- **Content.** `MiningPlanetDefinition` gains an optional map asset and `MiningSiteDefinition` an optional location. A content test requires a location for every site on a body that has a map. Whether the asset is set decides whether the toggle shows, so there is no list of bodies with maps.
-- **Read model.** `WorldMapView` turns the existing Site Deck cards into pins (state, alert, location). It adds no legality rule. The sheet reads the same card the list does.
+- **Content.** `MiningPlanetDefinition` gains an optional `mapAsset` and `MiningSiteDefinition` an optional location. The location is a named record, `({double lon, double lat})`, so HORO-37's 50 sites cannot swap the two by accident. The planet's constructor asserts that a body with a map has a location inside the visible crop for every site.
+- **One source for the map.** `SiteDeckView` carries `mapAsset` and derives `hasMap` from it. Both screens read that to decide on the toggle, so there is no separate flag and no list of bodies with maps.
+- **Read model.** `WorldMapView.from(SiteDeckView)` needs nothing else. It turns the existing Site Deck cards into pins (state, alert, location). It adds no legality rule. The sheet reads the same card the list does.
 - **Actions.** The screen calls the shell's existing enter, survey, build, sell and goal handlers. The controller, simulation and save are untouched.
-- **Shared widgets.** The step pill with its double-tap guard, the yield and sale chips, the cargo bar, the portrait header and the square play button move out of their screens so the map reuses them. They look the same afterwards.
+- **Shared widgets.** The step pill with its double-tap guard, the yield and sale chips, the cargo bar and the portrait header move out of the Site Deck so the map reuses them. The Star map's square button joins the other generic buttons in `mining_action_pill.dart`. They look the same afterwards.
 - **Shell.** Two transient fields: the home view (Map by default, kept while the shell lives) and the last entered site, which falls back to the body's first site. Back from a mine returns to the view the player left.
+- **Clearing the last entered site.** It is cleared whenever the active body changes, which covers unlocking a body as well as travelling, and after a successful Relaunch, which can start and end on Homeworld.
 - **Test seam.** `MiningShell` takes an optional starting view. The existing shell tests start on Sites, so about 270 tests need no rewrite.
 
 ### Site locations
@@ -119,9 +125,11 @@ They are real deposits, and all three are in view when a portrait phone opens on
 
 ### Messages and accessibility
 
-- Shell messages stay above the slot in portrait, and right of the slot and above the navigation in landscape. Taps still pass through.
+- Shell messages keep passing taps through, and their limits come from the layout function:
+  - **Portrait:** below the header and above the slot. When a large text scale leaves no room there, the message may cover the slot, as it does on the Star map.
+  - **Landscape:** right of the slot, from just under the 74dp header, because the map has no goal strip there, down to the compact 54dp navigation.
 - Every pin is a button named with its site, state and alert, such as "Landing Basin, commissioned, full". Pins scrolled out of view stay reachable. The Sites list stays the complete path.
-- Scrolling to a pin jumps when animations are disabled. Nothing else on the map moves.
+- The shell passes its reduced-motion flag to the screen, as it does for the mine. Scrolling to a pin then jumps. Nothing else on the map moves.
 - If the map image fails to load, a plain dark panel takes its place and the pins still work.
 
 ## Trade-offs
