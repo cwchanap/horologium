@@ -647,11 +647,18 @@ class _SiteSheet extends StatefulWidget {
 }
 
 class _SiteSheetState extends State<_SiteSheet> {
-  // The compact reflow below swaps the row roots, which would remount the
-  // pill and drop the survey guard armed inside it. The GlobalKey
-  // reparents the pill's element — State included — across the swap, the
-  // same trick MiningSiteStepRow uses.
+  // The narrow fallback below swaps the pill's wrapper, which would remount
+  // it and drop the survey guard armed inside. The GlobalKey reparents the
+  // pill's element — State included — across the swap, the same trick
+  // MiningSiteStepRow uses.
   final GlobalKey _pillKey = GlobalKey();
+
+  /// Row 1's fixed width: the 26dp resource art plus the two 4dp gaps.
+  static const double _rowFixedWidth = 26 + 4 + 4;
+
+  /// The site name keeps at least this much of row 1 before the pill
+  /// yields: below it neither layout can show a readable prefix anyway.
+  static const double _minNameWidth = 24;
 
   @override
   Widget build(BuildContext context) {
@@ -660,7 +667,7 @@ class _SiteSheetState extends State<_SiteSheet> {
     final icon = MiningResourceIcon(
       resource: card.definition.resource,
       content: MiningContentRegistry.stellarMining(),
-      size: 34,
+      size: 26,
     );
     final name = Text(
       card.name,
@@ -683,7 +690,7 @@ class _SiteSheetState extends State<_SiteSheet> {
     final saleChip = MiningSiteSaleChip(card: card);
     return Container(
       key: const Key('world-map-sheet'),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
       decoration: BoxDecoration(
         color: MiningTheme.panel,
         borderRadius: BorderRadius.circular(10),
@@ -691,61 +698,53 @@ class _SiteSheetState extends State<_SiteSheet> {
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          // The classic row splits what the icon leaves evenly between the
-          // name and the pill, so a site-blocked pill — two icons plus the
-          // prerequisite name — collapses to a sliver in a narrow slot. When
-          // that share cannot hold the pill's natural width the sheet
-          // reflows: the pill takes a full-width second row where the
-          // reason renders complete, and the chips join the name on the
-          // first — the spec's art → name → chips order compressed, since
-          // chips+pill can never share a row at slot widths.
-          final compact =
-              !built &&
-              constraints.hasBoundedWidth &&
-              constraints.maxWidth <
-                  MiningSiteStepPill.naturalWidth(context, card) * 2 + 50;
+          // Spec order: row 1 is the resource art, the site name and the
+          // one compact action at the right end; row 2 is the yield and
+          // sale chips before the site is built, or the cargo bar after.
+          // The pill keeps its natural width so a blocked reason paints
+          // complete, and the name takes what remains — ellipsizing is
+          // allowed, a truncated reason is not. Only a slot too narrow
+          // for even that (outside the spec sizes) lets the pill yield
+          // width through Flexible; the keyed pill reparents across the
+          // swap so the survey-to-build guard survives.
+          final pillWidth = built
+              ? 0.0
+              : MiningSiteStepPill.naturalWidth(context, card);
+          final pillFits =
+              !constraints.hasBoundedWidth ||
+              constraints.maxWidth - _rowFixedWidth >=
+                  pillWidth + _minNameWidth;
           return Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              if (compact)
-                Row(
-                  children: [
-                    icon,
-                    const SizedBox(width: 4),
-                    Expanded(child: name),
-                    const SizedBox(width: 4),
-                    yieldChip,
-                    const SizedBox(width: 4),
-                    saleChip,
-                  ],
-                )
-              else
-                Row(
-                  children: [
-                    icon,
-                    const SizedBox(width: 8),
-                    Expanded(child: name),
-                    const SizedBox(width: 8),
-                    if (built)
-                      MiningSquareAction(
-                        buttonKey: Key('world-map-enter-${card.id.name}'),
-                        icon: Icons.play_arrow_rounded,
-                        enabled: card.canEnter,
-                        semanticLabel: 'Enter ${card.name}',
-                        onTap: card.canEnter ? widget.onEnter : null,
-                      )
-                    else
-                      Flexible(child: pill),
-                  ],
-                ),
+              Row(
+                children: [
+                  icon,
+                  const SizedBox(width: 4),
+                  Expanded(child: name),
+                  const SizedBox(width: 4),
+                  if (built)
+                    MiningSquareAction(
+                      buttonKey: Key('world-map-enter-${card.id.name}'),
+                      icon: Icons.play_arrow_rounded,
+                      enabled: card.canEnter,
+                      semanticLabel: 'Enter ${card.name}',
+                      onTap: card.canEnter ? widget.onEnter : null,
+                    )
+                  else if (pillFits)
+                    pill
+                  else
+                    Flexible(
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: pill,
+                      ),
+                    ),
+                ],
+              ),
               const SizedBox(height: 6),
               if (built)
                 MiningSiteCargoBar(card: card)
-              else if (compact)
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [Flexible(child: pill)],
-                )
               else
                 Row(children: [yieldChip, const SizedBox(width: 5), saleChip]),
             ],

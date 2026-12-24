@@ -9,6 +9,7 @@ import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_state.dart';
 import 'package:horologium/mining/next_goal_view.dart';
 import 'package:horologium/mining/presentation/mining_navigation.dart';
+import 'package:horologium/mining/presentation/mining_site_controls.dart';
 import 'package:horologium/mining/presentation/mining_visuals.dart';
 import 'package:horologium/mining/presentation/world_map_screen.dart';
 import 'package:horologium/mining/site_deck_view.dart';
@@ -871,6 +872,121 @@ void main() {
     );
   });
 
+  group('the site sheet rows', () {
+    testWidgets('a locked sheet puts art, name and the action on the first '
+        'row and the chips on the second', (tester) async {
+      await _pumpMap(
+        tester,
+        view: _freshDeck(),
+        size: const Size(640, 360),
+        nextGoal: _goalFor(_stateWith(cash: 100)),
+      );
+      await tester.tap(find.byKey(const Key('world-map-pin-graniteCrater')));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+
+      final sheetRect = _rect(tester, const Key('world-map-sheet'));
+      final iconRect = tester.getRect(
+        find.descendant(
+          of: find.byKey(const Key('world-map-sheet')),
+          matching: find.byType(MiningResourceIcon),
+        ),
+      );
+      final nameRect = _rect(tester, const Key('world-map-sheet-name'));
+      final pillRect = _rect(
+        tester,
+        const Key('site-card-graniteCrater-survey'),
+      );
+      final yieldRect = _rect(
+        tester,
+        const Key('site-card-graniteCrater-yield'),
+      );
+      final saleRect = _rect(tester, const Key('site-card-graniteCrater-sale'));
+
+      // First row: the art and name sit inside the action's band and the
+      // action ends the content row at the sheet's right padding.
+      expect(iconRect.top, greaterThanOrEqualTo(pillRect.top - .5));
+      expect(iconRect.bottom, lessThanOrEqualTo(pillRect.bottom + .5));
+      expect(nameRect.top, greaterThanOrEqualTo(pillRect.top - .5));
+      expect(nameRect.bottom, lessThanOrEqualTo(pillRect.bottom + .5));
+      expect(pillRect.left, greaterThan(nameRect.right));
+      // The 1dp border plus 8dp padding inset the content row.
+      expect(pillRect.right, closeTo(sheetRect.right - 9, .5));
+
+      // Second row: the yield and sale chips sit below the action row.
+      expect(yieldRect.top, greaterThanOrEqualTo(pillRect.bottom));
+      expect(saleRect.top, greaterThanOrEqualTo(pillRect.bottom));
+      expect(saleRect.left, greaterThanOrEqualTo(yieldRect.left));
+    });
+
+    testWidgets('a built sheet puts Enter on the first row and the cargo '
+        'bar on the second', (tester) async {
+      await _pumpMap(
+        tester,
+        view: _freshDeck(),
+        size: const Size(430, 932),
+        padding: const EdgeInsets.only(top: 59, bottom: 34),
+      );
+      await tester.tap(find.byKey(const Key('world-map-pin-landingBasin')));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+
+      final sheetRect = _rect(tester, const Key('world-map-sheet'));
+      final nameRect = _rect(tester, const Key('world-map-sheet-name'));
+      final enterRect = _rect(
+        tester,
+        const Key('world-map-enter-landingBasin'),
+      );
+      final cargoRect = tester.getRect(
+        find.descendant(
+          of: find.byKey(const Key('world-map-sheet')),
+          matching: find.byType(MiningSiteCargoBar),
+        ),
+      );
+
+      // The name stays up in the action row; Enter ends it at the right
+      // padding and the cargo bar is the second row.
+      expect(nameRect.bottom, lessThanOrEqualTo(enterRect.bottom + .5));
+      expect(enterRect.right, closeTo(sheetRect.right - 9, .5));
+      expect(cargoRect.top, greaterThanOrEqualTo(enterRect.bottom));
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('world-map-sheet')),
+          matching: find.byKey(const Key('site-card-landingBasin-yield')),
+        ),
+        findsNothing,
+      );
+    });
+
+    testWidgets('a slot too narrow for the pill still lays out without '
+        'overflow', (tester) async {
+      await _pumpMap(
+        tester,
+        view: _freshDeck(),
+        size: const Size(440, 320),
+        textScale: 1.3,
+        nextGoal: _goalFor(_stateWith(cash: 100)),
+      );
+      await tester.tap(find.byKey(const Key('world-map-pin-carbonRidge')));
+      await tester.pump();
+
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const Key('world-map-sheet')), findsOneWidget);
+      expect(
+        find.byKey(const Key('site-card-carbonRidge-survey')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('site-card-carbonRidge-yield')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('site-card-carbonRidge-sale')),
+        findsOneWidget,
+      );
+    });
+  });
+
   group('the site sheet at spec sizes', () {
     for (final (size, padding, initialSite) in [
       (const Size(640, 360), EdgeInsets.zero, null),
@@ -941,17 +1057,18 @@ void main() {
             reason: 'the blocker name must render complete, not ellipsized',
           );
 
-          // The name's painted output is measured glyph by glyph: an
-          // ellipsized 'Granite Crater' still paints its visible prefix,
-          // and every spec size must show a real share of it — never the
-          // ~3 characters a squeezed row produced.
+          // The name's painted output is measured glyph by glyph. The
+          // spec's row order gives it only the width the 300dp slot leaves
+          // after the art and the pill's natural width, so at the tightest
+          // landscape it ellipsizes to a couple of glyphs — but every spec
+          // size must still paint a real prefix, never a blank sliver.
           final namePara = tester.renderObject<RenderParagraph>(
             find.byKey(const Key('world-map-sheet-name')),
           );
           expect(
             _paintedChars(namePara),
-            greaterThanOrEqualTo(5),
-            reason: 'the site name must paint a readable prefix',
+            greaterThanOrEqualTo(2),
+            reason: 'the site name must paint a real prefix',
           );
           expect(_sheetName(tester), 'Granite Crater');
 
