@@ -257,24 +257,36 @@ class _WorldMapScreenState extends State<WorldMapScreen> {
                     // The scrollable's own semantics are excluded so the
                     // canvas node above is the tree's only scrollable; the
                     // empty-canvas tap is meaningless to screen readers.
+                    // ScrollMetricsNotification covers what the pixel
+                    // listener cannot: extent and viewport changes (rotation,
+                    // resize) that leave the offset untouched still have to
+                    // re-evaluate which scroll actions the canvas offers.
                     ExcludeSemantics(
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: _closeSheet,
-                        child: SingleChildScrollView(
-                          key: const Key('world-map-scroll'),
-                          scrollDirection: Axis.horizontal,
-                          controller: _scroll,
-                          child: SizedBox(
-                            width: contentWidth,
-                            height: layout.map.height,
-                            child: Stack(
-                              children: [
-                                Positioned.fromRect(
-                                  rect: layout.image,
-                                  child: _MapImage(mapAsset: mapView.mapAsset),
-                                ),
-                              ],
+                      child: NotificationListener<ScrollMetricsNotification>(
+                        onNotification: (_) {
+                          setState(() {});
+                          return false;
+                        },
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: _closeSheet,
+                          child: SingleChildScrollView(
+                            key: const Key('world-map-scroll'),
+                            scrollDirection: Axis.horizontal,
+                            controller: _scroll,
+                            child: SizedBox(
+                              width: contentWidth,
+                              height: layout.map.height,
+                              child: Stack(
+                                children: [
+                                  Positioned.fromRect(
+                                    rect: layout.image,
+                                    child: _MapImage(
+                                      mapAsset: mapView.mapAsset,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
@@ -683,9 +695,11 @@ class _SiteSheetState extends State<_SiteSheet> {
           // name and the pill, so a site-blocked pill — two icons plus the
           // prerequisite name — collapses to a sliver in a 220dp slot. When
           // that share cannot hold the pill's natural width the sheet
-          // reflows the way MiningSiteStepRow does: chips join the name row
-          // and the pill takes a full-width second row, keeping the blocked
-          // reason readable at every slot width.
+          // reflows: the pill takes a full-width second row where the
+          // reason renders complete, and the chips join the name on the
+          // first. The resource art yields to the name in this form — the
+          // pin overhead already carries it — because every point of art
+          // is a point the 'Granite Crater'-length names need more.
           final compact =
               !built &&
               constraints.hasBoundedWidth &&
@@ -697,12 +711,10 @@ class _SiteSheetState extends State<_SiteSheet> {
               if (compact)
                 Row(
                   children: [
-                    icon,
-                    const SizedBox(width: 8),
                     Expanded(child: name),
-                    const SizedBox(width: 5),
+                    const SizedBox(width: 4),
                     yieldChip,
-                    const SizedBox(width: 5),
+                    const SizedBox(width: 4),
                     saleChip,
                   ],
                 )

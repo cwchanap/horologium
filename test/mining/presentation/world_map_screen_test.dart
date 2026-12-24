@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/semantics.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:horologium/mining/mining_content.dart';
@@ -348,12 +348,14 @@ void main() {
       }
 
       // The slot may cover part of the map but must not shrink or
-      // reproject it: the painted window keeps the specified 228dp height
-      // (360 - 74 header - 58 nav) and the art keeps its 180/136 projection.
-      final canvas = _rect(tester, const Key('world-map-canvas'));
+      // reproject it: the painted viewport keeps the specified 228dp
+      // height (360 - 74 header - 58 nav) and the art keeps its 180/136
+      // projection. Measure the scroll view itself — the invisible canvas
+      // marker would pass even if the painted window collapsed.
+      final viewport = _rect(tester, const Key('world-map-scroll'));
       final image = _rect(tester, const Key('world-map-image'));
-      expect(canvas.height, closeTo(228, 0.5));
-      expect(image.height, closeTo(canvas.height * 180 / 136, 1));
+      expect(viewport.height, closeTo(228, 0.5));
+      expect(image.height, closeTo(viewport.height * 180 / 136, 1));
 
       // Granite Crater sits deepest south, so its pin proves the pins use
       // the same full-map geometry rather than the slot-cleared band.
@@ -362,7 +364,7 @@ void main() {
       );
       expect(
         granite.dy,
-        closeTo(canvas.top + canvas.height * (78 - (-27)) / 136, 1.5),
+        closeTo(viewport.top + viewport.height * (78 - (-27)) / 136, 1.5),
       );
       expect(
         granite.dx,
@@ -534,6 +536,39 @@ void main() {
       scrollable.position.jumpTo(scrollable.position.minScrollExtent);
       await tester.pump();
       data = canvasData();
+      expect(data.hasAction(SemanticsAction.scrollLeft), isTrue);
+      expect(data.hasAction(SemanticsAction.scrollRight), isFalse);
+      semantics.dispose();
+    });
+
+    testWidgets('scroll actions follow the extent across rotation', (
+      tester,
+    ) async {
+      await _pumpMap(
+        tester,
+        view: _freshDeck(),
+        size: const Size(640, 360),
+        nextGoal: _goalFor(_stateWith(cash: 100)),
+      );
+      final semantics = tester.ensureSemantics();
+
+      // Landscape's extent is zero, so the canvas offers no scroll
+      // actions at all.
+      expect(find.semantics.scrollable(), findsNothing);
+
+      // Rotating to portrait grows the extent while the offset stays at
+      // zero; no pixel listener fires, so only a scroll-metrics rebuild
+      // can offer the forward action.
+      tester.view.physicalSize = const Size(430, 932);
+      await tester.pump();
+      await tester.pump();
+
+      final data = find
+          .semantics
+          .scrollable()
+          .evaluate()
+          .single
+          .getSemanticsData();
       expect(data.hasAction(SemanticsAction.scrollLeft), isTrue);
       expect(data.hasAction(SemanticsAction.scrollRight), isFalse);
       semantics.dispose();
@@ -821,58 +856,73 @@ void main() {
   });
 
   group('the site sheet at landscape sizes', () {
-    for (final (size, padding, scale) in [
-      (const Size(640, 360), EdgeInsets.zero, 1.0),
-      (const Size(640, 360), EdgeInsets.zero, 1.3),
+    for (final (size, padding) in [
+      (const Size(640, 360), EdgeInsets.zero),
+      (const Size(600, 500), EdgeInsets.zero),
       (
         const Size(874, 402),
         const EdgeInsets.only(left: 59, right: 59, bottom: 21),
-        1.0,
       ),
-      (
-        const Size(874, 402),
-        const EdgeInsets.only(left: 59, right: 59, bottom: 21),
-        1.3,
-      ),
+      (const Size(1024, 768), EdgeInsets.zero),
     ]) {
-      testWidgets('a locked pill keeps its blocker readable at '
-          '${size.width}x${size.height} scale $scale', (tester) async {
-        await _pumpMap(
-          tester,
-          view: _freshDeck(),
-          size: size,
-          padding: padding,
-          textScale: scale,
-          nextGoal: _goalFor(_stateWith(cash: 100)),
-        );
-        expect(tester.takeException(), isNull);
+      for (final scale in [1.0, 1.3]) {
+        testWidgets('a locked sheet renders its reason and name at '
+            '${size.width}x${size.height} scale $scale', (tester) async {
+          await _pumpMap(
+            tester,
+            view: _freshDeck(),
+            size: size,
+            padding: padding,
+            textScale: scale,
+            nextGoal: _goalFor(_stateWith(cash: 100)),
+          );
+          expect(tester.takeException(), isNull);
 
-        await tester.tap(find.byKey(const Key('world-map-pin-graniteCrater')));
-        await tester.pump();
-        expect(tester.takeException(), isNull);
+          await tester.tap(
+            find.byKey(const Key('world-map-pin-graniteCrater')),
+          );
+          await tester.pump();
+          expect(tester.takeException(), isNull);
 
-        // The reflow gives the pill the slot's content width instead of
-        // the ~72dp the shared first row left it at 640x360, so the
-        // prerequisite name stops collapsing to a sliver. The pill keeps
-        // its natural width right-aligned — well past the old flex share —
-        // and the reason text renders wide enough to read.
-        final pill = _rect(tester, const Key('site-card-graniteCrater-survey'));
-        expect(pill.width, greaterThanOrEqualTo(140 - .01));
-        final reason = tester.getRect(find.text('Carbon Ridge'));
-        expect(reason.width, greaterThanOrEqualTo(80 - .01));
+          // The reflow gives the pill a full second row at its natural
+          // width, so the prerequisite name must paint complete — width
+          // alone would pass a truncated 'Carbon…'.
+          final reason = tester.renderObject<RenderParagraph>(
+            find.text('Carbon Ridge'),
+          );
+          expect(
+            reason.didExceedMaxLines,
+            isFalse,
+            reason: 'the blocker name must render complete, not ellipsized',
+          );
 
-        // The rest of the sheet contract is unchanged: name, chips and
-        // the inert pill all still render.
-        expect(_sheetName(tester), 'Granite Crater');
-        expect(
-          find.byKey(const Key('site-card-graniteCrater-yield')),
-          findsOneWidget,
-        );
-        expect(
-          find.byKey(const Key('site-card-graniteCrater-sale')),
-          findsOneWidget,
-        );
-      });
+          // The name keeps the room the classic flex share gave it (~73dp)
+          // and more: the chips reflow onto its row while the resource
+          // art and pill-width split no longer eat into it.
+          final name = _rect(tester, const Key('world-map-sheet-name'));
+          expect(
+            name.width,
+            greaterThanOrEqualTo(75 - .01),
+            reason: 'the site name must not be squeezed by the reflow',
+          );
+
+          // The rest of the sheet contract is unchanged: chips and the
+          // inert pill all still render.
+          expect(_sheetName(tester), 'Granite Crater');
+          expect(
+            find.byKey(const Key('site-card-graniteCrater-yield')),
+            findsOneWidget,
+          );
+          expect(
+            find.byKey(const Key('site-card-graniteCrater-sale')),
+            findsOneWidget,
+          );
+          expect(
+            find.byKey(const Key('site-card-graniteCrater-survey')),
+            findsOneWidget,
+          );
+        });
+      }
     }
   });
 
