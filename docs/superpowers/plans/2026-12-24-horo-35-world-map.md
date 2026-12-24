@@ -14,7 +14,7 @@
 
 Each task runs test-first and lands as one green commit. The map is reachable only after task 4.
 
-### 1. Content and read model
+### Task 1: Content and read model
 
 Files: `mining_content.dart`, `site_deck_view.dart`, new `world_map_view.dart`, `pubspec.yaml`, `mining_visuals_test.dart`, and the content and view tests.
 
@@ -28,7 +28,7 @@ Files: `mining_content.dart`, `site_deck_view.dart`, new `world_map_view.dart`, 
   - Each alert, `FULL` over `IDLE`, and an alert on a commissioned site.
   - A built site with no rigs that is not commissioned has no alert.
 
-### 2. Shared widgets, with no visual change
+### Task 2: Shared widgets, with no visual change
 
 Files: `site_deck_screen.dart`, `star_map_screen.dart`, `mining_action_pill.dart`, a new file for the shared site controls, and a pill test.
 
@@ -38,7 +38,7 @@ Files: `site_deck_screen.dart`, `star_map_screen.dart`, `mining_action_pill.dart
 - [ ] `MiningHud` itself does not change here. Task 3 adds its toggle.
 - [ ] Existing tests pass with only import changes, and every golden is byte-identical. That proves the move changed nothing.
 
-### 3. Map screen
+### Task 3: Map screen
 
 Files: new `world_map_layout.dart` and `world_map_screen.dart`, `mining_hud.dart`, `mining_next_goal_strip.dart`, `next_goal_view.dart`, `site_deck_screen.dart`, `mining_shell.dart`, and tests. The goal change breaks the shell's exhaustive switch and existing copy checks, so all of its callers change in this same commit.
 
@@ -61,7 +61,7 @@ Files: new `world_map_layout.dart` and `world_map_screen.dart`, `mining_hud.dart
   - A failed map image leaves working pins.
   - With animations disabled, the scroll jumps.
 
-### 4. Shell
+### Task 4: Shell
 
 Files: `mining_shell.dart`, `site_deck_screen.dart` (the toggle), `mining_shell_harness.dart`, `mining_shell_test.dart`, `site_deck_screen_test.dart`, `visual_parity_golden_test.dart`.
 
@@ -81,7 +81,7 @@ Files: `mining_shell.dart`, `site_deck_screen.dart` (the toggle), `mining_shell_
   - A message stays clear of the slot in both orientations, and still shows a line of text at 360×640 with text scale 1.3.
 - [ ] Goldens: add `world_map_430x932.png` and `world_map_874x402.png`, with the same Linux x64 skip guard as `star_map_430x932.png`, and regenerate `exhaustion_g_site_deck_430x932.png`, which gains the toggle and the smaller gauge. Generate them on Linux x64 with Flutter 3.47.4. Every other baseline stays byte-identical.
 
-### 5. Documentation and gates
+### Task 5: Documentation and gates
 
 - [ ] `CLAUDE.md`: the map in the ownership section, the two transient shell fields, the pin rules, the shared layout function and the message bounds.
 - [ ] Run every gate listed in `CLAUDE.md`. Report a gate this host cannot run instead of marking it passed.
