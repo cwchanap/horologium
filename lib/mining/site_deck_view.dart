@@ -293,6 +293,7 @@ class SiteDeckView {
     required this.activePlanetId,
     required this.planetName,
     required this.planetAsset,
+    this.mapAsset,
     required this.sites,
     required this.cards,
     required this.commissionedCount,
@@ -308,6 +309,10 @@ class SiteDeckView {
   final MiningPlanetId activePlanetId;
   final String planetName;
   final String planetAsset;
+
+  /// The active body's world-map art; null when the body has no map. Both
+  /// home surfaces read [hasMap] to decide on the view toggle.
+  final String? mapAsset;
   final List<MiningSiteCardView> sites;
   final Map<MiningSiteId, MiningSiteCardView> cards;
   final int commissionedCount;
@@ -326,6 +331,7 @@ class SiteDeckView {
   double get capacity => totalCapacity;
   double get rate => totalRate;
   int get projectedSale => projectedValue;
+  bool get hasMap => mapAsset != null;
 
   MiningSiteCardView card(MiningSiteId id) => cards[id]!;
 
@@ -444,6 +450,7 @@ class SiteDeckView {
       activePlanetId: state.activePlanetId,
       planetName: planet.name,
       planetAsset: planet.planetAsset,
+      mapAsset: planet.mapAsset,
       sites: List<MiningSiteCardView>.unmodifiable(cardList),
       cards: Map<MiningSiteId, MiningSiteCardView>.unmodifiable(cards),
       commissionedCount: commissionedCount,

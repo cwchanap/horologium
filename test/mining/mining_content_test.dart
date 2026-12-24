@@ -16,6 +16,48 @@ const finiteBandHpMultiplier = <MiningBand, double>{
   MiningBand.lodes: 16,
 };
 
+/// A minimal site carrying only an authored world-map location, for planet
+/// constructor checks.
+MiningSiteDefinition _locatedSite(MiningSiteLocation? location) =>
+    MiningSiteDefinition(
+      id: MiningSiteId.landingBasin,
+      name: 'Landing Basin',
+      resource: ResourceType.gold,
+      surveyCost: 0,
+      buildCost: 0,
+      requiredSite: null,
+      requiredSurveyingLevel: 0,
+      baseRatePerSecond: 0.50,
+      baseCapacity: 3600,
+      gridWidth: MiningContentRegistry.mineGridWidth,
+      gridHeight: MiningContentRegistry.mineGridHeight,
+      deposits: const <MiningDepositDefinition>[],
+      cavernAsset: 'assets/images/mining/caverns/gold.png',
+      depositAsset: 'assets/images/mining/nodes/gold.png',
+      cardAsset: 'assets/images/mining/sites/landing_basin.png',
+      location: location,
+    );
+
+MiningPlanetDefinition _mappedPlanet({
+  required List<MiningSiteDefinition> sites,
+  String? mapAsset = 'assets/images/mining/maps/earth.png',
+}) => MiningPlanetDefinition(
+  id: MiningPlanetId.homeworld,
+  name: 'Homeworld',
+  sites: sites,
+  unlockRequiredMasteryPlanetId: null,
+  unlockRequiredSurveyingLevel: 0,
+  surveyCost: 0,
+  unlockCashCost: 0,
+  masteryRewardCash: 0,
+  rigSpawnCost: 25,
+  planetAsset: 'assets/images/mining/planets/homeworld.png',
+  mapPosition: const Offset(0, .92),
+  minePocketHp: 600,
+  t1DamagePerSecond: 10,
+  mapAsset: mapAsset,
+);
+
 void main() {
   test('formats cash with separators, then truncated M and B', () {
     for (final entry in {
@@ -1496,5 +1538,82 @@ void main() {
         );
       }
     }
+  });
+
+  group('world map content', () {
+    test('authors the Homeworld map asset and site locations', () {
+      final content = MiningContentRegistry.stellarMining();
+      final homeworld = content.planet(MiningPlanetId.homeworld);
+
+      expect(homeworld.mapAsset, 'assets/images/mining/maps/earth.png');
+      expect(homeworld.sites.map((site) => site.location), [
+        (lon: 64.6, lat: 41.5),
+        (lon: 19.0, lat: 50.2),
+        (lon: 27.5, lat: -27.0),
+      ]);
+      for (final planet in content.planets.values) {
+        if (planet.id == MiningPlanetId.homeworld) continue;
+        expect(planet.mapAsset, isNull, reason: planet.name);
+        for (final site in planet.sites) {
+          expect(site.location, isNull, reason: site.name);
+        }
+      }
+    });
+
+    test('a mapped planet accepts in-crop locations', () {
+      expect(
+        () => _mappedPlanet(sites: [_locatedSite((lon: 64.6, lat: 41.5))]),
+        returnsNormally,
+      );
+      // The crop edges are inclusive: 78°N, 58°S and ±180° longitude.
+      expect(
+        () => _mappedPlanet(
+          sites: [
+            _locatedSite((lon: -180, lat: 78)),
+            _locatedSite((lon: 180, lat: -58)),
+          ],
+        ),
+        returnsNormally,
+      );
+    });
+
+    test('a mapped planet rejects a missing location', () {
+      final content = MiningContentRegistry.stellarMining();
+      expect(
+        () => _mappedPlanet(sites: [content.site(MiningSiteId.frozenBasin)]),
+        throwsA(isA<AssertionError>()),
+      );
+      expect(
+        () => _mappedPlanet(sites: [_locatedSite(null)]),
+        throwsA(isA<AssertionError>()),
+      );
+    });
+
+    test('a mapped planet rejects locations outside the crop', () {
+      for (final location in [
+        (lon: 0.0, lat: 78.1),
+        (lon: 0.0, lat: -58.1),
+        (lon: 180.1, lat: 0.0),
+        (lon: -180.1, lat: 0.0),
+        (lon: double.nan, lat: 0.0),
+      ]) {
+        expect(
+          () => _mappedPlanet(sites: [_locatedSite(location)]),
+          throwsA(isA<AssertionError>()),
+          reason: '$location',
+        );
+      }
+    });
+
+    test('a planet without a map skips the location check', () {
+      final content = MiningContentRegistry.stellarMining();
+      expect(
+        () => _mappedPlanet(
+          sites: [content.site(MiningSiteId.frozenBasin)],
+          mapAsset: null,
+        ),
+        returnsNormally,
+      );
+    });
   });
 }

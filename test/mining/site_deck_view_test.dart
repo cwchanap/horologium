@@ -303,6 +303,30 @@ void main() {
     expect(() => view.sites.add(view.sites.first), throwsUnsupportedError);
   });
 
+  test('carries the planet map asset and derives hasMap from it', () {
+    final homeworld = SiteDeckView.from(
+      state: stateWith(),
+      content: content,
+      isBusy: false,
+    );
+    expect(homeworld.mapAsset, 'assets/images/mining/maps/earth.png');
+    expect(homeworld.hasMap, isTrue);
+
+    final lunar = SiteDeckView.from(
+      state: stateWith(
+        unlockedPlanetIds: const {
+          MiningPlanetId.homeworld,
+          MiningPlanetId.lunarFrontier,
+        },
+        activePlanetId: MiningPlanetId.lunarFrontier,
+      ),
+      content: content,
+      isBusy: false,
+    );
+    expect(lunar.mapAsset, isNull);
+    expect(lunar.hasMap, isFalse);
+  });
+
   group('cargo-full projection', () {
     test('flags an operational site at effective capacity as full', () {
       final view = SiteDeckView.from(
