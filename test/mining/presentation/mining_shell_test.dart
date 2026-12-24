@@ -1,11 +1,32 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:ui' show BoxHeightStyle;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart'
-    show RenderBox, RenderObject, RenderParagraph;
+    show
+        RenderAbstractViewport,
+        RenderAnimatedSize,
+        RenderBox,
+        RenderClipOval,
+        RenderClipPath,
+        RenderClipRect,
+        RenderClipRRect,
+        RenderClipRSuperellipse,
+        RenderConstraintsTransformBox,
+        RenderEditable,
+        RenderFlex,
+        RenderFlow,
+        RenderObject,
+        RenderParagraph,
+        RenderPhysicalModel,
+        RenderPhysicalShape,
+        RenderShaderMask,
+        RenderStack,
+        RenderTreeSliver,
+        RenderWrap;
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -13945,31 +13966,11 @@ void main() {
         reason: 'every scaled line of the recovery notice must paint',
       );
       // didExceedMaxLines cannot see clipping, so prove geometrically that
-      // the first laid-out line is fully visible: the real first TextBox
-      // (extended by the paragraph's own preferredLineHeight) must sit
-      // inside the paragraph's render bounds, inside the panel's live inner
-      // content rect, and inside every ancestor paint clip down to the test
-      // viewport.
-      final plainText = recoveryParagraph.text.toPlainText();
-      final lineBoxes = recoveryParagraph.getBoxesForSelection(
-        TextSelection(baseOffset: 0, extentOffset: plainText.length),
-      );
-      expect(lineBoxes, isNotEmpty, reason: 'the notice must lay out text');
-      final firstBox = lineBoxes.first;
-      final firstLineLocal = Rect.fromLTRB(
-        firstBox.left,
-        firstBox.top,
-        firstBox.right,
-        firstBox.top + recoveryParagraph.preferredLineHeight,
-      );
-      final firstLine = _globalBounds(recoveryParagraph, firstLineLocal);
-      final paragraphBounds =
-          recoveryParagraph.localToGlobal(Offset.zero) & recoveryParagraph.size;
-      expect(
-        _rectContains(paragraphBounds, firstLine),
-        isTrue,
-        reason: 'the first line must fit inside the paragraph bounds',
-      );
+      // the first laid-out line is fully visible: the union of every box the
+      // engine places on the paragraph's topmost line must sit inside the
+      // paragraph's render bounds, inside the panel's live inner content
+      // rect, and inside the exact intersection of every ancestor paint clip
+      // with the test viewport.
       final panelWidget = tester.widget<Container>(
         find.byKey(const Key('mining-result-panel')),
       );
@@ -13982,17 +13983,53 @@ void main() {
         fallbackPanel.right - contentInsets.right,
         fallbackPanel.bottom - contentInsets.bottom,
       );
-      expect(
-        _rectContains(panelContent, firstLine),
-        isTrue,
-        reason: 'the first line must fit inside the panel content rect',
-      );
       final viewport = tester.view.physicalSize / tester.view.devicePixelRatio;
-      final effectiveClip = _effectiveClipBounds(recoveryParagraph, viewport);
+      _expectFirstLineVisible(
+        recoveryParagraph,
+        panelContent: panelContent,
+        viewportSize: viewport,
+      );
+    });
+
+    testWidgets('the first-line visibility check fails on a real clip', (
+      tester,
+    ) async {
+      // Control: a ClipRect that does not cut the line passes the same
+      // helper the fallback assertion uses.
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: Center(child: ClipRect(child: Text('one whole first line'))),
+          ),
+        ),
+      );
+      _expectFirstLineVisible(
+        tester.renderObject<RenderParagraph>(find.byType(Text)),
+        panelContent: tester.getRect(find.byType(ClipRect)),
+        viewportSize: tester.view.physicalSize / tester.view.devicePixelRatio,
+      );
+
+      // A clipper whose rect ends halfway down cuts the first line, so the
+      // helper must fail rather than pass on approximate bounds.
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: ClipRect(
+                clipper: const _TopHalfClip(),
+                child: const Text('one whole first line'),
+              ),
+            ),
+          ),
+        ),
+      );
       expect(
-        _rectContains(effectiveClip, firstLine),
-        isTrue,
-        reason: 'the first line must survive every ancestor paint clip',
+        () => _expectFirstLineVisible(
+          tester.renderObject<RenderParagraph>(find.byType(Text)),
+          panelContent: tester.getRect(find.byType(ClipRect)),
+          viewportSize: tester.view.physicalSize / tester.view.devicePixelRatio,
+        ),
+        throwsA(isA<TestFailure>()),
       );
     });
   });
@@ -14013,25 +14050,173 @@ Rect _globalBounds(RenderBox node, Rect local) => Rect.fromPoints(
   node.localToGlobal(local.bottomRight),
 );
 
-/// The intersection of the root [viewportSize] with every ancestor paint
-/// clip above [node], in global coordinates. Ancestors that do not clip
-/// contribute nothing, so the viewport alone is the bound when no
+/// Boxes whose tops differ from the first line's by at most this much count
+/// as the same line; real line spacing is far larger.
+const double _sameLineTopEpsilon = 0.5;
+
+/// Asserts that the first laid-out line of [paragraph] is fully visible: the
+/// union of every box the engine places on its topmost line must be
+/// contained in the paragraph's render bounds, in [panelContent], and in the
+/// exact intersection of every ancestor paint clip with [viewportSize].
+void _expectFirstLineVisible(
+  RenderParagraph paragraph, {
+  required Rect panelContent,
+  required Size viewportSize,
+}) {
+  final firstLine = _firstLineGlobalBounds(paragraph);
+  final paragraphBounds = paragraph.localToGlobal(Offset.zero) & paragraph.size;
+  expect(
+    _rectContains(paragraphBounds, firstLine),
+    isTrue,
+    reason: 'the first line must fit inside the paragraph bounds',
+  );
+  expect(
+    _rectContains(panelContent, firstLine),
+    isTrue,
+    reason: 'the first line must fit inside the panel content rect',
+  );
+  final effectiveClip = _effectiveClipBounds(paragraph, viewportSize);
+  expect(
+    _rectContains(effectiveClip, firstLine),
+    isTrue,
+    reason: 'the first line must survive every ancestor paint clip',
+  );
+}
+
+/// The union, in global coordinates, of every laid-out box on [paragraph]'s
+/// first line. `BoxHeightStyle.max` gives every box on a line the same line
+/// top and bottom, so grouping by top within [_sameLineTopEpsilon] selects
+/// exactly the first line's boxes — however many runs the engine split it
+/// into — and their union is the real first-line bounds, with no nominal
+/// line-height estimate.
+Rect _firstLineGlobalBounds(RenderParagraph paragraph) {
+  final plainText = paragraph.text.toPlainText();
+  final boxes = paragraph.getBoxesForSelection(
+    TextSelection(baseOffset: 0, extentOffset: plainText.length),
+    boxHeightStyle: BoxHeightStyle.max,
+  );
+  expect(boxes, isNotEmpty, reason: 'the text must lay out boxes');
+  final firstTop = boxes.map((box) => box.top).reduce((a, b) => a < b ? a : b);
+  final firstLineBoxes = boxes
+      .where((box) => box.top - firstTop <= _sameLineTopEpsilon)
+      .toList();
+  var union = firstLineBoxes.first.toRect();
+  for (final box in firstLineBoxes.skip(1)) {
+    union = union.expandToInclude(box.toRect());
+  }
+  return _globalBounds(paragraph, union);
+}
+
+/// The intersection of the root [viewportSize] with the exact paint clip of
+/// every ancestor of [node], in global coordinates. Ancestors that do not
+/// clip contribute nothing, so the viewport alone is the bound when no
 /// intermediate clip exists.
 Rect _effectiveClipBounds(RenderObject node, Size viewportSize) {
   var clip = Offset.zero & viewportSize;
   RenderObject child = node;
   var ancestor = node.parent;
   while (ancestor is RenderObject) {
-    if (ancestor is RenderBox) {
-      final localClip = ancestor.describeApproximatePaintClip(child);
-      if (localClip != null) {
-        clip = clip.intersect(_globalBounds(ancestor, localClip));
-      }
+    final globalClip = _exactGlobalClip(ancestor, child);
+    if (globalClip != null) {
+      clip = clip.intersect(globalClip);
     }
     child = ancestor;
     ancestor = ancestor.parent;
   }
   return clip;
+}
+
+/// The exact paint clip [ancestor] applies to [child], mapped to global
+/// coordinates, or null when [ancestor] does not clip.
+///
+/// `describeApproximatePaintClip` is only a clip/no-clip probe here — its
+/// rect is never trusted. Rectangular clips are evaluated exactly:
+/// [RenderClipRect] uses its clipper's `getClip`, viewports and the
+/// bounds-clipping boxes ([RenderFlex], [RenderStack], [RenderEditable],
+/// [RenderConstraintsTransformBox], [RenderFlow], [RenderAnimatedSize],
+/// [RenderWrap], [RenderShaderMask], [RenderTwoDimensionalViewport]) clip to
+/// their own bounds. Non-rectangular or unknown clip shapes — rounded rects,
+/// super-ellipses, ovals, paths, physical-model shapes, sliver clips, tree-
+/// sliver keep-alive clips, and any clipper the framework only describes
+/// approximately — fail closed with a [TestFailure] instead of trusting
+/// approximate bounds.
+Rect? _exactGlobalClip(RenderObject ancestor, RenderObject child) {
+  // Clip sources the framework never reports through
+  // describeApproximatePaintClip, checked before that probe.
+  if (ancestor is RenderFlow) {
+    return ancestor.clipBehavior == Clip.none
+        ? null
+        : _globalBounds(ancestor, Offset.zero & ancestor.size);
+  }
+  if (ancestor is RenderAnimatedSize) {
+    return ancestor.clipBehavior == Clip.none
+        ? null
+        : _globalBounds(ancestor, Offset.zero & ancestor.size);
+  }
+  if (ancestor is RenderWrap) {
+    return ancestor.clipBehavior == Clip.none
+        ? null
+        : _globalBounds(ancestor, Offset.zero & ancestor.size);
+  }
+  if (ancestor is RenderTwoDimensionalViewport) {
+    return ancestor.clipBehavior == Clip.none
+        ? null
+        : _globalBounds(ancestor, Offset.zero & ancestor.viewportDimension);
+  }
+  if (ancestor is RenderTreeSliver) {
+    throw TestFailure(
+      'cannot evaluate the paint clip of ${ancestor.runtimeType}',
+    );
+  }
+  if (ancestor is RenderShaderMask) {
+    return _globalBounds(ancestor, Offset.zero & ancestor.size);
+  }
+  if (ancestor.describeApproximatePaintClip(child) == null) {
+    return null;
+  }
+  if (ancestor is! RenderBox) {
+    throw TestFailure(
+      'cannot evaluate the paint clip of ${ancestor.runtimeType}',
+    );
+  }
+  final Rect localClip;
+  if (ancestor is RenderClipRect) {
+    localClip =
+        ancestor.clipper?.getClip(ancestor.size) ??
+        (Offset.zero & ancestor.size);
+  } else if (ancestor is RenderClipRRect ||
+      ancestor is RenderClipRSuperellipse ||
+      ancestor is RenderClipOval ||
+      ancestor is RenderClipPath ||
+      ancestor is RenderPhysicalModel ||
+      ancestor is RenderPhysicalShape) {
+    throw TestFailure(
+      'cannot evaluate the exact paint clip of ${ancestor.runtimeType}',
+    );
+  } else if (ancestor is RenderAbstractViewport ||
+      ancestor is RenderFlex ||
+      ancestor is RenderStack ||
+      ancestor is RenderEditable ||
+      ancestor is RenderConstraintsTransformBox) {
+    localClip = Offset.zero & ancestor.size;
+  } else {
+    throw TestFailure(
+      'unhandled paint clip ${ancestor.runtimeType} above the text',
+    );
+  }
+  return _globalBounds(ancestor, localClip);
+}
+
+/// A clipper whose rect covers only the top half, cutting any one-line
+/// child.
+class _TopHalfClip extends CustomClipper<Rect> {
+  const _TopHalfClip();
+
+  @override
+  Rect getClip(Size size) => Rect.fromLTWH(0, 0, size.width, size.height / 2);
+
+  @override
+  bool shouldReclip(covariant CustomClipper<Rect> oldClipper) => false;
 }
 
 /// Positions [top]'s row at the clear band's top so a nearby [bottom] row and
