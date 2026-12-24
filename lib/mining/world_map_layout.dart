@@ -22,7 +22,10 @@ const _landscapeNavReserve = 58.0;
 const _landscapeSlotInset = 12.0;
 const _landscapeSlotMinWidth = 220.0;
 const _landscapeSlotMaxWidth = 300.0;
-const _landscapeSlotWidthFraction = 0.34;
+// Half the safe width reaches the spec's 300dp ceiling by a 600dp window:
+// the site sheet's art + name + chips row needs the top of the allowed
+// 220–300dp range to keep the blocked reason and the site name readable.
+const _landscapeSlotWidthFraction = 0.5;
 
 /// The one slot under the map holds the next goal at rest and the site sheet
 /// once a pin is selected; its fixed height keeps the map from moving.

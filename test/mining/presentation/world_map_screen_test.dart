@@ -9,6 +9,7 @@ import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_state.dart';
 import 'package:horologium/mining/next_goal_view.dart';
 import 'package:horologium/mining/presentation/mining_navigation.dart';
+import 'package:horologium/mining/presentation/mining_visuals.dart';
 import 'package:horologium/mining/presentation/world_map_screen.dart';
 import 'package:horologium/mining/site_deck_view.dart';
 
@@ -162,6 +163,22 @@ Rect _rect(WidgetTester tester, Key key) => tester.getRect(find.byKey(key));
 
 String _sheetName(WidgetTester tester) =>
     tester.widget<Text>(find.byKey(const Key('world-map-sheet-name'))).data!;
+
+/// How many of [paragraph]'s characters actually paint: an ellipsized
+/// line drops the overflowed glyphs from layout, so per-character
+/// selection boxes exist only for the visible prefix.
+int _paintedChars(RenderParagraph paragraph) {
+  final text = paragraph.text.toPlainText();
+  var painted = 0;
+  for (var i = 0; i < text.length; i++) {
+    if (paragraph
+        .getBoxesForSelection(TextSelection(baseOffset: i, extentOffset: i + 1))
+        .isNotEmpty) {
+      painted++;
+    }
+  }
+  return painted;
+}
 
 double _scrollOffset(WidgetTester tester) =>
     tester.state<ScrollableState>(find.byType(Scrollable)).position.pixels;
@@ -563,8 +580,7 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      final data = find
-          .semantics
+      final data = find.semantics
           .scrollable()
           .evaluate()
           .single
@@ -855,18 +871,34 @@ void main() {
     );
   });
 
-  group('the site sheet at landscape sizes', () {
-    for (final (size, padding) in [
-      (const Size(640, 360), EdgeInsets.zero),
-      (const Size(600, 500), EdgeInsets.zero),
+  group('the site sheet at spec sizes', () {
+    for (final (size, padding, initialSite) in [
+      (const Size(640, 360), EdgeInsets.zero, null),
+      (const Size(600, 500), EdgeInsets.zero, null),
       (
         const Size(874, 402),
         const EdgeInsets.only(left: 59, right: 59, bottom: 21),
+        null,
       ),
-      (const Size(1024, 768), EdgeInsets.zero),
+      (const Size(1024, 768), EdgeInsets.zero, null),
+      (
+        const Size(360, 640),
+        const EdgeInsets.only(top: 24),
+        MiningSiteId.graniteCrater,
+      ),
+      (
+        const Size(390, 844),
+        const EdgeInsets.only(top: 47, bottom: 34),
+        MiningSiteId.graniteCrater,
+      ),
+      (
+        const Size(430, 932),
+        const EdgeInsets.only(top: 59, bottom: 34),
+        MiningSiteId.graniteCrater,
+      ),
     ]) {
       for (final scale in [1.0, 1.3]) {
-        testWidgets('a locked sheet renders its reason and name at '
+        testWidgets('a locked sheet renders its art, reason and name at '
             '${size.width}x${size.height} scale $scale', (tester) async {
           await _pumpMap(
             tester,
@@ -874,6 +906,7 @@ void main() {
             size: size,
             padding: padding,
             textScale: scale,
+            initialSiteId: initialSite,
             nextGoal: _goalFor(_stateWith(cash: 100)),
           );
           expect(tester.takeException(), isNull);
@@ -883,6 +916,18 @@ void main() {
           );
           await tester.pump();
           expect(tester.takeException(), isNull);
+
+          // The spec's art stays in the compact sheet: locked pins carry
+          // a padlock, not the resource art, so the sheet is the only
+          // place this site shows it.
+          expect(
+            find.descendant(
+              of: find.byKey(const Key('world-map-sheet')),
+              matching: find.byType(MiningResourceIcon),
+            ),
+            findsOneWidget,
+            reason: 'the compact sheet keeps the spec resource art',
+          );
 
           // The reflow gives the pill a full second row at its natural
           // width, so the prerequisite name must paint complete — width
@@ -896,19 +941,22 @@ void main() {
             reason: 'the blocker name must render complete, not ellipsized',
           );
 
-          // The name keeps the room the classic flex share gave it (~73dp)
-          // and more: the chips reflow onto its row while the resource
-          // art and pill-width split no longer eat into it.
-          final name = _rect(tester, const Key('world-map-sheet-name'));
-          expect(
-            name.width,
-            greaterThanOrEqualTo(75 - .01),
-            reason: 'the site name must not be squeezed by the reflow',
+          // The name's painted output is measured glyph by glyph: an
+          // ellipsized 'Granite Crater' still paints its visible prefix,
+          // and every spec size must show a real share of it — never the
+          // ~3 characters a squeezed row produced.
+          final namePara = tester.renderObject<RenderParagraph>(
+            find.byKey(const Key('world-map-sheet-name')),
           );
+          expect(
+            _paintedChars(namePara),
+            greaterThanOrEqualTo(5),
+            reason: 'the site name must paint a readable prefix',
+          );
+          expect(_sheetName(tester), 'Granite Crater');
 
           // The rest of the sheet contract is unchanged: chips and the
           // inert pill all still render.
-          expect(_sheetName(tester), 'Granite Crater');
           expect(
             find.byKey(const Key('site-card-graniteCrater-yield')),
             findsOneWidget,

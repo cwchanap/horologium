@@ -693,13 +693,12 @@ class _SiteSheetState extends State<_SiteSheet> {
         builder: (context, constraints) {
           // The classic row splits what the icon leaves evenly between the
           // name and the pill, so a site-blocked pill — two icons plus the
-          // prerequisite name — collapses to a sliver in a 220dp slot. When
+          // prerequisite name — collapses to a sliver in a narrow slot. When
           // that share cannot hold the pill's natural width the sheet
           // reflows: the pill takes a full-width second row where the
           // reason renders complete, and the chips join the name on the
-          // first. The resource art yields to the name in this form — the
-          // pin overhead already carries it — because every point of art
-          // is a point the 'Granite Crater'-length names need more.
+          // first — the spec's art → name → chips order compressed, since
+          // chips+pill can never share a row at slot widths.
           final compact =
               !built &&
               constraints.hasBoundedWidth &&
@@ -711,6 +710,8 @@ class _SiteSheetState extends State<_SiteSheet> {
               if (compact)
                 Row(
                   children: [
+                    icon,
+                    const SizedBox(width: 4),
                     Expanded(child: name),
                     const SizedBox(width: 4),
                     yieldChip,

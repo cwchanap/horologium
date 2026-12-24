@@ -129,6 +129,32 @@ void main() {
       expect(layout.image.width, closeTo(360 / 136 * 228, 1e-6));
       expect(layout.image.right, layout.map.width);
     });
+
+    test('the slot uses the spec\'s wider range for the site sheet', () {
+      // Half the safe width reaches the 300dp ceiling by a 600dp window:
+      // the sheet's art + name + chips row needs the top of the allowed
+      // 220–300dp range, and today's pins all sit east of or above the
+      // docked slot so the wider panel covers only the empty Pacific.
+      for (final size in [
+        const Size(600, 500),
+        const Size(640, 360),
+        const Size(874, 402),
+        const Size(1024, 768),
+      ]) {
+        final padding = size.width == 874
+            ? const EdgeInsets.only(left: 59, right: 59, bottom: 21)
+            : EdgeInsets.zero;
+        final layout = worldMapLayout(size, padding, TextScaler.linear(1));
+        expect(layout.slot.width, 300, reason: '${size.width}x${size.height}');
+      }
+      // Narrower windows still scale: 480 safe width halves to 240.
+      final narrow = worldMapLayout(
+        const Size(480, 320),
+        EdgeInsets.zero,
+        TextScaler.linear(1),
+      );
+      expect(narrow.slot.width, 240);
+    });
   });
 
   group('pin positions', () {
