@@ -92,6 +92,64 @@ class MiningActionPill extends StatelessWidget {
   }
 }
 
+/// Square icon button for sheet actions such as the Star map's Unlock and
+/// Travel.
+class MiningSquareAction extends StatelessWidget {
+  const MiningSquareAction({
+    super.key,
+    required this.buttonKey,
+    required this.icon,
+    required this.enabled,
+    required this.semanticLabel,
+    required this.onTap,
+  });
+
+  final Key buttonKey;
+  final IconData icon;
+  final bool enabled;
+  final String semanticLabel;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: semanticLabel,
+    child: Semantics(
+      container: true,
+      button: true,
+      enabled: enabled,
+      excludeSemantics: true,
+      label: semanticLabel,
+      onTap: onTap,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          key: buttonKey,
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(12),
+          child: Container(
+            width: 52,
+            height: 44,
+            decoration: BoxDecoration(
+              color: enabled ? MiningTheme.warning : const Color(0xFF13212F),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: enabled ? MiningTheme.warning : const Color(0xFF27405A),
+              ),
+            ),
+            child: Icon(
+              icon,
+              size: 26,
+              color: enabled
+                  ? const Color(0xFF04121A)
+                  : const Color(0xFF6F8098),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 /// Non-action chip with a tap-triggered tooltip bubble, shared by the Site
 /// Deck chips and the Star map requirement chips.
 class MiningTapChip extends StatelessWidget {

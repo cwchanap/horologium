@@ -1,19 +1,16 @@
-import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_state.dart';
 import 'package:horologium/mining/next_goal_view.dart';
-import 'package:horologium/mining/presentation/mining_action_pill.dart';
 import 'package:horologium/mining/presentation/mining_dashed_border.dart';
 import 'package:horologium/mining/presentation/mining_hex.dart';
 import 'package:horologium/mining/presentation/mining_hud.dart';
 import 'package:horologium/mining/presentation/mining_navigation.dart';
 import 'package:horologium/mining/presentation/mining_next_goal_strip.dart';
+import 'package:horologium/mining/presentation/mining_site_controls.dart';
 import 'package:horologium/mining/presentation/mining_theme.dart';
-import 'package:horologium/mining/presentation/mining_visuals.dart';
 import 'package:horologium/mining/site_deck_view.dart';
 
 class SiteDeckScreen extends StatelessWidget {
@@ -69,28 +66,10 @@ class SiteDeckScreen extends StatelessWidget {
       child: SafeArea(
         child: Column(
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: MiningHud(
-                      planetName: view.planetName,
-                      cash: cash,
-                      operationalSites: view.sites
-                          .where((card) => card.isOperational)
-                          .length,
-                      totalSites: view.siteCount,
-                      cargo: view.totalCargo,
-                      capacity: view.totalCapacity,
-                      cargoValue: view.projectedValue,
-                      rate: view.totalRate,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  _SiteDeckSellAction(view: view, onSellCargo: onSellCargo),
-                ],
-              ),
+            SiteDeckLandscapeHeader(
+              view: view,
+              cash: cash,
+              onSellCargo: onSellCargo,
             ),
             if (goal != null)
               Padding(
@@ -169,74 +148,11 @@ class _PortraitSiteDeck extends StatelessWidget {
       color: const Color(0xFF060A10),
       child: Stack(
         children: [
-          Positioned(
-            left: 0,
-            right: 0,
-            top: 0,
-            height: 196,
-            child: Opacity(
-              key: const Key('site-deck-header-art'),
-              opacity: .55,
-              child: Image.asset(
-                MiningVisuals.offlineHero,
-                fit: BoxFit.cover,
-                alignment: const Alignment(.2, 0),
-              ),
-            ),
-          ),
-          const Positioned(
-            left: 0,
-            right: 0,
-            top: 0,
-            height: 196,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [Color.fromRGBO(6, 10, 16, .55), Color(0xF7060A10)],
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                ),
-              ),
-            ),
-          ),
-          Positioned(
-            top: 54 + pad.top,
-            left: 0,
-            child: MiningCashChip(cash: cash),
-          ),
-          Positioned(
-            top: 50 + pad.top,
-            right: 12,
-            child: MiningCargoGauge(
-              cargo: view.totalCargo,
-              capacity: view.totalCapacity,
-              projectedValue: view.projectedValue,
-              size: 80,
-            ),
-          ),
-          Positioned(
-            left: 16,
-            right: 104,
-            top: 108 + pad.top,
-            height: 48,
-            child: Row(
-              children: [
-                Expanded(
-                  child: _PlanetProgress(
-                    key: const Key('site-deck-planet-progress'),
-                    view: view,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                SizedBox(
-                  width: 80,
-                  height: 48,
-                  child: _SiteDeckSellAction(
-                    view: view,
-                    onSellCargo: onSellCargo,
-                  ),
-                ),
-              ],
+          Positioned.fill(
+            child: SiteDeckPortraitHeader(
+              view: view,
+              cash: cash,
+              onSellCargo: onSellCargo,
             ),
           ),
           Positioned(
@@ -311,67 +227,6 @@ double siteDeckResultPanelBottomTop(
           ? _PortraitSiteDeck._goalGap + _PortraitSiteDeck._goalHeight
           : 0);
   return height - bottomInset - reserved;
-}
-
-class _PlanetProgress extends StatelessWidget {
-  const _PlanetProgress({super.key, required this.view});
-
-  final SiteDeckView view;
-
-  @override
-  Widget build(BuildContext context) => Row(
-    children: [
-      Image.asset(
-        view.planetAsset,
-        width: 34,
-        height: 34,
-        errorBuilder: (context, error, stackTrace) => const SizedBox(
-          width: 34,
-          height: 34,
-          child: Icon(Icons.public_rounded, color: Colors.white24, size: 24),
-        ),
-      ),
-      const SizedBox(width: 9),
-      Expanded(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
-              child: Text(
-                view.planetName.toUpperCase(),
-                maxLines: 1,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 1.1,
-                ),
-              ),
-            ),
-            const SizedBox(height: 6),
-            Row(
-              children: [
-                for (var index = 0; index < view.siteCount; index++) ...[
-                  Container(
-                    key: Key('site-deck-pip-$index'),
-                    width: 26,
-                    height: 3,
-                    color: index < view.commissionedCount
-                        ? MiningTheme.accent
-                        : Colors.white24,
-                  ),
-                  if (index != view.siteCount - 1) const SizedBox(width: 4),
-                ],
-              ],
-            ),
-          ],
-        ),
-      ),
-    ],
-  );
 }
 
 class _PrototypeSiteCard extends StatelessWidget {
@@ -569,7 +424,7 @@ class _PrototypeSiteCard extends StatelessWidget {
                               ),
                             ),
                             const SizedBox(height: 10),
-                            _SiteProgress(card: card),
+                            MiningSiteCargoBar(card: card),
                             if (warning.isNotEmpty) ...[
                               const SizedBox(height: 4),
                               ExcludeSemantics(
@@ -775,7 +630,7 @@ class _CommissionedTag extends StatelessWidget {
 
 /// Shared non-built card row: yield chip, sale chip and the one compact step
 /// pill. Built cards keep their progress bar and play action.
-class _SiteStepRow extends StatefulWidget {
+class _SiteStepRow extends StatelessWidget {
   const _SiteStepRow({
     required this.card,
     required this.onSurvey,
@@ -786,193 +641,23 @@ class _SiteStepRow extends StatefulWidget {
   final VoidCallback onSurvey;
   final VoidCallback onBuild;
 
-  @override
-  State<_SiteStepRow> createState() => _SiteStepRowState();
-}
-
-class _SiteStepRowState extends State<_SiteStepRow> {
-  Timer? _buildTapTimer;
-  var _ignoreBuildTaps = false;
-
-  static const _pillForeground = Color(0xFF04121A);
   static const _chipGap = 5.0;
-  static const _chipIconSize = 14.0;
-  static const _chipIconGap = 4.0;
-  // Reserves a readable pill for long prerequisite names that ellipsize.
-  static const _minPillWidth = 88.0;
-  static const _chipTextStyle = TextStyle(
-    fontSize: 11,
-    fontWeight: FontWeight.w800,
-  );
-
-  @override
-  void didUpdateWidget(_SiteStepRow oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.card.stage != MiningSiteStage.prospect ||
-        widget.card.stage != MiningSiteStage.surveyed) {
-      return;
-    }
-    // The survey-to-build swap keeps an enabled pill under a double tap.
-    _ignoreBuildTaps = true;
-    _buildTapTimer?.cancel();
-    _buildTapTimer = Timer(kDoubleTapTimeout, () {
-      if (!mounted) return;
-      setState(() => _ignoreBuildTaps = false);
-    });
-  }
-
-  @override
-  void dispose() {
-    _buildTapTimer?.cancel();
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) {
-    final card = widget.card;
-    final silhouette =
-        MiningContentRegistry.resourceSilhouettes[card.definition.resource];
-    final resourceName = silhouette?.name ?? 'Resource';
-    final yieldValue = card.revealedYield?.toStringAsFixed(2);
-    final yieldText = yieldValue == null ? '?' : '$yieldValue/s';
-    final saleValue = formatMiningUnits(card.unitSaleValue, hpPrecision: true);
-    final saleText = '+$saleValue';
-    final isSurvey = card.stage == MiningSiteStage.prospect;
-    final ignoreBuildTap =
-        card.stage == MiningSiteStage.surveyed && _ignoreBuildTaps;
-    final canTapStep = card.canStep && !ignoreBuildTap;
-    final action = canTapStep
-        ? _stepAction(card, onSurvey: widget.onSurvey, onBuild: widget.onBuild)
-        : null;
-    final blockedBySite = card.waitsForSite != null;
-    final blockedBySurveying = card.waitsForSurveyingLevel != null;
-    final actionLabel = isSurvey ? 'Survey' : 'Build';
-    final pillLabel = card.canStep
-        ? '$actionLabel for ${formatMiningCash(card.stepCost)}'
-        : card.stepBlockedReason ??
-              '$actionLabel for ${formatMiningCash(card.stepCost)}';
-    final pillKey = Key(
-      'site-card-${card.id.name}-${isSurvey ? 'survey' : 'build'}',
-    );
-    // Disabled pills keep the dimmed background but need a light muted
-    // foreground to stay legible over the dark card art. The double-tap guard
-    // only drops the tap, so styling follows affordability alone.
-    final pillForeground = card.canStep
-        ? _pillForeground
-        : MiningTheme.secondaryText;
-    const iconSize = 15.0;
-    const iconGap = 4.0;
-    final pillIcons = <Widget>[];
-    final String pillText;
-    if (blockedBySite) {
-      pillText = MiningContentRegistry.stellarMining()
-          .site(card.waitsForSite!)
-          .name;
-      pillIcons.addAll([
-        Icon(Icons.lock_rounded, size: iconSize, color: pillForeground),
-        const SizedBox(width: iconGap),
-        Icon(Icons.handyman_rounded, size: iconSize, color: pillForeground),
-      ]);
-    } else if (blockedBySurveying) {
-      pillText = 'LV ${card.waitsForSurveyingLevel}';
-      pillIcons.addAll([
-        Icon(Icons.lock_rounded, size: iconSize, color: pillForeground),
-        const SizedBox(width: iconGap),
-        Icon(Icons.biotech_rounded, size: iconSize, color: pillForeground),
-      ]);
-    } else {
-      pillText = formatMiningCompact(card.stepCost);
-      pillIcons.add(
-        Icon(
-          isSurvey ? Icons.radar_rounded : Icons.handyman_rounded,
-          size: iconSize,
-          color: pillForeground,
-        ),
-      );
-    }
-    final pillIconsWidth = blockedBySite || blockedBySurveying
-        ? iconSize * 2 + iconGap
-        : iconSize;
-    final pillTextStyle = TextStyle(
-      fontFamily: 'Orbitron',
-      fontSize: 13,
-      fontWeight: FontWeight.w900,
-      color: pillForeground,
-    );
-    // Reserve the scaled price's measured width so intermediate text scales
-    // reflow before the pill can ellipsize the price. Long prerequisite names
-    // deliberately keep the fixed minimum and ellipsize inside the pill.
-    final pillReservedWidth =
-        (blockedBySite
-            ? _minPillWidth
-            : MiningActionPill.horizontalPadding * 2 +
-                  pillIconsWidth +
-                  MiningActionPill.iconTextGap +
-                  _textWidth(context, pillText, pillTextStyle)) +
-        MiningActionPill.borderWidth * 2;
-    final yieldChip = MiningTapChip(
-      key: Key('site-card-${card.id.name}-yield'),
-      tooltip: yieldValue == null
-          ? 'Survey to reveal the yield'
-          : 'Yield $yieldValue $resourceName per second',
-      borderColor: MiningTheme.accent,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(
-            Icons.speed_rounded,
-            size: _chipIconSize,
-            color: MiningTheme.accent,
-          ),
-          const SizedBox(width: _chipIconGap),
-          Text(
-            yieldText,
-            maxLines: 1,
-            style: _chipTextStyle.copyWith(color: MiningTheme.accent),
-          ),
-        ],
-      ),
-    );
-    final saleChip = MiningTapChip(
-      key: Key('site-card-${card.id.name}-sale'),
-      tooltip: 'Sells for $saleValue cash each',
-      borderColor: MiningTheme.warning,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Image.asset(
-            MiningVisuals.cashIcon,
-            width: _chipIconSize,
-            height: _chipIconSize,
-            semanticLabel: 'Cash',
-            errorBuilder: (_, _, _) => const Icon(
-              Icons.monetization_on_rounded,
-              size: _chipIconSize,
-              color: MiningTheme.warning,
-            ),
-          ),
-          const SizedBox(width: _chipIconGap),
-          Text(
-            saleText,
-            maxLines: 1,
-            style: _chipTextStyle.copyWith(color: MiningTheme.warning),
-          ),
-        ],
-      ),
-    );
-    final pill = MiningActionPill(
-      buttonKey: pillKey,
-      icons: pillIcons,
-      text: pillText,
-      semanticLabel: pillLabel,
-      enabled: card.canStep,
-      onTap: action,
+    final yieldChip = MiningSiteYieldChip(card: card);
+    final saleChip = MiningSiteSaleChip(card: card);
+    final pill = MiningSiteStepPill(
+      card: card,
+      onSurvey: onSurvey,
+      onBuild: onBuild,
     );
     final stepRowKey = Key('site-card-${card.id.name}-step-row');
     final chipsWidth =
-        _chipWidth(context, yieldText) +
+        MiningSiteYieldChip.reservedWidth(context, card) +
         _chipGap +
-        _chipWidth(context, saleText);
+        MiningSiteSaleChip.reservedWidth(context, card);
+    final pillReservedWidth = MiningSiteStepPill.reservedWidth(context, card);
     return LayoutBuilder(
       builder: (context, constraints) {
         final reflow =
@@ -1012,35 +697,6 @@ class _SiteStepRowState extends State<_SiteStepRow> {
       },
     );
   }
-
-  double _chipWidth(BuildContext context, String text) =>
-      MiningTapChip.horizontalPadding * 2 +
-      _chipIconSize +
-      _chipIconGap +
-      MiningTapChip.borderWidth * 2 +
-      _textWidth(context, text, _chipTextStyle);
-
-  double _textWidth(BuildContext context, String text, TextStyle style) {
-    var effective = DefaultTextStyle.of(context).style.merge(style);
-    if (MediaQuery.boldTextOf(context)) {
-      effective = effective.merge(const TextStyle(fontWeight: FontWeight.bold));
-    }
-    effective = effective.merge(
-      TextStyle(
-        letterSpacing: MediaQuery.maybeLetterSpacingOverrideOf(context),
-        wordSpacing: MediaQuery.maybeWordSpacingOverrideOf(context),
-      ),
-    );
-    final painter = TextPainter(
-      text: TextSpan(text: text, style: effective),
-      maxLines: 1,
-      textDirection: Directionality.of(context),
-      textScaler: MediaQuery.textScalerOf(context),
-    )..layout();
-    final width = painter.width;
-    painter.dispose();
-    return width;
-  }
 }
 
 class _RigBadge extends StatelessWidget {
@@ -1074,59 +730,6 @@ class _RigBadge extends StatelessWidget {
       ),
     ],
   );
-}
-
-class _SiteProgress extends StatelessWidget {
-  const _SiteProgress({required this.card});
-
-  final MiningSiteCardView card;
-
-  @override
-  Widget build(BuildContext context) {
-    final progress = card.capacity <= 0 ? 0.0 : card.cargo / card.capacity;
-    // The bar keeps every pixel the trailing copy does not need; the copy is
-    // capped so `FULL · SELL TO RESUME` scales down instead of overflowing or
-    // ellipsizing the row at large text scales. FittedBox lays the text out at
-    // its natural size first, so the complete string is always painted.
-    return LayoutBuilder(
-      builder: (context, constraints) => Row(
-        children: [
-          Expanded(
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: LinearProgressIndicator(
-                minHeight: 8,
-                value: progress.clamp(0, 1),
-                color: MiningTheme.warning,
-                backgroundColor: Colors.black54,
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          ConstrainedBox(
-            constraints: BoxConstraints(
-              maxWidth: math.max(0, constraints.maxWidth - 48),
-            ),
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                card.isCargoFull
-                    ? 'FULL · SELL TO RESUME'
-                    : '${(progress * 100).clamp(0, 100).round()}%'
-                          '${card.timeToFull == null ? '' : ' · FULL IN ${formatMiningDuration(card.timeToFull!).toUpperCase()}'}',
-                maxLines: 1,
-                style: const TextStyle(
-                  color: MiningTheme.warning,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }
 
 class _CardAction extends StatelessWidget {
@@ -1401,76 +1004,6 @@ String _siteCardSemantics(MiningSiteCardView card) {
       '${_siteDepthSemantics(card)}'
       '${card.isBuilt ? ', ${card.deployedRigs.length} of ${MiningContentRegistry.maxDeployedRigsPerSite} rigs deployed' : ''}'
       '${card.isCommissioned ? ', commissioned' : ''}';
-}
-
-/// Sell action for Site Deck chrome. Enabled only by `view.sale.canSell`;
-/// carries `view.sale.label` for semantics and shows the projected cash value
-/// because the cargo gauge does not render it visibly.
-class _SiteDeckSellAction extends StatelessWidget {
-  const _SiteDeckSellAction({required this.view, required this.onSellCargo});
-
-  final SiteDeckView view;
-  final VoidCallback onSellCargo;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    container: true,
-    excludeSemantics: true,
-    button: true,
-    enabled: view.sale.canSell,
-    onTap: view.sale.canSell ? onSellCargo : null,
-    label: view.sale.label,
-    child: OutlinedButton(
-      key: const Key('site-deck-sell'),
-      onPressed: view.sale.canSell ? onSellCargo : null,
-      style: OutlinedButton.styleFrom(
-        minimumSize: const Size(48, 48),
-        padding: const EdgeInsets.symmetric(horizontal: 6),
-        foregroundColor: MiningTheme.warning,
-        disabledForegroundColor: MiningTheme.mutedText,
-        side: BorderSide(color: MiningTheme.warning.withAlpha(160)),
-        shape: BeveledRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      ),
-      child: FittedBox(
-        fit: BoxFit.scaleDown,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Image.asset(
-                  MiningVisuals.cargoIcon,
-                  width: 16,
-                  height: 16,
-                  errorBuilder: (context, error, stackTrace) => const Icon(
-                    Icons.inventory_2_rounded,
-                    color: MiningTheme.warning,
-                    size: 16,
-                  ),
-                ),
-                const SizedBox(width: 5),
-                const Text(
-                  'SELL',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: .6,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 2),
-            Text(
-              '+${formatMiningCash(view.sale.projectedValue)}',
-              maxLines: 1,
-              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
-            ),
-          ],
-        ),
-      ),
-    ),
-  );
 }
 
 class _SiteCard extends StatelessWidget {
@@ -1815,16 +1348,6 @@ class _SiteCard extends StatelessWidget {
     }
   }
 }
-
-VoidCallback? _stepAction(
-  MiningSiteCardView card, {
-  required VoidCallback onSurvey,
-  required VoidCallback onBuild,
-}) => switch (card.stage) {
-  MiningSiteStage.prospect => onSurvey,
-  MiningSiteStage.surveyed => onBuild,
-  MiningSiteStage.built => null,
-};
 
 class _StateChip extends StatelessWidget {
   const _StateChip({required this.label, required this.state});
