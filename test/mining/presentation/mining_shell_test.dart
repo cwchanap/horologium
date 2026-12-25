@@ -10,7 +10,6 @@ import 'package:flutter/rendering.dart'
         PaintingContext,
         RenderAbsorbPointer,
         RenderAnimatedOpacity,
-        RenderAnimatedSize,
         RenderBox,
         RenderClipOval,
         RenderClipPath,
@@ -18,17 +17,11 @@ import 'package:flutter/rendering.dart'
         RenderClipRRect,
         RenderClipRSuperellipse,
         RenderConstrainedBox,
-        RenderConstraintsTransformBox,
         RenderCustomMultiChildLayoutBox,
         RenderCustomPaint,
         RenderDecoratedBox,
-        RenderEditable,
-        RenderFittedBox,
-        RenderFlex,
-        RenderFlow,
         RenderFractionalTranslation,
         RenderIgnorePointer,
-        RenderListWheelViewport,
         RenderObject,
         RenderOffstage,
         RenderPadding,
@@ -41,8 +34,7 @@ import 'package:flutter/rendering.dart'
         RenderRepaintBoundary,
         RenderSemanticsAnnotations,
         RenderShaderMask,
-        RenderStack,
-        RenderWrap;
+        RenderStack;
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14180,6 +14172,146 @@ void main() {
         );
       },
     );
+
+    testWidgets(
+      'the first-line visibility check verifies stack clips and rejects '
+      'clipping decorations',
+      (tester) async {
+        final viewport =
+            tester.view.physicalSize / tester.view.devicePixelRatio;
+        final viewportContent = Offset.zero & viewport;
+
+        // A Stack clips only layout overflow, not paint overflow: the
+        // FractionalTranslation moves the first line outside the stack's
+        // bounds while the child's layout stays inside, and the engine
+        // really does paint it there — so the line is visible and the
+        // check passes.
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Center(
+                child: Stack(
+                  children: [
+                    FractionalTranslation(
+                      translation: const Offset(0.5, 0),
+                      child: const Text('one whole first line'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        _expectFirstLineVisible(
+          tester.renderObject<RenderParagraph>(find.byType(Text)),
+          panelContent: viewportContent,
+          viewportSize: viewport,
+        );
+
+        // A positioned child whose layout overflows the stack gets the real
+        // bounds clip: the first line sits outside it but inside the
+        // viewport, so the check must fail on the clip — the content rect is
+        // the whole viewport here, so it cannot be the cause.
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 120,
+                  height: 40,
+                  child: Stack(
+                    children: [
+                      Positioned(
+                        left: -30,
+                        top: 4,
+                        width: 360,
+                        child: const Text('one whole first line'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        expect(
+          () => _expectFirstLineVisible(
+            tester.renderObject<RenderParagraph>(find.byType(Text)),
+            panelContent: viewportContent,
+            viewportSize: viewport,
+          ),
+          throwsA(
+            predicate<TestFailure>(
+              (failure) =>
+                  failure.message?.contains('ancestor paint clip') ?? false,
+              'fails on the stack layout-overflow clip',
+            ),
+          ),
+        );
+
+        // The same overflow with Clip.none applies no clip at all, proving
+        // the failure above comes from the stack's real clip.
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 120,
+                  height: 40,
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Positioned(
+                        left: -30,
+                        top: 4,
+                        width: 360,
+                        child: const Text('one whole first line'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        _expectFirstLineVisible(
+          tester.renderObject<RenderParagraph>(find.byType(Text)),
+          panelContent: viewportContent,
+          viewportSize: viewport,
+        );
+
+        // A decoration painter can clip the canvas without saving, hiding
+        // the child it decorates. RenderDecoratedBox cannot describe that
+        // clip, so anything but a verified background BoxDecoration fails
+        // closed.
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Center(
+                child: DecoratedBox(
+                  decoration: const _TopHalfClipDecoration(),
+                  child: const Text('one whole first line'),
+                ),
+              ),
+            ),
+          ),
+        );
+        expect(
+          () => _expectFirstLineVisible(
+            tester.renderObject<RenderParagraph>(find.byType(Text)),
+            panelContent: viewportContent,
+            viewportSize: viewport,
+          ),
+          throwsA(
+            predicate<TestFailure>(
+              (failure) =>
+                  failure.message?.contains('RenderDecoratedBox') ?? false,
+              'fails closed on the clipping decoration',
+            ),
+          ),
+        );
+      },
+    );
   });
 }
 
@@ -14258,15 +14390,18 @@ Rect _firstLineGlobalBounds(RenderParagraph paragraph) {
 /// The intersection of the root [viewportSize] with the exact paint clip of
 /// every ancestor of [node], in global coordinates. Ancestors that provably
 /// do not clip contribute nothing, so the viewport alone is the bound when
-/// no intermediate clip exists.
+/// no intermediate clip exists. [childOnPath] tracks the descendant of each
+/// ancestor that leads to [node], for clip probes that are child-specific.
 Rect _effectiveClipBounds(RenderObject node, Size viewportSize) {
   var clip = Offset.zero & viewportSize;
+  var childOnPath = node;
   var ancestor = node.parent;
   while (ancestor is RenderObject) {
-    final globalClip = _exactGlobalClip(ancestor);
+    final globalClip = _exactGlobalClip(ancestor, childOnPath);
     if (globalClip != null) {
       clip = clip.intersect(globalClip);
     }
+    childOnPath = ancestor;
     ancestor = ancestor.parent;
   }
   return clip;
@@ -14283,7 +14418,6 @@ const Set<Type> _nonClippingTypes = <Type>{
   RenderConstrainedBox,
   RenderCustomMultiChildLayoutBox,
   RenderCustomPaint,
-  RenderDecoratedBox,
   RenderFractionalTranslation,
   RenderIgnorePointer,
   RenderOffstage,
@@ -14303,33 +14437,18 @@ const Set<String> _nonClippingTypeNames = <String>{
   '_ReusableRenderView',
 };
 
-/// Clip-capable render objects whose paint clip is exactly the render bounds
-/// (`Offset.zero & size`) whenever `clipBehavior != Clip.none`. Verified per
-/// type in the pinned SDK: `Clip.none` is checked explicitly or reaches
-/// `pushClipRect`, which applies no clip; an active clipBehavior clips to the
-/// bounds rect — applied exactly, or moot when the object has no visual
-/// overflow and its children already paint inside those bounds. `RenderViewport`
-/// and `RenderShrinkWrappingViewport` are absent on purpose: their children
-/// are always slivers, so a box descendant can never reach them without a
-/// sliver failing closed first. Public types match by `runtimeType` identity;
-/// private framework types by exact name.
-const Set<Type> _boundsClipTypes = <Type>{
-  RenderAnimatedSize,
-  RenderConstraintsTransformBox,
-  RenderEditable,
-  RenderFittedBox,
-  RenderFlex,
-  RenderFlow,
-  RenderListWheelViewport,
-  RenderStack,
-  RenderWrap,
-};
-
-/// Private bounds-clipping render objects verified the same way.
-const Set<String> _boundsClipTypeNames = <String>{
-  '_RenderSingleChildViewport',
-  '_RenderTheater',
-};
+/// Clip-capable private render objects whose paint clip is exactly the
+/// render bounds (`Offset.zero & size`) whenever `clipBehavior != Clip.none`,
+/// verified in the pinned SDK. Only the types the controlled panel ancestor
+/// chain actually contains are listed — generalized bounds clippers that
+/// never appear there are not maintained. `RenderViewport` and
+/// `RenderShrinkWrappingViewport` stay absent on purpose: their children are
+/// always slivers, so a box descendant can never reach them without a
+/// sliver failing closed first. Matched by exact `runtimeType` name because
+/// a test cannot reference the private types — a deliberately colliding
+/// private name is the documented residual limitation of this controlled-
+/// tree oracle, not a claim about arbitrary render trees.
+const Set<String> _boundsClipTypeNames = <String>{'_RenderTheater'};
 
 /// `_RenderCustomClip` subclasses whose paint clips only when
 /// `clipBehavior != Clip.none`, to a shape that is not a plain rect.
@@ -14341,18 +14460,20 @@ const Set<Type> _nonRectClipTypes = <Type>{
   RenderPhysicalShape,
 };
 
-/// The exact paint clip [ancestor] applies, mapped to global coordinates, or
-/// null when [ancestor] provably does not clip.
+/// The exact paint clip [ancestor] applies to [childOnPath], mapped to
+/// global coordinates, or null when [ancestor] provably does not clip.
 ///
 /// Every ancestor must be verified against the pinned Flutter SDK: either an
 /// exact runtime type whose paint never clips its child, or an exact clip
-/// type whose rectangular clip can be evaluated. `describeApproximatePaintClip`
-/// is never consulted — it is only an approximation, and a custom render
-/// object can clip in `paint` while reporting no clip. Anything unverified —
-/// custom render objects, subclasses of trusted types, [RenderShaderMask]
-/// (whose shader can hide the first line anywhere inside its bounds),
-/// non-rectangular clips, and slivers — fails closed with a [TestFailure].
-Rect? _exactGlobalClip(RenderObject ancestor) {
+/// type whose rectangular clip can be evaluated. [RenderStack] alone may
+/// answer through the framework's own `describeApproximatePaintClip`, and
+/// only with null or exactly its bounds rect — its paint clips solely on
+/// layout overflow, never on paint overflow. Anything unverified — custom
+/// render objects, subclasses of trusted types, [RenderShaderMask] (whose
+/// shader can hide the first line anywhere inside its bounds),
+/// non-rectangular clips, slivers, and decorations that are not a
+/// background [BoxDecoration] — fails closed with a [TestFailure].
+Rect? _exactGlobalClip(RenderObject ancestor, RenderObject childOnPath) {
   final type = ancestor.runtimeType;
   final typeName = type.toString();
 
@@ -14400,8 +14521,43 @@ Rect? _exactGlobalClip(RenderObject ancestor) {
     );
   }
 
-  if (_boundsClipTypes.contains(type) ||
-      _boundsClipTypeNames.contains(typeName)) {
+  if (type == RenderStack) {
+    final stack = ancestor as RenderStack;
+    // The framework's own probe reports the stack's clip in its local
+    // coordinates: null when clipBehavior is Clip.none or no positioned
+    // child's layout overflowed, otherwise exactly the stack bounds.
+    final clip = stack.describeApproximatePaintClip(childOnPath);
+    if (clip == null) {
+      return null;
+    }
+    final bounds = Offset.zero & stack.size;
+    if (clip != bounds) {
+      throw TestFailure(
+        'cannot evaluate the exact paint clip of RenderStack: '
+        'describeApproximatePaintClip returned $clip, expected $bounds',
+      );
+    }
+    return _globalBounds(stack, clip);
+  }
+
+  if (type == RenderDecoratedBox) {
+    final decorated = ancestor as RenderDecoratedBox;
+    // Only a background BoxDecoration is verified: its painter draws color,
+    // gradient, image, border and shadows with balanced clips that never
+    // reach the child. Any other Decoration — or a foreground one, which
+    // paints after the child — can hide the first line, so fail closed.
+    if (decorated.position == DecorationPosition.background &&
+        decorated.decoration.runtimeType == BoxDecoration) {
+      return null;
+    }
+    throw TestFailure(
+      'cannot verify the paint clip of RenderDecoratedBox '
+      '(position=${decorated.position}, '
+      'decoration=${decorated.decoration.runtimeType})',
+    );
+  }
+
+  if (_boundsClipTypeNames.contains(typeName)) {
     if (_clipBehaviorOf(ancestor) == Clip.none) {
       return null;
     }
@@ -14445,6 +14601,30 @@ class _TopHalfClip extends CustomClipper<Rect> {
 
   @override
   bool shouldReclip(covariant CustomClipper<Rect> oldClipper) => false;
+}
+
+/// A decoration whose painter clips the canvas to the top half of the box
+/// without saving, hiding the lower half of whatever the box paints next —
+/// its child included. [RenderDecoratedBox] cannot describe that clip, so
+/// the oracle must fail closed on it.
+class _TopHalfClipDecoration extends Decoration {
+  const _TopHalfClipDecoration();
+
+  @override
+  BoxPainter createBoxPainter([VoidCallback? onChanged]) =>
+      const _TopHalfClipPainter();
+}
+
+/// The painter for [_TopHalfClipDecoration]: a bare `clipRect` with no
+/// matching save, so the clip survives onto the child's paint.
+class _TopHalfClipPainter extends BoxPainter {
+  const _TopHalfClipPainter();
+
+  @override
+  void paint(Canvas canvas, Offset offset, ImageConfiguration configuration) {
+    final size = configuration.size!;
+    canvas.clipRect(offset & Size(size.width, size.height / 2));
+  }
 }
 
 /// Wraps its child in [_SecretClipBox].

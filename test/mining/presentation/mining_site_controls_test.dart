@@ -125,6 +125,14 @@ void main() {
         surveyed: surveyed,
         built: built,
       );
+
+      // The real flow surveys first: the tap records the callback, then the
+      // explicit surveyed fixture is repumped because the harness records
+      // callbacks without mutating the card.
+      await tester.tap(find.byKey(const Key('site-card-carbonRidge-survey')));
+      await tester.pump();
+      expect(surveyed, <MiningSiteId>[MiningSiteId.carbonRidge]);
+
       await _pumpPill(
         tester,
         card: surveyedView.card(MiningSiteId.carbonRidge),
