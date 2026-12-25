@@ -57,6 +57,7 @@ import 'package:horologium/mining/presentation/mining_navigation.dart';
 import 'package:horologium/mining/presentation/mine_site_screen.dart';
 import 'package:horologium/mining/presentation/mining_drag.dart';
 import 'package:horologium/mining/presentation/mining_shell.dart';
+import 'package:horologium/mining/presentation/mining_site_controls.dart';
 import 'package:horologium/mining/presentation/mining_theme.dart';
 import 'package:horologium/mining/presentation/mining_visuals.dart';
 import 'package:horologium/mining/site_deck_view.dart';
@@ -13926,6 +13927,18 @@ void main() {
             panel.top,
             closeTo(worldMapLandscapeHeaderHeight + 8, .5),
             reason: 'panel covers the landscape header at $viewport',
+          );
+          // The constant above pins the spec contract; this one guards the
+          // safety invariant against the rendered header. They differ at
+          // compact widths, where the header shrinks to 60dp and the panel
+          // keeps the spec-fixed 82dp top: the panel may sit lower than the
+          // compact header requires, but it must never overlap whichever
+          // header actually rendered.
+          final header = tester.getRect(find.byType(SiteDeckLandscapeHeader));
+          expect(
+            panel.top,
+            greaterThanOrEqualTo(header.bottom + 8 - .5),
+            reason: 'panel overlaps the rendered landscape header at $viewport',
           );
           final nav = tester.getRect(
             find.byKey(const Key('mining-bottom-navigation')),
