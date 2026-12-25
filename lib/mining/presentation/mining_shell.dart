@@ -1827,14 +1827,14 @@ class _MiningShellState extends State<MiningShell>
       );
     }
     // The world map's bounds come from its own layout, the same function the
-    // screen uses: the slot-free band's top in portrait, and in landscape —
+    // screen uses: the map window's top in portrait, and in landscape —
     // where the slot docks bottom-left over the map — the region right of it.
     WorldMapLayout? mapLayout;
     double? mapPanelTop;
     if (worldMapHome) {
       mapLayout = worldMapLayout(media.size, pad, media.textScaler);
       mapPanelTop = portrait
-          ? worldMapCanvasLayout(mapLayout).map.top
+          ? mapLayout.map.top
           : pad.top + worldMapLandscapeHeaderHeight + 8;
       if (!portrait) {
         usableLeft = math.max(usableLeft, mapLayout.slot.right + 8);
@@ -2278,7 +2278,7 @@ class _MiningShellState extends State<MiningShell>
   }) {
     if (mapLayout != null) {
       if (portrait) {
-        return worldMapCanvasLayout(mapLayout).map.bottom;
+        return mapLayout.map.bottom;
       }
       return media.size.height -
           media.padding.bottom -

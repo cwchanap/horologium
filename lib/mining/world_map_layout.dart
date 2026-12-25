@@ -146,31 +146,6 @@ WorldMapLayout worldMapLayout(
   return _assemble(landscape: landscape, map: map, slot: slot);
 }
 
-/// The layout's slot-free band: the map window clipped to
-/// `min(map.bottom, slot.top)`. Portrait's slot already ends the map, so the
-/// layout returns unchanged; in landscape the slot docks over the map's
-/// bottom-left corner and the band ends at the slot's top edge.
-///
-/// This is a bounds helper for overlays that must stay clear of the slot —
-/// like the shell's message panel — NOT a render projection: the screen
-/// paints the full [worldMapLayout] and lets the slot's opaque panel cover
-/// whatever it overlaps, so the image and pins keep their spec geometry.
-WorldMapLayout worldMapCanvasLayout(WorldMapLayout layout) {
-  final bottom = math.min(layout.map.bottom, layout.slot.top);
-  final height = math.max(0.0, bottom - layout.map.top);
-  if (height >= layout.map.height) return layout;
-  return _assemble(
-    landscape: layout.landscape,
-    map: Rect.fromLTRB(
-      layout.map.left,
-      layout.map.top,
-      layout.map.right,
-      layout.map.top + height,
-    ),
-    slot: layout.slot,
-  );
-}
-
 /// Fills in the image rectangle and pin size for a map window: the full
 /// 2:1 art reaches above and below the 78°N..58°S crop, right-aligned in
 /// landscape so the slot owns the empty South Pacific on the left.

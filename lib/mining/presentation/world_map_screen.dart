@@ -316,6 +316,7 @@ class _WorldMapScreenState extends State<WorldMapScreen> {
                                     rect: layout.image,
                                     child: _MapImage(
                                       mapAsset: mapView.mapAsset,
+                                      logicalWidth: layout.image.width,
                                     ),
                                   ),
                                 ],
@@ -393,9 +394,18 @@ class _WorldMapScreenState extends State<WorldMapScreen> {
 /// The map art with a plain dark panel behind a failed load; pins are
 /// siblings in the same stack, so they keep working either way.
 class _MapImage extends StatelessWidget {
-  const _MapImage({required this.mapAsset});
+  const _MapImage({required this.mapAsset, required this.logicalWidth});
 
   final String? mapAsset;
+
+  /// The painted width of the art in logical pixels; the decode bound
+  /// scales it by the display's pixel density.
+  final double logicalWidth;
+
+  /// The first half-size mip of the 3072-wide Earth art: decoding below it
+  /// would trade visible quality for memory, so the bound never goes under
+  /// it no matter how small the logical target is.
+  static const _minDecodeWidth = 1536;
 
   @override
   Widget build(BuildContext context) {
@@ -403,10 +413,17 @@ class _MapImage extends StatelessWidget {
     if (asset == null) {
       return const ColoredBox(color: Color(0xFF0A1420));
     }
+    // Width only, so the source's aspect ratio is preserved. The bound
+    // tracks physical pixels: logical width times the device pixel ratio.
+    final cacheWidth = math.max(
+      _minDecodeWidth,
+      (logicalWidth * MediaQuery.devicePixelRatioOf(context)).ceil(),
+    );
     return Image.asset(
       key: const Key('world-map-image'),
       asset,
       fit: BoxFit.fill,
+      cacheWidth: cacheWidth,
       errorBuilder: (_, _, _) => const ColoredBox(color: Color(0xFF0A1420)),
     );
   }

@@ -119,6 +119,7 @@ Future<void> _pumpMap(
   Size size = const Size(360, 640),
   EdgeInsets padding = EdgeInsets.zero,
   double textScale = 1,
+  double devicePixelRatio = 1,
   AssetBundle? assetBundle,
   List<MiningSiteId>? entered,
   List<MiningSiteId>? surveyed,
@@ -130,13 +131,18 @@ Future<void> _pumpMap(
   MiningSiteId? initialSiteId,
   bool reducedMotion = false,
 }) async {
-  tester.view.devicePixelRatio = 1;
-  tester.view.physicalSize = size;
+  // The view takes physical units; scaling both by the ratio keeps the
+  // logical size and padding the caller asked for.
+  tester.view.devicePixelRatio = devicePixelRatio;
+  tester.view.physicalSize = Size(
+    size.width * devicePixelRatio,
+    size.height * devicePixelRatio,
+  );
   tester.view.padding = FakeViewPadding(
-    left: padding.left,
-    top: padding.top,
-    right: padding.right,
-    bottom: padding.bottom,
+    left: padding.left * devicePixelRatio,
+    top: padding.top * devicePixelRatio,
+    right: padding.right * devicePixelRatio,
+    bottom: padding.bottom * devicePixelRatio,
   );
   addTearDown(() {
     tester.view.resetPhysicalSize();
@@ -425,6 +431,47 @@ void main() {
 
       expect(find.byKey(const Key('world-map-sheet')), findsOneWidget);
       expect(_sheetName(tester), 'Carbon Ridge');
+    });
+
+    testWidgets('the map image decode width is bounded by display density', (
+      tester,
+    ) async {
+      // 430x932 projects the art 1215dp wide: below the 1536px first-mip
+      // floor, so the decode stays at the floor instead of the source's
+      // full 3072px.
+      await _pumpMap(
+        tester,
+        view: _freshDeck(),
+        size: const Size(430, 932),
+        padding: const EdgeInsets.only(top: 59, bottom: 34),
+        nextGoal: _goalFor(_stateWith(cash: 100)),
+      );
+
+      var provider = tester
+          .widget<Image>(find.byKey(const Key('world-map-image')))
+          .image;
+      expect(provider, isA<ResizeImage>());
+      var resize = provider as ResizeImage;
+      expect(resize.width, 1536);
+      expect(resize.height, isNull);
+
+      // The same logical window at double density needs twice the physical
+      // pixels, so the bound tracks DPR rather than the logical size.
+      await _pumpMap(
+        tester,
+        view: _freshDeck(),
+        size: const Size(430, 932),
+        padding: const EdgeInsets.only(top: 59, bottom: 34),
+        devicePixelRatio: 2,
+        nextGoal: _goalFor(_stateWith(cash: 100)),
+      );
+
+      provider = tester
+          .widget<Image>(find.byKey(const Key('world-map-image')))
+          .image;
+      resize = provider as ResizeImage;
+      expect(resize.width, 2430);
+      expect(resize.height, isNull);
     });
   });
 

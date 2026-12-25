@@ -129,10 +129,8 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
   leaves the same goal informational — and the site sheet once a pin is
   selected, plus the pin size (8% of map height, capped 30dp, 44dp
   target). `worldMapPinOffset` places a pin from the same image rectangle,
-  so pins and art cannot drift; `worldMapCanvasLayout` clips the map to
-  the slot-free band for overlays only — a bounds helper, not a render
-  projection, since the screen paints the full layout and the slot's
-  opaque panel covers the landscape overlap. Portrait scrolls the
+  so pins and art cannot drift; the screen paints the full layout and the
+  slot's opaque panel covers the landscape overlap. Portrait scrolls the
   full-width map sideways and opens centred on the last entered site;
   landscape fits every longitude (height `min(free height, safe width ×
   136/360)`), right-aligns the art and docks the slot bottom-left over
