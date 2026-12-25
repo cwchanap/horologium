@@ -402,10 +402,19 @@ class _MapImage extends StatelessWidget {
   /// scales it by the display's pixel density.
   final double logicalWidth;
 
-  /// The first half-size mip of the 3072-wide Earth art: decoding below it
-  /// would trade visible quality for memory, so the bound never goes under
-  /// it no matter how small the logical target is.
+  /// The Earth art's own width: [ResizeImage] never decodes past the
+  /// source, so requesting more would only mint a pointless cache key.
+  static const _sourceWidth = 3072;
+
+  /// The first half-size mip of the 3072-wide art: decoding below it
+  /// would trade visible quality for memory, so the bound never goes
+  /// under it no matter how small the logical target is.
   static const _minDecodeWidth = 1536;
+
+  /// Decode requests round up to 512px steps so a continuous resize reuses
+  /// one of four cache keys (1536/2048/2560/3072) instead of minting a new
+  /// multi-megabyte entry per requested width.
+  static const _decodeWidthStep = 512;
 
   @override
   Widget build(BuildContext context) {
@@ -414,15 +423,25 @@ class _MapImage extends StatelessWidget {
       return const ColoredBox(color: Color(0xFF0A1420));
     }
     // Width only, so the source's aspect ratio is preserved. The bound
-    // tracks physical pixels: logical width times the device pixel ratio.
-    final cacheWidth = math.max(
-      _minDecodeWidth,
-      (logicalWidth * MediaQuery.devicePixelRatioOf(context)).ceil(),
+    // tracks physical pixels — logical width times the device pixel ratio —
+    // rounded up to a cache-key step and clamped to the source width.
+    final physicalWidth =
+        logicalWidth * MediaQuery.devicePixelRatioOf(context);
+    final cacheWidth = math.min(
+      _sourceWidth,
+      math.max(
+        _minDecodeWidth,
+        (physicalWidth / _decodeWidthStep).ceil() * _decodeWidthStep,
+      ),
     );
     return Image.asset(
       key: const Key('world-map-image'),
       asset,
       fit: BoxFit.fill,
+      // The decode width follows the display, so a resize or rotation swaps
+      // the image stream; keep the last decoded frame painted until the
+      // replacement arrives instead of blanking the map under the pins.
+      gaplessPlayback: true,
       cacheWidth: cacheWidth,
       errorBuilder: (_, _, _) => const ColoredBox(color: Color(0xFF0A1420)),
     );

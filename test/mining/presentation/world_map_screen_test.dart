@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' show Tristate;
 
 import 'package:flutter/material.dart';
@@ -113,6 +114,25 @@ class _MissingMapBundle extends CachingAssetBundle {
   }
 }
 
+/// Holds the Earth art's bytes once [arm]ed until [release], so a test can
+/// keep a replacement decode in flight.
+class _GatedEarthBundle extends CachingAssetBundle {
+  static const _earthKey = 'assets/images/mining/maps/earth.png';
+
+  final Completer<void> _gate = Completer<void>();
+  var _armed = false;
+
+  void arm() => _armed = true;
+
+  void release() => _gate.complete();
+
+  @override
+  Future<ByteData> load(String key) async {
+    if (_armed && key == _earthKey) await _gate.future;
+    return rootBundle.load(key);
+  }
+}
+
 Future<void> _pumpMap(
   WidgetTester tester, {
   required SiteDeckView view,
@@ -209,6 +229,47 @@ int _paintedChars(RenderParagraph paragraph) {
 
 double _scrollOffset(WidgetTester tester) =>
     tester.state<ScrollableState>(find.byType(Scrollable)).position.pixels;
+
+/// Lets the map art's real async decode finish — the same precache the
+/// golden harness uses — then repaints the frame carrying it.
+Future<void> _settleMapImage(WidgetTester tester) async {
+  await tester.runAsync(() async {
+    final element = tester.element(find.byKey(const Key('world-map-image')));
+    final image = tester.widget<Image>(
+      find.byKey(const Key('world-map-image')),
+    );
+    await precacheImage(image.image, element);
+  });
+  await tester.pump();
+}
+
+/// The decoded frame's pixel size for the map image's current provider —
+/// evidence of what the codec produced, not just the requested key. The
+/// cached ui.Image is owned by the image cache and the render object, so
+/// it is deliberately not disposed here.
+Future<Size> _decodedMapImageSize(WidgetTester tester) async {
+  final provider = tester
+      .widget<Image>(find.byKey(const Key('world-map-image')))
+      .image;
+  final element = tester.element(find.byKey(const Key('world-map-image')));
+  final size = await tester.runAsync(() async {
+    final stream = provider.resolve(createLocalImageConfiguration(element));
+    final completer = Completer<ImageInfo>();
+    late ImageStreamListener listener;
+    listener = ImageStreamListener(
+      (info, _) {
+        stream.removeListener(listener);
+        completer.complete(info);
+      },
+      onError: (error, stack) => completer.completeError(error, stack),
+    );
+    stream.addListener(listener);
+    final info = await completer.future;
+    return Size(info.image.width.toDouble(), info.image.height.toDouble());
+  });
+  // runAsync reports null only when the test is already torn down.
+  return size!;
+}
 
 void main() {
   // Real Orbitron metrics keep the chrome checks honest at 1.3 text scale.
@@ -436,42 +497,84 @@ void main() {
     testWidgets('the map image decode width is bounded by display density', (
       tester,
     ) async {
-      // 430x932 projects the art 1215dp wide: below the 1536px first-mip
-      // floor, so the decode stays at the floor instead of the source's
-      // full 3072px.
+      // 430x932 projects the art 1215dp wide; each density requests the
+      // next 512px decode bucket, clamped at the 3072px source itself.
+      for (final (dpr, expectedKey, expectedDecode) in [
+        (1.0, 1536, const Size(1536, 768)),
+        (2.0, 2560, const Size(2560, 1280)),
+        (3.0, 3072, const Size(3072, 1536)),
+      ]) {
+        await _pumpMap(
+          tester,
+          view: _freshDeck(),
+          size: const Size(430, 932),
+          padding: const EdgeInsets.only(top: 59, bottom: 34),
+          devicePixelRatio: dpr,
+          nextGoal: _goalFor(_stateWith(cash: 100)),
+        );
+
+        final provider = tester
+            .widget<Image>(find.byKey(const Key('world-map-image')))
+            .image;
+        expect(provider, isA<ResizeImage>());
+        final resize = provider as ResizeImage;
+        expect(resize.width, expectedKey, reason: 'DPR $dpr');
+        expect(resize.height, isNull, reason: 'DPR $dpr');
+
+        // The decoded frame proves the codec really produced the bucket
+        // size — the cached image's pixels, not just the provider key.
+        expect(
+          await _decodedMapImageSize(tester),
+          expectedDecode,
+          reason: 'DPR $dpr',
+        );
+      }
+    });
+
+    testWidgets('a decode-width change keeps the last frame painted while '
+        'the replacement loads', (tester) async {
+      final bundle = _GatedEarthBundle();
       await _pumpMap(
         tester,
         view: _freshDeck(),
         size: const Size(430, 932),
         padding: const EdgeInsets.only(top: 59, bottom: 34),
+        assetBundle: bundle,
         nextGoal: _goalFor(_stateWith(cash: 100)),
       );
+      await _settleMapImage(tester);
 
-      var provider = tester
-          .widget<Image>(find.byKey(const Key('world-map-image')))
-          .image;
-      expect(provider, isA<ResizeImage>());
-      var resize = provider as ResizeImage;
-      expect(resize.width, 1536);
-      expect(resize.height, isNull);
-
-      // The same logical window at double density needs twice the physical
-      // pixels, so the bound tracks DPR rather than the logical size.
-      await _pumpMap(
-        tester,
-        view: _freshDeck(),
-        size: const Size(430, 932),
-        padding: const EdgeInsets.only(top: 59, bottom: 34),
-        devicePixelRatio: 2,
-        nextGoal: _goalFor(_stateWith(cash: 100)),
+      RenderImage imageRender() => tester.renderObject<RenderImage>(
+        find.descendant(
+          of: find.byKey(const Key('world-map-image')),
+          matching: find.byType(RawImage),
+        ),
       );
+      final first = imageRender().image;
+      expect(first, isNotNull);
 
-      provider = tester
-          .widget<Image>(find.byKey(const Key('world-map-image')))
-          .image;
-      resize = provider as ResizeImage;
-      expect(resize.width, 2430);
-      expect(resize.height, isNull);
+      // Double density requests a different decode bucket, so the image
+      // stream restarts; the gated bytes keep the replacement from
+      // decoding. gaplessPlayback must hold the previous frame, not blank
+      // the map under the pins.
+      bundle.arm();
+      tester.view.devicePixelRatio = 2;
+      tester.view.physicalSize = const Size(860, 1864);
+      tester.view.padding = const FakeViewPadding(
+        left: 0,
+        top: 118,
+        right: 0,
+        bottom: 68,
+      );
+      await tester.pump();
+      await tester.pump();
+
+      expect(imageRender().image, same(first));
+
+      bundle.release();
+      await _settleMapImage(tester);
+      expect(imageRender().image, isNot(same(first)));
+      expect(tester.takeException(), isNull);
     });
   });
 
