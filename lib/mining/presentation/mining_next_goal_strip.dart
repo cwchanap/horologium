@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:horologium/mining/next_goal_view.dart';
 import 'package:horologium/mining/presentation/mining_theme.dart';
@@ -36,9 +38,9 @@ class MiningNextGoalStrip extends StatelessWidget {
   /// layout and the compact row's width measurement.
   static const _suffixGap = 6.0;
 
-  /// The narrowest title sliver the bounded compact row will leave beside
-  /// its suffixes; below it even 'NEXT GOAL  …' is unreadable, so the
-  /// scaled-unit row engages instead.
+  /// The narrowest title share the compact row reserves beside its
+  /// suffixes; below it even 'NEXT GOAL  …' is unreadable, so the
+  /// suffixes scale down smoothly to hold it.
   static const _minCompactTitleWidth = 48.0;
 
   static const _labelStyle = TextStyle(
@@ -109,21 +111,36 @@ class MiningNextGoalStrip extends StatelessWidget {
     final body = switch (layout) {
       MiningNextGoalStripLayout.compact => LayoutBuilder(
         builder: (context, constraints) {
-          // The bounded row keeps the pre-slot priority — the title
-          // yields first and the suffixes paint at natural size —
-          // whenever they plus a minimal title sliver fit the row.
-          // Only genuinely extreme widths fall back to the scaled-unit
-          // row, the no-overflow backstop.
-          var suffixWidth = 0.0;
-          if (rewardLabel != null) {
-            suffixWidth +=
-                _measureTextWidth(context, rewardLabel, rewardStyle) +
-                _suffixGap;
+          // One continuous allocation, no regimes: the title ellipsizes
+          // into whatever the suffixes leave, and each suffix paints at
+          // suffixScale of its natural width — natural while the row
+          // fits, shrinking smoothly once the title reaches its floor.
+          var gaps = 0.0;
+          var natural = 0.0;
+          final rewardWidth = rewardLabel == null
+              ? 0.0
+              : _measureTextWidth(context, rewardLabel, rewardStyle);
+          final cashWidth = cashLabel == null
+              ? 0.0
+              : _measureTextWidth(context, cashLabel, cashStyle);
+          if (reward != null) {
+            gaps += _suffixGap;
+            natural += rewardWidth;
           }
-          if (cashLabel != null) {
-            suffixWidth +=
-                _measureTextWidth(context, cashLabel, cashStyle) + _suffixGap;
+          if (cash != null) {
+            gaps += _suffixGap;
+            natural += cashWidth;
           }
+          final suffixScale = natural == 0
+              ? 1.0
+              : math.min(
+                  1.0,
+                  math.max(
+                    0.0,
+                    (constraints.maxWidth - gaps - _minCompactTitleWidth) /
+                        natural,
+                  ),
+                );
           return FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
@@ -133,18 +150,14 @@ class MiningNextGoalStrip extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.center,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  suffixWidth + _minCompactTitleWidth <= constraints.maxWidth
-                      ? _PriorityTitleRow(
-                          title: goal.title,
-                          reward: reward,
-                          cash: cash,
-                        )
-                      : _ScaledTitleRow(
-                          width: constraints.maxWidth,
-                          title: goal.title,
-                          reward: reward,
-                          cash: cash,
-                        ),
+                  _CompactTitleRow(
+                    title: goal.title,
+                    suffixScale: suffixScale,
+                    suffixes: [
+                      if (reward != null) (width: rewardWidth, child: reward),
+                      if (cash != null) (width: cashWidth, child: cash),
+                    ],
+                  ),
                   Text(
                     goal.detail,
                     maxLines: 1,
@@ -182,12 +195,13 @@ class MiningNextGoalStrip extends StatelessWidget {
                   goal.detail,
                   // Six wrapped lines is the legibility floor: at 20dp a
                   // line the detail never paints below ~10.4dp even when
-                  // the slot's scale-down engages. Every common copy —
-                  // the motivating commission guidance is 3 lines at the
-                  // 300dp strip and 5 at 220 — still paints complete;
-                  // only genuinely extreme recall sequences ellipsize,
-                  // readably showing ~75 characters versus the ~25 the
-                  // earlier two-line cap showed.
+                  // the slot's scale-down engages. Copies up to six
+                  // lines — the motivating commission guidance is 3 at
+                  // the 300dp strip and 5 at 220 — paint complete; longer
+                  // instructions, including mid-length recall sequences
+                  // at the narrowest slot, ellipsize after six lines at
+                  // no less than the floor scale, and the full copy
+                  // always remains in the semantics label.
                   maxLines: 6,
                   overflow: TextOverflow.ellipsis,
                   style: detailStyle,
@@ -319,22 +333,26 @@ class MiningNextGoalStrip extends StatelessWidget {
   }
 }
 
-/// The compact title row while its suffixes fit at natural size: the
-/// pre-slot priority — [Expanded] hands the title whatever width the
-/// suffixes leave and ellipsizes it first, so the reward and cash always
-/// paint complete. Only widths too narrow for the suffixes plus a
-/// minimal title sliver fall back to [_ScaledTitleRow].
-class _PriorityTitleRow extends StatelessWidget {
-  const _PriorityTitleRow({required this.title, this.reward, this.cash});
+/// The compact title row: the title in [Expanded] ellipsizes into whatever
+/// width the suffixes leave — the pre-slot priority — while each suffix
+/// paints inside a box [suffixScale] of its natural width. The scale is
+/// computed once from the measured natural widths, so suffixes stay
+/// natural while the row fits and shrink smoothly (never a regime
+/// switch) once the title reaches its floor; overflow is impossible by
+/// construction since the title share never drops below that floor.
+class _CompactTitleRow extends StatelessWidget {
+  const _CompactTitleRow({
+    required this.title,
+    required this.suffixScale,
+    required this.suffixes,
+  });
 
   final String title;
-  final Widget? reward;
-  final Widget? cash;
+  final double suffixScale;
+  final List<({double width, Widget child})> suffixes;
 
   @override
   Widget build(BuildContext context) {
-    final reward = this.reward;
-    final cash = this.cash;
     return Row(
       children: [
         Expanded(
@@ -352,22 +370,37 @@ class _PriorityTitleRow extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
           ),
         ),
-        if (reward != null) ...[
+        for (final suffix in suffixes) ...[
           const SizedBox(width: MiningNextGoalStrip._suffixGap),
-          reward,
-        ],
-        if (cash != null) ...[
-          const SizedBox(width: MiningNextGoalStrip._suffixGap),
-          cash,
+          _ScaledSuffix(width: suffix.width * suffixScale, child: suffix.child),
         ],
       ],
     );
   }
 }
 
+/// Paints [child] into exactly [width] via scale-down: at natural width it
+/// is a no-op, below it the suffix shrinks smoothly with the row.
+class _ScaledSuffix extends StatelessWidget {
+  const _ScaledSuffix({required this.width, required this.child});
+
+  final double width;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: width,
+    child: FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerLeft,
+      child: child,
+    ),
+  );
+}
+
 /// Measures [text] the way the rendered suffixes lay it out, so the
-/// compact row can pick its layout before laying out — the same idiom
-/// `miningViewToggleWidth` uses for the header toggle.
+/// compact row can size its suffix boxes before laying out — the same
+/// idiom `miningViewToggleWidth` uses for the header toggle.
 double _measureTextWidth(BuildContext context, String text, TextStyle style) {
   var effective = DefaultTextStyle.of(context).style.merge(style);
   if (MediaQuery.boldTextOf(context)) {
