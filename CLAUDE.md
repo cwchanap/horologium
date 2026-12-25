@@ -148,13 +148,13 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
   height-filled art cannot spread
   the leftmost pin clear of the slot at scroll offset zero and scrolling
   only pans leftward — so squatter windows, like widths under 320dp or
-  heights too short for the chrome itself, still rely on the Sites list. On the map-capable home — either view —
-  the pass-through shell message panel keeps the slot-free band clear
-  under the same shared orientation: below the header and above the slot
-  in portrait — covering the slot only when the message would not fit
-  there, as on the Star map — and right of the slot under the 74dp
-  header, above the compact navigation in landscape; taps still pass
-  through.
+  heights too short for the chrome itself, still rely on the Sites list. On the map-capable home the pass-through
+  shell message panel shares the home's orientation on either view; on
+  the Map view it also keeps the slot-free band clear: below the header
+  and above the slot in portrait — covering the slot only when the
+  message would not fit there, as on the Star map — and right of the
+  slot under the 74dp header, above the compact navigation in landscape;
+  taps still pass through.
 - `MiningShell` owns the one transient drag source beside the tap-selected bay;
   `MineSiteScreen` holds only raw hover geometry. Both views rebuild from live
   display state, so legal targets and release copy come from the existing view

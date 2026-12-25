@@ -31,8 +31,9 @@ const _landscapeSlotWidthFraction = 0.5;
 /// slot reaches its 220dp floor. Below it a width-fitted map leaves the
 /// fixed slot covering the low pins, so the map fills the free height and
 /// scrolls sideways instead. A square window counts as landscape only
-/// under this width.
-const _compactLandscapeMaxWidth = 440.0;
+/// under this width. The shared landscape header takes the same ceiling
+/// for its compact budget, so the two never drift apart.
+const worldMapCompactLandscapeMaxWidth = 440.0;
 
 /// The one slot under the map holds the next goal at rest and the site sheet
 /// once a pin is selected; its fixed height keeps the map from moving.
@@ -42,12 +43,14 @@ double worldMapSlotHeight(TextScaler textScaler) =>
 
 /// Whether a window uses the world map's landscape orientation: wider than
 /// tall, or a narrow square — safe width at most
-/// [_compactLandscapeMaxWidth] — that the map-capable home surfaces share
-/// so the Map/Sites toggle never changes header or navigation families.
+/// [worldMapCompactLandscapeMaxWidth] — that the map-capable home surfaces
+/// share so the Map/Sites toggle never changes header or navigation
+/// families.
 bool worldMapUsesLandscape(Size size, EdgeInsets padding) {
   final safeWidth = size.width - padding.left - padding.right;
   return size.width > size.height ||
-      (size.width == size.height && safeWidth <= _compactLandscapeMaxWidth);
+      (size.width == size.height &&
+          safeWidth <= worldMapCompactLandscapeMaxWidth);
 }
 
 /// Everything the world map screen and the shell's message panel need to
@@ -118,7 +121,7 @@ WorldMapLayout worldMapLayout(
     // 2:1 art wider than the window, so the existing horizontal scroll view
     // scrolls it and every pin stays reachable instead of sitting under
     // the fixed slot.
-    final mapHeight = safeWidth <= _compactLandscapeMaxWidth
+    final mapHeight = safeWidth <= worldMapCompactLandscapeMaxWidth
         ? freeHeight
         : math.min(
             freeHeight,

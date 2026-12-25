@@ -19,6 +19,7 @@ import 'package:horologium/mining/presentation/mining_theme.dart';
 import 'package:horologium/mining/presentation/mining_visuals.dart';
 import 'package:horologium/mining/presentation/site_deck_screen.dart';
 import 'package:horologium/mining/site_deck_view.dart';
+import 'package:horologium/mining/world_map_layout.dart';
 
 import '../../support/mining_grid_fixtures.dart';
 
@@ -2059,20 +2060,35 @@ void main() {
     expect(find.byKey(const Key('mining-cargo-gauge')), findsOneWidget);
     expect(find.byKey(const Key('site-deck-sell')), findsOneWidget);
     expect(
-      tester
-          .widget<MiningCashChip>(find.byType(MiningCashChip))
-          .compact,
+      tester.widget<MiningCashChip>(find.byType(MiningCashChip)).compact,
       isTrue,
       reason: 'the compact header uses the compact cash chip',
     );
     expect(
       tester
-          .widget<MiningCargoGauge>(
-            find.byKey(const Key('mining-cargo-gauge')),
-          )
+          .widget<MiningCargoGauge>(find.byKey(const Key('mining-cargo-gauge')))
           .size,
       44,
       reason: 'the compact header shrinks the display-only gauge to 44dp',
+    );
+
+    // The boundary itself is the world map layout's compact-landscape
+    // threshold: at exactly that safe width the header is still compact,
+    // so the two can never drift onto different ceilings.
+    await _pumpDeck(
+      tester,
+      view: _deckView(_stateWith()),
+      size: Size(worldMapCompactLandscapeMaxWidth, 320),
+      textScale: 1.3,
+      cash: 999999,
+    );
+    expect(tester.takeException(), isNull);
+    expect(
+      tester
+          .widget<MiningCargoGauge>(find.byKey(const Key('mining-cargo-gauge')))
+          .size,
+      44,
+      reason: 'at the shared threshold the header stays compact',
     );
 
     // One pixel past the compact width the normal header returns. Its own
@@ -2098,7 +2114,7 @@ void main() {
       await _pumpDeck(
         tester,
         view: _deckView(_stateWith()),
-        size: const Size(441, 320),
+        size: Size(worldMapCompactLandscapeMaxWidth + 1, 320),
         textScale: 1.3,
         cash: 999999,
       );
@@ -2108,16 +2124,18 @@ void main() {
     expect(
       tester.takeException(),
       isNull,
-      reason: 'only the identified header overflow may pass at 441',
+      reason:
+          'only the identified header overflow may pass above the '
+          'compact threshold',
     );
     expect(
       tester
-          .widget<MiningCargoGauge>(
-            find.byKey(const Key('mining-cargo-gauge')),
-          )
+          .widget<MiningCargoGauge>(find.byKey(const Key('mining-cargo-gauge')))
           .size,
       58,
-      reason: 'above 440dp the header keeps the toggle-era 58dp gauge',
+      reason:
+          'above the shared compact threshold the header keeps the '
+          'toggle-era 58dp gauge',
     );
   });
 

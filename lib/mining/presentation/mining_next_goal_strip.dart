@@ -426,12 +426,11 @@ double _measureTextWidth(BuildContext context, String text, TextStyle style) {
   return width;
 }
 
-/// The 'NEXT GOAL' row shared by the compact fallback and the slot form:
-/// the title and its suffixes as one unbreakable unit inside the bounded
-/// width, scaled down together so nothing ellipsizes and no flex child
-/// can overflow. Orbitron's wide glyphs put ordinary titles past any
-/// equal-flex share, so a flex split would truncate copy that still
-/// fits after scale-down.
+/// The 'NEXT GOAL' row for the slot form: the title and its suffixes as
+/// one unbreakable unit inside the bounded width, scaled down together so
+/// nothing ellipsizes and no flex child can overflow. Orbitron's wide
+/// glyphs put ordinary titles past any equal-flex share, so a flex split
+/// would truncate copy that still fits after scale-down.
 class _ScaledTitleRow extends StatelessWidget {
   const _ScaledTitleRow({
     required this.width,
@@ -457,6 +456,9 @@ class _ScaledTitleRow extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
+            // FittedBox lays its child out unbounded, so the row is one
+            // natural-width line and scale-down — never ellipsis — is
+            // what keeps it inside [width].
             Text.rich(
               TextSpan(
                 children: [
@@ -467,8 +469,6 @@ class _ScaledTitleRow extends StatelessWidget {
                   TextSpan(text: title, style: MiningNextGoalStrip._titleStyle),
                 ],
               ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
             ),
             if (reward != null) ...[
               const SizedBox(width: MiningNextGoalStrip._suffixGap),

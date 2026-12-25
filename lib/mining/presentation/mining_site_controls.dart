@@ -10,6 +10,7 @@ import 'package:horologium/mining/presentation/mining_hud.dart';
 import 'package:horologium/mining/presentation/mining_theme.dart';
 import 'package:horologium/mining/presentation/mining_visuals.dart';
 import 'package:horologium/mining/site_deck_view.dart';
+import 'package:horologium/mining/world_map_layout.dart';
 
 /// Yield chip for a site card or the site sheet: `?` before the survey
 /// reveals the rate, then the per-second yield. [reservedWidth] reports the
@@ -749,13 +750,6 @@ class SiteDeckLandscapeHeader extends StatelessWidget {
     this.mapToggle,
   });
 
-  /// The compact form's width ceiling, matching the world map's compact
-  /// landscape threshold: at or below it the HUD switches to its fixed
-  /// 236dp budget so cash, planet, toggle, cargo and Sell all stay on the
-  /// row. Widths come from the header's own constraints, which the safe
-  /// area has already narrowed to the window's safe width.
-  static const double _compactMaxWidth = 440.0;
-
   final SiteDeckView view;
   final int cash;
   final VoidCallback onSellCargo;
@@ -766,7 +760,13 @@ class SiteDeckLandscapeHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
-      final compact = constraints.maxWidth <= _compactMaxWidth;
+      // The compact form's width ceiling is the world map layout's own
+      // compact-landscape threshold: at or below it the HUD switches to
+      // its fixed 236dp budget so cash, planet, toggle, cargo and Sell
+      // all stay on the row. Widths come from the header's own
+      // constraints, which the safe area has already narrowed to the
+      // window's safe width.
+      final compact = constraints.maxWidth <= worldMapCompactLandscapeMaxWidth;
       return Padding(
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
         child: Row(

@@ -74,7 +74,7 @@ Two wider shapes are limited by width instead. With today's three sites, every 4
 - **Portrait** is today's Site Deck header with the toggle left of Sell. To make room, the gauge shrinks from 80dp to 58dp and Sell moves under it.
 - **Landscape** is today's whole row, `MiningHud` with Sell beside it, plus an optional toggle between the planet text and the gauge. The order stays cash, planet, toggle, gauge, Sell. The gauge shrinks from 72dp to 58dp, so the header is 74dp tall on both views. At 640×360 with text 1.3 and six-figure cash the planet name ellipsizes, which the HUD already allows.
 - **Landscape compact** — safe width at most 440dp — keeps the same row order on a fixed budget that fits a 320dp window: the existing compact cash chip constrained to 100dp so its text scales instead of overflowing, 4dp gaps, the toggle pinned to an 80×44 box that scales its label down rather than widening, the display-only gauge at 44dp, and Sell held to its 48dp minimum square so its label and value scale. Cash, planet, toggle, cargo and Sell all stay present; above 440dp the row is unchanged. The header picks the form from its own constraints, so it applies on any landscape surface at that width — a body without a map keeps its dimensional orientation rules and only sees it in a real landscape.
-- A body without a map gets no toggle and keeps today's geometry in both orientations.
+- A body without a map gets no toggle; apart from the compact header budget, which the header's own constraints already apply to any landscape surface at or below 440dp safe width, it keeps today's geometry in both orientations.
 
 ### Pins
 

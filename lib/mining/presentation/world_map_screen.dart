@@ -133,18 +133,13 @@ class _WorldMapScreenState extends State<WorldMapScreen> {
     ).pins.where((pin) => pin.id == id).firstOrNull;
     if (pin == null) return;
     final pinX = worldMapPinOffset(pin.location, layout).dx;
-    double anchorX;
-    if (layout.landscape) {
-      // Map-local band: right of the slot's right edge plus the pin
-      // target's 22dp half, up to the map's right edge minus the same.
-      final clearMin = layout.slot.right - layout.map.left + 22;
-      final clearMax = layout.map.width - 22;
-      anchorX = clearMax > clearMin
-          ? (clearMin + clearMax) / 2
-          : layout.map.width / 2;
-    } else {
-      anchorX = layout.map.width / 2;
-    }
+    // Landscape anchors in the slot-clear band — the strip of map right
+    // of the docked slot — so a compact map's scroll brings low pins
+    // fully clear; a degenerate band or portrait centres in the window.
+    final band = _slotClearBand(layout);
+    final anchorX = band != null && band.right > band.left
+        ? (band.left + band.right) / 2
+        : layout.map.width / 2;
     final target = (pinX - anchorX).clamp(
       0.0,
       _scroll.position.maxScrollExtent,
@@ -165,15 +160,34 @@ class _WorldMapScreenState extends State<WorldMapScreen> {
   /// LTR contract — scrollLeft is the forward action, increasing the
   /// offset toward the eastern edge — and each action is exposed only
   /// while the map can actually move that way.
+  ///
+  /// Landscape pages by the slot-clear band's width rather than the
+  /// viewport's: a viewport-sized step can stride over the whole band and
+  /// leave offsets that never reveal a pin parked under the slot. Steps
+  /// at or below the band width tile the extent, so every pin position
+  /// has a reachable offset that clears it. Portrait keeps the stock
+  /// page — its band is the whole window, so the framework's own step
+  /// already covers it.
   void _semanticScroll(int direction) {
     if (!_scroll.hasClients) return;
     final position = _scroll.position;
-    final target =
-        (position.pixels + direction * position.viewportDimension * .8).clamp(
-          position.minScrollExtent,
-          position.maxScrollExtent,
-        );
-    position.jumpTo(target);
+    final band = _slotClearBand(_layout());
+    final page = band != null && band.right > band.left
+        ? (band.right - band.left) * .8
+        : position.viewportDimension * .8;
+    final target = (position.pixels + direction * page).clamp(
+      position.minScrollExtent,
+      position.maxScrollExtent,
+    );
+    if (widget.reducedMotion) {
+      position.jumpTo(target);
+    } else {
+      _scroll.animateTo(
+        target,
+        duration: const Duration(milliseconds: 250),
+        curve: Curves.easeOutCubic,
+      );
+    }
   }
 
   void _onGoalTarget(MiningGoalTarget target) {
@@ -389,6 +403,20 @@ class _WorldMapScreenState extends State<WorldMapScreen> {
       onSelected: consumable ? _onGoalTarget : null,
     );
   }
+}
+
+/// The horizontal strip of map-local x where a pin's whole 44dp target
+/// clears the docked slot and stays inside the map's right edge: right
+/// of the slot's right edge plus the target's 22dp half, up to the map's
+/// right edge minus the same. Landscape only — portrait's slot is a
+/// bottom strip the map window already ends above, so there is no side
+/// band to compute.
+({double left, double right})? _slotClearBand(WorldMapLayout layout) {
+  if (!layout.landscape) return null;
+  return (
+    left: layout.slot.right - layout.map.left + 22,
+    right: layout.map.width - 22,
+  );
 }
 
 /// The map art with a plain dark panel behind a failed load; pins are

@@ -932,6 +932,124 @@ void main() {
       );
     });
 
+    testWidgets('compact semantic paging always reaches the slot-clear '
+        'band', (tester) async {
+      await _pumpMap(
+        tester,
+        view: _freshDeck(),
+        size: const Size(440, 435),
+        nextGoal: _goalFor(_stateWith(cash: 100)),
+      );
+      final semantics = tester.ensureSemantics();
+      await tester.pump();
+
+      final slot = _rect(tester, const Key('world-map-next-goal'));
+      final canvas = _rect(tester, const Key('world-map-canvas'));
+      SemanticsData scrollableData() =>
+          find.semantics.scrollable().evaluate().single.getSemanticsData();
+      // The band explicit scroll targeting aims at: the map window right
+      // of the slot's right edge, the pin target's 22dp halves inside both
+      // edges — _scrollToSite's clearMin/clearMax in viewport terms.
+      bool graniteClearsBand() {
+        final pin = _rect(tester, const Key('world-map-pin-graniteCrater'));
+        return pin.left >= slot.right && pin.right <= canvas.right;
+      }
+
+      // Granite Crater sits in the slot's row, so only horizontal paging
+      // can clear it — and a page sized to the viewport can stride over
+      // the whole band, leaving no reachable offset that reveals it.
+      var granite = _rect(tester, const Key('world-map-pin-graniteCrater'));
+      expect(
+        granite.top < slot.bottom && granite.bottom > slot.top,
+        isTrue,
+        reason: 'the low pin must share the slot\'s row for this to matter',
+      );
+
+      // Page through every reachable offset in both directions: scrollLeft
+      // advances east while it is offered, scrollRight walks back once the
+      // eastern extent parks it. A bounded sweep must land the full 44dp
+      // target inside the band before the sheet can open.
+      var found = graniteClearsBand();
+      for (var attempt = 0; attempt < 40 && !found; attempt++) {
+        final data = scrollableData();
+        final forward = data.hasAction(SemanticsAction.scrollLeft);
+        final backward = data.hasAction(SemanticsAction.scrollRight);
+        if (!forward && !backward) break;
+        if (forward) {
+          tester.semantics.scrollLeft(scrollable: find.semantics.scrollable());
+        } else {
+          tester.semantics.scrollRight(scrollable: find.semantics.scrollable());
+        }
+        await tester.pumpAndSettle();
+        found = graniteClearsBand();
+      }
+      expect(
+        found,
+        isTrue,
+        reason:
+            'no reachable scroll offset placed Granite Crater\'s '
+            'target in the slot-clear band',
+      );
+
+      granite = _rect(tester, const Key('world-map-pin-graniteCrater'));
+      expect(granite.width, greaterThanOrEqualTo(44 - .01));
+      expect(granite.height, greaterThanOrEqualTo(44 - .01));
+
+      tester.semantics.performAction(
+        find.semantics.byLabel('Granite Crater, locked'),
+        SemanticsAction.tap,
+      );
+      await tester.pump();
+
+      expect(find.byKey(const Key('world-map-sheet')), findsOneWidget);
+      expect(_sheetName(tester), 'Granite Crater');
+      semantics.dispose();
+    });
+
+    testWidgets('a compact landscape at the reachability floor keeps every '
+        'pin clear of the slot', (tester) async {
+      await _pumpMap(
+        tester,
+        view: _freshDeck(),
+        size: const Size(360, 360),
+        textScale: 1.3,
+        reducedMotion: true,
+        nextGoal: _goalFor(_stateWith(cash: 100)),
+      );
+      // Frames for the post-frame scroll callback and the metrics resync.
+      await tester.pump();
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(_scrollOffset(tester), 0);
+
+      // Above the ~306dp height floor the height-filled art spreads far
+      // enough that no authored pin's complete 44dp target starts under
+      // the slot — the documented reachability boundary.
+      final slot = _rect(tester, const Key('world-map-next-goal'));
+      for (final id in [
+        MiningSiteId.landingBasin,
+        MiningSiteId.carbonRidge,
+        MiningSiteId.graniteCrater,
+      ]) {
+        final pin = _rect(tester, Key('world-map-pin-${id.name}'));
+        expect(pin.width, greaterThanOrEqualTo(44 - .01), reason: id.name);
+        expect(pin.height, greaterThanOrEqualTo(44 - .01), reason: id.name);
+        expect(
+          pin.overlaps(slot),
+          isFalse,
+          reason: '${id.name} must start clear of the slot at the floor',
+        );
+      }
+      // Granite Crater shares the slot's row, so its clearance is the
+      // horizontal kind this floor actually guarantees.
+      final granite = _rect(tester, const Key('world-map-pin-graniteCrater'));
+      expect(
+        granite.top < slot.bottom && granite.bottom > slot.top,
+        isTrue,
+        reason: 'the floor check must cover a pin in the slot\'s row',
+      );
+    });
+
     testWidgets('the selected pin halo blooms outside the grown marker', (
       tester,
     ) async {
