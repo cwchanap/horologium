@@ -1,6 +1,3 @@
-import 'dart:io';
-
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -15,6 +12,7 @@ import 'package:horologium/mining/presentation/world_map_screen.dart';
 import 'package:horologium/mining/site_deck_view.dart';
 
 import '../../support/mining_grid_fixtures.dart';
+import '../../support/test_fonts.dart';
 
 final _start = DateTime.utc(2026, 8, 26, 12);
 final _content = MiningContentRegistry.stellarMining();
@@ -186,16 +184,8 @@ double _scrollOffset(WidgetTester tester) =>
 
 void main() {
   // Real Orbitron metrics keep the chrome checks honest at 1.3 text scale.
-  setUpAll(() async {
-    if (kIsWeb) return;
-    final loader = FontLoader('Orbitron')
-      ..addFont(
-        File(
-          'assets/fonts/Orbitron-Variable.ttf',
-        ).readAsBytes().then(ByteData.sublistView),
-      );
-    await loader.load();
-  });
+  setUpAll(loadProductionTestFonts);
+  tearDownAll(restoreProductionFontsInWebTests);
 
   group('chrome geometry', () {
     for (final (size, padding) in [
