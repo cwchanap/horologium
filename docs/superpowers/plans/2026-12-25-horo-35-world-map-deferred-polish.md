@@ -212,6 +212,9 @@ git commit -m "fix(HORO-35): keep narrow landscape pins reachable"
 
 ### Task 2: Complete slot guidance and compact suffix hardening
 
+> **Controller amendment (Ruling 5, post-review):** the uncapped-detail design this task originally specified is superseded. Review measurement against the longest real copy (the ~140-character storage-full recall sequence) proved uncapped scaling paints it at ~5.9dp — unreadable. The shipped detail is instead capped at **6 wrapped lines**: every common copy (including the motivating commission guidance at 3–5 lines) still paints complete, and only genuinely extreme sequences ellipsize — readably, at worst-case ~10.4dp. The compact title row is likewise corrected: uniform row scaling regressed suffix readability versus the pre-existing flex priority, so the compact form restores the width-bounded priority layout (title yields first, suffixes natural whenever they fit) with scaling reserved for genuinely extreme widths, and the slot form keeps the scaled-unit row it already had. The metric regression test must run its functional assertions on Chrome too, not skip.
+
+
 **Files:**
 - Modify: `lib/mining/presentation/mining_next_goal_strip.dart`
 - Modify: `test/mining/presentation/mining_next_goal_strip_test.dart`
