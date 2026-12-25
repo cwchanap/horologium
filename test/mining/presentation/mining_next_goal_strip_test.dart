@@ -1,13 +1,12 @@
-import 'dart:io';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart' show FontLoader;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/next_goal_view.dart';
 import 'package:horologium/mining/presentation/mining_next_goal_strip.dart';
+
+import '../../support/test_fonts.dart';
 
 const _commissionGoal = MiningNextGoalView(
   kind: MiningGoalKind.commissionSite,
@@ -60,17 +59,10 @@ Future<void> _pumpStrip(
 
 void main() {
   // Real Orbitron metrics: the test font's square glyphs understate line
-  // height and overstate width, hiding both overflow and truncation.
-  setUpAll(() async {
-    if (kIsWeb) return;
-    final loader = FontLoader('Orbitron')
-      ..addFont(
-        File(
-          'assets/fonts/Orbitron-Variable.ttf',
-        ).readAsBytes().then(ByteData.sublistView),
-      );
-    await loader.load();
-  });
+  // height and overstate width, hiding both overflow and truncation. The
+  // loader serves byte-identical production fonts on Chrome too.
+  setUpAll(loadProductionTestFonts);
+  tearDownAll(restoreProductionFontsInWebTests);
 
   testWidgets('renders the label, title, and detail', (tester) async {
     await _pumpStrip(tester, _commissionGoal);
@@ -213,6 +205,14 @@ void main() {
       tester.getRect(reward).right,
       lessThanOrEqualTo(tester.getRect(find.byType(MiningNextGoalStrip)).right),
     );
+    // The title yields first: the suffix paints at its natural height, so
+    // only the shared column scale (none here) can shrink it — never a
+    // row-level scale-down.
+    expect(
+      tester.getRect(reward).height,
+      closeTo(tester.renderObject<RenderParagraph>(reward).size.height, 0.5),
+      reason: 'the reward keeps natural size beside the ellipsized title',
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -236,6 +236,9 @@ void main() {
       textScale: 1.3,
     );
 
+    // At 220dp the measured suffixes (~227dp with gaps) plus the minimal
+    // title sliver cannot fit the ~160dp row, so the scaled-unit fallback
+    // engages — presence and bounds are the contract here, not scale.
     expect(tester.takeException(), isNull);
     final stripRect = tester.getRect(find.byType(MiningNextGoalStrip));
     for (final key in [
@@ -731,6 +734,89 @@ void main() {
           );
         }
       }
-    }, skip: kIsWeb);
+    });
+
+    testWidgets('extreme recall guidance ellipsizes at the legibility '
+        'floor', (tester) async {
+      // The longest authored copy — the storage-full recall sequence —
+      // needs ~12 wrapped lines at the 220dp slot, so the six-line cap
+      // engages. Ellipsizing is the designed failure mode here; the
+      // painted scale must stay at the legibility floor rather than the
+      // ~41% the uncapped column produced.
+      const goal = MiningNextGoalView(
+        kind: MiningGoalKind.commissionSite,
+        title: 'Reach the Landing Basin Motherlode',
+        detail:
+            'Sell cargo first, keep storage below full until its mine is '
+            'dry, then sell again and recall a rig from another site to '
+            'the Motherlode before refill.',
+        target: MiningGoalTarget.mineSite(MiningSiteId.landingBasin),
+        cash: 100,
+      );
+      await _pumpStrip(
+        tester,
+        goal,
+        layout: MiningNextGoalStripLayout.slot,
+        width: 220,
+        height: 116,
+        textScale: 1.3,
+      );
+
+      expect(tester.takeException(), isNull);
+      final detailFinder = find.text(goal.detail);
+      final detail = tester.renderObject<RenderParagraph>(detailFinder);
+      expect(
+        detail.didExceedMaxLines,
+        isTrue,
+        reason: 'the six-line cap must engage on the extreme copy',
+      );
+      final detailRect = tester.getRect(detailFinder);
+      final stripRect = tester.getRect(find.byType(MiningNextGoalStrip));
+      expect(
+        detailRect.height,
+        greaterThanOrEqualTo(detail.size.height * 0.7),
+        reason:
+            'the cap keeps the detail at the legibility floor: '
+            'painted ${detailRect.height} vs natural ${detail.size.height}',
+      );
+      expect(detailRect.left, greaterThanOrEqualTo(stripRect.left));
+      expect(detailRect.right, lessThanOrEqualTo(stripRect.right));
+      expect(detailRect.top, greaterThanOrEqualTo(stripRect.top));
+      expect(detailRect.bottom, lessThanOrEqualTo(stripRect.bottom));
+      // Every painted glyph — hence every painted line — stays inside the
+      // strip; glyphs the ellipsis dropped have no selection boxes. The
+      // boxes are in the paragraph's local space, so map them through its
+      // FittedBox transform before comparing with the strip.
+      for (var i = 0; i < goal.detail.length; i++) {
+        for (final box in detail.getBoxesForSelection(
+          TextSelection(baseOffset: i, extentOffset: i + 1),
+        )) {
+          final topLeft = detail.localToGlobal(Offset(box.left, box.top));
+          final bottomRight = detail.localToGlobal(
+            Offset(box.right, box.bottom),
+          );
+          expect(
+            topLeft.dx,
+            greaterThanOrEqualTo(stripRect.left - 0.5),
+            reason: 'glyph $i paints left of the strip',
+          );
+          expect(
+            bottomRight.dx,
+            lessThanOrEqualTo(stripRect.right + 0.5),
+            reason: 'glyph $i paints right of the strip',
+          );
+          expect(
+            topLeft.dy,
+            greaterThanOrEqualTo(stripRect.top - 0.5),
+            reason: 'glyph $i paints above the strip',
+          );
+          expect(
+            bottomRight.dy,
+            lessThanOrEqualTo(stripRect.bottom + 0.5),
+            reason: 'glyph $i paints below the strip',
+          );
+        }
+      }
+    });
   });
 }

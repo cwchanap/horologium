@@ -32,6 +32,15 @@ class MiningNextGoalStrip extends StatelessWidget {
   /// The semantics label always carries the full copy.
   static const _maxTextScale = 1.3;
 
+  /// The gap every title-row suffix sits behind, shared by the rows'
+  /// layout and the compact row's width measurement.
+  static const _suffixGap = 6.0;
+
+  /// The narrowest title sliver the bounded compact row will leave beside
+  /// its suffixes; below it even 'NEXT GOAL  …' is unreadable, so the
+  /// scaled-unit row engages instead.
+  static const _minCompactTitleWidth = 48.0;
+
   static const _labelStyle = TextStyle(
     color: MiningTheme.accent,
     fontSize: 9,
@@ -63,17 +72,23 @@ class MiningNextGoalStrip extends StatelessWidget {
     );
     final cashLabel = goal.cashLabel;
     final progress = goal.progress;
+    final cashStyle = TextStyle(
+      color: goal.isReady ? MiningTheme.accent : MiningTheme.warning,
+      fontSize: 11,
+      fontWeight: FontWeight.w800,
+    );
+    final rewardStyle = const TextStyle(
+      color: MiningTheme.accent,
+      fontSize: 11,
+      fontWeight: FontWeight.w800,
+    );
     final cash = cashLabel == null
         ? null
         : Text(
             cashLabel,
             key: const Key('next-goal-cash'),
             maxLines: 1,
-            style: TextStyle(
-              color: goal.isReady ? MiningTheme.accent : MiningTheme.warning,
-              fontSize: 11,
-              fontWeight: FontWeight.w800,
-            ),
+            style: cashStyle,
           );
     // Own suffix, outside the ellipsized sentence: the compact row must never
     // swallow the authored completion reward.
@@ -84,11 +99,7 @@ class MiningNextGoalStrip extends StatelessWidget {
             rewardLabel,
             key: const Key('next-goal-reward'),
             maxLines: 1,
-            style: const TextStyle(
-              color: MiningTheme.accent,
-              fontSize: 11,
-              fontWeight: FontWeight.w800,
-            ),
+            style: rewardStyle,
           );
 
     // Landscape keeps the title on its own line and gives the guidance the
@@ -97,41 +108,63 @@ class MiningNextGoalStrip extends StatelessWidget {
     final compact = layout == MiningNextGoalStripLayout.compact;
     final body = switch (layout) {
       MiningNextGoalStripLayout.compact => LayoutBuilder(
-        builder: (context, constraints) => FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment: Alignment.centerLeft,
-          child: SizedBox(
-            width: constraints.maxWidth,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _ScaledTitleRow(
-                  width: constraints.maxWidth,
-                  title: goal.title,
-                  reward: reward,
-                  cash: cash,
-                ),
-                Text(
-                  goal.detail,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: detailStyle,
-                ),
-              ],
+        builder: (context, constraints) {
+          // The bounded row keeps the pre-slot priority — the title
+          // yields first and the suffixes paint at natural size —
+          // whenever they plus a minimal title sliver fit the row.
+          // Only genuinely extreme widths fall back to the scaled-unit
+          // row, the no-overflow backstop.
+          var suffixWidth = 0.0;
+          if (rewardLabel != null) {
+            suffixWidth +=
+                _measureTextWidth(context, rewardLabel, rewardStyle) +
+                _suffixGap;
+          }
+          if (cashLabel != null) {
+            suffixWidth +=
+                _measureTextWidth(context, cashLabel, cashStyle) + _suffixGap;
+          }
+          return FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: SizedBox(
+              width: constraints.maxWidth,
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  suffixWidth + _minCompactTitleWidth <= constraints.maxWidth
+                      ? _PriorityTitleRow(
+                          title: goal.title,
+                          reward: reward,
+                          cash: cash,
+                        )
+                      : _ScaledTitleRow(
+                          width: constraints.maxWidth,
+                          title: goal.title,
+                          reward: reward,
+                          cash: cash,
+                        ),
+                  Text(
+                    goal.detail,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: detailStyle,
+                  ),
+                ],
+              ),
             ),
-          ),
-        ),
+          );
+        },
       ),
       MiningNextGoalStripLayout.slot => LayoutBuilder(
         builder: (context, constraints) => FittedBox(
           fit: BoxFit.scaleDown,
           alignment: Alignment.centerLeft,
-          // The column keeps the slot's width so the detail wraps to
-          // every line the copy needs at the ambient scale; FittedBox
-          // then only engages for genuine vertical overflow — its
-          // unbounded child layout is what kept maxLines from ever
-          // wrapping before.
+          // The column keeps the slot's width so the detail wraps at
+          // the ambient scale; FittedBox then only engages for genuine
+          // vertical overflow — its unbounded child layout is what kept
+          // maxLines from ever wrapping before.
           child: SizedBox(
             width: constraints.maxWidth,
             child: Column(
@@ -145,7 +178,20 @@ class MiningNextGoalStrip extends StatelessWidget {
                   cash: cash,
                 ),
                 const SizedBox(height: 4),
-                Text(goal.detail, style: detailStyle),
+                Text(
+                  goal.detail,
+                  // Six wrapped lines is the legibility floor: at 20dp a
+                  // line the detail never paints below ~10.4dp even when
+                  // the slot's scale-down engages. Every common copy —
+                  // the motivating commission guidance is 3 lines at the
+                  // 300dp strip and 5 at 220 — still paints complete;
+                  // only genuinely extreme recall sequences ellipsize,
+                  // readably showing ~75 characters versus the ~25 the
+                  // earlier two-line cap showed.
+                  maxLines: 6,
+                  overflow: TextOverflow.ellipsis,
+                  style: detailStyle,
+                ),
               ],
             ),
           ),
@@ -273,10 +319,81 @@ class MiningNextGoalStrip extends StatelessWidget {
   }
 }
 
-/// The 'NEXT GOAL' row shared by the compact and slot forms: the title
-/// and its suffixes as one unbreakable unit inside the bounded width,
-/// scaled down together so nothing ellipsizes and no flex child can
-/// overflow. Orbitron's wide glyphs put ordinary titles past any
+/// The compact title row while its suffixes fit at natural size: the
+/// pre-slot priority — [Expanded] hands the title whatever width the
+/// suffixes leave and ellipsizes it first, so the reward and cash always
+/// paint complete. Only widths too narrow for the suffixes plus a
+/// minimal title sliver fall back to [_ScaledTitleRow].
+class _PriorityTitleRow extends StatelessWidget {
+  const _PriorityTitleRow({required this.title, this.reward, this.cash});
+
+  final String title;
+  final Widget? reward;
+  final Widget? cash;
+
+  @override
+  Widget build(BuildContext context) {
+    final reward = this.reward;
+    final cash = this.cash;
+    return Row(
+      children: [
+        Expanded(
+          child: Text.rich(
+            TextSpan(
+              children: [
+                const TextSpan(
+                  text: 'NEXT GOAL  ',
+                  style: MiningNextGoalStrip._labelStyle,
+                ),
+                TextSpan(text: title, style: MiningNextGoalStrip._titleStyle),
+              ],
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        if (reward != null) ...[
+          const SizedBox(width: MiningNextGoalStrip._suffixGap),
+          reward,
+        ],
+        if (cash != null) ...[
+          const SizedBox(width: MiningNextGoalStrip._suffixGap),
+          cash,
+        ],
+      ],
+    );
+  }
+}
+
+/// Measures [text] the way the rendered suffixes lay it out, so the
+/// compact row can pick its layout before laying out — the same idiom
+/// `miningViewToggleWidth` uses for the header toggle.
+double _measureTextWidth(BuildContext context, String text, TextStyle style) {
+  var effective = DefaultTextStyle.of(context).style.merge(style);
+  if (MediaQuery.boldTextOf(context)) {
+    effective = effective.merge(const TextStyle(fontWeight: FontWeight.bold));
+  }
+  effective = effective.merge(
+    TextStyle(
+      letterSpacing: MediaQuery.maybeLetterSpacingOverrideOf(context),
+      wordSpacing: MediaQuery.maybeWordSpacingOverrideOf(context),
+    ),
+  );
+  final painter = TextPainter(
+    text: TextSpan(text: text, style: effective),
+    maxLines: 1,
+    textDirection: Directionality.of(context),
+    textScaler: MediaQuery.textScalerOf(context),
+  )..layout();
+  final width = painter.width;
+  painter.dispose();
+  return width;
+}
+
+/// The 'NEXT GOAL' row shared by the compact fallback and the slot form:
+/// the title and its suffixes as one unbreakable unit inside the bounded
+/// width, scaled down together so nothing ellipsizes and no flex child
+/// can overflow. Orbitron's wide glyphs put ordinary titles past any
 /// equal-flex share, so a flex split would truncate copy that still
 /// fits after scale-down.
 class _ScaledTitleRow extends StatelessWidget {
@@ -317,8 +434,14 @@ class _ScaledTitleRow extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
-            if (reward != null) ...[const SizedBox(width: 6), reward],
-            if (cash != null) ...[const SizedBox(width: 6), cash],
+            if (reward != null) ...[
+              const SizedBox(width: MiningNextGoalStrip._suffixGap),
+              reward,
+            ],
+            if (cash != null) ...[
+              const SizedBox(width: MiningNextGoalStrip._suffixGap),
+              cash,
+            ],
           ],
         ),
       ),
