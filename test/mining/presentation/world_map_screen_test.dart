@@ -83,6 +83,16 @@ const _surveyCarbonGoal = MiningNextGoalView(
   cashCost: 40,
 );
 
+/// A goal whose site step names Granite Crater, the southern pin a narrow
+/// landscape window must scroll into the slot-clear band.
+const _graniteGoal = MiningNextGoalView(
+  kind: MiningGoalKind.surveySite,
+  title: 'Survey Granite Crater',
+  detail: 'Survey it next.',
+  target: MiningGoalTarget.siteStep(MiningSiteId.graniteCrater),
+  cash: 100,
+);
+
 /// A goal whose target the map cannot consume itself: only the caller's
 /// `onGoalSelected` can act on it.
 const _mineLandingGoal = MiningNextGoalView(
@@ -677,6 +687,101 @@ void main() {
       await tester.pump();
       expect(find.byKey(const Key('world-map-sheet')), findsOneWidget);
       expect(_sheetName(tester), 'Carbon Ridge');
+    });
+
+    testWidgets('a compact landscape starts unscrolled with low pins clear', (
+      tester,
+    ) async {
+      await _pumpMap(
+        tester,
+        view: _freshDeck(),
+        size: const Size(360, 320),
+        textScale: 1.0,
+        initialSiteId: MiningSiteId.graniteCrater,
+        reducedMotion: true,
+        nextGoal: _goalFor(_stateWith(cash: 100)),
+      );
+      // Frames for the post-frame scroll callback and the metrics resync.
+      await tester.pump();
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+
+      // The filled free height makes the art wider than the window, so the
+      // map scrolls — but it opens at offset zero: centring the initial
+      // site would drag the already visible pins back under the slot.
+      final scrollable = tester.state<ScrollableState>(find.byType(Scrollable));
+      expect(scrollable.position.maxScrollExtent, greaterThan(0));
+      expect(_scrollOffset(tester), 0);
+
+      final slot = _rect(tester, const Key('world-map-next-goal'));
+      final granite = _rect(tester, const Key('world-map-pin-graniteCrater'));
+      expect(granite.width, greaterThanOrEqualTo(44 - .01));
+      expect(granite.height, greaterThanOrEqualTo(44 - .01));
+      expect(
+        granite.overlaps(slot),
+        isFalse,
+        reason: 'the low pin must clear the goal strip at rest',
+      );
+    });
+
+    testWidgets('a compact landscape goal scrolls into the slot-clear band', (
+      tester,
+    ) async {
+      await _pumpMap(
+        tester,
+        view: _freshDeck(),
+        size: const Size(320, 320),
+        textScale: 1.0,
+        reducedMotion: true,
+        nextGoal: _graniteGoal,
+      );
+
+      await tester.tap(find.byKey(const Key('world-map-next-goal')));
+      await tester.pump();
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+
+      expect(find.byKey(const Key('world-map-sheet')), findsOneWidget);
+      expect(_sheetName(tester), 'Granite Crater');
+      // The landscape target anchors in the slot-clear band, not the
+      // viewport centre, so the offset actually moves.
+      expect(_scrollOffset(tester), greaterThan(0));
+
+      final sheet = _rect(tester, const Key('world-map-sheet'));
+      final granite = _rect(tester, const Key('world-map-pin-graniteCrater'));
+      expect(
+        granite.overlaps(sheet),
+        isFalse,
+        reason: 'the scrolled pin target must clear the sheet',
+      );
+    });
+
+    testWidgets('the selected pin halo blooms outside the grown marker', (
+      tester,
+    ) async {
+      await _pumpMap(
+        tester,
+        view: _freshDeck(),
+        size: const Size(430, 932),
+        padding: const EdgeInsets.only(top: 59, bottom: 34),
+      );
+
+      final haloKey = const Key('world-map-pin-carbonRidge-halo');
+      expect(find.byKey(haloKey), findsNothing);
+
+      await tester.tap(find.byKey(const Key('world-map-pin-carbonRidge')));
+      await tester.pump();
+
+      // This viewport caps the pin diameter at 30, so the halo is 30 × 1.7
+      // = 51 — larger than the grown 1.25 marker it centres on.
+      final halo = _rect(tester, haloKey);
+      expect(halo.width, closeTo(51, 0.5));
+      expect(halo.height, closeTo(51, 0.5));
+      final pin = _rect(tester, const Key('world-map-pin-carbonRidge'));
+      expect(pin.width, closeTo(44, 0.5));
+      expect(pin.height, closeTo(44, 0.5));
+      expect(halo.center.dx, closeTo(pin.center.dx, 0.5));
+      expect(halo.center.dy, closeTo(pin.center.dy, 0.5));
     });
   });
 

@@ -136,12 +136,22 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
   full-width map sideways and opens centred on the last entered site;
   landscape fits every longitude (height `min(free height, safe width ×
   136/360)`), right-aligns the art and docks the slot bottom-left over
-  the empty South Pacific with no scrolling. On the map home the
-  pass-through shell message panel keeps the slot-free band clear: below
-  the header and above the slot in portrait — covering the slot only when
-  the message would not fit there, as on the Star map — and right of the
-  slot under the 74dp header, above the compact navigation in landscape;
-  taps still pass through.
+  the empty South Pacific. A landscape or square window whose safe width
+  is at most 440dp is the compact exception — `worldMapUsesLandscape` is
+  the one orientation rule the map-capable Sites view shares, so the
+  Map/Sites toggle never changes chrome families at a narrow square: the
+  map fills the free height, scrolls sideways from offset zero instead of
+  centring the initial site, and scrolls pin targets into the slot-clear
+  band, while the shared landscape header switches to its fixed compact
+  budget (compact cash chip, 4dp gaps, scaled toggle, 44dp gauge, 48dp
+  Sell) down to a 320dp window; windows too short or narrower than that
+  still rely on the Sites list. On the map-capable home — either view —
+  the pass-through shell message panel keeps the slot-free band clear
+  under the same shared orientation: below the header and above the slot
+  in portrait — covering the slot only when the message would not fit
+  there, as on the Star map — and right of the slot under the 74dp
+  header, above the compact navigation in landscape; taps still pass
+  through.
 - `MiningShell` owns the one transient drag source beside the tap-selected bay;
   `MineSiteScreen` holds only raw hover geometry. Both views rebuild from live
   display state, so legal targets and release copy come from the existing view

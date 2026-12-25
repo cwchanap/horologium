@@ -1787,10 +1787,18 @@ class _MiningShellState extends State<MiningShell>
   /// [worldMapHome] marks the world map as the surface underneath: the
   /// message then bounds itself by the map layout — below the header and
   /// above the slot in portrait, right of the slot under the header and
-  /// above the compact navigation in landscape.
-  Widget _buildResultPanel(MediaQueryData media, {bool worldMapHome = false}) {
+  /// above the compact navigation in landscape. [homeLandscape] carries the
+  /// map-capable home's shared orientation when the surface is either home
+  /// view; null keeps the dimensional rule for every other surface.
+  Widget _buildResultPanel(
+    MediaQueryData media, {
+    bool worldMapHome = false,
+    bool? homeLandscape,
+  }) {
     final pad = media.padding;
-    final portrait = media.size.height >= media.size.width;
+    final portrait = homeLandscape == null
+        ? media.size.height >= media.size.width
+        : !homeLandscape;
     // Scaffold's Material sets the ambient DefaultTextStyle to bodyMedium,
     // which the Sell label inherits; measure against that same style.
     final ambientTextStyle = Theme.of(context).textTheme.bodyMedium!;
@@ -2303,8 +2311,12 @@ class _MiningShellState extends State<MiningShell>
     _reducedMotion = media.disableAnimations;
     final impactEpoch = _impactEpoch;
     // Whether the home surface under the result panel is the world map; the
-    // panel's bounds come from the map layout only then.
+    // panel's bounds come from the map layout only then. [homeLandscape] is
+    // the map-capable home's shared orientation — set on either the Map or
+    // the Sites view — so a narrow square takes landscape panel bounds on
+    // both; every other surface keeps dimensional orientation.
     var worldMapHome = false;
+    bool? homeLandscape;
     final Widget surface;
     if (!_initialized) {
       surface = ColoredBox(
@@ -2375,6 +2387,9 @@ class _MiningShellState extends State<MiningShell>
           sellableValue: siteDeck.sale.projectedValue,
         );
         worldMapHome = siteDeck.hasMap && _homeView == MiningHomeView.map;
+        if (siteDeck.hasMap) {
+          homeLandscape = worldMapUsesLandscape(media.size, media.padding);
+        }
         if (worldMapHome) {
           surface = WorldMapScreen(
             view: siteDeck,
@@ -2481,7 +2496,11 @@ class _MiningShellState extends State<MiningShell>
               ),
             ),
             if (_message != null)
-              _buildResultPanel(media, worldMapHome: worldMapHome),
+              _buildResultPanel(
+                media,
+                worldMapHome: worldMapHome,
+                homeLandscape: homeLandscape,
+              ),
           ],
         ),
       ),

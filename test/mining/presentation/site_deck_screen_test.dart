@@ -230,6 +230,7 @@ Future<void> _pumpDeck(
   Size size = const Size(360, 640),
   double textScale = 1,
   double paddingTop = 0,
+  int cash = 0,
   AssetBundle? assetBundle,
   VoidCallback? onSellCargo,
   ValueChanged<MiningSiteId>? onEnterSite,
@@ -249,6 +250,7 @@ Future<void> _pumpDeck(
   });
   Widget home = SiteDeckScreen(
     view: view,
+    cash: cash,
     onEnterSite: onEnterSite ?? (_) {},
     onSurveySite: onSurveySite ?? (_) {},
     onBuildSite: onBuildSite ?? (_) {},
@@ -1934,6 +1936,99 @@ void main() {
       const Size.square(72),
     );
     expect(find.byKey(const Key('site-deck-sell')), findsOneWidget);
+  });
+
+  testWidgets('a map-capable compact square uses the shared landscape home '
+      'chrome', (tester) async {
+    // Homeworld is the only body with a map: at a narrow square its Sites
+    // view takes the same landscape header family as the world map, so the
+    // Map/Sites toggle never changes chrome families at that size.
+    await _pumpDeck(
+      tester,
+      view: _deckView(_stateWith()),
+      size: const Size(360, 360),
+    );
+    expect(tester.takeException(), isNull);
+    expect(find.byType(MiningHud), findsOneWidget);
+    expect(find.byKey(const Key('site-deck-map-toggle')), findsOneWidget);
+
+    // A body without a map keeps strict dimensional orientation: the same
+    // square stays portrait and shows no landscape HUD.
+    await _pumpDeck(
+      tester,
+      view: _deckView(_lunarState()),
+      size: const Size(360, 360),
+    );
+    expect(tester.takeException(), isNull);
+    expect(find.byType(MiningHud), findsNothing);
+    expect(find.byKey(const Key('site-deck-map-toggle')), findsNothing);
+
+    // A large square keeps portrait geometry as well.
+    await _pumpDeck(
+      tester,
+      view: _deckView(_stateWith()),
+      size: const Size(800, 800),
+    );
+    expect(tester.takeException(), isNull);
+    expect(find.byType(MiningHud), findsNothing);
+  });
+
+  testWidgets('the compact landscape header fits narrow width at large text', (
+    tester,
+  ) async {
+    // The widest realistic cash chip at the largest plausible text scale:
+    // every chrome element must stay present with no overflow.
+    await _pumpDeck(
+      tester,
+      view: _deckView(_stateWith()),
+      size: const Size(360, 320),
+      textScale: 1.3,
+      cash: 999999,
+    );
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const Key('site-deck-map-toggle')), findsOneWidget);
+    expect(find.byKey(const Key('mining-cash-chip')), findsOneWidget);
+    expect(find.byKey(const Key('mining-cargo-gauge')), findsOneWidget);
+    expect(find.byKey(const Key('site-deck-sell')), findsOneWidget);
+    expect(
+      tester
+          .widget<MiningCashChip>(find.byType(MiningCashChip))
+          .compact,
+      isTrue,
+      reason: 'the compact header uses the compact cash chip',
+    );
+    expect(
+      tester
+          .widget<MiningCargoGauge>(
+            find.byKey(const Key('mining-cargo-gauge')),
+          )
+          .size,
+      44,
+      reason: 'the compact header shrinks the display-only gauge to 44dp',
+    );
+
+    // One pixel past the compact width the normal header returns. Its own
+    // narrow-width overflow above the compact threshold is pre-existing
+    // chrome debt — normal chrome stays byte-for-byte by mandate, so this
+    // leg pins only the gauge boundary and consumes that known overflow
+    // rather than re-litigating the normal form's fit.
+    await _pumpDeck(
+      tester,
+      view: _deckView(_stateWith()),
+      size: const Size(441, 320),
+      textScale: 1.3,
+      cash: 999999,
+    );
+    tester.takeException();
+    expect(
+      tester
+          .widget<MiningCargoGauge>(
+            find.byKey(const Key('mining-cargo-gauge')),
+          )
+          .size,
+      58,
+      reason: 'above 440dp the header keeps the toggle-era 58dp gauge',
+    );
   });
 
   testWidgets(

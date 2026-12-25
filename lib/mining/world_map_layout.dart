@@ -27,11 +27,28 @@ const _landscapeSlotMaxWidth = 300.0;
 // 220–300dp range to keep the blocked reason and the site name readable.
 const _landscapeSlotWidthFraction = 0.5;
 
+/// The compact-landscape threshold: the safe width at which the half-width
+/// slot reaches its 220dp floor. Below it a width-fitted map leaves the
+/// fixed slot covering the low pins, so the map fills the free height and
+/// scrolls sideways instead. A square window counts as landscape only
+/// under this width.
+const _compactLandscapeMaxWidth = 440.0;
+
 /// The one slot under the map holds the next goal at rest and the site sheet
 /// once a pin is selected; its fixed height keeps the map from moving.
 /// 64dp plus 40dp per text-scale step: 104 at 1.0, 116 at 1.3.
 double worldMapSlotHeight(TextScaler textScaler) =>
     64 + 40 * (textScaler.scale(12) / 12);
+
+/// Whether a window uses the world map's landscape orientation: wider than
+/// tall, or a narrow square — safe width at most
+/// [_compactLandscapeMaxWidth] — that the map-capable home surfaces share
+/// so the Map/Sites toggle never changes header or navigation families.
+bool worldMapUsesLandscape(Size size, EdgeInsets padding) {
+  final safeWidth = size.width - padding.left - padding.right;
+  return size.width > size.height ||
+      (size.width == size.height && safeWidth <= _compactLandscapeMaxWidth);
+}
 
 /// Everything the world map screen and the shell's message panel need to
 /// place the map, its pins and the shared slot, computed once from the
@@ -71,7 +88,8 @@ WorldMapLayout worldMapLayout(
   EdgeInsets padding,
   TextScaler textScaler,
 ) {
-  final landscape = size.width > size.height;
+  final safeWidth = size.width - padding.left - padding.right;
+  final landscape = worldMapUsesLandscape(size, padding);
   final slotHeight = worldMapSlotHeight(textScaler);
   final Rect map;
   final Rect slot;
@@ -91,18 +109,23 @@ WorldMapLayout worldMapLayout(
       math.max(mapTop, slot.top),
     );
   } else {
-    final safeWidth = size.width - padding.left - padding.right;
     final headerBottom = padding.top + worldMapLandscapeHeaderHeight;
     final navTop = size.height - padding.bottom - _landscapeNavReserve;
     final freeHeight = math.max(0.0, navTop - headerBottom);
     // All longitudes fit: the height is whichever limit binds first, and a
     // width-limited map centres in the free height while the slot stays put.
-    final mapHeight = math.min(
-      freeHeight,
-      safeWidth *
-          (worldMapMaxLatitude - worldMapMinLatitude) /
-          (worldMapMaxLongitude - worldMapMinLongitude),
-    );
+    // Compact windows are the exception: filling the free height makes the
+    // 2:1 art wider than the window, so the existing horizontal scroll view
+    // scrolls it and every pin stays reachable instead of sitting under
+    // the fixed slot.
+    final mapHeight = safeWidth <= _compactLandscapeMaxWidth
+        ? freeHeight
+        : math.min(
+            freeHeight,
+            safeWidth *
+                (worldMapMaxLatitude - worldMapMinLatitude) /
+                (worldMapMaxLongitude - worldMapMinLongitude),
+          );
     map = Rect.fromLTWH(
       padding.left,
       headerBottom + math.max(0.0, (freeHeight - mapHeight) / 2),

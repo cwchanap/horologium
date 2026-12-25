@@ -36,9 +36,9 @@ One pure function takes the screen size, safe area and text scale. It returns th
 | --- | --- | --- |
 | Map | full width, from the header to the slot, scrolls sideways | every longitude, right-aligned, between the header and the compact navigation |
 | Slot | above the navigation, 14dp side margins | bottom left, just above the navigation, over the empty South Pacific, 220 to 300dp wide |
-| Opens on | the last entered site, centred | no scrolling |
+| Opens on | the last entered site, centred | no scrolling; the compact exception opens at offset zero and scrolls sideways |
 
-- **Landscape height.** The map height is `H = min(free height, safe width × 136 / 360)`, so all longitudes fit at any window shape. When the width is the limit, the map is centred in the free height and the slot stays at the bottom of it.
+- **Landscape height.** The map height is `H = min(free height, safe width × 136 / 360)`, so all longitudes fit at any window shape. When the width is the limit, the map is centred in the free height and the slot stays at the bottom of it. The compact exception below keeps the whole free height instead.
 - **Crop.** The art is a full 2:1 equirectangular image, 90°N to 90°S. The map shows 78°N to 58°S, which trims 12° off the top and 32° off the bottom, so a centred `BoxFit.cover` would put every pin 10° off its land.
 - **Image rectangle.** For a map of height `H` the image is `180 / 136 × H` tall, twice that wide, and starts `12 / 136 × H` above the map's top edge. It is painted at exactly that rectangle inside a clip.
 - **Pin position.** `x = (lon + 180) / 360` of the image width and `y = (78 − lat) / 136` of the map height. Both come from the same function as the image rectangle, so pins and art cannot drift apart.
@@ -54,8 +54,12 @@ These rules were measured in the HTML mockup with the real Orbitron font, also w
 | 430×932 | 459 / 447 | 30 | none | none |
 | 874×402, side insets | 249 / 249 | 20 | none | none |
 | 640×360 landscape | 228 / 228 | 18 | none | 3 to 5 of the 50, none of today's three |
+| 360×320 compact | 188 / 188 | 15 | — | — |
+| 360×360 compact | 228 / 228 | 18 | — | — |
 
-The 640×360 row is accepted. It only matters once HORO-37 lands, and the Sites list still reaches every site.
+The 640×360 row is accepted. It only matters once HORO-37 lands, and the Sites list still reaches every site. The two compact rows fill the free height and scroll sideways, so the 50-pin columns were not remeasured — reachability comes from the scroll itself.
+
+**Compact landscape.** A landscape window — and a square window — whose safe width is at most 440dp is the exception: the map fills the whole free height rather than fitting the width, so the 2:1 art is wider than the window and scrolls sideways inside the same horizontal scroll view. It opens at scroll offset zero rather than centring the initial site, and a site-step goal scrolls its pin into the slot-clear band right of the docked slot. The measured landscape rows keep the fitted projection. The orientation itself is shared: `worldMapUsesLandscape` is the one rule the map-capable Sites view uses too, so the Map/Sites toggle never changes header or navigation families at a narrow square, and the shell's message panel bounds itself by the same home orientation on either view. At or below the same 440dp the shared landscape header switches to its compact form (below). A window too short to fit even the compact chrome, or narrower than 320dp, remains extreme resize territory and still relies on the Sites list; no collapse control or second header row is being added.
 
 Two wider shapes are limited by width instead. With today's three sites, every 44dp target is clear of the slot at both text scales:
 
@@ -69,6 +73,7 @@ Two wider shapes are limited by width instead. With today's three sites, every 4
 - Each orientation has one header widget, used by both views, so the toggle does not move when the view changes.
 - **Portrait** is today's Site Deck header with the toggle left of Sell. To make room, the gauge shrinks from 80dp to 58dp and Sell moves under it.
 - **Landscape** is today's whole row, `MiningHud` with Sell beside it, plus an optional toggle between the planet text and the gauge. The order stays cash, planet, toggle, gauge, Sell. The gauge shrinks from 72dp to 58dp, so the header is 74dp tall on both views. At 640×360 with text 1.3 and six-figure cash the planet name ellipsizes, which the HUD already allows.
+- **Landscape compact** — safe width at most 440dp — keeps the same row order on a fixed budget that fits a 320dp window: the existing compact cash chip constrained to 100dp so its text scales instead of overflowing, 4dp gaps, the toggle pinned to an 80×44 box that scales its label down rather than widening, the display-only gauge at 44dp, and Sell held to its 48dp minimum square so its label and value scale. Cash, planet, toggle, cargo and Sell all stay present; above 440dp the row is unchanged. The header picks the form from its own constraints, so it applies on any landscape surface at that width — a body without a map keeps its dimensional orientation rules and only sees it in a real landscape.
 - A body without a map gets no toggle and keeps today's geometry in both orientations.
 
 ### Pins

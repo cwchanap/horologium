@@ -86,12 +86,17 @@ class _WorldMapScreenState extends State<WorldMapScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scroll.hasClients) return;
       _position = _scroll.position..addListener(_syncPixels);
-      final pins = WorldMapView.from(widget.view).pins;
-      final requested = widget.initialSiteId;
-      final id = pins.any((pin) => pin.id == requested)
-          ? requested
-          : pins.firstOrNull?.id;
-      if (id != null) _scrollToSite(id, animate: false);
+      // Landscape opens at scroll offset zero: a compact map's pins are
+      // already in view, and centring would drag them back under the
+      // slot. A normal landscape extent is zero, so skipping is a no-op.
+      if (!_layout().landscape) {
+        final pins = WorldMapView.from(widget.view).pins;
+        final requested = widget.initialSiteId;
+        final id = pins.any((pin) => pin.id == requested)
+            ? requested
+            : pins.firstOrNull?.id;
+        if (id != null) _scrollToSite(id, animate: false);
+      }
       _syncPixels();
     });
   }
@@ -115,8 +120,11 @@ class _WorldMapScreenState extends State<WorldMapScreen> {
     MediaQuery.textScalerOf(context),
   );
 
-  /// Centres [id]'s pin inside the scroll viewport. Portrait only ever has
-  /// room to move; a landscape extent of zero makes this a no-op.
+  /// Scrolls [id]'s pin into view. Portrait centres it in the whole
+  /// viewport; landscape centres it in the slot-clear horizontal band —
+  /// the strip of map right of the docked slot — so a compact map's scroll
+  /// brings low pins fully clear. A normal landscape extent of zero makes
+  /// either a no-op.
   void _scrollToSite(MiningSiteId id, {bool animate = true}) {
     if (!_scroll.hasClients) return;
     final layout = _layout();
@@ -124,9 +132,23 @@ class _WorldMapScreenState extends State<WorldMapScreen> {
       widget.view,
     ).pins.where((pin) => pin.id == id).firstOrNull;
     if (pin == null) return;
-    final centre =
-        worldMapPinOffset(pin.location, layout).dx - layout.map.width / 2;
-    final target = centre.clamp(0.0, _scroll.position.maxScrollExtent);
+    final pinX = worldMapPinOffset(pin.location, layout).dx;
+    double anchorX;
+    if (layout.landscape) {
+      // Map-local band: right of the slot's right edge plus the pin
+      // target's 22dp half, up to the map's right edge minus the same.
+      final clearMin = layout.slot.right - layout.map.left + 22;
+      final clearMax = layout.map.width - 22;
+      anchorX = clearMax > clearMin
+          ? (clearMin + clearMax) / 2
+          : layout.map.width / 2;
+    } else {
+      anchorX = layout.map.width / 2;
+    }
+    final target = (pinX - anchorX).clamp(
+      0.0,
+      _scroll.position.maxScrollExtent,
+    );
     if (animate && !widget.reducedMotion) {
       _scroll.animateTo(
         target,
@@ -589,15 +611,25 @@ class _PinMarker extends StatelessWidget {
       width: d * (selected ? 1.25 : 1),
       height: d * (selected ? 1.25 : 1),
       child: Stack(
+        clipBehavior: Clip.none,
         alignment: Alignment.center,
         children: [
+          // The 1.7 halo is larger than the grown 1.25 marker: the equal
+          // negative overhang centres it on the marker and Clip.none lets
+          // it bloom past the marker's own box — the same negative-position
+          // pattern the Star map's selected ring uses.
           if (selected)
-            Container(
+            Positioned(
+              left: -d * (1.7 - 1.25) / 2,
+              top: -d * (1.7 - 1.25) / 2,
               width: d * 1.7,
               height: d * 1.7,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: ringColor.withAlpha(48),
+              child: Container(
+                key: Key('world-map-pin-${pin.id.name}-halo'),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: ringColor.withAlpha(48),
+                ),
               ),
             ),
           marker,

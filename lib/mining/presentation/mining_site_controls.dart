@@ -735,6 +735,13 @@ class SiteDeckLandscapeHeader extends StatelessWidget {
     this.mapToggle,
   });
 
+  /// The compact form's width ceiling, matching the world map's compact
+  /// landscape threshold: at or below it the HUD switches to its fixed
+  /// 236dp budget so cash, planet, toggle, cargo and Sell all stay on the
+  /// row. Widths come from the header's own constraints, which the safe
+  /// area has already narrowed to the window's safe width.
+  static const double _compactMaxWidth = 440.0;
+
   final SiteDeckView view;
   final int cash;
   final VoidCallback onSellCargo;
@@ -743,29 +750,46 @@ class SiteDeckLandscapeHeader extends StatelessWidget {
   final Widget? mapToggle;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-    child: Row(
-      children: [
-        Expanded(
-          child: MiningHud(
-            planetName: view.planetName,
-            cash: cash,
-            operationalSites: view.sites
-                .where((card) => card.isOperational)
-                .length,
-            totalSites: view.siteCount,
-            cargo: view.totalCargo,
-            capacity: view.totalCapacity,
-            cargoValue: view.projectedValue,
-            rate: view.totalRate,
-            mapToggle: mapToggle,
-          ),
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final compact = constraints.maxWidth <= _compactMaxWidth;
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+        child: Row(
+          children: [
+            Expanded(
+              child: MiningHud(
+                planetName: view.planetName,
+                cash: cash,
+                operationalSites: view.sites
+                    .where((card) => card.isOperational)
+                    .length,
+                totalSites: view.siteCount,
+                cargo: view.totalCargo,
+                capacity: view.totalCapacity,
+                cargoValue: view.projectedValue,
+                rate: view.totalRate,
+                mapToggle: mapToggle,
+                compact: compact,
+              ),
+            ),
+            SizedBox(width: compact ? 6 : 8),
+            if (compact)
+              // The button's own 48dp minimum becomes the exact box so its
+              // internal FittedBox scales the SELL label and value.
+              SizedBox.square(
+                dimension: 48,
+                child: _SiteDeckSellAction(
+                  view: view,
+                  onSellCargo: onSellCargo,
+                ),
+              )
+            else
+              _SiteDeckSellAction(view: view, onSellCargo: onSellCargo),
+          ],
         ),
-        const SizedBox(width: 8),
-        _SiteDeckSellAction(view: view, onSellCargo: onSellCargo),
-      ],
-    ),
+      );
+    },
   );
 }
 

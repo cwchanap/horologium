@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:horologium/mining/world_map_layout.dart';
@@ -154,6 +156,119 @@ void main() {
         TextScaler.linear(1),
       );
       expect(narrow.slot.width, 240);
+    });
+
+    test('compact narrow windows fill the free height and scroll sideways', () {
+      for (final size in [
+        const Size(360, 320),
+        const Size(440, 320),
+        const Size(360, 360),
+      ]) {
+        final layout = worldMapLayout(
+          size,
+          EdgeInsets.zero,
+          TextScaler.linear(1),
+        );
+        final reason = '${size.width}x${size.height}';
+
+        // The square case is compact landscape too: safe width 360 <= 440.
+        expect(layout.landscape, isTrue, reason: reason);
+        // The compact exception fills the whole free height — 74 header,
+        // 58 navigation reserve, no insets — instead of the width fit.
+        expect(
+          layout.map.height,
+          size.height - 74 - 58,
+          reason: reason,
+        );
+        expect(layout.map.top, 74, reason: reason);
+        // Filling the free height makes the 2:1 art wider than these
+        // narrow windows, so the scroll view has content to move through.
+        expect(
+          layout.image.width,
+          greaterThan(layout.map.width),
+          reason: reason,
+        );
+        // The slot keeps its bottom-left origin, width rule and height
+        // rule: 12dp inset, navTop - 104, half safe width clamped 220-300.
+        expect(layout.slot.left, 12, reason: reason);
+        expect(layout.slot.bottom, size.height - 58, reason: reason);
+        expect(layout.slot.height, 104, reason: reason);
+        expect(
+          layout.slot.width,
+          closeTo(
+            (size.width * 0.5).clamp(220.0, 300.0).toDouble(),
+            1e-9,
+          ),
+          reason: reason,
+        );
+      }
+    });
+
+    test('windows above the compact width keep the fitted landscape '
+        'projection', () {
+      for (final (size, padding) in [
+        (const Size(441, 320), EdgeInsets.zero),
+        (const Size(500, 360), EdgeInsets.zero),
+        (const Size(600, 500), EdgeInsets.zero),
+        (const Size(640, 360), EdgeInsets.zero),
+        (
+          const Size(874, 402),
+          const EdgeInsets.only(left: 59, right: 59, bottom: 21),
+        ),
+        (const Size(1024, 768), EdgeInsets.zero),
+      ]) {
+        final layout = worldMapLayout(size, padding, TextScaler.linear(1));
+        final reason = '${size.width}x${size.height}';
+        final safeWidth = size.width - padding.left - padding.right;
+        final freeHeight =
+            size.height - padding.top - padding.bottom - 74 - 58;
+        final widthLimit = safeWidth * 136 / 360;
+
+        expect(layout.landscape, isTrue, reason: reason);
+        expect(
+          layout.map.height,
+          closeTo(math.min(freeHeight, widthLimit), 1e-6),
+          reason: reason,
+        );
+        // A width-limited map's 2:1 art is exactly the safe width; a
+        // height-limited one stays narrower and right-aligned.
+        if (widthLimit < freeHeight) {
+          expect(
+            layout.image.width,
+            closeTo(layout.map.width, 1e-6),
+            reason: reason,
+          );
+        } else {
+          expect(
+            layout.image.width,
+            lessThan(layout.map.width),
+            reason: reason,
+          );
+        }
+        expect(
+          layout.image.right,
+          closeTo(layout.map.width, 1e-6),
+          reason: reason,
+        );
+      }
+
+      // The compact square exception stops at 440dp of safe width: a
+      // large square and any narrower upright window stay portrait.
+      for (final size in [
+        const Size(800, 800),
+        const Size(400, 500),
+      ]) {
+        final layout = worldMapLayout(
+          size,
+          EdgeInsets.zero,
+          TextScaler.linear(1),
+        );
+        expect(
+          layout.landscape,
+          isFalse,
+          reason: '${size.width}x${size.height}',
+        );
+      }
     });
   });
 

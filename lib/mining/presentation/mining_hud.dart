@@ -15,6 +15,7 @@ class MiningHud extends StatelessWidget {
     required this.cargoValue,
     required this.rate,
     this.mapToggle,
+    this.compact = false,
   });
 
   final String planetName;
@@ -32,6 +33,13 @@ class MiningHud extends StatelessWidget {
   /// its presence shrinks the gauge from 72dp to 58dp.
   final Widget? mapToggle;
 
+  /// The narrow-landscape form the site-deck header selects at or below
+  /// the world map's compact width: a 100dp compact cash chip, 4dp gaps,
+  /// the toggle pinned to an 80x44 box that scales its label down, and a
+  /// 44dp display-only gauge — a fixed 236dp budget that keeps every
+  /// element on the row down to a 320dp window.
+  final bool compact;
+
   @override
   Widget build(BuildContext context) {
     return Container(
@@ -39,8 +47,14 @@ class MiningHud extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
       child: Row(
         children: [
-          MiningCashChip(cash: cash),
-          const SizedBox(width: 9),
+          if (compact)
+            SizedBox(
+              width: 100,
+              child: MiningCashChip(cash: cash, compact: true),
+            )
+          else
+            MiningCashChip(cash: cash),
+          SizedBox(width: compact ? 4 : 9),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -71,15 +85,29 @@ class MiningHud extends StatelessWidget {
             ),
           ),
           if (mapToggle case final toggle?) ...[
-            const SizedBox(width: 7),
-            toggle,
+            SizedBox(width: compact ? 4 : 7),
+            if (compact)
+              // The label scales down inside the fixed target rather than
+              // widening the row past the compact budget.
+              SizedBox(
+                width: 80,
+                height: 44,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: toggle,
+                ),
+              )
+            else
+              toggle,
           ],
-          const SizedBox(width: 7),
+          SizedBox(width: compact ? 4 : 7),
           MiningCargoGauge(
             cargo: cargo,
             capacity: capacity,
             projectedValue: cargoValue,
-            size: mapToggle == null ? 72 : 58,
+            // Display-only here, so the 44dp pin-target rule does not
+            // apply; the gauge's own text already scales down.
+            size: compact ? 44 : (mapToggle == null ? 72 : 58),
           ),
         ],
       ),

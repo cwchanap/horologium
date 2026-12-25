@@ -13823,7 +13823,16 @@ void main() {
     testWidgets('map messages stay clear of the slot in both orientations', (
       tester,
     ) async {
-      for (final viewport in const [Size(360, 640), Size(874, 402)]) {
+      // The narrow square is compact landscape for the map-capable home,
+      // where the map starts at scroll offset zero: only pins inside the
+      // 360-wide initial window are tappable, so this leg opens Carbon
+      // Ridge (Landing Basin sits past the right edge until the user
+      // scrolls).
+      for (final (viewport, pin) in const [
+        (Size(360, 640), 'landingBasin'),
+        (Size(874, 402), 'landingBasin'),
+        (Size(360, 360), 'carbonRidge'),
+      ]) {
         // Every repository shares one persisted store, and the outgoing
         // shell's dispose checkpoint writes its own state on the way out.
         // Unmount and drain it before re-seeding, or the checkpoint lands
@@ -13847,7 +13856,7 @@ void main() {
           shellKey: ValueKey('map-msg-${viewport.width}x${viewport.height}'),
         );
 
-        await tester.tap(find.byKey(const Key('world-map-pin-landingBasin')));
+        await tester.tap(find.byKey(Key('world-map-pin-$pin')));
         await tester.pump();
         final sheet = tester.getRect(find.byKey(const Key('world-map-sheet')));
         await tester.tap(find.byKey(const Key('site-deck-sell')));
@@ -13859,7 +13868,10 @@ void main() {
         final canvas = tester.getRect(
           find.byKey(const Key('world-map-canvas')),
         );
-        final portrait = viewport.height >= viewport.width;
+        // The map-capable home shares the map's orientation rule, so a
+        // narrow square takes the landscape bounds even though its sides
+        // are equal.
+        final portrait = !worldMapUsesLandscape(viewport, EdgeInsets.zero);
         if (portrait) {
           expect(
             panel.top,
