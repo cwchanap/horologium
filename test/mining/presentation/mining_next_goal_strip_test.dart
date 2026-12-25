@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/next_goal_view.dart';
 import 'package:horologium/mining/presentation/mining_next_goal_strip.dart';
+import 'package:horologium/mining/world_map_layout.dart';
 
 import '../../support/test_fonts.dart';
 
@@ -830,7 +831,8 @@ void main() {
         cash: 100,
       );
       // Six wrapped lines at the ambient line height: 20dp at 1.3 scale,
-      // 16dp at 1.0. A five-line cap would measure four lines short.
+      // 16dp at 1.0. A five-line cap would measure four lines short. The
+      // slot heights are the production ones — 116 at 1.3, 104 at 1.0.
       for (final (textScale, sixLines) in [(1.3, 120.0), (1.0, 96.0)]) {
         final reason = 'scale=$textScale';
         await _pumpStrip(
@@ -838,7 +840,7 @@ void main() {
           goal,
           layout: MiningNextGoalStripLayout.slot,
           width: 220,
-          height: 116,
+          height: worldMapSlotHeight(TextScaler.linear(textScale)),
           textScale: textScale,
         );
 

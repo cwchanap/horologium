@@ -339,7 +339,10 @@ class MiningNextGoalStrip extends StatelessWidget {
 /// computed once from the measured natural widths, so suffixes stay
 /// natural while the row fits and shrink smoothly (never a regime
 /// switch) once the title reaches its floor; overflow is impossible by
-/// construction since the title share never drops below that floor.
+/// construction across the supported compact widths — the two fixed
+/// gaps alone would need a ~12dp row to overflow, far under the strip's
+/// narrowest supported appearance in the landscape Site Deck, and only
+/// sub-320dp windows — already extreme-resize territory — get near it.
 class _CompactTitleRow extends StatelessWidget {
   const _CompactTitleRow({
     required this.title,
