@@ -544,5 +544,58 @@ void main() {
         reason: 'genuine vertical overflow still scales the copy down',
       );
     }, skip: kIsWeb);
+
+    testWidgets('short copy keeps its full title beside the cash suffix', (
+      tester,
+    ) async {
+      const goal = MiningNextGoalView(
+        kind: MiningGoalKind.surveySite,
+        title: 'Survey Carbon Ridge',
+        detail: 'Survey it next.',
+        target: MiningGoalTarget.siteStep(MiningSiteId.carbonRidge),
+        cash: 412,
+        cashCost: 40,
+      );
+      // 332 is the portrait slot width and 300 the landscape ceiling:
+      // the authored title plus its '412 / 40' suffix must show in full —
+      // the row scales down as one unit rather than ellipsizing the
+      // title, and the suffix stays adjacent to it (a flex share would
+      // leave a ~half-row gap). The painted gap is 6dp times the row's
+      // scale-down factor, so it stays well under the natural 6dp.
+      for (final width in [332.0, 300.0]) {
+        final reason = '$width';
+        await _pumpStrip(
+          tester,
+          goal,
+          layout: MiningNextGoalStripLayout.slot,
+          width: width,
+          height: 104,
+        );
+
+        expect(tester.takeException(), isNull, reason: reason);
+        final titleFinder = find.text(
+          'NEXT GOAL  Survey Carbon Ridge',
+          findRichText: true,
+        );
+        final title = tester.renderObject<RenderParagraph>(titleFinder);
+        expect(title.didExceedMaxLines, isFalse, reason: reason);
+        final titleRect = tester.getRect(titleFinder);
+        expect(
+          titleRect.width,
+          greaterThan(150),
+          reason: 'the title keeps a readable scale, not a sliver: $reason',
+        );
+        final cashRect = tester.getRect(
+          find.byKey(const Key('next-goal-cash')),
+        );
+        final gap = cashRect.left - titleRect.right;
+        expect(gap, greaterThan(0), reason: reason);
+        expect(
+          gap,
+          lessThan(8),
+          reason: 'the suffix stays adjacent to the title: $reason',
+        );
+      }
+    }, skip: kIsWeb);
   });
 }

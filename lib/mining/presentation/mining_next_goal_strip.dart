@@ -152,45 +152,42 @@ class MiningNextGoalStrip extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.center,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text.rich(
-                        TextSpan(
-                          children: [
-                            const TextSpan(
-                              text: 'NEXT GOAL  ',
-                              style: _labelStyle,
-                            ),
-                            TextSpan(text: goal.title, style: _titleStyle),
-                          ],
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    if (reward != null || cash != null) ...[
-                      const SizedBox(width: 6),
-                      // The suffixes keep their own share of the row and
-                      // scale into it rather than pushing the title off
-                      // the slot when both labels run wide.
-                      Flexible(
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: Alignment.centerRight,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
+                // The title row scales as one unit — the same idiom the
+                // slot column itself uses — so the suffixes keep their
+                // natural width beside the title and nothing ellipsizes;
+                // only the detail below wraps. Orbitron's wide glyphs put
+                // ordinary titles past any equal-flex share, so a flex
+                // split would truncate copy that still fits after
+                // scale-down.
+                SizedBox(
+                  width: constraints.maxWidth,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text.rich(
+                          TextSpan(
                             children: [
-                              if (reward != null) reward,
-                              if (reward != null && cash != null)
-                                const SizedBox(width: 6),
-                              if (cash != null) cash,
+                              const TextSpan(
+                                text: 'NEXT GOAL  ',
+                                style: _labelStyle,
+                              ),
+                              TextSpan(text: goal.title, style: _titleStyle),
                             ],
                           ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
-                      ),
-                    ],
-                  ],
+                        if (reward != null) ...[
+                          const SizedBox(width: 6),
+                          reward,
+                        ],
+                        if (cash != null) ...[const SizedBox(width: 6), cash],
+                      ],
+                    ),
+                  ),
                 ),
                 const SizedBox(height: 4),
                 Text(
