@@ -1,3 +1,5 @@
+import 'dart:ui' show Tristate;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -79,6 +81,16 @@ const _surveyCarbonGoal = MiningNextGoalView(
   target: MiningGoalTarget.siteStep(MiningSiteId.carbonRidge),
   cash: 100,
   cashCost: 40,
+);
+
+/// A goal whose target the map cannot consume itself: only the caller's
+/// `onGoalSelected` can act on it.
+const _mineLandingGoal = MiningNextGoalView(
+  kind: MiningGoalKind.commissionSite,
+  title: 'Reach the Landing Basin Motherlode',
+  detail: 'Deploy a rig on the Motherlode.',
+  target: MiningGoalTarget.mineSite(MiningSiteId.landingBasin),
+  cash: 100,
 );
 
 class _MissingMapBundle extends CachingAssetBundle {
@@ -295,6 +307,13 @@ void main() {
           pin.dy,
           closeTo(canvas.top + canvas.height * (78 - 41.5) / 136, 1.5),
           reason: 'latitude 41.5 must land on the pin centre',
+        );
+        // The same latitude measured against the painted image itself:
+        // the art's own 90..-90 range places the pin, not just the crop.
+        expect(
+          pin.dy,
+          closeTo(image.top + image.height * (90 - 41.5) / 180, 1.5),
+          reason: 'latitude 41.5 must land on the painted image',
         );
       });
     }
@@ -549,6 +568,35 @@ void main() {
       semantics.dispose();
     });
 
+    testWidgets('the selected pin is flagged for screen readers', (
+      tester,
+    ) async {
+      await _pumpMap(
+        tester,
+        view: _freshDeck(),
+        size: const Size(430, 932),
+        padding: const EdgeInsets.only(top: 59, bottom: 34),
+      );
+      final semantics = tester.ensureSemantics();
+      SemanticsData pinData(Key key) =>
+          tester.getSemantics(find.byKey(key)).getSemanticsData();
+      final carbon = const Key('world-map-pin-carbonRidge');
+      final granite = const Key('world-map-pin-graniteCrater');
+      expect(pinData(carbon).flagsCollection.isSelected, Tristate.isFalse);
+
+      await tester.tap(find.byKey(carbon));
+      await tester.pump();
+      expect(pinData(carbon).flagsCollection.isSelected, Tristate.isTrue);
+      expect(pinData(granite).flagsCollection.isSelected, Tristate.isFalse);
+
+      // Tapping the selected pin again clears the flag with the
+      // selection itself.
+      await tester.tap(find.byKey(carbon));
+      await tester.pump();
+      expect(pinData(carbon).flagsCollection.isSelected, Tristate.isFalse);
+      semantics.dispose();
+    });
+
     testWidgets('scroll actions follow the extent across rotation', (
       tester,
     ) async {
@@ -579,6 +627,56 @@ void main() {
       expect(data.hasAction(SemanticsAction.scrollLeft), isTrue);
       expect(data.hasAction(SemanticsAction.scrollRight), isFalse);
       semantics.dispose();
+    });
+
+    testWidgets('portrait-to-landscape rotation re-syncs the pin overlay', (
+      tester,
+    ) async {
+      await _pumpMap(
+        tester,
+        view: _freshDeck(),
+        size: const Size(390, 844),
+        nextGoal: _goalFor(_stateWith(cash: 100)),
+      );
+      // The centred opening leaves a real scroll offset behind.
+      expect(_scrollOffset(tester), greaterThan(0));
+
+      // Rotating the same mounted screen collapses the extent to zero;
+      // the scrollable corrects its offset without notifying listeners.
+      tester.view.physicalSize = const Size(844, 390);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+
+      // Every pin centre must sit on the painted image again — the overlay
+      // cannot keep the stale portrait offset.
+      final image = _rect(tester, const Key('world-map-image'));
+      for (final (id, lon, lat) in [
+        (MiningSiteId.landingBasin, 64.6, 41.5),
+        (MiningSiteId.carbonRidge, 19.0, 50.2),
+        (MiningSiteId.graniteCrater, 27.5, -27.0),
+      ]) {
+        final pin = tester.getCenter(
+          find.byKey(Key('world-map-pin-${id.name}')),
+        );
+        expect(
+          pin.dx,
+          closeTo(image.left + image.width * (lon + 180) / 360, 1.5),
+          reason: '${id.name} longitude must land on its pin centre',
+        );
+        expect(
+          pin.dy,
+          closeTo(image.top + image.height * (90 - lat) / 180, 1.5),
+          reason: '${id.name} latitude must land on its pin centre',
+        );
+      }
+
+      // The targets are live, not just painted: Carbon Ridge's sheet opens.
+      await tester.tap(find.byKey(const Key('world-map-pin-carbonRidge')));
+      await tester.pump();
+      expect(find.byKey(const Key('world-map-sheet')), findsOneWidget);
+      expect(_sheetName(tester), 'Carbon Ridge');
     });
   });
 
@@ -1179,6 +1277,47 @@ void main() {
       expect(goals.single.kind, isNot(MiningGoalTargetKind.siteStep));
     });
 
+    testWidgets('a null goal handler keeps non-site goals informational', (
+      tester,
+    ) async {
+      // No `goals` list means onGoalSelected is null: a target the map
+      // cannot consume itself must not look or tap like an action.
+      await _pumpMap(
+        tester,
+        view: _freshDeck(),
+        size: const Size(430, 932),
+        padding: const EdgeInsets.only(top: 59, bottom: 34),
+        nextGoal: _mineLandingGoal,
+      );
+      final semantics = tester.ensureSemantics();
+
+      expect(find.byKey(const Key('next-goal-chevron')), findsNothing);
+      final node = tester
+          .getSemantics(find.byKey(const Key('world-map-next-goal')))
+          .getSemanticsData();
+      expect(node.flagsCollection.isButton, isFalse);
+      expect(node.hasAction(SemanticsAction.tap), isFalse);
+
+      await tester.tap(find.byKey(const Key('world-map-next-goal')));
+      await tester.pump();
+      expect(find.byKey(const Key('world-map-sheet')), findsNothing);
+      semantics.dispose();
+
+      // A site-step goal is still consumed locally with no external
+      // handler: it selects the pin and opens its sheet.
+      await _pumpMap(
+        tester,
+        view: _freshDeck(),
+        size: const Size(430, 932),
+        padding: const EdgeInsets.only(top: 59, bottom: 34),
+        nextGoal: _surveyCarbonGoal,
+      );
+      await tester.tap(find.byKey(const Key('world-map-next-goal')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('world-map-sheet')), findsOneWidget);
+      expect(_sheetName(tester), 'Carbon Ridge');
+    });
+
     testWidgets('with animations disabled the goal scroll jumps', (
       tester,
     ) async {
@@ -1239,6 +1378,40 @@ void main() {
       // Granite Crater's content x is 699.6 of 1214.1; centring it lands
       // the scroll at 484.6 of the 784.1 extent.
       expect(_scrollOffset(tester), closeTo(484.6, 2));
+    });
+
+    testWidgets('an initial site outside the body falls back to the first '
+        'pin', (tester) async {
+      const size = Size(430, 932);
+      const padding = EdgeInsets.only(top: 59, bottom: 34);
+      await _pumpMap(tester, view: _freshDeck(), size: size, padding: padding);
+      await tester.pump();
+      final firstPinOffset = _scrollOffset(tester);
+
+      // Unmount so the second pump builds a fresh state: an identical
+      // widget type would reuse the first screen's state and never rerun
+      // initState.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+
+      // frozenBasin belongs to Lunar Frontier: it is not one of this
+      // body's pins, so the documented fallback centres the first pin
+      // exactly like no id at all.
+      await _pumpMap(
+        tester,
+        view: _freshDeck(),
+        size: size,
+        padding: padding,
+        initialSiteId: MiningSiteId.frozenBasin,
+      );
+      await tester.pump();
+
+      expect(_scrollOffset(tester), closeTo(firstPinOffset, 0.01));
+      final canvas = _rect(tester, const Key('world-map-canvas'));
+      final pin = tester.getCenter(
+        find.byKey(const Key('world-map-pin-landingBasin')),
+      );
+      expect(pin.dx, closeTo(canvas.center.dx, 1));
     });
 
     testWidgets('navigation forwards its destination', (tester) async {

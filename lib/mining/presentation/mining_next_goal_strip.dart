@@ -138,41 +138,70 @@ class MiningNextGoalStrip extends StatelessWidget {
           ),
         ),
       ),
-      MiningNextGoalStripLayout.slot => FittedBox(
-        fit: BoxFit.scaleDown,
-        alignment: Alignment.centerLeft,
-        // FittedBox lays its child out unbounded, so the copy keeps its
-        // natural size and the scale-down engages exactly when it cannot
-        // fit the slot — a fixed width would overflow the Row instead.
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisSize: MainAxisSize.min,
+      MiningNextGoalStripLayout.slot => LayoutBuilder(
+        builder: (context, constraints) => FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          // The column keeps the slot's width so the detail wraps to its
+          // two lines at the ambient scale; FittedBox then only engages
+          // for genuine vertical overflow — its unbounded child layout is
+          // what kept maxLines from ever wrapping before.
+          child: SizedBox(
+            width: constraints.maxWidth,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text.rich(
-                  TextSpan(
-                    children: [
-                      const TextSpan(text: 'NEXT GOAL  ', style: _labelStyle),
-                      TextSpan(text: goal.title, style: _titleStyle),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text.rich(
+                        TextSpan(
+                          children: [
+                            const TextSpan(
+                              text: 'NEXT GOAL  ',
+                              style: _labelStyle,
+                            ),
+                            TextSpan(text: goal.title, style: _titleStyle),
+                          ],
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    if (reward != null || cash != null) ...[
+                      const SizedBox(width: 6),
+                      // The suffixes keep their own share of the row and
+                      // scale into it rather than pushing the title off
+                      // the slot when both labels run wide.
+                      Flexible(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerRight,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (reward != null) reward,
+                              if (reward != null && cash != null)
+                                const SizedBox(width: 6),
+                              if (cash != null) cash,
+                            ],
+                          ),
+                        ),
+                      ),
                     ],
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                  ],
                 ),
-                if (reward != null) ...[const SizedBox(width: 6), reward],
-                if (cash != null) ...[const SizedBox(width: 6), cash],
+                const SizedBox(height: 4),
+                Text(
+                  goal.detail,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: detailStyle,
+                ),
               ],
             ),
-            const SizedBox(height: 4),
-            Text(
-              goal.detail,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: detailStyle,
-            ),
-          ],
+          ),
         ),
       ),
       MiningNextGoalStripLayout.standard => Column(

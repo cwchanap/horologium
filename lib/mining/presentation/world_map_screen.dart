@@ -80,12 +80,17 @@ class _WorldMapScreenState extends State<WorldMapScreen> {
   @override
   void initState() {
     super.initState();
-    // The first frame must lay out before the scroll extent exists.
+    // The first frame must lay out before the scroll extent exists. An
+    // initial id that is not one of the body's pins falls back to the
+    // first pin, the same as no id at all.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scroll.hasClients) return;
       _position = _scroll.position..addListener(_syncPixels);
       final pins = WorldMapView.from(widget.view).pins;
-      final id = widget.initialSiteId ?? pins.firstOrNull?.id;
+      final requested = widget.initialSiteId;
+      final id = pins.any((pin) => pin.id == requested)
+          ? requested
+          : pins.firstOrNull?.id;
       if (id != null) _scrollToSite(id, animate: false);
       _syncPixels();
     });
@@ -261,10 +266,15 @@ class _WorldMapScreenState extends State<WorldMapScreen> {
                     // ScrollMetricsNotification covers what the pixel
                     // listener cannot: extent and viewport changes (rotation,
                     // resize) that leave the offset untouched still have to
-                    // re-evaluate which scroll actions the canvas offers.
+                    // re-evaluate which scroll actions the canvas offers —
+                    // and correctBy corrections never notify listeners, so
+                    // the overlay resyncs from the corrected position here.
+                    // The notice lands in a microtask after the frame, when
+                    // pixels already holds the corrected offset.
                     ExcludeSemantics(
                       child: NotificationListener<ScrollMetricsNotification>(
                         onNotification: (_) {
+                          _syncPixels();
                           setState(() {});
                           return false;
                         },
@@ -340,11 +350,16 @@ class _WorldMapScreenState extends State<WorldMapScreen> {
     }
     final goal = widget.nextGoal;
     if (goal == null) return const _EmptySlot();
+    // A site step is consumed locally; every other target needs the
+    // caller's handler, so without one the strip stays informational.
+    final consumable =
+        goal.target.kind == MiningGoalTargetKind.siteStep ||
+        widget.onGoalSelected != null;
     return MiningNextGoalStrip(
       key: const Key('world-map-next-goal'),
       goal: goal,
       layout: MiningNextGoalStripLayout.slot,
-      onSelected: _onGoalTarget,
+      onSelected: consumable ? _onGoalTarget : null,
     );
   }
 }
@@ -452,6 +467,7 @@ class _PinButton extends StatelessWidget {
       container: true,
       excludeSemantics: true,
       button: true,
+      selected: selected,
       label: label.toString(),
       onTap: onTap,
       child: GestureDetector(

@@ -702,8 +702,8 @@ class SiteDeckPortraitHeader extends StatelessWidget {
                   view: view,
                 ),
               ),
+              const SizedBox(width: 8),
               if (mapToggle case final toggle?) ...[
-                const SizedBox(width: 8),
                 toggle,
                 const SizedBox(width: 6),
               ],

@@ -479,5 +479,70 @@ void main() {
         );
       }
     });
+
+    testWidgets('a long commission detail wraps to two lines at painted '
+        'scale', (tester) async {
+      const goal = MiningNextGoalView(
+        kind: MiningGoalKind.commissionSite,
+        title: 'Reach the Landing Basin Motherlode',
+        detail: 'Exhaust 2 more seams: deploy a rig on one.',
+        target: MiningGoalTarget.mineSite(MiningSiteId.landingBasin),
+        cash: 100,
+      );
+      // 220 and 332 are the slot widths on landscape and 360px portrait
+      // maps; the detail must wrap inside them instead of shrinking.
+      for (final (width, textScale, lines) in [
+        (220.0, 1.0, 32.0),
+        (332.0, 1.0, 32.0),
+        (332.0, 1.3, 40.0),
+      ]) {
+        final reason = '$width at $textScale';
+        await _pumpStrip(
+          tester,
+          goal,
+          layout: MiningNextGoalStripLayout.slot,
+          width: width,
+          height: 104,
+          textScale: textScale,
+        );
+
+        expect(tester.takeException(), isNull, reason: reason);
+        final detail = tester.renderObject<RenderParagraph>(
+          find.text(goal.detail),
+        );
+        expect(detail.didExceedMaxLines, isFalse, reason: reason);
+        expect(
+          detail.size.height,
+          closeTo(lines, 0.5),
+          reason: 'the detail must wrap to two lines, not scale away: $reason',
+        );
+        // The painted rect carries the FittedBox transform, so equality
+        // with the natural height proves no scale-down happened.
+        expect(
+          tester.getRect(find.text(goal.detail)).height,
+          closeTo(detail.size.height, 0.5),
+          reason: 'the detail paints at ambient scale: $reason',
+        );
+      }
+
+      // A slot too short for the wrapped copy still engages the
+      // scale-down fallback rather than overflowing.
+      await _pumpStrip(
+        tester,
+        goal,
+        layout: MiningNextGoalStripLayout.slot,
+        width: 220,
+        height: 56,
+      );
+      expect(tester.takeException(), isNull);
+      final detail = tester.renderObject<RenderParagraph>(
+        find.text(goal.detail),
+      );
+      expect(
+        tester.getRect(find.text(goal.detail)).height,
+        lessThan(detail.size.height),
+        reason: 'genuine vertical overflow still scales the copy down',
+      );
+    }, skip: kIsWeb);
   });
 }

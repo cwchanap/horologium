@@ -56,6 +56,7 @@ import 'package:horologium/mining/mining_save_repository.dart';
 import 'package:horologium/mining/mining_simulation.dart';
 import 'package:horologium/mining/mining_state.dart';
 import 'package:horologium/mining/star_map_view.dart';
+import 'package:horologium/mining/world_map_layout.dart';
 import 'package:horologium/mining/presentation/mining_grid_map.dart';
 import 'package:horologium/mining/presentation/mining_hex.dart';
 import 'package:horologium/mining/presentation/mining_hud.dart';
@@ -13875,6 +13876,14 @@ void main() {
             panel.left,
             greaterThanOrEqualTo(sheet.right - .5),
             reason: 'panel reaches the slot at $viewport',
+          );
+          // The panel starts below the landscape header row — the shell's
+          // mapPanelTop is pad.top + header + 8, and this leg's safe area
+          // is zero.
+          expect(
+            panel.top,
+            closeTo(worldMapLandscapeHeaderHeight + 8, .5),
+            reason: 'panel covers the landscape header at $viewport',
           );
           final nav = tester.getRect(
             find.byKey(const Key('mining-bottom-navigation')),

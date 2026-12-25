@@ -1888,6 +1888,54 @@ void main() {
     }
   });
 
+  testWidgets('Lunar Frontier keeps the baseline no-map header geometry', (
+    tester,
+  ) async {
+    // Portrait: no toggle, the 80dp gauge and the authored Sell row with
+    // its unconditional spacer — a body without a map keeps today's
+    // geometry exactly.
+    await _pumpDeck(
+      tester,
+      view: _deckView(_lunarState()),
+      size: const Size(430, 932),
+      textScale: 1.3,
+    );
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const Key('site-deck-map-toggle')), findsNothing);
+    expect(
+      tester.getSize(find.byKey(const Key('mining-cargo-gauge'))),
+      const Size.square(80),
+    );
+    final sellRect = tester.getRect(find.byKey(const Key('site-deck-sell')));
+    expect(sellRect, const Rect.fromLTWH(246, 108, 80, 48));
+    final progress = tester.getRect(
+      find.byKey(const Key('site-deck-planet-progress')),
+    );
+    expect(progress.left, 16);
+    expect(progress.width, 222);
+    expect(
+      sellRect.left - progress.right,
+      8,
+      reason: 'the unconditional spacer sits between progress and Sell',
+    );
+
+    // Landscape: the HUD keeps its 72dp gauge — not the map's 58dp
+    // toggle geometry — and still shows no toggle.
+    await _pumpDeck(
+      tester,
+      view: _deckView(_lunarState()),
+      size: const Size(874, 402),
+      textScale: 1.3,
+    );
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const Key('site-deck-map-toggle')), findsNothing);
+    expect(
+      tester.getSize(find.byKey(const Key('mining-cargo-gauge'))),
+      const Size.square(72),
+    );
+    expect(find.byKey(const Key('site-deck-sell')), findsOneWidget);
+  });
+
   testWidgets(
     'keeps the landscape site action reachable above the navigation',
     (tester) async {
