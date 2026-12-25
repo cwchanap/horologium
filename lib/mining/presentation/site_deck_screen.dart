@@ -119,9 +119,12 @@ class SiteDeckScreen extends StatelessWidget {
                 ),
               ),
             ),
+            // Landscape navigation is the compact 54dp form, the same bar
+            // the world map renders, so the Map/Sites switch cannot move it.
             MiningNavigationBar(
               selected: selectedDestination,
               onDestinationSelected: onDestinationSelected,
+              compact: true,
             ),
           ],
         ),
@@ -246,8 +249,8 @@ ValueChanged<MiningGoalTarget>? _stripHandler(
 ) => goal.target.kind == MiningGoalTargetKind.siteStep ? null : onGoalSelected;
 
 /// Top edge of the Site Deck's bottom chrome, which the pass-through result
-/// panel must stay above. Landscape hosts the full navigation inside the safe
-/// area; portrait pins the navigation reserve and, when [hasGoal], the
+/// panel must stay above. Landscape hosts the compact navigation inside the
+/// safe area; portrait pins the navigation reserve and, when [hasGoal], the
 /// next-goal strip above it.
 double siteDeckResultPanelBottomTop(
   double height,
@@ -255,7 +258,9 @@ double siteDeckResultPanelBottomTop(
   required bool landscape,
   required bool hasGoal,
 }) {
-  if (landscape) return height - bottomInset - MiningNavigationBar.height;
+  if (landscape) {
+    return height - bottomInset - MiningNavigationBar.compactHeight;
+  }
   final reserved =
       _PortraitSiteDeck._navReserve +
       (hasGoal

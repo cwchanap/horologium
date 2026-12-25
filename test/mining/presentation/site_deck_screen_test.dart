@@ -239,6 +239,7 @@ Future<void> _pumpDeck(
   ValueChanged<MiningNavigationDestination>? onDestinationSelected,
   MiningNextGoalView? nextGoal,
   ValueChanged<MiningGoalTarget>? onGoalSelected,
+  VoidCallback? onShowWorldMap,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
@@ -255,7 +256,7 @@ Future<void> _pumpDeck(
     onSurveySite: onSurveySite ?? (_) {},
     onBuildSite: onBuildSite ?? (_) {},
     onSellCargo: onSellCargo ?? () {},
-    onShowWorldMap: () {},
+    onShowWorldMap: onShowWorldMap ?? () {},
     onDestinationSelected: onDestinationSelected ?? (_) {},
     nextGoal: nextGoal,
     onGoalSelected: onGoalSelected,
@@ -1951,9 +1952,16 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.byType(MiningHud), findsOneWidget);
     expect(find.byKey(const Key('site-deck-map-toggle')), findsOneWidget);
+    // Landscape navigation is the compact 54dp form, so the Map/Sites
+    // switch cannot move the navigation's geometry at a compact square.
+    expect(
+      tester.getRect(find.byKey(const Key('mining-bottom-navigation'))).height,
+      MiningNavigationBar.compactHeight,
+    );
 
     // A body without a map keeps strict dimensional orientation: the same
-    // square stays portrait and shows no landscape HUD.
+    // square stays portrait and shows no landscape HUD — and the portrait
+    // navigation keeps its full height.
     await _pumpDeck(
       tester,
       view: _deckView(_lunarState()),
@@ -1962,6 +1970,10 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.byType(MiningHud), findsNothing);
     expect(find.byKey(const Key('site-deck-map-toggle')), findsNothing);
+    expect(
+      tester.getRect(find.byKey(const Key('mining-bottom-navigation'))).height,
+      MiningNavigationBar.height,
+    );
 
     // A large square keeps portrait geometry as well.
     await _pumpDeck(
@@ -1971,6 +1983,19 @@ void main() {
     );
     expect(tester.takeException(), isNull);
     expect(find.byType(MiningHud), findsNothing);
+
+    // Ordinary landscape takes the compact navigation too, matching the
+    // world map's 54dp bar at 874x402.
+    await _pumpDeck(
+      tester,
+      view: _deckView(_stateWith()),
+      size: const Size(874, 402),
+    );
+    expect(tester.takeException(), isNull);
+    expect(
+      tester.getRect(find.byKey(const Key('mining-bottom-navigation'))).height,
+      MiningNavigationBar.compactHeight,
+    );
   });
 
   testWidgets('the compact landscape header fits narrow width at large text', (
@@ -2011,7 +2036,8 @@ void main() {
     // narrow-width overflow above the compact threshold is pre-existing
     // chrome debt — normal chrome stays byte-for-byte by mandate, so this
     // leg pins only the gauge boundary and consumes that known overflow
-    // rather than re-litigating the normal form's fit.
+    // rather than re-litigating the normal form's fit. Only the identified
+    // RenderFlex overflow may pass; any other exception fails the test.
     await _pumpDeck(
       tester,
       view: _deckView(_stateWith()),
@@ -2019,7 +2045,14 @@ void main() {
       textScale: 1.3,
       cash: 999999,
     );
-    tester.takeException();
+    final boundaryException = tester.takeException();
+    if (boundaryException != null) {
+      expect(boundaryException, isA<FlutterError>());
+      expect(
+        (boundaryException! as FlutterError).message,
+        startsWith('A RenderFlex overflowed by'),
+      );
+    }
     expect(
       tester
           .widget<MiningCargoGauge>(
@@ -2029,6 +2062,42 @@ void main() {
       58,
       reason: 'above 440dp the header keeps the toggle-era 58dp gauge',
     );
+  });
+
+  testWidgets('the compact toggle keeps its full 80x44 hit target', (
+    tester,
+  ) async {
+    // At text scale 1.3 the label needs more than the fixed 80dp box, but
+    // only the icon and label may scale down: the interactive rectangle
+    // stays 80x44 so the tap target never drops below the minimum.
+    var mapTaps = 0;
+    await _pumpDeck(
+      tester,
+      view: _deckView(_stateWith()),
+      size: const Size(360, 320),
+      textScale: 1.3,
+      cash: 999999,
+      onShowWorldMap: () => mapTaps++,
+    );
+    expect(tester.takeException(), isNull);
+
+    final toggle = find.byKey(const Key('site-deck-map-toggle'));
+    expect(toggle, findsOneWidget);
+    final rect = tester.getRect(toggle);
+    expect(rect.width, closeTo(80, .01));
+    expect(rect.height, closeTo(44, .01));
+
+    // Taps at the centre and both edges still reach the switch — the
+    // scaled label used to leave the top and bottom strips dead.
+    for (final offset in [
+      rect.center,
+      rect.topCenter + const Offset(0, 2),
+      rect.bottomCenter - const Offset(0, 2),
+    ]) {
+      await tester.tapAt(offset);
+      await tester.pump();
+    }
+    expect(mapTaps, 3);
   });
 
   testWidgets(

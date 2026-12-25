@@ -598,18 +598,32 @@ class MiningViewToggle extends StatelessWidget {
               width: MiningActionPill.borderWidth,
             ),
           ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(icon, size: _viewToggleIconSize, color: MiningTheme.accent),
-              const SizedBox(width: _viewToggleIconGap),
-              Text(
-                label.toUpperCase(),
-                maxLines: 1,
-                style: _viewToggleTextStyle,
+          // Only the icon and label scale when the control is
+          // width-constrained — the compact header's fixed 80x44 box — so
+          // the Material, InkWell and decoration keep the full target.
+          // Center keeps the scaled content vertically centred; at natural
+          // width the FittedBox is a no-op.
+          child: Center(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    icon,
+                    size: _viewToggleIconSize,
+                    color: MiningTheme.accent,
+                  ),
+                  const SizedBox(width: _viewToggleIconGap),
+                  Text(
+                    label.toUpperCase(),
+                    maxLines: 1,
+                    style: _viewToggleTextStyle,
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ),

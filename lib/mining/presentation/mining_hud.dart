@@ -87,16 +87,9 @@ class MiningHud extends StatelessWidget {
           if (mapToggle case final toggle?) ...[
             SizedBox(width: compact ? 4 : 7),
             if (compact)
-              // The label scales down inside the fixed target rather than
-              // widening the row past the compact budget.
-              SizedBox(
-                width: 80,
-                height: 44,
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: toggle,
-                ),
-              )
+              // The toggle scales only its own label inside the fixed
+              // 80x44 target, so the interactive rectangle never shrinks.
+              SizedBox(width: 80, height: 44, child: toggle)
             else
               toggle,
           ],
