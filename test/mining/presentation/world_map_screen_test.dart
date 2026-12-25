@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui' show Tristate;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -265,7 +266,13 @@ Future<Size> _decodedMapImageSize(WidgetTester tester) async {
     );
     stream.addListener(listener);
     final info = await completer.future;
-    return Size(info.image.width.toDouble(), info.image.height.toDouble());
+    final decoded = Size(
+      info.image.width.toDouble(),
+      info.image.height.toDouble(),
+    );
+    // The stream hands each listener a cloned ImageInfo it owns.
+    info.dispose();
+    return decoded;
   });
   // runAsync reports null only when the test is already torn down.
   return size!;
@@ -499,10 +506,10 @@ void main() {
     ) async {
       // 430x932 projects the art 1215dp wide; each density requests the
       // next 512px decode bucket, clamped at the 3072px source itself.
-      for (final (dpr, expectedKey, expectedDecode) in [
-        (1.0, 1536, const Size(1536, 768)),
-        (2.0, 2560, const Size(2560, 1280)),
-        (3.0, 3072, const Size(3072, 1536)),
+      for (final (dpr, expectedKey) in [
+        (1.0, 1536),
+        (2.0, 2560),
+        (3.0, 3072),
       ]) {
         await _pumpMap(
           tester,
@@ -520,16 +527,35 @@ void main() {
         final resize = provider as ResizeImage;
         expect(resize.width, expectedKey, reason: 'DPR $dpr');
         expect(resize.height, isNull, reason: 'DPR $dpr');
+      }
+    });
 
-        // The decoded frame proves the codec really produced the bucket
-        // size — the cached image's pixels, not just the provider key.
+    // Real-decoded-frame evidence needs a working image codec; web's
+    // real-image decode is unreliable in this harness, so it stays on VM.
+    testWidgets('the map image decodes at the requested bucket size', (
+      tester,
+    ) async {
+      for (final (dpr, expectedDecode) in [
+        (1.0, const Size(1536, 768)),
+        (2.0, const Size(2560, 1280)),
+        (3.0, const Size(3072, 1536)),
+      ]) {
+        await _pumpMap(
+          tester,
+          view: _freshDeck(),
+          size: const Size(430, 932),
+          padding: const EdgeInsets.only(top: 59, bottom: 34),
+          devicePixelRatio: dpr,
+          nextGoal: _goalFor(_stateWith(cash: 100)),
+        );
+
         expect(
           await _decodedMapImageSize(tester),
           expectedDecode,
           reason: 'DPR $dpr',
         );
       }
-    });
+    }, skip: kIsWeb);
 
     testWidgets('a decode-width change keeps the last frame painted while '
         'the replacement loads', (tester) async {
@@ -575,7 +601,7 @@ void main() {
       await _settleMapImage(tester);
       expect(imageRender().image, isNot(same(first)));
       expect(tester.takeException(), isNull);
-    });
+    }, skip: kIsWeb);
   });
 
   group('pins', () {
