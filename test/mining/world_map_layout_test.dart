@@ -175,11 +175,7 @@ void main() {
         expect(layout.landscape, isTrue, reason: reason);
         // The compact exception fills the whole free height — 74 header,
         // 58 navigation reserve, no insets — instead of the width fit.
-        expect(
-          layout.map.height,
-          size.height - 74 - 58,
-          reason: reason,
-        );
+        expect(layout.map.height, size.height - 74 - 58, reason: reason);
         expect(layout.map.top, 74, reason: reason);
         // Filling the free height makes the 2:1 art wider than these
         // narrow windows, so the scroll view has content to move through.
@@ -195,10 +191,7 @@ void main() {
         expect(layout.slot.height, 104, reason: reason);
         expect(
           layout.slot.width,
-          closeTo(
-            (size.width * 0.5).clamp(220.0, 300.0).toDouble(),
-            1e-9,
-          ),
+          closeTo((size.width * 0.5).clamp(220.0, 300.0).toDouble(), 1e-9),
           reason: reason,
         );
       }
@@ -220,8 +213,7 @@ void main() {
         final layout = worldMapLayout(size, padding, TextScaler.linear(1));
         final reason = '${size.width}x${size.height}';
         final safeWidth = size.width - padding.left - padding.right;
-        final freeHeight =
-            size.height - padding.top - padding.bottom - 74 - 58;
+        final freeHeight = size.height - padding.top - padding.bottom - 74 - 58;
         final widthLimit = safeWidth * 136 / 360;
 
         expect(layout.landscape, isTrue, reason: reason);
@@ -254,10 +246,7 @@ void main() {
 
       // The compact square exception stops at 440dp of safe width: a
       // large square and any narrower upright window stay portrait.
-      for (final size in [
-        const Size(800, 800),
-        const Size(400, 500),
-      ]) {
+      for (final size in [const Size(800, 800), const Size(400, 500)]) {
         final layout = worldMapLayout(
           size,
           EdgeInsets.zero,

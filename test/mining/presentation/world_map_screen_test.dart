@@ -257,13 +257,10 @@ Future<Size> _decodedMapImageSize(WidgetTester tester) async {
     final stream = provider.resolve(createLocalImageConfiguration(element));
     final completer = Completer<ImageInfo>();
     late ImageStreamListener listener;
-    listener = ImageStreamListener(
-      (info, _) {
-        stream.removeListener(listener);
-        completer.complete(info);
-      },
-      onError: (error, stack) => completer.completeError(error, stack),
-    );
+    listener = ImageStreamListener((info, _) {
+      stream.removeListener(listener);
+      completer.complete(info);
+    }, onError: (error, stack) => completer.completeError(error, stack));
     stream.addListener(listener);
     final info = await completer.future;
     final decoded = Size(

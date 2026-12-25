@@ -453,8 +453,7 @@ class _MapImage extends StatelessWidget {
     // Width only, so the source's aspect ratio is preserved. The bound
     // tracks physical pixels — logical width times the device pixel ratio —
     // rounded up to a cache-key step and clamped to the source width.
-    final physicalWidth =
-        logicalWidth * MediaQuery.devicePixelRatioOf(context);
+    final physicalWidth = logicalWidth * MediaQuery.devicePixelRatioOf(context);
     final cacheWidth = math.min(
       _sourceWidth,
       math.max(

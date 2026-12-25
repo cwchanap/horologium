@@ -293,9 +293,7 @@ bool _isLandscapeHeaderOverflow(FlutterErrorDetails details) {
       in details.informationCollector?.call() ?? const <DiagnosticsNode>[]) {
     if (node is DiagnosticsDebugCreator && node.value is DebugCreator) {
       var underHeader = false;
-      (node.value as DebugCreator).element.visitAncestorElements((
-        ancestor,
-      ) {
+      (node.value as DebugCreator).element.visitAncestorElements((ancestor) {
         final widget = ancestor.widget;
         underHeader =
             widget is SiteDeckLandscapeHeader ||
