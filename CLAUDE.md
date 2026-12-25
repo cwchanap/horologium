@@ -145,7 +145,9 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
   band, while the shared landscape header switches to its fixed compact
   budget (compact cash chip, 4dp gaps, scaled toggle, 44dp gauge, 48dp
   Sell) down to a 320dp window. Pin reachability holds down to a total
-  height of about 306dp — below it the height-filled art cannot spread
+  height of about 306dp without insets (insets consume the same height
+  budget, so the floor is really about safe height) — below it the
+  height-filled art cannot spread
   the leftmost pin clear of the slot at scroll offset zero and scrolling
   only pans leftward — so squatter windows, like widths under 320dp or
   heights too short for the chrome itself, still rely on the Sites list. On the map-capable home — either view —
