@@ -2,7 +2,8 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/rendering.dart'
+    show DiagnosticsDebugCreator, RenderParagraph;
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -13,6 +14,7 @@ import 'package:horologium/mining/next_goal_view.dart';
 import 'package:horologium/mining/presentation/mining_hex.dart';
 import 'package:horologium/mining/presentation/mining_hud.dart';
 import 'package:horologium/mining/presentation/mining_navigation.dart';
+import 'package:horologium/mining/presentation/mining_site_controls.dart';
 import 'package:horologium/mining/presentation/mining_theme.dart';
 import 'package:horologium/mining/presentation/mining_visuals.dart';
 import 'package:horologium/mining/presentation/site_deck_screen.dart';
@@ -277,6 +279,32 @@ Future<void> _pumpDeck(
     ),
   );
   await tester.pump();
+}
+
+/// Whether [details] reports a RenderFlex overflow whose error-causing
+/// widget sits inside the landscape Site Deck header — the [MiningHud]
+/// row or the [SiteDeckLandscapeHeader] hosting it. `takeException`
+/// keeps only the summary string, so a boundary test that must identify
+/// *which* flex overflowed reads the widget chain here from the error's
+/// information collector instead.
+bool _isLandscapeHeaderOverflow(FlutterErrorDetails details) {
+  for (final node
+      in details.informationCollector?.call() ?? const <DiagnosticsNode>[]) {
+    if (node is DiagnosticsDebugCreator && node.value is DebugCreator) {
+      var underHeader = false;
+      (node.value as DebugCreator).element.visitAncestorElements((
+        ancestor,
+      ) {
+        final widget = ancestor.widget;
+        underHeader =
+            widget is SiteDeckLandscapeHeader ||
+            widget.key == const Key('mining-hud');
+        return !underHeader;
+      });
+      if (underHeader) return true;
+    }
+  }
+  return false;
 }
 
 class _MissingIoDeckArtBundle extends CachingAssetBundle {
@@ -1996,6 +2024,21 @@ void main() {
       tester.getRect(find.byKey(const Key('mining-bottom-navigation'))).height,
       MiningNavigationBar.compactHeight,
     );
+
+    // A body without a map keeps today's geometry in landscape as well:
+    // the full 88dp navigation, not the map-capable home's compact bar.
+    await _pumpDeck(
+      tester,
+      view: _deckView(_lunarState()),
+      size: const Size(874, 402),
+    );
+    expect(tester.takeException(), isNull);
+    expect(find.byType(MiningHud), findsOneWidget);
+    expect(find.byKey(const Key('site-deck-map-toggle')), findsNothing);
+    expect(
+      tester.getRect(find.byKey(const Key('mining-bottom-navigation'))).height,
+      MiningNavigationBar.height,
+    );
   });
 
   testWidgets('the compact landscape header fits narrow width at large text', (
@@ -2036,23 +2079,37 @@ void main() {
     // narrow-width overflow above the compact threshold is pre-existing
     // chrome debt — normal chrome stays byte-for-byte by mandate, so this
     // leg pins only the gauge boundary and consumes that known overflow
-    // rather than re-litigating the normal form's fit. Only the identified
-    // RenderFlex overflow may pass; any other exception fails the test.
-    await _pumpDeck(
-      tester,
-      view: _deckView(_stateWith()),
-      size: const Size(441, 320),
-      textScale: 1.3,
-      cash: 999999,
-    );
-    final boundaryException = tester.takeException();
-    if (boundaryException != null) {
-      expect(boundaryException, isA<FlutterError>());
-      expect(
-        (boundaryException! as FlutterError).message,
-        startsWith('A RenderFlex overflowed by'),
+    // rather than re-litigating the normal form's fit. `takeException`
+    // keeps only the summary string, so the pump runs under a
+    // FlutterError probe that swallows exactly a RenderFlex overflow
+    // whose creator chain reaches the landscape header; every other
+    // error forwards and still fails through takeException.
+    final previousOnError = FlutterError.onError;
+    FlutterError.onError = (details) {
+      final exception = details.exception;
+      if (exception is FlutterError &&
+          exception.message.startsWith('A RenderFlex overflowed by') &&
+          _isLandscapeHeaderOverflow(details)) {
+        return;
+      }
+      previousOnError?.call(details);
+    };
+    try {
+      await _pumpDeck(
+        tester,
+        view: _deckView(_stateWith()),
+        size: const Size(441, 320),
+        textScale: 1.3,
+        cash: 999999,
       );
+    } finally {
+      FlutterError.onError = previousOnError;
     }
+    expect(
+      tester.takeException(),
+      isNull,
+      reason: 'only the identified header overflow may pass at 441',
+    );
     expect(
       tester
           .widget<MiningCargoGauge>(

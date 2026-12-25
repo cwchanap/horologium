@@ -119,12 +119,14 @@ class SiteDeckScreen extends StatelessWidget {
                 ),
               ),
             ),
-            // Landscape navigation is the compact 54dp form, the same bar
-            // the world map renders, so the Map/Sites switch cannot move it.
+            // A map-capable home's landscape navigation is the compact
+            // 54dp form, the same bar the world map renders, so the
+            // Map/Sites switch cannot move it; a body without a map keeps
+            // today's 88dp bar in both orientations.
             MiningNavigationBar(
               selected: selectedDestination,
               onDestinationSelected: onDestinationSelected,
-              compact: true,
+              compact: view.hasMap,
             ),
           ],
         ),
@@ -249,17 +251,23 @@ ValueChanged<MiningGoalTarget>? _stripHandler(
 ) => goal.target.kind == MiningGoalTargetKind.siteStep ? null : onGoalSelected;
 
 /// Top edge of the Site Deck's bottom chrome, which the pass-through result
-/// panel must stay above. Landscape hosts the compact navigation inside the
-/// safe area; portrait pins the navigation reserve and, when [hasGoal], the
-/// next-goal strip above it.
+/// panel must stay above. Landscape hosts the navigation inside the safe
+/// area — the compact 54dp bar for a map-capable home, today's 88dp bar
+/// for a body without a map; portrait pins the navigation reserve and,
+/// when [hasGoal], the next-goal strip above it.
 double siteDeckResultPanelBottomTop(
   double height,
   double bottomInset, {
   required bool landscape,
   required bool hasGoal,
+  required bool hasMap,
 }) {
   if (landscape) {
-    return height - bottomInset - MiningNavigationBar.compactHeight;
+    return height -
+        bottomInset -
+        (hasMap
+            ? MiningNavigationBar.compactHeight
+            : MiningNavigationBar.height);
   }
   final reserved =
       _PortraitSiteDeck._navReserve +

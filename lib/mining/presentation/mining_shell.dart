@@ -1960,6 +1960,10 @@ class _MiningShellState extends State<MiningShell>
         media,
         portrait,
         mapLayout: mapLayout,
+        // A non-null homeLandscape means the surface is a map-capable
+        // home's Sites view — the same signal that gives it the shared
+        // orientation and the compact landscape navigation.
+        hasMap: homeLandscape != null,
       );
       if (bottomChromeTop != null) {
         maxPanelHeight = math.max(0.0, bottomChromeTop - 8 - top);
@@ -2263,10 +2267,14 @@ class _MiningShellState extends State<MiningShell>
   /// landscape Mine Site placement already bounds the panel itself.
   /// [mapLayout] is the world map's layout while it is the home surface:
   /// portrait bounds above the slot, landscape above the compact navigation.
+  /// [hasMap] marks a map-capable home body under the Site Deck, whose
+  /// landscape navigation is the compact bar; a body without a map keeps
+  /// the full-height one.
   double? _bottomChromeTop(
     MediaQueryData media,
     bool portrait, {
     WorldMapLayout? mapLayout,
+    bool hasMap = false,
   }) {
     if (mapLayout != null) {
       if (portrait) {
@@ -2294,6 +2302,7 @@ class _MiningShellState extends State<MiningShell>
         media.padding.bottom,
         landscape: !portrait,
         hasGoal: true,
+        hasMap: hasMap,
       );
     }
     if (!portrait) return null;

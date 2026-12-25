@@ -13502,6 +13502,44 @@ void main() {
       }
     });
 
+    testWidgets('the navigation keeps one rectangle across views', (
+      tester,
+    ) async {
+      // The Map's bar must sit inside the same horizontal safe area the
+      // Sites view's SafeArea gives its own: at 874x402 with 59dp side
+      // insets a full-width bar shifts every target ~47dp on the switch.
+      final repository = CountingMiningSaveRepository();
+      await repository.save(MiningSave.initial(nowUtc: _start));
+      await pumpShell(
+        tester,
+        repository: repository,
+        homeView: MiningHomeView.map,
+        useViewSafeArea: true,
+        viewport: const Size(874, 402),
+        safeArea: const EdgeInsets.only(left: 59, right: 59, bottom: 21),
+        shellKey: const ValueKey('nav-rect-insets'),
+      );
+
+      final nav = const Key('mining-bottom-navigation');
+      final firstTarget = const Key('mining-nav-siteDeck');
+      final onMap = tester.getRect(find.byKey(nav));
+      final firstOnMap = tester.getCenter(find.byKey(firstTarget));
+
+      await tester.tap(find.byKey(const Key('world-map-sites-toggle')));
+      await tester.pump();
+      expect(find.byKey(const Key('site-deck-scroll')), findsOneWidget);
+
+      final onSites = tester.getRect(find.byKey(nav));
+      final firstOnSites = tester.getCenter(find.byKey(firstTarget));
+      expect(
+        onSites,
+        onMap,
+        reason: 'navigation moved between views at 874x402 with side insets',
+      );
+      expect(firstOnSites.dx, closeTo(firstOnMap.dx, .01));
+      expect(firstOnSites.dy, closeTo(firstOnMap.dy, .01));
+    });
+
     testWidgets('sheet survey, build and enter match the Site Deck taps', (
       tester,
     ) async {

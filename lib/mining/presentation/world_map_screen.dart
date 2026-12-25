@@ -344,8 +344,12 @@ class _WorldMapScreenState extends State<WorldMapScreen> {
           ),
           Positioned.fromRect(rect: layout.slot, child: _slotContent()),
           Positioned(
-            left: 0,
-            right: 0,
+            // Landscape navigation sits inside the horizontal safe area,
+            // the same inset the Site Deck's SafeArea gives its bar, so a
+            // view switch never moves the targets; portrait keeps the
+            // full-width bar both home views share.
+            left: landscape ? pad.left : 0,
+            right: landscape ? pad.right : 0,
             bottom: pad.bottom,
             child: MiningNavigationBar(
               selected: widget.selectedDestination,
