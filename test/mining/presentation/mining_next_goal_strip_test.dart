@@ -216,6 +216,59 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('extreme compact suffixes scale without flex overflow', (
+    tester,
+  ) async {
+    const goal = MiningNextGoalView(
+      kind: MiningGoalKind.commissionSite,
+      title: 'Reach the Titanium Highlands Motherlode',
+      detail: 'Recall a rig from another site and deploy it on the Motherlode.',
+      target: MiningGoalTarget.mineSite(MiningSiteId.titaniumHighlands),
+      cash: 12_000_000,
+      cashCost: 30_000_000,
+      rewardCash: 90_000_000,
+    );
+    await _pumpStrip(
+      tester,
+      goal,
+      layout: MiningNextGoalStripLayout.compact,
+      width: 220,
+      textScale: 1.3,
+    );
+
+    expect(tester.takeException(), isNull);
+    final stripRect = tester.getRect(find.byType(MiningNextGoalStrip));
+    for (final key in [
+      const Key('next-goal-reward'),
+      const Key('next-goal-cash'),
+    ]) {
+      final suffix = find.byKey(key);
+      expect(suffix, findsOneWidget);
+      expect(
+        tester.renderObject<RenderParagraph>(suffix).didExceedMaxLines,
+        isFalse,
+        reason: '$key must never ellipsize',
+      );
+      final suffixRect = tester.getRect(suffix);
+      expect(suffixRect.width, greaterThan(0), reason: '$key must paint');
+      expect(
+        suffixRect.right,
+        lessThanOrEqualTo(stripRect.right),
+        reason: '$key must paint inside the strip',
+      );
+    }
+    // The guidance keeps its own line under the scaled title row.
+    final detailRect = tester.getRect(find.text(goal.detail));
+    final titleRect = tester.getRect(
+      find.textContaining(goal.title, findRichText: true),
+    );
+    expect(
+      detailRect.top,
+      greaterThan(titleRect.bottom - 1),
+      reason: 'the detail stays on its own line',
+    );
+  });
+
   testWidgets('a navigable goal without a handler is informational', (
     tester,
   ) async {
@@ -595,6 +648,88 @@ void main() {
           lessThan(8),
           reason: 'the suffix stays adjacent to the title: $reason',
         );
+      }
+    }, skip: kIsWeb);
+
+    testWidgets('real commission guidance paints complete in narrow '
+        'landscape slots', (tester) async {
+      // The authored Orbitron copy wraps to three lines in the 300dp
+      // slot's text column and five in the 220dp one (20.0dp lines).
+      // The slot must paint every glyph: the wide slot shows all lines
+      // at ambient scale, and the narrowest fixed slot scales the
+      // complete copy down instead of ellipsizing it.
+      for (final (width, naturalHeight, expectScaled) in [
+        (300.0, 60.0, false),
+        (220.0, 100.0, true),
+      ]) {
+        final reason = '$width';
+        await _pumpStrip(
+          tester,
+          _commissionGoal,
+          layout: MiningNextGoalStripLayout.slot,
+          width: width,
+          height: 116,
+          textScale: 1.3,
+        );
+
+        expect(tester.takeException(), isNull, reason: reason);
+        final detailFinder = find.text(_commissionGoal.detail);
+        final detail = tester.renderObject<RenderParagraph>(detailFinder);
+        expect(detail.didExceedMaxLines, isFalse, reason: reason);
+        expect(
+          detail.size.height,
+          closeTo(naturalHeight, 0.5),
+          reason: 'natural wrapped height: $reason',
+        );
+        final detailRect = tester.getRect(detailFinder);
+        final stripRect = tester.getRect(find.byType(MiningNextGoalStrip));
+        expect(
+          detailRect.left,
+          greaterThanOrEqualTo(stripRect.left),
+          reason: reason,
+        );
+        expect(
+          detailRect.right,
+          lessThanOrEqualTo(stripRect.right),
+          reason: reason,
+        );
+        expect(
+          detailRect.top,
+          greaterThanOrEqualTo(stripRect.top),
+          reason: reason,
+        );
+        expect(
+          detailRect.bottom,
+          lessThanOrEqualTo(stripRect.bottom),
+          reason: reason,
+        );
+        if (expectScaled) {
+          expect(
+            detailRect.height,
+            lessThan(detail.size.height),
+            reason: 'the narrowest slot engages scale-down: $reason',
+          );
+        } else {
+          expect(
+            detailRect.height,
+            closeTo(detail.size.height, 0.5),
+            reason: 'the wide slot paints at ambient scale: $reason',
+          );
+        }
+        // Probe the tail, not the first glyph: an end-ellipsis drops the
+        // overflowed glyphs from layout, so they have no selection boxes.
+        final text = _commissionGoal.detail;
+        for (var i = text.length - 20; i < text.length; i++) {
+          expect(
+            detail
+                .getBoxesForSelection(
+                  TextSelection(baseOffset: i, extentOffset: i + 1),
+                )
+                .isNotEmpty,
+            isTrue,
+            reason: 'trailing glyph $i must paint: $reason',
+          );
+        }
       }
     }, skip: kIsWeb);
   });

@@ -106,26 +106,11 @@ class MiningNextGoalStrip extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.center,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text.rich(
-                        TextSpan(
-                          children: [
-                            const TextSpan(
-                              text: 'NEXT GOAL  ',
-                              style: _labelStyle,
-                            ),
-                            TextSpan(text: goal.title, style: _titleStyle),
-                          ],
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    if (reward != null) ...[const SizedBox(width: 6), reward],
-                    if (cash != null) ...[const SizedBox(width: 6), cash],
-                  ],
+                _ScaledTitleRow(
+                  width: constraints.maxWidth,
+                  title: goal.title,
+                  reward: reward,
+                  cash: cash,
                 ),
                 Text(
                   goal.detail,
@@ -142,60 +127,25 @@ class MiningNextGoalStrip extends StatelessWidget {
         builder: (context, constraints) => FittedBox(
           fit: BoxFit.scaleDown,
           alignment: Alignment.centerLeft,
-          // The column keeps the slot's width so the detail wraps to its
-          // two lines at the ambient scale; FittedBox then only engages
-          // for genuine vertical overflow — its unbounded child layout is
-          // what kept maxLines from ever wrapping before.
+          // The column keeps the slot's width so the detail wraps to
+          // every line the copy needs at the ambient scale; FittedBox
+          // then only engages for genuine vertical overflow — its
+          // unbounded child layout is what kept maxLines from ever
+          // wrapping before.
           child: SizedBox(
             width: constraints.maxWidth,
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // The title row scales as one unit — the same idiom the
-                // slot column itself uses — so the suffixes keep their
-                // natural width beside the title and nothing ellipsizes;
-                // only the detail below wraps. Orbitron's wide glyphs put
-                // ordinary titles past any equal-flex share, so a flex
-                // split would truncate copy that still fits after
-                // scale-down.
-                SizedBox(
+                _ScaledTitleRow(
                   width: constraints.maxWidth,
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text.rich(
-                          TextSpan(
-                            children: [
-                              const TextSpan(
-                                text: 'NEXT GOAL  ',
-                                style: _labelStyle,
-                              ),
-                              TextSpan(text: goal.title, style: _titleStyle),
-                            ],
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        if (reward != null) ...[
-                          const SizedBox(width: 6),
-                          reward,
-                        ],
-                        if (cash != null) ...[const SizedBox(width: 6), cash],
-                      ],
-                    ),
-                  ),
+                  title: goal.title,
+                  reward: reward,
+                  cash: cash,
                 ),
                 const SizedBox(height: 4),
-                Text(
-                  goal.detail,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: detailStyle,
-                ),
+                Text(goal.detail, style: detailStyle),
               ],
             ),
           ),
@@ -317,6 +267,59 @@ class MiningNextGoalStrip extends StatelessWidget {
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The 'NEXT GOAL' row shared by the compact and slot forms: the title
+/// and its suffixes as one unbreakable unit inside the bounded width,
+/// scaled down together so nothing ellipsizes and no flex child can
+/// overflow. Orbitron's wide glyphs put ordinary titles past any
+/// equal-flex share, so a flex split would truncate copy that still
+/// fits after scale-down.
+class _ScaledTitleRow extends StatelessWidget {
+  const _ScaledTitleRow({
+    required this.width,
+    required this.title,
+    this.reward,
+    this.cash,
+  });
+
+  final double width;
+  final String title;
+  final Widget? reward;
+  final Widget? cash;
+
+  @override
+  Widget build(BuildContext context) {
+    final reward = this.reward;
+    final cash = this.cash;
+    return SizedBox(
+      width: width,
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerLeft,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text.rich(
+              TextSpan(
+                children: [
+                  const TextSpan(
+                    text: 'NEXT GOAL  ',
+                    style: MiningNextGoalStrip._labelStyle,
+                  ),
+                  TextSpan(text: title, style: MiningNextGoalStrip._titleStyle),
+                ],
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            if (reward != null) ...[const SizedBox(width: 6), reward],
+            if (cash != null) ...[const SizedBox(width: 6), cash],
+          ],
         ),
       ),
     );

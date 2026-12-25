@@ -107,6 +107,7 @@ Two wider shapes are limited by width instead. With today's three sites, every 4
 - The copy becomes true in both views: `Survey it next.` and `Ready to survey.`, and the same for Build.
 - These goals get a site-step target that names the site. It replaces the empty `none` target, which then has no use and is deleted.
 - On the Sites list the strip stays informational for these goals, as today, because the list passes no tap handler for them.
+- The map slot never line-caps the guidance: a wide slot paints every wrapped line at ambient scale, and the narrowest fixed slot scales the complete copy down to fit instead of ellipsizing it.
 
 ## Architecture
 
