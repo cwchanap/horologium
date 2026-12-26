@@ -254,18 +254,19 @@ class MiningCargoGauge extends StatelessWidget {
                     ),
                     // Hour-long storage holds tens of thousands of units;
                     // the amount scales down rather than clipping.
-                    Padding(
-                      padding: EdgeInsets.symmetric(horizontal: size * .14),
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          formatMiningUnits(cargo),
-                          maxLines: 1,
-                          style: TextStyle(
-                            color: MiningTheme.accent,
-                            fontSize: size < 68 ? 9 : (size < 80 ? 12 : 14),
-                            height: 1,
-                            fontWeight: FontWeight.w900,
+                    Flexible(
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(horizontal: size * .14),
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            formatMiningUnits(cargo),
+                            maxLines: 1,
+                            style: TextStyle(
+                              color: MiningTheme.accent,
+                              fontSize: size < 68 ? 9 : (size < 80 ? 12 : 14),
+                              fontWeight: FontWeight.w900,
+                            ),
                           ),
                         ),
                       ),
