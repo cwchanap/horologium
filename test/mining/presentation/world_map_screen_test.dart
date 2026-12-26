@@ -1,5 +1,6 @@
 import 'dart:ui' show Tristate;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -642,9 +643,8 @@ void main() {
       // actions at all.
       expect(find.semantics.scrollable(), findsNothing);
 
-      // Rotating to portrait grows the extent while the offset stays at
-      // zero; no pixel listener fires, so only a scroll-metrics rebuild
-      // can offer the forward action.
+      // Rotating to portrait recentres the fallback first pin. With room
+      // on both sides, the metrics rebuild offers both scroll actions.
       tester.view.physicalSize = const Size(430, 932);
       await tester.pump();
       await tester.pump();
@@ -655,8 +655,45 @@ void main() {
           .single
           .getSemanticsData();
       expect(data.hasAction(SemanticsAction.scrollLeft), isTrue);
-      expect(data.hasAction(SemanticsAction.scrollRight), isFalse);
+      expect(data.hasAction(SemanticsAction.scrollRight), isTrue);
       semantics.dispose();
+    });
+
+    testWidgets('rotation into portrait centres the selected pin', (
+      tester,
+    ) async {
+      await _pumpMap(
+        tester,
+        view: _freshDeck(),
+        size: const Size(844, 390),
+        padding: const EdgeInsets.only(top: 47, bottom: 34),
+        reducedMotion: true,
+        nextGoal: _goalFor(_stateWith(cash: 100)),
+      );
+      await tester.tap(find.byKey(const Key('world-map-pin-carbonRidge')));
+      await tester.pump();
+      expect(find.byKey(const Key('world-map-sheet')), findsOneWidget);
+
+      tester.view.physicalSize = const Size(390, 844);
+      await tester.pump();
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+
+      expect(find.byKey(const Key('world-map-sheet')), findsOneWidget);
+      final canvas = _rect(tester, const Key('world-map-canvas'));
+      final pin = _rect(tester, const Key('world-map-pin-carbonRidge'));
+      expect(
+        pin.overlaps(canvas),
+        isTrue,
+        reason: 'the selected pin must return to the portrait viewport',
+      );
+      expect(canvas.contains(pin.center), isTrue);
+
+      // The pin is live, not only painted: tapping the selected pin closes
+      // its sheet again.
+      await tester.tap(find.byKey(const Key('world-map-pin-carbonRidge')));
+      await tester.pump();
+      expect(find.byKey(const Key('world-map-sheet')), findsNothing);
     });
 
     testWidgets('portrait-to-landscape rotation re-syncs the pin overlay', (
@@ -1458,6 +1495,52 @@ void main() {
       // Carbon Ridge's content x is 671.1 of 1214.1; centring it in the
       // 430 viewport lands the scroll at 456.1 of the 784.1 extent.
       expect(_scrollOffset(tester), closeTo(456.1, 2));
+    });
+
+    testWidgets('a goal-opened sheet swallows the trailing double tap', (
+      tester,
+    ) async {
+      final surveyed = <MiningSiteId>[];
+      final built = <MiningSiteId>[];
+      await _pumpMap(
+        tester,
+        view: _freshDeck(),
+        size: const Size(390, 844),
+        padding: const EdgeInsets.only(top: 47, bottom: 34),
+        nextGoal: _surveyCarbonGoal,
+        surveyed: surveyed,
+        built: built,
+        reducedMotion: true,
+      );
+
+      final chevron = tester.getCenter(
+        find.byKey(const Key('next-goal-chevron')),
+      );
+      await tester.tapAt(chevron);
+      await tester.pump();
+      expect(find.byKey(const Key('world-map-sheet')), findsOneWidget);
+
+      // At this size the opened pill lies under the chevron. Repeating the
+      // same physical double tap must not turn opening the goal into a
+      // purchase.
+      final pill = _rect(tester, const Key('site-card-carbonRidge-survey'));
+      expect(
+        pill.contains(chevron),
+        isTrue,
+        reason: 'the regression must retap through the opened pill',
+      );
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.tapAt(chevron);
+      await tester.pump();
+      expect(surveyed, isEmpty);
+      expect(built, isEmpty);
+
+      // Once the double-tap window ends, the same pill is still live.
+      await tester.pump(kDoubleTapTimeout);
+      await tester.tap(find.byKey(const Key('site-card-carbonRidge-survey')));
+      await tester.pump();
+      expect(surveyed, <MiningSiteId>[MiningSiteId.carbonRidge]);
+      expect(built, isEmpty);
     });
 
     testWidgets('other goal targets forward to the caller', (tester) async {

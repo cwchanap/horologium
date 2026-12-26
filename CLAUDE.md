@@ -123,15 +123,19 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
   window, the full 2:1 equirectangular image rectangle in map-local
   coordinates (the crop shows 78°N..58°S of the art's 90°N..90°S), the
   fixed-height slot that holds the next goal at rest — a site-step goal
-  selects the pin, scrolls to it and opens its sheet, while the Site Deck
+  selects the pin, scrolls to it, opens its sheet and suppresses a trailing
+  double-tap purchase for the system double-tap window, while the Site Deck
   leaves the same goal informational — and the site sheet once a pin is
   selected, plus the pin size (8% of map height, capped 30dp, 44dp
   target). `worldMapPinOffset` places a pin from the same image rectangle,
   so pins and art cannot drift; the screen paints the full layout and the
   slot's opaque panel covers the landscape overlap. Portrait scrolls the
   full-width map sideways and opens centred on the last entered site;
-  landscape fits every longitude (height `min(free height, safe width ×
-  136/360)`), right-aligns the art and docks the slot bottom-left over
+  rotating into portrait recentres the selected pin, falling back to the
+  last entered or first site, while ordinary same-orientation refreshes
+  keep the player's manual scroll. Landscape fits every longitude (height
+  `min(free height, safe width × 136/360)`), right-aligns the art and docks
+  the slot bottom-left over
   the empty South Pacific. A landscape window whose safe width is at most
   440dp (phone split-screen) is the compact exception: the image spans at most
   1.4 times the safe width so native paging can reveal Granite Crater.

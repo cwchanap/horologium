@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/next_goal_view.dart';
@@ -68,29 +70,55 @@ class WorldMapScreen extends StatefulWidget {
 class _WorldMapScreenState extends State<WorldMapScreen> {
   final _scroll = ScrollController();
   MiningSiteId? _selectedId;
+  bool? _wasLandscape;
+  Timer? _goalSheetTapGuard;
+  var _ignoreGoalSheetTaps = false;
 
   @override
   void initState() {
     super.initState();
-    // The first frame must lay out before the scroll extent exists. An
-    // initial id that is not one of the body's pins falls back to the
-    // first pin, the same as no id at all.
+    _centerPortraitFocusAfterFrame();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final landscape = _layout().landscape;
+    final wasLandscape = _wasLandscape;
+    _wasLandscape = landscape;
+    if (wasLandscape == true && !landscape) {
+      _centerPortraitFocusAfterFrame();
+    }
+  }
+
+  /// Centres portrait's focus pin after the frame that creates its scroll
+  /// extent. Landscape no-ops so low pins stay clear of the slot on the
+  /// first page; ordinary same-orientation rebuilds never call this.
+  void _centerPortraitFocusAfterFrame() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scroll.hasClients) return;
-      // Leave low landscape pins clear of the panel on the first page.
-      if (!_layout().landscape) {
-        final id =
-            widget.view.cards[widget.initialSiteId]?.id ??
-            widget.view.sites.firstOrNull?.id;
-        if (id != null) _scrollToSite(id, animate: false);
-      }
+      if (!mounted || !_scroll.hasClients || _layout().landscape) return;
+      final id = _portraitFocusSiteId();
+      if (id != null) _scrollToSite(id, animate: false);
     });
   }
 
   @override
   void dispose() {
+    _goalSheetTapGuard?.cancel();
     _scroll.dispose();
     super.dispose();
+  }
+
+  /// The pin portrait centres on: the open sheet first, then the last
+  /// entered site, then the body's first pin. Ids from another body fall
+  /// through the same fallback as no id at all.
+  MiningSiteId? _portraitFocusSiteId() {
+    final selected = _selectedId;
+    if (selected != null && widget.view.cards.containsKey(selected)) {
+      return selected;
+    }
+    return widget.view.cards[widget.initialSiteId]?.id ??
+        widget.view.sites.firstOrNull?.id;
   }
 
   WorldMapLayout _layout() => worldMapLayout(
@@ -136,7 +164,13 @@ class _WorldMapScreenState extends State<WorldMapScreen> {
     final siteId = target.siteId;
     if (target.kind == MiningGoalTargetKind.siteStep && siteId != null) {
       // The map consumes site steps: select the pin, bring it into view and
-      // open its sheet. The goal itself is never forwarded.
+      // open its sheet. The goal itself is never forwarded. Opening the
+      // sheet can put its purchase pill under the same finger's second tap.
+      _ignoreGoalSheetTaps = true;
+      _goalSheetTapGuard?.cancel();
+      _goalSheetTapGuard = Timer(kDoubleTapTimeout, () {
+        _ignoreGoalSheetTaps = false;
+      });
       setState(() => _selectedId = siteId);
       _scrollToSite(siteId);
       return;
@@ -144,12 +178,30 @@ class _WorldMapScreenState extends State<WorldMapScreen> {
     widget.onGoalSelected?.call(target);
   }
 
-  void _selectPin(MiningSiteId id) =>
-      setState(() => _selectedId = _selectedId == id ? null : id);
+  void _cancelGoalSheetTapGuard() {
+    _goalSheetTapGuard?.cancel();
+    _ignoreGoalSheetTaps = false;
+  }
+
+  void _selectPin(MiningSiteId id) {
+    _cancelGoalSheetTapGuard();
+    setState(() => _selectedId = _selectedId == id ? null : id);
+  }
 
   void _closeSheet() {
     if (_selectedId == null) return;
+    _cancelGoalSheetTapGuard();
     setState(() => _selectedId = null);
+  }
+
+  void _surveySite(MiningSiteId id) {
+    if (_ignoreGoalSheetTaps) return;
+    widget.onSurveySite(id);
+  }
+
+  void _buildSite(MiningSiteId id) {
+    if (_ignoreGoalSheetTaps) return;
+    widget.onBuildSite(id);
   }
 
   @override
@@ -271,8 +323,8 @@ class _WorldMapScreenState extends State<WorldMapScreen> {
       return _SiteSheet(
         card: card,
         onEnter: () => widget.onEnterSite(card.id),
-        onSurvey: () => widget.onSurveySite(card.id),
-        onBuild: () => widget.onBuildSite(card.id),
+        onSurvey: () => _surveySite(card.id),
+        onBuild: () => _buildSite(card.id),
       );
     }
     final goal = widget.nextGoal;
