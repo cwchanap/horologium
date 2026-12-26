@@ -264,6 +264,7 @@ class MiningCargoGauge extends StatelessWidget {
                           style: TextStyle(
                             color: MiningTheme.accent,
                             fontSize: size < 68 ? 9 : (size < 80 ? 12 : 14),
+                            height: 1,
                             fontWeight: FontWeight.w900,
                           ),
                         ),
