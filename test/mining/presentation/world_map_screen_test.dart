@@ -636,6 +636,26 @@ void main() {
       semantics.dispose();
     });
 
+    testWidgets('a horizontal drag that starts on a pin scrolls the map', (
+      tester,
+    ) async {
+      await _pumpMap(
+        tester,
+        view: _freshDeck(),
+        size: const Size(430, 932),
+        padding: const EdgeInsets.only(top: 59, bottom: 34),
+      );
+
+      final initialOffset = _scrollOffset(tester);
+      final pinCenter = tester.getCenter(
+        find.byKey(const Key('world-map-pin-landingBasin')),
+      );
+      await tester.dragFrom(pinCenter, const Offset(-120, 0));
+      await tester.pumpAndSettle();
+
+      expect(_scrollOffset(tester), greaterThan(initialOffset));
+    });
+
     testWidgets('the alert tag rides above a full pin', (tester) async {
       final state = _stateWith(
         cash: 100,

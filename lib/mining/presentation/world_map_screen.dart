@@ -560,28 +560,32 @@ class _PinButton extends StatelessWidget {
       label: label.toString(),
       onTap: onTap,
       child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
+        // Translucent only reaches the scrollable when the painted marker
+        // does not hit-test; the pin target itself still receives taps.
+        behavior: HitTestBehavior.translucent,
         onTap: onTap,
-        child: SizedBox.expand(
-          child: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              Center(
-                child: _PinMarker(
-                  pin: pin,
-                  card: card,
-                  selected: selected,
-                  diameter: diameter,
+        child: IgnorePointer(
+          child: SizedBox.expand(
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Center(
+                  child: _PinMarker(
+                    pin: pin,
+                    card: card,
+                    selected: selected,
+                    diameter: diameter,
+                  ),
                 ),
-              ),
-              if (alert != null)
-                Positioned(
-                  top: 0,
-                  left: 0,
-                  right: 0,
-                  child: _PinTag(alert: alert, siteId: pin.id),
-                ),
-            ],
+                if (alert != null)
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: _PinTag(alert: alert, siteId: pin.id),
+                  ),
+              ],
+            ),
           ),
         ),
       ),
