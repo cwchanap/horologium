@@ -675,6 +675,12 @@ class SiteDeckPortraitHeader extends StatelessWidget {
   }
 }
 
+/// The landscape header's compact ceiling with the Map/Sites toggle present:
+/// the normal row's widest six-figure cash chip, toggle, gauge and Sell
+/// control first fit at this width at the supported 1.3 text scale. Without
+/// the toggle the header keeps the world map's lower compact-art ceiling.
+const _landscapeHeaderCompactWithToggleMaxWidth = 550.0;
+
 /// The landscape Site Deck header row — [MiningHud] with Sell beside it —
 /// shared with the world map screen so switching views never moves it.
 /// [mapToggle] slots between the planet text and the gauge and shrinks it.
@@ -697,13 +703,14 @@ class SiteDeckLandscapeHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
-      // The compact form's width ceiling is the world map layout's own
-      // compact-landscape threshold: at or below it the HUD switches to
-      // its fixed 236dp budget so cash, planet, toggle, cargo and Sell
-      // all stay on the row. Widths come from the header's own
-      // constraints, which the safe area has already narrowed to the
-      // window's safe width.
-      final compact = constraints.maxWidth <= worldMapCompactLandscapeMaxWidth;
+      // At or below the ceiling the HUD switches to its fixed 236dp budget
+      // so cash, planet, toggle, cargo and Sell all stay on the row. Widths
+      // come from the header's own constraints, which the safe area has
+      // already narrowed to the window's safe width.
+      final compactThreshold = mapToggle == null
+          ? worldMapCompactLandscapeMaxWidth
+          : _landscapeHeaderCompactWithToggleMaxWidth;
+      final compact = constraints.maxWidth <= compactThreshold;
       return Padding(
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
         child: Row(

@@ -33,8 +33,8 @@ class MiningHud extends StatelessWidget {
   /// its presence shrinks the gauge from 72dp to 58dp.
   final Widget? mapToggle;
 
-  /// The narrow-landscape form the site-deck header selects at or below
-  /// the world map's compact width: a 100dp compact cash chip, 4dp gaps,
+  /// The narrow-landscape form the site-deck header selects: a 100dp
+  /// compact cash chip, 4dp gaps,
   /// the toggle pinned to an 80x44 box that scales its label down, and a
   /// 44dp display-only gauge — a fixed 236dp budget that keeps every
   /// element on the row down to a 320dp window.

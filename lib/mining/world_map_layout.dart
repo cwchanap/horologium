@@ -30,8 +30,7 @@ const _landscapeSlotWidthFraction = 0.5;
 /// The compact-landscape threshold: the safe width at which the half-width
 /// slot reaches its 220dp floor. Below it a width-fitted map leaves the
 /// fixed slot covering the low pins, so the map can exceed the safe width and
-/// scrolls sideways instead. The shared landscape header takes the same ceiling
-/// for its compact budget, so the two never drift apart.
+/// scrolls sideways instead.
 const worldMapCompactLandscapeMaxWidth = 440.0;
 
 /// The one slot under the map holds the next goal at rest and the site sheet

@@ -2,8 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart'
-    show DiagnosticsDebugCreator, RenderParagraph;
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,12 +13,10 @@ import 'package:horologium/mining/next_goal_view.dart';
 import 'package:horologium/mining/presentation/mining_hex.dart';
 import 'package:horologium/mining/presentation/mining_hud.dart';
 import 'package:horologium/mining/presentation/mining_navigation.dart';
-import 'package:horologium/mining/presentation/mining_site_controls.dart';
 import 'package:horologium/mining/presentation/mining_theme.dart';
 import 'package:horologium/mining/presentation/mining_visuals.dart';
 import 'package:horologium/mining/presentation/site_deck_screen.dart';
 import 'package:horologium/mining/site_deck_view.dart';
-import 'package:horologium/mining/world_map_layout.dart';
 
 import '../../support/mining_grid_fixtures.dart';
 
@@ -280,30 +277,6 @@ Future<void> _pumpDeck(
     ),
   );
   await tester.pump();
-}
-
-/// Whether [details] reports a RenderFlex overflow whose error-causing
-/// widget sits inside the landscape Site Deck header — the [MiningHud]
-/// row or the [SiteDeckLandscapeHeader] hosting it. `takeException`
-/// keeps only the summary string, so a boundary test that must identify
-/// *which* flex overflowed reads the widget chain here from the error's
-/// information collector instead.
-bool _isLandscapeHeaderOverflow(FlutterErrorDetails details) {
-  for (final node
-      in details.informationCollector?.call() ?? const <DiagnosticsNode>[]) {
-    if (node is DiagnosticsDebugCreator && node.value is DebugCreator) {
-      var underHeader = false;
-      (node.value as DebugCreator).element.visitAncestorElements((ancestor) {
-        final widget = ancestor.widget;
-        underHeader =
-            widget is SiteDeckLandscapeHeader ||
-            widget.key == const Key('mining-hud');
-        return !underHeader;
-      });
-      if (underHeader) return true;
-    }
-  }
-  return false;
 }
 
 class _MissingIoDeckArtBundle extends CachingAssetBundle {
@@ -2001,11 +1974,30 @@ void main() {
   testWidgets('the compact landscape header fits narrow width at large text', (
     tester,
   ) async {
-    // The widest realistic cash chip at the largest plausible text scale:
-    // every chrome element must stay present with no overflow.
+    // Capacity-shaped Homeworld cargo at relaunch count 37 sells for exactly
+    // 999,999 cash: with the widest six-figure cash chip at the supported
+    // text scale, every chrome element must stay present with no overflow.
+    final wideSaleState = _stateWith(
+      sites: {
+        MiningSiteId.landingBasin: _progress(
+          stage: MiningSiteStage.built,
+          storedAmount: 3600,
+        ),
+        MiningSiteId.carbonRidge: _progress(
+          stage: MiningSiteStage.built,
+          storedAmount: 5400,
+        ),
+        MiningSiteId.graniteCrater: _progress(
+          stage: MiningSiteStage.built,
+          storedAmount: 4136.4,
+        ),
+      },
+    ).copyWith(relaunchCount: 37);
+    final wideSaleView = _deckView(wideSaleState);
+    expect(wideSaleView.sale.projectedValue, 999999);
     await _pumpDeck(
       tester,
-      view: _deckView(_stateWith()),
+      view: wideSaleView,
       size: const Size(360, 320),
       textScale: 1.3,
       cash: 999999,
@@ -2028,13 +2020,14 @@ void main() {
       reason: 'the compact header shrinks the display-only gauge to 44dp',
     );
 
-    // The boundary itself is the world map layout's compact-landscape
-    // threshold: at exactly that safe width the header is still compact,
-    // so the two can never drift onto different ceilings.
+    // 550dp is the header's own compact boundary with the toggle present:
+    // below it the normal row's cash chip, toggle, gauge and Sell control can
+    // overflow at this text scale even though the world map's compact art
+    // threshold stays at 440dp.
     await _pumpDeck(
       tester,
-      view: _deckView(_stateWith()),
-      size: Size(worldMapCompactLandscapeMaxWidth, 320),
+      view: wideSaleView,
+      size: const Size(550, 320),
       textScale: 1.3,
       cash: 999999,
     );
@@ -2044,54 +2037,25 @@ void main() {
           .widget<MiningCargoGauge>(find.byKey(const Key('mining-cargo-gauge')))
           .size,
       44,
-      reason: 'at the shared threshold the header stays compact',
+      reason: 'at the header boundary the header stays compact',
     );
 
-    // One pixel past the compact width the normal header returns. Its own
-    // narrow-width overflow above the compact threshold is pre-existing
-    // chrome debt — normal chrome stays byte-for-byte by mandate, so this
-    // leg pins only the gauge boundary and consumes that known overflow
-    // rather than re-litigating the normal form's fit. `takeException`
-    // keeps only the summary string, so the pump runs under a
-    // FlutterError probe that swallows exactly a RenderFlex overflow
-    // whose creator chain reaches the landscape header; every other
-    // error forwards and still fails through takeException.
-    final previousOnError = FlutterError.onError;
-    FlutterError.onError = (details) {
-      final exception = details.exception;
-      if (exception is FlutterError &&
-          exception.message.startsWith('A RenderFlex overflowed by') &&
-          _isLandscapeHeaderOverflow(details)) {
-        return;
-      }
-      previousOnError?.call(details);
-    };
-    try {
-      await _pumpDeck(
-        tester,
-        view: _deckView(_stateWith()),
-        size: Size(worldMapCompactLandscapeMaxWidth + 1, 320),
-        textScale: 1.3,
-        cash: 999999,
-      );
-    } finally {
-      FlutterError.onError = previousOnError;
-    }
-    expect(
-      tester.takeException(),
-      isNull,
-      reason:
-          'only the identified header overflow may pass above the '
-          'compact threshold',
+    await _pumpDeck(
+      tester,
+      view: wideSaleView,
+      size: const Size(551, 320),
+      textScale: 1.3,
+      cash: 999999,
     );
+    expect(tester.takeException(), isNull);
     expect(
       tester
           .widget<MiningCargoGauge>(find.byKey(const Key('mining-cargo-gauge')))
           .size,
       58,
       reason:
-          'above the shared compact threshold the header keeps the '
-          'toggle-era 58dp gauge',
+          'above the compact boundary the header keeps the toggle-era '
+          '58dp gauge',
     );
   });
 

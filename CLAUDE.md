@@ -136,7 +136,9 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
   440dp (phone split-screen) is the compact exception: the image spans at most
   1.4 times the safe width so native paging can reveal Granite Crater.
   The map starts at offset zero and scrolls goal pins clear of the slot.
-  The shared landscape header uses its compact layout down to 320dp.
+  The shared landscape header's compact budget fits windows down to
+  320dp; with the Map/Sites toggle present it is used through 550dp so
+  large cash and sale labels cannot overflow the normal row.
   Very short windows still rely on the Sites list. The pass-through shell message panel on the
   Map view keeps the slot-free band clear: below the header and above the slot in portrait — covering the slot only when the
   message would not fit there, as on the Star map — and right of the
