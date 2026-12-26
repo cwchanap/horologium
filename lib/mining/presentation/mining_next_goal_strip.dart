@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:horologium/mining/next_goal_view.dart';
 import 'package:horologium/mining/presentation/mining_theme.dart';
@@ -37,11 +35,6 @@ class MiningNextGoalStrip extends StatelessWidget {
   /// The gap every title-row suffix sits behind, shared by the rows'
   /// layout and the compact row's width measurement.
   static const _suffixGap = 6.0;
-
-  /// The narrowest title share the compact row reserves beside its
-  /// suffixes; below it even 'NEXT GOAL  …' is unreadable, so the
-  /// suffixes scale down smoothly to hold it.
-  static const _minCompactTitleWidth = 48.0;
 
   static const _labelStyle = TextStyle(
     color: MiningTheme.accent,
@@ -110,65 +103,46 @@ class MiningNextGoalStrip extends StatelessWidget {
     final compact = layout == MiningNextGoalStripLayout.compact;
     final body = switch (layout) {
       MiningNextGoalStripLayout.compact => LayoutBuilder(
-        builder: (context, constraints) {
-          // One continuous allocation, no regimes: the title ellipsizes
-          // into whatever the suffixes leave, and each suffix paints at
-          // suffixScale of its natural width — natural while the row
-          // fits, shrinking smoothly once the title reaches its floor.
-          var gaps = 0.0;
-          var natural = 0.0;
-          final rewardWidth = rewardLabel == null
-              ? 0.0
-              : _measureTextWidth(context, rewardLabel, rewardStyle);
-          final cashWidth = cashLabel == null
-              ? 0.0
-              : _measureTextWidth(context, cashLabel, cashStyle);
-          if (reward != null) {
-            gaps += _suffixGap;
-            natural += rewardWidth;
-          }
-          if (cash != null) {
-            gaps += _suffixGap;
-            natural += cashWidth;
-          }
-          final suffixScale = natural == 0
-              ? 1.0
-              : math.min(
-                  1.0,
-                  math.max(
-                    0.0,
-                    (constraints.maxWidth - gaps - _minCompactTitleWidth) /
-                        natural,
-                  ),
-                );
-          return FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: SizedBox(
-              width: constraints.maxWidth,
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _CompactTitleRow(
-                    title: goal.title,
-                    suffixScale: suffixScale,
-                    suffixes: [
-                      if (reward != null) (width: rewardWidth, child: reward),
-                      if (cash != null) (width: cashWidth, child: cash),
-                    ],
-                  ),
-                  Text(
-                    goal.detail,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: detailStyle,
-                  ),
-                ],
-              ),
+        builder: (context, constraints) => FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: SizedBox(
+            width: constraints.maxWidth,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text.rich(
+                        TextSpan(
+                          children: [
+                            const TextSpan(
+                              text: 'NEXT GOAL  ',
+                              style: _labelStyle,
+                            ),
+                            TextSpan(text: goal.title, style: _titleStyle),
+                          ],
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    if (reward != null) ...[const SizedBox(width: 6), reward],
+                    if (cash != null) ...[const SizedBox(width: 6), cash],
+                  ],
+                ),
+                Text(
+                  goal.detail,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: detailStyle,
+                ),
+              ],
             ),
-          );
-        },
+          ),
+        ),
       ),
       MiningNextGoalStripLayout.slot => LayoutBuilder(
         builder: (context, constraints) => FittedBox(
@@ -331,99 +305,6 @@ class MiningNextGoalStrip extends StatelessWidget {
       ),
     );
   }
-}
-
-/// The compact title row: the title in [Expanded] ellipsizes into whatever
-/// width the suffixes leave — the pre-slot priority — while each suffix
-/// paints inside a box [suffixScale] of its natural width. The scale is
-/// computed once from the measured natural widths, so suffixes stay
-/// natural while the row fits and shrink smoothly (never a regime
-/// switch) once the title reaches its floor; overflow is impossible by
-/// construction across the supported compact widths — the two fixed
-/// gaps alone would need a ~12dp row to overflow, far under the strip's
-/// narrowest supported appearance in the landscape Site Deck, and only
-/// sub-320dp windows — already extreme-resize territory — get near it.
-class _CompactTitleRow extends StatelessWidget {
-  const _CompactTitleRow({
-    required this.title,
-    required this.suffixScale,
-    required this.suffixes,
-  });
-
-  final String title;
-  final double suffixScale;
-  final List<({double width, Widget child})> suffixes;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Expanded(
-          child: Text.rich(
-            TextSpan(
-              children: [
-                const TextSpan(
-                  text: 'NEXT GOAL  ',
-                  style: MiningNextGoalStrip._labelStyle,
-                ),
-                TextSpan(text: title, style: MiningNextGoalStrip._titleStyle),
-              ],
-            ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-        for (final suffix in suffixes) ...[
-          const SizedBox(width: MiningNextGoalStrip._suffixGap),
-          _ScaledSuffix(width: suffix.width * suffixScale, child: suffix.child),
-        ],
-      ],
-    );
-  }
-}
-
-/// Paints [child] into exactly [width] via scale-down: at natural width it
-/// is a no-op, below it the suffix shrinks smoothly with the row.
-class _ScaledSuffix extends StatelessWidget {
-  const _ScaledSuffix({required this.width, required this.child});
-
-  final double width;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => SizedBox(
-    width: width,
-    child: FittedBox(
-      fit: BoxFit.scaleDown,
-      alignment: Alignment.centerLeft,
-      child: child,
-    ),
-  );
-}
-
-/// Measures [text] the way the rendered suffixes lay it out, so the
-/// compact row can size its suffix boxes before laying out — the same
-/// idiom `miningViewToggleWidth` uses for the header toggle.
-double _measureTextWidth(BuildContext context, String text, TextStyle style) {
-  var effective = DefaultTextStyle.of(context).style.merge(style);
-  if (MediaQuery.boldTextOf(context)) {
-    effective = effective.merge(const TextStyle(fontWeight: FontWeight.bold));
-  }
-  effective = effective.merge(
-    TextStyle(
-      letterSpacing: MediaQuery.maybeLetterSpacingOverrideOf(context),
-      wordSpacing: MediaQuery.maybeWordSpacingOverrideOf(context),
-    ),
-  );
-  final painter = TextPainter(
-    text: TextSpan(text: text, style: effective),
-    maxLines: 1,
-    textDirection: Directionality.of(context),
-    textScaler: MediaQuery.textScalerOf(context),
-  )..layout();
-  final width = painter.width;
-  painter.dispose();
-  return width;
 }
 
 /// The 'NEXT GOAL' row for the slot form: the title and its suffixes as

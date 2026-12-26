@@ -76,7 +76,6 @@ void main() {
       final view = WorldMapView.from(_deckFor(_stateWith()));
 
       expect(view.mapAsset, 'assets/images/mining/maps/earth.png');
-      expect(view.hasMap, isTrue);
       expect(view.pins.map((pin) => pin.id), [
         MiningSiteId.landingBasin,
         MiningSiteId.carbonRidge,
@@ -110,7 +109,6 @@ void main() {
       );
 
       expect(view.mapAsset, isNull);
-      expect(view.hasMap, isFalse);
       expect(view.pins, isEmpty);
     });
 

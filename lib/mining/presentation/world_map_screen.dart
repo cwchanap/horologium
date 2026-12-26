@@ -30,8 +30,7 @@ class WorldMapScreen extends StatefulWidget {
     required this.onSellCargo,
     required this.onShowSiteDeck,
     required this.onDestinationSelected,
-    this.selectedDestination = MiningNavigationDestination.siteDeck,
-    this.nextGoal,
+    required this.nextGoal,
     this.onGoalSelected,
     this.initialSiteId,
     this.reducedMotion = false,
@@ -47,10 +46,9 @@ class WorldMapScreen extends StatefulWidget {
   /// The Sites toggle: the shell swaps this view for the Site Deck.
   final VoidCallback onShowSiteDeck;
   final ValueChanged<MiningNavigationDestination> onDestinationSelected;
-  final MiningNavigationDestination selectedDestination;
 
   /// The shared next goal shown in the slot while no pin is selected.
-  final MiningNextGoalView? nextGoal;
+  final MiningNextGoalView nextGoal;
 
   /// Receives every goal target except a site step, which the map consumes
   /// itself by selecting the pin, scrolling to it and opening its sheet.
@@ -69,13 +67,7 @@ class WorldMapScreen extends StatefulWidget {
 
 class _WorldMapScreenState extends State<WorldMapScreen> {
   final _scroll = ScrollController();
-  ScrollPosition? _position;
   MiningSiteId? _selectedId;
-
-  /// The scroll offset the pin overlay is currently drawn at; the pins are
-  /// siblings of the scroll view, not children, so the scrollable's own
-  /// semantics stay excludable.
-  double _pixels = 0;
 
   @override
   void initState() {
@@ -85,7 +77,6 @@ class _WorldMapScreenState extends State<WorldMapScreen> {
     // first pin, the same as no id at all.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scroll.hasClients) return;
-      _position = _scroll.position..addListener(_syncPixels);
       // Landscape opens at scroll offset zero: a compact map's pins are
       // already in view, and centring would drag them back under the
       // slot. A normal landscape extent is zero, so skipping is a no-op.
@@ -97,21 +88,13 @@ class _WorldMapScreenState extends State<WorldMapScreen> {
             : pins.firstOrNull?.id;
         if (id != null) _scrollToSite(id, animate: false);
       }
-      _syncPixels();
     });
   }
 
   @override
   void dispose() {
-    _position?.removeListener(_syncPixels);
     _scroll.dispose();
     super.dispose();
-  }
-
-  void _syncPixels() {
-    if (!_scroll.hasClients) return;
-    final pixels = _scroll.position.pixels;
-    if (pixels != _pixels) setState(() => _pixels = pixels);
   }
 
   WorldMapLayout _layout() => worldMapLayout(
@@ -155,41 +138,6 @@ class _WorldMapScreenState extends State<WorldMapScreen> {
     }
   }
 
-  /// The map's own scroll semantics: the real scrollable is excluded so
-  /// this node is the only scrollable in the tree. It follows the stock
-  /// LTR contract — scrollLeft is the forward action, increasing the
-  /// offset toward the eastern edge — and each action is exposed only
-  /// while the map can actually move that way.
-  ///
-  /// Landscape pages by the slot-clear band's width rather than the
-  /// viewport's: a viewport-sized step can stride over the whole band and
-  /// leave offsets that never reveal a pin parked under the slot. Steps
-  /// at or below the band width tile the extent, so every pin position
-  /// has a reachable offset that clears it. Portrait keeps the stock
-  /// page — its band is the whole window, so the framework's own step
-  /// already covers it.
-  void _semanticScroll(int direction) {
-    if (!_scroll.hasClients) return;
-    final position = _scroll.position;
-    final band = _slotClearBand(_layout());
-    final page = band != null && band.right > band.left
-        ? (band.right - band.left) * .8
-        : position.viewportDimension * .8;
-    final target = (position.pixels + direction * page).clamp(
-      position.minScrollExtent,
-      position.maxScrollExtent,
-    );
-    if (widget.reducedMotion) {
-      position.jumpTo(target);
-    } else {
-      _scroll.animateTo(
-        target,
-        duration: const Duration(milliseconds: 250),
-        curve: Curves.easeOutCubic,
-      );
-    }
-  }
-
   void _onGoalTarget(MiningGoalTarget target) {
     final siteId = target.siteId;
     if (target.kind == MiningGoalTargetKind.siteStep && siteId != null) {
@@ -229,18 +177,9 @@ class _WorldMapScreenState extends State<WorldMapScreen> {
             icon: Icons.grid_view_rounded,
             label: 'Sites',
             buttonKey: const Key('world-map-sites-toggle'),
-            minWidth: miningViewToggleWidth(context),
             onTap: widget.onShowSiteDeck,
           )
         : null;
-    // Scroll actions mirror the stock scrollable: each is offered only
-    // while the offset can actually move that way.
-    final canScrollForward =
-        _scroll.hasClients &&
-        _scroll.position.pixels < _scroll.position.maxScrollExtent;
-    final canScrollBackward =
-        _scroll.hasClients &&
-        _scroll.position.pixels > _scroll.position.minScrollExtent;
     return ColoredBox(
       color: landscape ? const Color(0xFF07111E) : const Color(0xFF060A10),
       child: Stack(
@@ -273,86 +212,40 @@ class _WorldMapScreenState extends State<WorldMapScreen> {
                 mapToggle: toggle,
               ),
             ),
-          // The canvas marker is the painted map window in full: the slot
-          // docks over its bottom-left corner in landscape, so part of the
-          // window is intentionally covered there.
           Positioned.fromRect(
             rect: layout.map,
-            child: IgnorePointer(
-              child: SizedBox.expand(key: const Key('world-map-canvas')),
-            ),
-          ),
-          Positioned.fromRect(
-            rect: layout.map,
-            child: ClipRect(
-              child: Semantics(
-                container: true,
-                label: 'Map',
-                onScrollLeft: canScrollForward
-                    ? () => _semanticScroll(1)
-                    : null,
-                onScrollRight: canScrollBackward
-                    ? () => _semanticScroll(-1)
-                    : null,
-                child: Stack(
-                  children: [
-                    // The scrollable's own semantics are excluded so the
-                    // canvas node above is the tree's only scrollable; the
-                    // empty-canvas tap is meaningless to screen readers.
-                    // ScrollMetricsNotification covers what the pixel
-                    // listener cannot: extent and viewport changes (rotation,
-                    // resize) that leave the offset untouched still have to
-                    // re-evaluate which scroll actions the canvas offers —
-                    // and correctBy corrections never notify listeners, so
-                    // the overlay resyncs from the corrected position here.
-                    // The notice lands in a microtask after the frame, when
-                    // pixels already holds the corrected offset.
-                    ExcludeSemantics(
-                      child: NotificationListener<ScrollMetricsNotification>(
-                        onNotification: (_) {
-                          _syncPixels();
-                          setState(() {});
-                          return false;
-                        },
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: _closeSheet,
-                          child: SingleChildScrollView(
-                            key: const Key('world-map-scroll'),
-                            scrollDirection: Axis.horizontal,
-                            controller: _scroll,
-                            child: SizedBox(
-                              width: contentWidth,
-                              height: layout.map.height,
-                              child: Stack(
-                                children: [
-                                  Positioned.fromRect(
-                                    rect: layout.image,
-                                    child: _MapImage(
-                                      mapAsset: mapView.mapAsset,
-                                      logicalWidth: layout.image.width,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
+            child: Semantics(
+              container: true,
+              label: 'Map',
+              child: GestureDetector(
+                key: const Key('world-map-canvas'),
+                behavior: HitTestBehavior.opaque,
+                excludeFromSemantics: true,
+                onTap: _closeSheet,
+                child: SingleChildScrollView(
+                  key: const Key('world-map-scroll'),
+                  scrollDirection: Axis.horizontal,
+                  controller: _scroll,
+                  child: SizedBox(
+                    width: contentWidth,
+                    height: layout.map.height,
+                    child: Stack(
+                      children: [
+                        Positioned.fromRect(
+                          rect: layout.image,
+                          child: _MapImage(mapAsset: mapView.mapAsset),
                         ),
-                      ),
+                        for (final pin in mapView.pins)
+                          _MapPin(
+                            pin: pin,
+                            card: widget.view.cards[pin.id],
+                            selected: pin.id == _selectedId,
+                            layout: layout,
+                            onTap: () => _selectPin(pin.id),
+                          ),
+                      ],
                     ),
-                    // Pins ride above the scroll view and track its offset, so
-                    // the scrollable's semantics can be excluded and replaced
-                    // by the canvas node's scroll actions.
-                    for (final pin in mapView.pins)
-                      _MapPin(
-                        pin: pin,
-                        card: widget.view.cards[pin.id],
-                        selected: pin.id == _selectedId,
-                        layout: layout,
-                        scrollPixels: _pixels,
-                        onTap: () => _selectPin(pin.id),
-                      ),
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -367,7 +260,7 @@ class _WorldMapScreenState extends State<WorldMapScreen> {
             right: landscape ? pad.right : 0,
             bottom: pad.bottom,
             child: MiningNavigationBar(
-              selected: widget.selectedDestination,
+              selected: MiningNavigationDestination.siteDeck,
               onDestinationSelected: widget.onDestinationSelected,
               compact: landscape,
             ),
@@ -390,7 +283,6 @@ class _WorldMapScreenState extends State<WorldMapScreen> {
       );
     }
     final goal = widget.nextGoal;
-    if (goal == null) return const _EmptySlot();
     // A site step is consumed locally; every other target needs the
     // caller's handler, so without one the strip stays informational.
     final consumable =
@@ -422,27 +314,9 @@ class _WorldMapScreenState extends State<WorldMapScreen> {
 /// The map art with a plain dark panel behind a failed load; pins are
 /// siblings in the same stack, so they keep working either way.
 class _MapImage extends StatelessWidget {
-  const _MapImage({required this.mapAsset, required this.logicalWidth});
+  const _MapImage({required this.mapAsset});
 
   final String? mapAsset;
-
-  /// The painted width of the art in logical pixels; the decode bound
-  /// scales it by the display's pixel density.
-  final double logicalWidth;
-
-  /// The Earth art's own width: [ResizeImage] never decodes past the
-  /// source, so requesting more would only mint a pointless cache key.
-  static const _sourceWidth = 3072;
-
-  /// The first half-size mip of the 3072-wide art: decoding below it
-  /// would trade visible quality for memory, so the bound never goes
-  /// under it no matter how small the logical target is.
-  static const _minDecodeWidth = 1536;
-
-  /// Decode requests round up to 512px steps so a continuous resize reuses
-  /// one of four cache keys (1536/2048/2560/3072) instead of minting a new
-  /// multi-megabyte entry per requested width.
-  static const _decodeWidthStep = 512;
 
   @override
   Widget build(BuildContext context) {
@@ -450,26 +324,10 @@ class _MapImage extends StatelessWidget {
     if (asset == null) {
       return const ColoredBox(color: Color(0xFF0A1420));
     }
-    // Width only, so the source's aspect ratio is preserved. The bound
-    // tracks physical pixels — logical width times the device pixel ratio —
-    // rounded up to a cache-key step and clamped to the source width.
-    final physicalWidth = logicalWidth * MediaQuery.devicePixelRatioOf(context);
-    final cacheWidth = math.min(
-      _sourceWidth,
-      math.max(
-        _minDecodeWidth,
-        (physicalWidth / _decodeWidthStep).ceil() * _decodeWidthStep,
-      ),
-    );
     return Image.asset(
       key: const Key('world-map-image'),
       asset,
       fit: BoxFit.fill,
-      // The decode width follows the display, so a resize or rotation swaps
-      // the image stream; keep the last decoded frame painted until the
-      // replacement arrives instead of blanking the map under the pins.
-      gaplessPlayback: true,
-      cacheWidth: cacheWidth,
       errorBuilder: (_, _, _) => const ColoredBox(color: Color(0xFF0A1420)),
     );
   }
@@ -477,15 +335,12 @@ class _MapImage extends StatelessWidget {
 
 /// One site pin: a 44dp button centred on its lon/lat point. The keyed
 /// widget is the whole target, so its centre is always the pin position.
-/// Pins live in an overlay that tracks the scroll offset, keeping them out
-/// of the excluded scrollable's semantics subtree.
 class _MapPin extends StatelessWidget {
   const _MapPin({
     required this.pin,
     required this.card,
     required this.selected,
     required this.layout,
-    required this.scrollPixels,
     required this.onTap,
   });
 
@@ -493,14 +348,13 @@ class _MapPin extends StatelessWidget {
   final MiningSiteCardView? card;
   final bool selected;
   final WorldMapLayout layout;
-  final double scrollPixels;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final offset = worldMapPinOffset(pin.location, layout);
     return Positioned(
-      left: offset.dx - scrollPixels - 22,
+      left: offset.dx - 22,
       top: offset.dy - 22,
       width: 44,
       height: 44,
@@ -560,32 +414,28 @@ class _PinButton extends StatelessWidget {
       label: label.toString(),
       onTap: onTap,
       child: GestureDetector(
-        // Translucent only reaches the scrollable when the painted marker
-        // does not hit-test; the pin target itself still receives taps.
-        behavior: HitTestBehavior.translucent,
+        behavior: HitTestBehavior.opaque,
         onTap: onTap,
-        child: IgnorePointer(
-          child: SizedBox.expand(
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Center(
-                  child: _PinMarker(
-                    pin: pin,
-                    card: card,
-                    selected: selected,
-                    diameter: diameter,
-                  ),
+        child: SizedBox.expand(
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Center(
+                child: _PinMarker(
+                  pin: pin,
+                  card: card,
+                  selected: selected,
+                  diameter: diameter,
                 ),
-                if (alert != null)
-                  Positioned(
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    child: _PinTag(alert: alert, siteId: pin.id),
-                  ),
-              ],
-            ),
+              ),
+              if (alert != null)
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: _PinTag(alert: alert, siteId: pin.id),
+                ),
+            ],
           ),
         ),
       ),
@@ -749,7 +599,7 @@ class _PinTag extends StatelessWidget {
 /// the same [MiningSiteCardView] the Site Deck list does, so every shipped
 /// control — step pill with its double-tap guard, chips, cargo bar, Enter —
 /// behaves identically here.
-class _SiteSheet extends StatefulWidget {
+class _SiteSheet extends StatelessWidget {
   const _SiteSheet({
     required this.card,
     required this.onEnter,
@@ -762,17 +612,6 @@ class _SiteSheet extends StatefulWidget {
   final VoidCallback onSurvey;
   final VoidCallback onBuild;
 
-  @override
-  State<_SiteSheet> createState() => _SiteSheetState();
-}
-
-class _SiteSheetState extends State<_SiteSheet> {
-  // The narrow fallback below swaps the pill's wrapper, which would remount
-  // it and drop the survey guard armed inside. The GlobalKey reparents the
-  // pill's element — State included — across the swap, the same trick
-  // MiningSiteStepRow uses.
-  final GlobalKey _pillKey = GlobalKey();
-
   /// Row 1's fixed width: the 26dp resource art plus the two 4dp gaps.
   static const double _rowFixedWidth = 26 + 4 + 4;
 
@@ -782,7 +621,6 @@ class _SiteSheetState extends State<_SiteSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final card = widget.card;
     final built = card.isBuilt;
     final icon = MiningResourceIcon(
       resource: card.definition.resource,
@@ -808,11 +646,10 @@ class _SiteSheetState extends State<_SiteSheet> {
       ),
     );
     final pill = MiningSiteStepPill(
-      key: _pillKey,
       card: card,
       compact: true,
-      onSurvey: widget.onSurvey,
-      onBuild: widget.onBuild,
+      onSurvey: onSurvey,
+      onBuild: onBuild,
     );
     final yieldChip = MiningSiteYieldChip(card: card);
     final saleChip = MiningSiteSaleChip(card: card);
@@ -826,23 +663,6 @@ class _SiteSheetState extends State<_SiteSheet> {
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          // Spec order: row 1 is the resource art, the site name and the
-          // one compact action at the right end; row 2 is the yield and
-          // sale chips before the site is built, or the cargo bar after.
-          // The pill keeps its natural width so a blocked reason paints
-          // complete, the name wraps to a second line when it must, and
-          // only a slot too narrow for even that (outside the spec sizes)
-          // lets the pill yield width through Flexible — weighted toward
-          // the pill so the blocker reason stays readable. The keyed pill
-          // reparents across the swap so the survey-to-build guard
-          // survives.
-          final pillWidth = built
-              ? 0.0
-              : MiningSiteStepPill.naturalWidth(context, card, compact: true);
-          final pillFits =
-              !constraints.hasBoundedWidth ||
-              constraints.maxWidth - _rowFixedWidth >=
-                  pillWidth + _minNameWidth;
           return Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
@@ -858,17 +678,17 @@ class _SiteSheetState extends State<_SiteSheet> {
                       icon: Icons.play_arrow_rounded,
                       enabled: card.canEnter,
                       semanticLabel: 'Enter ${card.name}',
-                      onTap: card.canEnter ? widget.onEnter : null,
+                      onTap: card.canEnter ? onEnter : null,
                     )
-                  else if (pillFits)
-                    pill
                   else
-                    Flexible(
-                      flex: 4,
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child: pill,
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: math.max(
+                          0,
+                          constraints.maxWidth - _rowFixedWidth - _minNameWidth,
+                        ),
                       ),
+                      child: pill,
                     ),
                 ],
               ),
@@ -883,19 +703,4 @@ class _SiteSheetState extends State<_SiteSheet> {
       ),
     );
   }
-}
-
-/// The slot while neither a goal nor a sheet has anything to show: the same
-/// panel chrome so the rectangle never changes shape.
-class _EmptySlot extends StatelessWidget {
-  const _EmptySlot();
-
-  @override
-  Widget build(BuildContext context) => Container(
-    decoration: BoxDecoration(
-      color: MiningTheme.panel,
-      borderRadius: BorderRadius.circular(10),
-      border: Border.all(color: MiningTheme.accent.withAlpha(110)),
-    ),
-  );
 }

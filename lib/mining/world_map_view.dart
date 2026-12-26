@@ -35,8 +35,6 @@ class WorldMapView {
   final String? mapAsset;
   final List<WorldMapPinView> pins;
 
-  bool get hasMap => mapAsset != null;
-
   static WorldMapView from(SiteDeckView deck) => WorldMapView(
     mapAsset: deck.mapAsset,
     pins: List<WorldMapPinView>.unmodifiable([

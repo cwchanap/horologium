@@ -12,7 +12,6 @@ import 'package:horologium/mining/presentation/mining_next_goal_strip.dart';
 import 'package:horologium/mining/presentation/mining_site_controls.dart';
 import 'package:horologium/mining/presentation/mining_theme.dart';
 import 'package:horologium/mining/site_deck_view.dart';
-import 'package:horologium/mining/world_map_layout.dart';
 
 class SiteDeckScreen extends StatelessWidget {
   const SiteDeckScreen({
@@ -50,20 +49,12 @@ class SiteDeckScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
-    // A body without a map keeps today's geometry: no toggle, full-size
-    // gauge, strict dimensional orientation. With one, the toggle names the
-    // view it switches to and shares the world map's orientation rule and
-    // toggle rectangle, so the switch never moves the chrome family —
-    // including at a narrow square, which is compact landscape for both.
-    final landscape = view.hasMap
-        ? worldMapUsesLandscape(size, MediaQuery.paddingOf(context))
-        : size.width > size.height;
+    final landscape = size.width > size.height;
     final mapToggle = view.hasMap
         ? MiningViewToggle(
             icon: Icons.map_rounded,
             label: 'Map',
             buttonKey: const Key('site-deck-map-toggle'),
-            minWidth: miningViewToggleWidth(context),
             onTap: onShowWorldMap,
           )
         : null;

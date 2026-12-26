@@ -229,10 +229,8 @@ void main() {
       cashCost: 2_500_000,
       rewardCash: 90_000_000,
     );
-    // The binary row switch used to flip regimes between 312 and 313:
-    // painted suffix height jumped ~7.7 -> ~19.5 in a single dp. One
-    // continuous allocation must keep every adjacent width smooth, with
-    // the title ellipsizing into whatever the suffixes leave.
+    // The title ellipsizes into whatever the suffixes leave, so their size
+    // must not jump between adjacent widths.
     var previous = -1.0;
     for (var w = 306.0; w <= 318.0; w += 1) {
       final reason = 'w=$w';
@@ -283,69 +281,6 @@ void main() {
       plateau / previous,
       inInclusiveRange(0.95, 1.05),
       reason: 'wide widths paint the suffix at natural size',
-    );
-  });
-
-  testWidgets('extreme compact suffixes scale without flex overflow', (
-    tester,
-  ) async {
-    const goal = MiningNextGoalView(
-      kind: MiningGoalKind.commissionSite,
-      title: 'Reach the Titanium Highlands Motherlode',
-      detail: 'Recall a rig from another site and deploy it on the Motherlode.',
-      target: MiningGoalTarget.mineSite(MiningSiteId.titaniumHighlands),
-      cash: 12_000_000,
-      cashCost: 30_000_000,
-      rewardCash: 90_000_000,
-    );
-    await _pumpStrip(
-      tester,
-      goal,
-      layout: MiningNextGoalStripLayout.compact,
-      width: 220,
-      textScale: 1.3,
-    );
-
-    // At 220dp the measured suffixes plus the title floor allocate
-    // ~46% scale — larger than the ~23% the old uniform-scaled row
-    // painted here — and presence and bounds remain the contract.
-    expect(tester.takeException(), isNull);
-    final stripRect = tester.getRect(find.byType(MiningNextGoalStrip));
-    for (final key in [
-      const Key('next-goal-reward'),
-      const Key('next-goal-cash'),
-    ]) {
-      final suffix = find.byKey(key);
-      expect(suffix, findsOneWidget);
-      expect(
-        tester.renderObject<RenderParagraph>(suffix).didExceedMaxLines,
-        isFalse,
-        reason: '$key must never ellipsize',
-      );
-      final suffixRect = tester.getRect(suffix);
-      expect(suffixRect.width, greaterThan(0), reason: '$key must paint');
-      expect(
-        suffixRect.height,
-        greaterThan(7),
-        reason:
-            '$key keeps far more than the old uniform-scaled ~4.5dp: '
-            '${suffixRect.height}',
-      );
-      expect(
-        suffixRect.right,
-        lessThanOrEqualTo(stripRect.right),
-        reason: '$key must paint inside the strip',
-      );
-    }
-    // The guidance keeps its own line under the title row.
-    final detailRect = tester.getRect(find.text(goal.detail));
-    final titleRect = tester.getRect(
-      find.textContaining(goal.title, findRichText: true),
-    );
-    expect(
-      detailRect.top,
-      greaterThan(titleRect.bottom - 1),
-      reason: 'the detail stays on its own line',
     );
   });
 

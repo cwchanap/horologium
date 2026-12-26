@@ -159,11 +159,7 @@ void main() {
     });
 
     test('compact narrow windows fill the free height and scroll sideways', () {
-      for (final size in [
-        const Size(360, 320),
-        const Size(440, 320),
-        const Size(360, 360),
-      ]) {
+      for (final size in [const Size(360, 320), const Size(440, 320)]) {
         final layout = worldMapLayout(
           size,
           EdgeInsets.zero,
@@ -171,7 +167,6 @@ void main() {
         );
         final reason = '${size.width}x${size.height}';
 
-        // The square case is compact landscape too: safe width 360 <= 440.
         expect(layout.landscape, isTrue, reason: reason);
         // The compact exception fills the whole free height — 74 header,
         // 58 navigation reserve, no insets — instead of the width fit.
@@ -244,9 +239,12 @@ void main() {
         );
       }
 
-      // The compact square exception stops at 440dp of safe width: a
-      // large square and any narrower upright window stay portrait.
-      for (final size in [const Size(800, 800), const Size(400, 500)]) {
+      // Squares and upright windows are portrait at every width.
+      for (final size in [
+        const Size(360, 360),
+        const Size(800, 800),
+        const Size(400, 500),
+      ]) {
         final layout = worldMapLayout(
           size,
           EdgeInsets.zero,

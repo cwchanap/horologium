@@ -113,11 +113,9 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
   idle), and either turns the ring orange over the state colour,
   commissioned gold included; a built uncommissioned site with no rigs
   has neither. Each pin is a 44dp button labelled "Name, state" plus
-  ", full" or ", idle" when alerting, riding an overlay that tracks the
-  horizontal scroll; the scrollable's own semantics are excluded and the
-  canvas node offers the stock scroll actions only while the map can move
-  that way. A missing or failed map asset paints a plain dark panel and
-  the pins keep working; only Homeworld authors `mapAsset` today.
+  ", full" or ", idle" when alerting, inside the map's own horizontal scroll
+  view with its stock scroll semantics. A missing or failed map asset
+  paints a plain dark panel and the pins keep working; only Homeworld authors `mapAsset` today.
 - `WorldMapScreen` owns the selected pin and the scroll position; every
   action is a shell callback. `worldMapLayout(size, padding, textScaler)`
   is the one pure layout the screen and the shell's message panel share,
@@ -134,24 +132,14 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
   full-width map sideways and opens centred on the last entered site;
   landscape fits every longitude (height `min(free height, safe width ×
   136/360)`), right-aligns the art and docks the slot bottom-left over
-  the empty South Pacific. A landscape or square window whose safe width
-  is at most 440dp is the compact exception — `worldMapUsesLandscape` is
-  the one orientation rule the map-capable Sites view shares, so the
-  Map/Sites toggle never changes chrome families at a narrow square: the
-  map fills the free height, scrolls sideways from offset zero instead of
-  centring the initial site, and scrolls pin targets into the slot-clear
-  band, while the shared landscape header switches to its fixed compact
-  budget (compact cash chip, 4dp gaps, scaled toggle, 44dp gauge, 48dp
-  Sell) down to a 320dp window. Pin reachability holds down to a total
-  height of about 306dp without insets (insets consume the same height
-  budget, so the floor is really about safe height) — below it the
-  height-filled art cannot spread
-  the leftmost pin clear of the slot at scroll offset zero and scrolling
-  only pans leftward — so squatter windows, like widths under 320dp or
-  heights too short for the chrome itself, still rely on the Sites list. On the map-capable home the pass-through
-  shell message panel shares the home's orientation on either view; on
-  the Map view it also keeps the slot-free band clear: below the header
-  and above the slot in portrait — covering the slot only when the
+  the empty South Pacific. A landscape window whose safe width is at most
+  440dp (phone split-screen) is the compact exception: the map fills the
+  free height, scrolls sideways from offset zero instead of centring the
+  initial site, and scrolls goal pins clear of the slot, while the shared
+  landscape header switches to its fixed compact budget down to a 320dp
+  window. Smaller or squatter windows, and upright ones too short for a
+  map, rely on the Sites list. The pass-through shell message panel on the
+  Map view keeps the slot-free band clear: below the header and above the slot in portrait — covering the slot only when the
   message would not fit there, as on the Star map — and right of the
   slot under the 74dp header, above the compact navigation in landscape;
   taps still pass through.

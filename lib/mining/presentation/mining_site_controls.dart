@@ -213,52 +213,17 @@ class MiningSiteStepPill extends StatefulWidget {
   /// same text and icon run the pill paints.
   static double reservedWidth(BuildContext context, MiningSiteCardView card) {
     final content = _StepPillContent.of(card);
-    return _width(context, content, blockedFloor: true);
-  }
-
-  /// The width the pill paints at [context]'s text scale with nothing
-  /// constraining it. Unlike [reservedWidth], which floors site-blocked
-  /// pills at [_minPillWidth], this measures the real prerequisite name —
-  /// hosts that reflow on the pill's true need use it instead. [compact]
-  /// must match the pill's own flag so the measurement cannot drift.
-  static double naturalWidth(
-    BuildContext context,
-    MiningSiteCardView card, {
-    bool compact = false,
-  }) => _width(
-    context,
-    _StepPillContent.of(card, compact: compact),
-    blockedFloor: false,
-    compact: compact,
-  );
-
-  static double _width(
-    BuildContext context,
-    _StepPillContent content, {
-    required bool blockedFloor,
-    bool compact = false,
-  }) {
-    final textStyle =
-        (compact
-                ? MiningActionPill.compactTextStyle
-                : MiningActionPill.textStyle)
-            .copyWith(color: content.foreground);
-    final measured =
-        (content.blockedBySite && blockedFloor
+    return (content.blockedBySite
             ? _minPillWidth
-            : (compact
-                          ? MiningActionPill.compactHorizontalPadding
-                          : MiningActionPill.horizontalPadding) *
-                      2 +
+            : MiningActionPill.horizontalPadding * 2 +
                   content.iconsWidth +
-                  (compact
-                      ? MiningActionPill.compactIconTextGap
-                      : MiningActionPill.iconTextGap) +
-                  _measureTextWidth(context, content.text, textStyle)) +
+                  MiningActionPill.iconTextGap +
+                  _measureTextWidth(
+                    context,
+                    content.text,
+                    MiningActionPill.textStyle,
+                  )) +
         MiningActionPill.borderWidth * 2;
-    // The compact pill keeps a 44dp target even for a short price, matching
-    // MiningActionPill's compact minimum width.
-    return compact ? math.max(44, measured) : measured;
   }
 
   @override
@@ -413,13 +378,8 @@ VoidCallback? _stepAction(
 
 /// Measures [text] the way the rendered controls lay it out, so reserved
 /// widths use real glyph widths at the ambient text scale.
-double _measureTextWidth(
-  BuildContext context,
-  String text,
-  TextStyle style, {
-  TextStyle? base,
-}) {
-  var effective = (base ?? DefaultTextStyle.of(context).style).merge(style);
+double _measureTextWidth(BuildContext context, String text, TextStyle style) {
+  var effective = DefaultTextStyle.of(context).style.merge(style);
   if (MediaQuery.boldTextOf(context)) {
     effective = effective.merge(const TextStyle(fontWeight: FontWeight.bold));
   }
@@ -535,24 +495,6 @@ const TextStyle _viewToggleTextStyle = TextStyle(
   letterSpacing: .6,
 );
 
-/// The one width both Map/Sites toggles take so the header switch keeps a
-/// single rectangle when the view changes: the wider 'SITES' label measured
-/// at the ambient text scale, plus the toggle's fixed icon, gap, padding and
-/// border (a Container folds the border's dimensions into its padding). The
-/// label measures against the theme's bodyMedium — the DefaultTextStyle the
-/// toggle's own Material installs — so the floor matches what renders even
-/// when the caller sits above any Material ancestor.
-double miningViewToggleWidth(BuildContext context) =>
-    (_viewTogglePadding + MiningActionPill.borderWidth) * 2 +
-    _viewToggleIconSize +
-    _viewToggleIconGap +
-    _measureTextWidth(
-      context,
-      'SITES',
-      _viewToggleTextStyle,
-      base: Theme.of(context).textTheme.bodyMedium,
-    );
-
 /// The Map/Sites view switch shared by both home headers. It names the view
 /// it switches to; [buttonKey] lets each surface key its own instance.
 class MiningViewToggle extends StatelessWidget {
@@ -562,17 +504,12 @@ class MiningViewToggle extends StatelessWidget {
     required this.label,
     required this.onTap,
     this.buttonKey,
-    this.minWidth,
   });
 
   final IconData icon;
   final String label;
   final VoidCallback onTap;
   final Key? buttonKey;
-
-  /// Width floor so both directions of the switch paint the same rectangle;
-  /// pass [miningViewToggleWidth].
-  final double? minWidth;
 
   @override
   Widget build(BuildContext context) => Semantics(
@@ -589,7 +526,7 @@ class MiningViewToggle extends StatelessWidget {
         borderRadius: BorderRadius.circular(10),
         child: Container(
           height: 44,
-          constraints: BoxConstraints(minWidth: minWidth ?? 0),
+          width: 88,
           padding: const EdgeInsets.symmetric(horizontal: _viewTogglePadding),
           decoration: BoxDecoration(
             color: const Color(0xB8060A10),

@@ -1,7 +1,5 @@
-import 'dart:async';
 import 'dart:ui' show Tristate;
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -115,32 +113,12 @@ class _MissingMapBundle extends CachingAssetBundle {
   }
 }
 
-/// Holds the Earth art's bytes once [arm]ed until [release], so a test can
-/// keep a replacement decode in flight.
-class _GatedEarthBundle extends CachingAssetBundle {
-  static const _earthKey = 'assets/images/mining/maps/earth.png';
-
-  final Completer<void> _gate = Completer<void>();
-  var _armed = false;
-
-  void arm() => _armed = true;
-
-  void release() => _gate.complete();
-
-  @override
-  Future<ByteData> load(String key) async {
-    if (_armed && key == _earthKey) await _gate.future;
-    return rootBundle.load(key);
-  }
-}
-
 Future<void> _pumpMap(
   WidgetTester tester, {
   required SiteDeckView view,
   Size size = const Size(360, 640),
   EdgeInsets padding = EdgeInsets.zero,
   double textScale = 1,
-  double devicePixelRatio = 1,
   AssetBundle? assetBundle,
   List<MiningSiteId>? entered,
   List<MiningSiteId>? surveyed,
@@ -152,18 +130,13 @@ Future<void> _pumpMap(
   MiningSiteId? initialSiteId,
   bool reducedMotion = false,
 }) async {
-  // The view takes physical units; scaling both by the ratio keeps the
-  // logical size and padding the caller asked for.
-  tester.view.devicePixelRatio = devicePixelRatio;
-  tester.view.physicalSize = Size(
-    size.width * devicePixelRatio,
-    size.height * devicePixelRatio,
-  );
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = size;
   tester.view.padding = FakeViewPadding(
-    left: padding.left * devicePixelRatio,
-    top: padding.top * devicePixelRatio,
-    right: padding.right * devicePixelRatio,
-    bottom: padding.bottom * devicePixelRatio,
+    left: padding.left,
+    top: padding.top,
+    right: padding.right,
+    bottom: padding.bottom,
   );
   addTearDown(() {
     tester.view.resetPhysicalSize();
@@ -179,7 +152,7 @@ Future<void> _pumpMap(
     onSellCargo: () {},
     onShowSiteDeck: () => shownDeck?.add(null),
     onDestinationSelected: (d) => destinations?.add(d),
-    nextGoal: nextGoal,
+    nextGoal: nextGoal ?? _goalFor(_stateWith(cash: 100)),
     onGoalSelected: goals?.add,
     initialSiteId: initialSiteId,
     reducedMotion: reducedMotion,
@@ -230,50 +203,6 @@ int _paintedChars(RenderParagraph paragraph) {
 
 double _scrollOffset(WidgetTester tester) =>
     tester.state<ScrollableState>(find.byType(Scrollable)).position.pixels;
-
-/// Lets the map art's real async decode finish — the same precache the
-/// golden harness uses — then repaints the frame carrying it.
-Future<void> _settleMapImage(WidgetTester tester) async {
-  await tester.runAsync(() async {
-    final element = tester.element(find.byKey(const Key('world-map-image')));
-    final image = tester.widget<Image>(
-      find.byKey(const Key('world-map-image')),
-    );
-    await precacheImage(image.image, element);
-  });
-  await tester.pump();
-}
-
-/// The decoded frame's pixel size for the map image's current provider —
-/// evidence of what the codec produced, not just the requested key. The
-/// cached ui.Image is owned by the image cache and the render object, so
-/// it is deliberately not disposed here.
-Future<Size> _decodedMapImageSize(WidgetTester tester) async {
-  final provider = tester
-      .widget<Image>(find.byKey(const Key('world-map-image')))
-      .image;
-  final element = tester.element(find.byKey(const Key('world-map-image')));
-  final size = await tester.runAsync(() async {
-    final stream = provider.resolve(createLocalImageConfiguration(element));
-    final completer = Completer<ImageInfo>();
-    late ImageStreamListener listener;
-    listener = ImageStreamListener((info, _) {
-      stream.removeListener(listener);
-      completer.complete(info);
-    }, onError: (error, stack) => completer.completeError(error, stack));
-    stream.addListener(listener);
-    final info = await completer.future;
-    final decoded = Size(
-      info.image.width.toDouble(),
-      info.image.height.toDouble(),
-    );
-    // The stream hands each listener a cloned ImageInfo it owns.
-    info.dispose();
-    return decoded;
-  });
-  // runAsync reports null only when the test is already torn down.
-  return size!;
-}
 
 void main() {
   // Real Orbitron metrics keep the chrome checks honest at 1.3 text scale.
@@ -497,108 +426,6 @@ void main() {
       expect(find.byKey(const Key('world-map-sheet')), findsOneWidget);
       expect(_sheetName(tester), 'Carbon Ridge');
     });
-
-    testWidgets('the map image decode width is bounded by display density', (
-      tester,
-    ) async {
-      // 430x932 projects the art 1215dp wide; each density requests the
-      // next 512px decode bucket, clamped at the 3072px source itself.
-      for (final (dpr, expectedKey) in [
-        (1.0, 1536),
-        (2.0, 2560),
-        (3.0, 3072),
-      ]) {
-        await _pumpMap(
-          tester,
-          view: _freshDeck(),
-          size: const Size(430, 932),
-          padding: const EdgeInsets.only(top: 59, bottom: 34),
-          devicePixelRatio: dpr,
-          nextGoal: _goalFor(_stateWith(cash: 100)),
-        );
-
-        final provider = tester
-            .widget<Image>(find.byKey(const Key('world-map-image')))
-            .image;
-        expect(provider, isA<ResizeImage>());
-        final resize = provider as ResizeImage;
-        expect(resize.width, expectedKey, reason: 'DPR $dpr');
-        expect(resize.height, isNull, reason: 'DPR $dpr');
-      }
-    });
-
-    // Real-decoded-frame evidence needs a working image codec; web's
-    // real-image decode is unreliable in this harness, so it stays on VM.
-    testWidgets('the map image decodes at the requested bucket size', (
-      tester,
-    ) async {
-      for (final (dpr, expectedDecode) in [
-        (1.0, const Size(1536, 768)),
-        (2.0, const Size(2560, 1280)),
-        (3.0, const Size(3072, 1536)),
-      ]) {
-        await _pumpMap(
-          tester,
-          view: _freshDeck(),
-          size: const Size(430, 932),
-          padding: const EdgeInsets.only(top: 59, bottom: 34),
-          devicePixelRatio: dpr,
-          nextGoal: _goalFor(_stateWith(cash: 100)),
-        );
-
-        expect(
-          await _decodedMapImageSize(tester),
-          expectedDecode,
-          reason: 'DPR $dpr',
-        );
-      }
-    }, skip: kIsWeb);
-
-    testWidgets('a decode-width change keeps the last frame painted while '
-        'the replacement loads', (tester) async {
-      final bundle = _GatedEarthBundle();
-      await _pumpMap(
-        tester,
-        view: _freshDeck(),
-        size: const Size(430, 932),
-        padding: const EdgeInsets.only(top: 59, bottom: 34),
-        assetBundle: bundle,
-        nextGoal: _goalFor(_stateWith(cash: 100)),
-      );
-      await _settleMapImage(tester);
-
-      RenderImage imageRender() => tester.renderObject<RenderImage>(
-        find.descendant(
-          of: find.byKey(const Key('world-map-image')),
-          matching: find.byType(RawImage),
-        ),
-      );
-      final first = imageRender().image;
-      expect(first, isNotNull);
-
-      // Double density requests a different decode bucket, so the image
-      // stream restarts; the gated bytes keep the replacement from
-      // decoding. gaplessPlayback must hold the previous frame, not blank
-      // the map under the pins.
-      bundle.arm();
-      tester.view.devicePixelRatio = 2;
-      tester.view.physicalSize = const Size(860, 1864);
-      tester.view.padding = const FakeViewPadding(
-        left: 0,
-        top: 118,
-        right: 0,
-        bottom: 68,
-      );
-      await tester.pump();
-      await tester.pump();
-
-      expect(imageRender().image, same(first));
-
-      bundle.release();
-      await _settleMapImage(tester);
-      expect(imageRender().image, isNot(same(first)));
-      expect(tester.takeException(), isNull);
-    }, skip: kIsWeb);
   });
 
   group('pins', () {
@@ -923,7 +750,7 @@ void main() {
       await _pumpMap(
         tester,
         view: _freshDeck(),
-        size: const Size(320, 320),
+        size: const Size(437, 402),
         textScale: 1.0,
         reducedMotion: true,
         nextGoal: _graniteGoal,
@@ -949,68 +776,12 @@ void main() {
       );
     });
 
-    testWidgets('compact semantic paging always reaches the slot-clear '
-        'band', (tester) async {
-      await _pumpMap(
-        tester,
-        view: _freshDeck(),
-        size: const Size(440, 435),
-        nextGoal: _goalFor(_stateWith(cash: 100)),
-      );
+    testWidgets('a screen reader opens a low compact pin without scrolling', (
+      tester,
+    ) async {
+      await _pumpMap(tester, view: _freshDeck(), size: const Size(440, 435));
       final semantics = tester.ensureSemantics();
       await tester.pump();
-
-      final slot = _rect(tester, const Key('world-map-next-goal'));
-      final canvas = _rect(tester, const Key('world-map-canvas'));
-      SemanticsData scrollableData() =>
-          find.semantics.scrollable().evaluate().single.getSemanticsData();
-      // The band explicit scroll targeting aims at: the map window right
-      // of the slot's right edge, the pin target's 22dp halves inside both
-      // edges — _scrollToSite's clearMin/clearMax in viewport terms.
-      bool graniteClearsBand() {
-        final pin = _rect(tester, const Key('world-map-pin-graniteCrater'));
-        return pin.left >= slot.right && pin.right <= canvas.right;
-      }
-
-      // Granite Crater sits in the slot's row, so only horizontal paging
-      // can clear it — and a page sized to the viewport can stride over
-      // the whole band, leaving no reachable offset that reveals it.
-      var granite = _rect(tester, const Key('world-map-pin-graniteCrater'));
-      expect(
-        granite.top < slot.bottom && granite.bottom > slot.top,
-        isTrue,
-        reason: 'the low pin must share the slot\'s row for this to matter',
-      );
-
-      // Page through every reachable offset in both directions: scrollLeft
-      // advances east while it is offered, scrollRight walks back once the
-      // eastern extent parks it. A bounded sweep must land the full 44dp
-      // target inside the band before the sheet can open.
-      var found = graniteClearsBand();
-      for (var attempt = 0; attempt < 40 && !found; attempt++) {
-        final data = scrollableData();
-        final forward = data.hasAction(SemanticsAction.scrollLeft);
-        final backward = data.hasAction(SemanticsAction.scrollRight);
-        if (!forward && !backward) break;
-        if (forward) {
-          tester.semantics.scrollLeft(scrollable: find.semantics.scrollable());
-        } else {
-          tester.semantics.scrollRight(scrollable: find.semantics.scrollable());
-        }
-        await tester.pumpAndSettle();
-        found = graniteClearsBand();
-      }
-      expect(
-        found,
-        isTrue,
-        reason:
-            'no reachable scroll offset placed Granite Crater\'s '
-            'target in the slot-clear band',
-      );
-
-      granite = _rect(tester, const Key('world-map-pin-graniteCrater'));
-      expect(granite.width, greaterThanOrEqualTo(44 - .01));
-      expect(granite.height, greaterThanOrEqualTo(44 - .01));
 
       tester.semantics.performAction(
         find.semantics.byLabel('Granite Crater, locked'),
@@ -1018,7 +789,6 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.byKey(const Key('world-map-sheet')), findsOneWidget);
       expect(_sheetName(tester), 'Granite Crater');
       semantics.dispose();
     });
@@ -1028,7 +798,7 @@ void main() {
       await _pumpMap(
         tester,
         view: _freshDeck(),
-        size: const Size(360, 360),
+        size: const Size(360, 320),
         textScale: 1.3,
         reducedMotion: true,
         nextGoal: _goalFor(_stateWith(cash: 100)),

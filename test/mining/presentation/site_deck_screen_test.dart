@@ -1966,51 +1966,9 @@ void main() {
     expect(find.byKey(const Key('site-deck-sell')), findsOneWidget);
   });
 
-  testWidgets('a map-capable compact square uses the shared landscape home '
-      'chrome', (tester) async {
-    // Homeworld is the only body with a map: at a narrow square its Sites
-    // view takes the same landscape header family as the world map, so the
-    // Map/Sites toggle never changes chrome families at that size.
-    await _pumpDeck(
-      tester,
-      view: _deckView(_stateWith()),
-      size: const Size(360, 360),
-    );
-    expect(tester.takeException(), isNull);
-    expect(find.byType(MiningHud), findsOneWidget);
-    expect(find.byKey(const Key('site-deck-map-toggle')), findsOneWidget);
-    // Landscape navigation is the compact 54dp form, so the Map/Sites
-    // switch cannot move the navigation's geometry at a compact square.
-    expect(
-      tester.getRect(find.byKey(const Key('mining-bottom-navigation'))).height,
-      MiningNavigationBar.compactHeight,
-    );
-
-    // A body without a map keeps strict dimensional orientation: the same
-    // square stays portrait and shows no landscape HUD — and the portrait
-    // navigation keeps its full height.
-    await _pumpDeck(
-      tester,
-      view: _deckView(_lunarState()),
-      size: const Size(360, 360),
-    );
-    expect(tester.takeException(), isNull);
-    expect(find.byType(MiningHud), findsNothing);
-    expect(find.byKey(const Key('site-deck-map-toggle')), findsNothing);
-    expect(
-      tester.getRect(find.byKey(const Key('mining-bottom-navigation'))).height,
-      MiningNavigationBar.height,
-    );
-
-    // A large square keeps portrait geometry as well.
-    await _pumpDeck(
-      tester,
-      view: _deckView(_stateWith()),
-      size: const Size(800, 800),
-    );
-    expect(tester.takeException(), isNull);
-    expect(find.byType(MiningHud), findsNothing);
-
+  testWidgets('only a map-capable home uses the compact landscape navigation', (
+    tester,
+  ) async {
     // Ordinary landscape takes the compact navigation too, matching the
     // world map's 54dp bar at 874x402.
     await _pumpDeck(
