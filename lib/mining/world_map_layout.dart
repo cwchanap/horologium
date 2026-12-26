@@ -29,7 +29,7 @@ const _landscapeSlotWidthFraction = 0.5;
 
 /// The compact-landscape threshold: the safe width at which the half-width
 /// slot reaches its 220dp floor. Below it a width-fitted map leaves the
-/// fixed slot covering the low pins, so the map fills the free height and
+/// fixed slot covering the low pins, so the map can exceed the safe width and
 /// scrolls sideways instead. The shared landscape header takes the same ceiling
 /// for its compact budget, so the two never drift apart.
 const worldMapCompactLandscapeMaxWidth = 440.0;
@@ -102,20 +102,17 @@ WorldMapLayout worldMapLayout(
     final headerBottom = padding.top + worldMapLandscapeHeaderHeight;
     final navTop = size.height - padding.bottom - _landscapeNavReserve;
     final freeHeight = math.max(0.0, navTop - headerBottom);
-    // All longitudes fit: the height is whichever limit binds first, and a
-    // width-limited map centres in the free height while the slot stays put.
-    // Compact windows are the exception: filling the free height makes the
-    // 2:1 art wider than the window, so the existing horizontal scroll view
-    // scrolls it and every pin stays reachable instead of sitting under
-    // the fixed slot.
-    final mapHeight = safeWidth <= worldMapCompactLandscapeMaxWidth
-        ? freeHeight
-        : math.min(
-            freeHeight,
-            safeWidth *
-                (worldMapMaxLatitude - worldMapMinLatitude) /
-                (worldMapMaxLongitude - worldMapMinLongitude),
-          );
+    // Limit compact overflow to 40% so all three markers start on screen
+    // and native paging can return to Granite Crater clear of the panel.
+    final maxImageWidth = safeWidth <= worldMapCompactLandscapeMaxWidth
+        ? safeWidth * 1.4
+        : safeWidth;
+    final mapHeight = math.min(
+      freeHeight,
+      maxImageWidth *
+          (worldMapMaxLatitude - worldMapMinLatitude) /
+          (worldMapMaxLongitude - worldMapMinLongitude),
+    );
     map = Rect.fromLTWH(
       padding.left,
       headerBottom + math.max(0.0, (freeHeight - mapHeight) / 2),

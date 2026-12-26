@@ -1,3 +1,4 @@
+import 'package:horologium/game/resources/resource_type.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/mining_state.dart';
 import 'package:horologium/mining/site_deck_view.dart';
@@ -13,6 +14,7 @@ class WorldMapPinView {
   const WorldMapPinView({
     required this.id,
     required this.name,
+    required this.resource,
     required this.state,
     required this.alert,
     required this.location,
@@ -20,6 +22,7 @@ class WorldMapPinView {
 
   final MiningSiteId id;
   final String name;
+  final ResourceType resource;
   final WorldMapPinState state;
   final WorldMapPinAlert? alert;
   final MiningSiteLocation location;
@@ -43,6 +46,7 @@ class WorldMapView {
           WorldMapPinView(
             id: card.id,
             name: card.name,
+            resource: card.definition.resource,
             state: _stateOf(card),
             alert: _alertOf(card),
             location: location,

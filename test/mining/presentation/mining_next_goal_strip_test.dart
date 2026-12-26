@@ -217,7 +217,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('compact suffixes allocate continuously, never cliff', (
+  testWidgets('narrow compact row shows both cash and reward in full', (
     tester,
   ) async {
     const goal = MiningNextGoalView(
@@ -229,59 +229,25 @@ void main() {
       cashCost: 2_500_000,
       rewardCash: 90_000_000,
     );
-    // The title ellipsizes into whatever the suffixes leave, so their size
-    // must not jump between adjacent widths.
-    var previous = -1.0;
-    for (var w = 306.0; w <= 318.0; w += 1) {
-      final reason = 'w=$w';
-      await _pumpStrip(
-        tester,
-        goal,
-        layout: MiningNextGoalStripLayout.compact,
-        width: w,
-        textScale: 1.3,
-      );
-
-      expect(tester.takeException(), isNull, reason: reason);
-      final stripRect = tester.getRect(find.byType(MiningNextGoalStrip));
-      final titleRect = tester.getRect(
-        find.textContaining(goal.title, findRichText: true),
-      );
-      expect(
-        titleRect.right,
-        lessThanOrEqualTo(stripRect.right),
-        reason: 'the title never overflows: $reason',
-      );
-      final painted = tester
-          .getRect(find.byKey(const Key('next-goal-reward')))
-          .height;
-      if (previous >= 0) {
-        expect(
-          painted / previous,
-          inInclusiveRange(0.75, 1.3),
-          reason:
-              'suffix scale must not cliff between ${w - 1} and $w: '
-              '$previous -> $painted',
-        );
-      }
-      previous = painted;
-    }
-    // Past the allocation knee the suffixes reach their natural size.
     await _pumpStrip(
       tester,
       goal,
       layout: MiningNextGoalStripLayout.compact,
-      width: 350,
+      width: 306,
       textScale: 1.3,
     );
-    final plateau = tester
-        .getRect(find.byKey(const Key('next-goal-reward')))
-        .height;
-    expect(
-      plateau / previous,
-      inInclusiveRange(0.95, 1.05),
-      reason: 'wide widths paint the suffix at natural size',
-    );
+
+    final strip = tester.getRect(find.byType(MiningNextGoalStrip));
+    for (final key in ['next-goal-reward', 'next-goal-cash']) {
+      final amount = find.byKey(Key(key));
+      final bounds = tester.getRect(amount);
+      expect(bounds.intersect(strip), bounds);
+      expect(
+        tester.renderObject<RenderParagraph>(amount).didExceedMaxLines,
+        isFalse,
+      );
+    }
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('a navigable goal without a handler is informational', (

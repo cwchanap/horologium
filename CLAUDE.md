@@ -133,12 +133,11 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
   landscape fits every longitude (height `min(free height, safe width ×
   136/360)`), right-aligns the art and docks the slot bottom-left over
   the empty South Pacific. A landscape window whose safe width is at most
-  440dp (phone split-screen) is the compact exception: the map fills the
-  free height, scrolls sideways from offset zero instead of centring the
-  initial site, and scrolls goal pins clear of the slot, while the shared
-  landscape header switches to its fixed compact budget down to a 320dp
-  window. Smaller or squatter windows, and upright ones too short for a
-  map, rely on the Sites list. The pass-through shell message panel on the
+  440dp (phone split-screen) is the compact exception: the image spans at most
+  1.4 times the safe width so native paging can reveal Granite Crater.
+  The map starts at offset zero and scrolls goal pins clear of the slot.
+  The shared landscape header uses its compact layout down to 320dp.
+  Very short windows still rely on the Sites list. The pass-through shell message panel on the
   Map view keeps the slot-free band clear: below the header and above the slot in portrait — covering the slot only when the
   message would not fit there, as on the Star map — and right of the
   slot under the 74dp header, above the compact navigation in landscape;

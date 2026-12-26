@@ -75,6 +75,9 @@ void main() {
     test('pins every located site in authored order with its location', () {
       final view = WorldMapView.from(_deckFor(_stateWith()));
 
+      for (final pin in view.pins) {
+        expect(pin.resource, _content.site(pin.id).resource);
+      }
       expect(view.mapAsset, 'assets/images/mining/maps/earth.png');
       expect(view.pins.map((pin) => pin.id), [
         MiningSiteId.landingBasin,

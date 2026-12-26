@@ -776,21 +776,36 @@ void main() {
       );
     });
 
-    testWidgets('a screen reader opens a low compact pin without scrolling', (
+    testWidgets('screen reader paging reveals and opens a low compact pin', (
       tester,
     ) async {
       await _pumpMap(tester, view: _freshDeck(), size: const Size(440, 435));
-      final semantics = tester.ensureSemantics();
-      await tester.pump();
 
+      // Page east, then back west. A hidden pin can still be found by label.
+      final scrollable = find.semantics.scrollable();
+      tester.semantics.scrollLeft(scrollable: scrollable);
+      await tester.pumpAndSettle();
+      final canvas = _rect(tester, const Key('world-map-canvas'));
+      final basin = _rect(tester, const Key('world-map-pin-landingBasin'));
+      expect(basin.intersect(canvas), basin);
+
+      tester.semantics.scrollRight(scrollable: scrollable);
+      await tester.pumpAndSettle();
+      final pin = find.byKey(const Key('world-map-pin-graniteCrater'));
+      final panel = _rect(tester, const Key('world-map-next-goal'));
+      final target = tester.getRect(pin);
+      expect(target.intersect(canvas), target);
+      expect(target.overlaps(panel), isFalse);
+      expect(
+        tester.getSemantics(pin).getSemanticsData().flagsCollection.isHidden,
+        isFalse,
+      );
       tester.semantics.performAction(
         find.semantics.byLabel('Granite Crater, locked'),
         SemanticsAction.tap,
       );
       await tester.pump();
-
       expect(_sheetName(tester), 'Granite Crater');
-      semantics.dispose();
     });
 
     testWidgets('a compact landscape at the reachability floor keeps every '

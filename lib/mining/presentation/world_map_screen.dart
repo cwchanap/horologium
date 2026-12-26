@@ -77,15 +77,11 @@ class _WorldMapScreenState extends State<WorldMapScreen> {
     // first pin, the same as no id at all.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scroll.hasClients) return;
-      // Landscape opens at scroll offset zero: a compact map's pins are
-      // already in view, and centring would drag them back under the
-      // slot. A normal landscape extent is zero, so skipping is a no-op.
+      // Leave low landscape pins clear of the panel on the first page.
       if (!_layout().landscape) {
-        final pins = WorldMapView.from(widget.view).pins;
-        final requested = widget.initialSiteId;
-        final id = pins.any((pin) => pin.id == requested)
-            ? requested
-            : pins.firstOrNull?.id;
+        final id =
+            widget.view.cards[widget.initialSiteId]?.id ??
+            widget.view.sites.firstOrNull?.id;
         if (id != null) _scrollToSite(id, animate: false);
       }
     });
@@ -111,11 +107,9 @@ class _WorldMapScreenState extends State<WorldMapScreen> {
   void _scrollToSite(MiningSiteId id, {bool animate = true}) {
     if (!_scroll.hasClients) return;
     final layout = _layout();
-    final pin = WorldMapView.from(
-      widget.view,
-    ).pins.where((pin) => pin.id == id).firstOrNull;
-    if (pin == null) return;
-    final pinX = worldMapPinOffset(pin.location, layout).dx;
+    final location = widget.view.cards[id]?.definition.location;
+    if (location == null) return;
+    final pinX = worldMapPinOffset(location, layout).dx;
     // Landscape anchors in the slot-clear band — the strip of map right
     // of the docked slot — so a compact map's scroll brings low pins
     // fully clear; a degenerate band or portrait centres in the window.
@@ -238,7 +232,6 @@ class _WorldMapScreenState extends State<WorldMapScreen> {
                         for (final pin in mapView.pins)
                           _MapPin(
                             pin: pin,
-                            card: widget.view.cards[pin.id],
                             selected: pin.id == _selectedId,
                             layout: layout,
                             onTap: () => _selectPin(pin.id),
@@ -338,14 +331,12 @@ class _MapImage extends StatelessWidget {
 class _MapPin extends StatelessWidget {
   const _MapPin({
     required this.pin,
-    required this.card,
     required this.selected,
     required this.layout,
     required this.onTap,
   });
 
   final WorldMapPinView pin;
-  final MiningSiteCardView? card;
   final bool selected;
   final WorldMapLayout layout;
   final VoidCallback onTap;
@@ -361,7 +352,6 @@ class _MapPin extends StatelessWidget {
       child: _PinButton(
         key: Key('world-map-pin-${pin.id.name}'),
         pin: pin,
-        card: card,
         selected: selected,
         diameter: layout.pinSize,
         onTap: onTap,
@@ -377,14 +367,12 @@ class _PinButton extends StatelessWidget {
   const _PinButton({
     super.key,
     required this.pin,
-    required this.card,
     required this.selected,
     required this.diameter,
     required this.onTap,
   });
 
   final WorldMapPinView pin;
-  final MiningSiteCardView? card;
   final bool selected;
   final double diameter;
   final VoidCallback onTap;
@@ -423,7 +411,6 @@ class _PinButton extends StatelessWidget {
               Center(
                 child: _PinMarker(
                   pin: pin,
-                  card: card,
                   selected: selected,
                   diameter: diameter,
                 ),
@@ -450,13 +437,11 @@ class _PinButton extends StatelessWidget {
 class _PinMarker extends StatelessWidget {
   const _PinMarker({
     required this.pin,
-    required this.card,
     required this.selected,
     required this.diameter,
   });
 
   final WorldMapPinView pin;
-  final MiningSiteCardView? card;
   final bool selected;
   final double diameter;
 
@@ -476,11 +461,10 @@ class _PinMarker extends StatelessWidget {
     final doubleRing =
         pin.state == WorldMapPinState.commissioned && alert == null;
     final d = diameter;
-    final siteCard = card;
-    final glyph = pin.state == WorldMapPinState.locked || siteCard == null
+    final glyph = pin.state == WorldMapPinState.locked
         ? Icon(Icons.lock_rounded, size: d * .55, color: MiningTheme.mutedText)
         : MiningResourceIcon(
-            resource: siteCard.definition.resource,
+            resource: pin.resource,
             content: MiningContentRegistry.stellarMining(),
             size: d * .55,
           );

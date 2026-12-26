@@ -38,7 +38,7 @@ One pure function takes the screen size, safe area and text scale. It returns th
 | Slot | above the navigation, 14dp side margins | bottom left, just above the navigation, over the empty South Pacific, 220 to 300dp wide |
 | Opens on | the last entered site, centred | no scrolling; the compact exception opens at offset zero and scrolls sideways |
 
-- **Landscape height.** The map height is `H = min(free height, safe width × 136 / 360)`, so all longitudes fit at any window shape. When the width is the limit, the map is centred in the free height and the slot stays at the bottom of it. The compact exception below keeps the whole free height instead.
+- **Landscape height.** The map height is `H = min(free height, safe width × 136 / 360)`, so all longitudes fit at any window shape. When the width is the limit, the map is centred in the free height and the slot stays at the bottom of it. Compact landscape allows a wider image as described below.
 - **Crop.** The art is a full 2:1 equirectangular image, 90°N to 90°S. The map shows 78°N to 58°S, which trims 12° off the top and 32° off the bottom, so a centred `BoxFit.cover` would put every pin 10° off its land.
 - **Image rectangle.** For a map of height `H` the image is `180 / 136 × H` tall, twice that wide, and starts `12 / 136 × H` above the map's top edge. It is painted at exactly that rectangle inside a clip.
 - **Pin position.** `x = (lon + 180) / 360` of the image width and `y = (78 − lat) / 136` of the map height. Both come from the same function as the image rectangle, so pins and art cannot drift apart.
@@ -58,7 +58,7 @@ These rules were measured in the HTML mockup with the real Orbitron font, also w
 
 The 640×360 row is accepted. It only matters once HORO-37 lands, and the Sites list still reaches every site. The compact row fills the free height and scrolls sideways, so its 50-pin columns were not remeasured — reachability comes from the scroll itself.
 
-**Compact landscape.** A landscape window whose safe width is at most 440dp, such as phone split-screen, is the exception: the map fills the whole free height rather than fitting the width, so the 2:1 art is wider than the window and scrolls sideways inside the same horizontal scroll view. It opens at scroll offset zero rather than centring the initial site, and a site-step goal scrolls its pin into the slot-clear band right of the docked slot. The measured landscape rows keep the fitted projection. At or below the same 440dp the shared landscape header switches to its compact form (below). Below a total window height of about 306dp a pin can stay under the slot, and square or upright windows under about 400dp tall leave little or no room for the map; the Sites list serves those shapes. A screen reader can open every pin at any scroll offset.
+**Compact landscape.** At safe widths up to 440dp, the map uses the available height up to an image width of 1.4 times the safe width. This keeps Granite Crater visible on the first page at 440×435. Native screen-reader paging can reach Landing Basin and return to Granite Crater without skipping behind the panel. The map opens at offset zero and scrolls a site-step goal to the right of the panel. The header uses the same compact width threshold. Very short windows (roughly below 306dp tall) and short upright windows can still require the Sites list.
 
 Two wider shapes are limited by width instead. With today's three sites, every 44dp target is clear of the slot at both text scales:
 
