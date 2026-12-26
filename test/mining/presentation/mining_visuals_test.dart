@@ -156,6 +156,9 @@ void main() {
     ];
     for (final planet in content.planets.values) {
       await rootBundle.load(planet.planetAsset);
+      if (planet.mapAsset case final mapAsset?) {
+        await rootBundle.load(mapAsset);
+      }
     }
     for (final site in content.planets.values.expand(
       (planet) => planet.sites,

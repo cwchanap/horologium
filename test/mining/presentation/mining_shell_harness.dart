@@ -359,6 +359,7 @@ Future<void> pumpShell(
   double? wordSpacingOverride,
   bool useViewSafeArea = false,
   ThemeData? theme,
+  MiningHomeView homeView = MiningHomeView.sites,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = viewport;
@@ -408,6 +409,7 @@ Future<void> pumpShell(
     nowUtc: testClock.call,
     audioManager: audio,
     storageAlerts: alerts,
+    initialHomeView: homeView,
   );
   await tester.pumpWidget(
     MaterialApp(

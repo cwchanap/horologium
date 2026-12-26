@@ -8,7 +8,7 @@ the retired Flame mining world or the pre-release sector/save contracts.
 
 ```text
 MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepository
-                         -> Flutter Site Deck / Mine Site / Star map
+                         -> Flutter Site Deck / World map / Mine Site / Star map
 ```
 
 - `MainMenu` starts the mining flow and does not interpret or migrate saves.
@@ -67,13 +67,13 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
 - `MiningSaveRepository` exclusively owns the mining-save SharedPreferences
   key, strict decoding, current-save validation, and missing/invalid
   recovery.
-- The active mining presentation is Flutter code: Site Deck, Mine Site, Fleet
-  Dock, Star map, Technology, Stockpile, Settings, and offline-return
-  surfaces. There is no Flame runtime in this ownership path. The Stockpile
-  sheet is the fifth navigation destination between Technology and Star map
-  (`MiningNavigationDestination.stockpile`, box icon), hosted by the existing
-  live sheet scene; `StockpileSheetView` reads `MiningSalePlan` and
-  `discoveredResources` without owning state.
+- The active mining presentation is Flutter code: Site Deck, World map, Mine
+  Site, Fleet Dock, Star map, Technology, Stockpile, Settings, and
+  offline-return surfaces. There is no Flame runtime in this ownership path.
+  The Stockpile sheet is the fifth navigation destination between Technology
+  and Star map (`MiningNavigationDestination.stockpile`, box icon), hosted by
+  the existing live sheet scene; `StockpileSheetView` reads `MiningSalePlan`
+  and `discoveredResources` without owning state.
 - The Star map screen and the shell share `starMapSheetRect` as the one
   sheet-slot layout function; a landscape sheet narrower than its 320dp maximum
   gets a taller slot for its stacked header. The sheet's action footer stays
@@ -88,6 +88,66 @@ MainMenu -> MiningShell -> MiningController -> MiningSimulation / MiningSaveRepo
   state from the saved sets and routes; the read model supplies the suggested
   selection and per-body requirements with the first controller-ordered
   `blockedReason`.
+- A body with a map (`SiteDeckView.hasMap`, from the planet's authored
+  `mapAsset`) hosts the world map under the site-deck destination; the
+  `MiningViewToggle` in the shared Site Deck headers names the view it
+  switches to ('Map' on the list, 'Sites' on the map) at one fixed
+  rectangle, and a body without a map always shows the list with no
+  toggle. Two transient shell fields own the choice: `_homeView`
+  (`MiningHomeView.map`/`sites`, seeded from `initialHomeView` — map in
+  production, sites in tests — swapped only by the toggle and kept for
+  the shell's life across navigation and planet changes) and
+  `_lastEnteredSiteId`, set by `_enterSite` on either surface and passed
+  to the map as `initialSiteId`; it clears when a successful action
+  changes `activePlanetId` or a Relaunch lands, and the portrait map
+  reopens centred on it, falling back to the body's first pin. Neither
+  field is persisted.
+- `WorldMapView.from(SiteDeckView)` is the pure pin projection: it reads
+  the same `MiningSiteCardView`s the list does and adds no legality, and
+  the site sheet reads that same card. Pin state is the card stage — a
+  prospect waiting on its previous site or a Surveying level is `locked`,
+  any other prospect `prospect`, a surveyed site `surveyed`, and a built
+  site `commissioned` once commissioned, else `built`.
+  Only built pins carry an alert: FULL (full cargo) beats IDLE (rigs on
+  a dry mine, or a commissioned site with no rigs — the Site Deck's
+  idle), and either turns the ring orange over the state colour,
+  commissioned gold included; a built uncommissioned site with no rigs
+  has neither. Each pin is a 44dp button labelled "Name, state" plus
+  ", full" or ", idle" when alerting, inside the map's own horizontal scroll
+  view with its stock scroll semantics. A missing or failed map asset
+  paints a plain dark panel and the pins keep working; only Homeworld authors `mapAsset` today.
+- `WorldMapScreen` owns the selected pin and the scroll position; every
+  action is a shell callback. `worldMapLayout(size, padding, textScaler)`
+  is the one pure layout the screen and the shell's message panel share,
+  the same role `starMapSheetRect` plays for the Star map: the visible map
+  window, the full 2:1 equirectangular image rectangle in map-local
+  coordinates (the crop shows 78°N..58°S of the art's 90°N..90°S), the
+  fixed-height slot that holds the next goal at rest — a site-step goal
+  selects the pin, scrolls to it, opens its sheet and suppresses a trailing
+  double-tap purchase for the system double-tap window, while the Site Deck
+  leaves the same goal informational — and the site sheet once a pin is
+  selected, plus the pin size (8% of map height, capped 30dp, 44dp
+  target). `worldMapPinOffset` places a pin from the same image rectangle,
+  so pins and art cannot drift; the screen paints the full layout and the
+  slot's opaque panel covers the landscape overlap. Portrait scrolls the
+  full-width map sideways and opens centred on the last entered site;
+  rotating into portrait recentres the selected pin, falling back to the
+  last entered or first site, while ordinary same-orientation refreshes
+  keep the player's manual scroll. Landscape fits every longitude (height
+  `min(free height, safe width × 136/360)`), right-aligns the art and docks
+  the slot bottom-left over
+  the empty South Pacific. A landscape window whose safe width is at most
+  440dp (phone split-screen) is the compact exception: the image spans at most
+  1.4 times the safe width so native paging can reveal Granite Crater.
+  The map starts at offset zero and scrolls goal pins clear of the slot.
+  The shared landscape header's compact budget fits windows down to
+  320dp; with the Map/Sites toggle present it is used through 550dp so
+  large cash and sale labels cannot overflow the normal row.
+  Very short windows still rely on the Sites list. The pass-through shell message panel on the
+  Map view keeps the slot-free band clear: below the header and above the slot in portrait — covering the slot only when the
+  message would not fit there, as on the Star map — and right of the
+  slot under the 74dp header, above the compact navigation in landscape;
+  taps still pass through.
 - `MiningShell` owns the one transient drag source beside the tap-selected bay;
   `MineSiteScreen` holds only raw hover geometry. Both views rebuild from live
   display state, so legal targets and release copy come from the existing view

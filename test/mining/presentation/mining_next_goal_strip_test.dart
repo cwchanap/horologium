@@ -1,13 +1,13 @@
-import 'dart:io';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart' show FontLoader;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:horologium/mining/mining_content.dart';
 import 'package:horologium/mining/next_goal_view.dart';
 import 'package:horologium/mining/presentation/mining_next_goal_strip.dart';
+import 'package:horologium/mining/world_map_layout.dart';
+
+import '../../support/test_fonts.dart';
 
 const _commissionGoal = MiningNextGoalView(
   kind: MiningGoalKind.commissionSite,
@@ -20,8 +20,8 @@ const _commissionGoal = MiningNextGoalView(
 const _unlockGoal = MiningNextGoalView(
   kind: MiningGoalKind.surveySite,
   title: 'Survey Carbon Ridge',
-  detail: 'Survey it on its site card.',
-  target: MiningGoalTarget.none(),
+  detail: 'Survey it next.',
+  target: MiningGoalTarget.siteStep(MiningSiteId.carbonRidge),
   cash: 100,
   cashCost: 250,
 );
@@ -30,8 +30,9 @@ Future<void> _pumpStrip(
   WidgetTester tester,
   MiningNextGoalView goal, {
   ValueChanged<MiningGoalTarget>? onSelected,
-  bool compact = false,
+  MiningNextGoalStripLayout layout = MiningNextGoalStripLayout.standard,
   double width = 332,
+  double? height,
   double textScale = 1,
 }) async {
   await tester.pumpWidget(
@@ -43,9 +44,10 @@ Future<void> _pumpStrip(
           body: Center(
             child: SizedBox(
               width: width,
+              height: height,
               child: MiningNextGoalStrip(
                 goal: goal,
-                compact: compact,
+                layout: layout,
                 onSelected: onSelected ?? (_) {},
               ),
             ),
@@ -58,17 +60,10 @@ Future<void> _pumpStrip(
 
 void main() {
   // Real Orbitron metrics: the test font's square glyphs understate line
-  // height and overstate width, hiding both overflow and truncation.
-  setUpAll(() async {
-    if (kIsWeb) return;
-    final loader = FontLoader('Orbitron')
-      ..addFont(
-        File(
-          'assets/fonts/Orbitron-Variable.ttf',
-        ).readAsBytes().then(ByteData.sublistView),
-      );
-    await loader.load();
-  });
+  // height and overstate width, hiding both overflow and truncation. The
+  // loader serves byte-identical production fonts on Chrome too.
+  setUpAll(loadProductionTestFonts);
+  tearDownAll(restoreProductionFontsInWebTests);
 
   testWidgets('renders the label, title, and detail', (tester) async {
     await _pumpStrip(tester, _commissionGoal);
@@ -142,36 +137,41 @@ void main() {
     semantics.dispose();
   });
 
-  testWidgets('untargeted goal has no chevron, button flag, or tap', (
-    tester,
-  ) async {
+  testWidgets('a site-step goal reports its site target', (tester) async {
     final selected = <MiningGoalTarget>[];
     await _pumpStrip(tester, _unlockGoal, onSelected: selected.add);
     final semantics = tester.ensureSemantics();
 
-    expect(find.byKey(const Key('next-goal-chevron')), findsNothing);
+    expect(find.byKey(const Key('next-goal-chevron')), findsOneWidget);
     final node = tester
         .getSemantics(find.byType(MiningNextGoalStrip))
         .getSemanticsData();
     expect(
       node.label,
-      'Next goal: Survey Carbon Ridge. Survey it on its site card. '
+      'Next goal: Survey Carbon Ridge. Survey it next. '
       '100 of 250 cash.',
     );
-    expect(node.flagsCollection.isButton, isFalse);
-    expect(node.hasAction(SemanticsAction.tap), isFalse);
+    expect(node.flagsCollection.isButton, isTrue);
+    expect(node.hasAction(SemanticsAction.tap), isTrue);
 
     await tester.tap(find.byType(MiningNextGoalStrip));
     await tester.pump();
-    expect(selected, isEmpty);
+    expect(selected, [
+      const MiningGoalTarget.siteStep(MiningSiteId.carbonRidge),
+    ]);
     semantics.dispose();
   });
 
   testWidgets('compact variant is a 48 px summary', (tester) async {
-    await _pumpStrip(tester, _unlockGoal, compact: true, width: 760);
+    await _pumpStrip(
+      tester,
+      _unlockGoal,
+      layout: MiningNextGoalStripLayout.compact,
+      width: 760,
+    );
 
     expect(tester.getSize(find.byType(MiningNextGoalStrip)).height, 48);
-    expect(find.textContaining('Survey it on its site card.'), findsOneWidget);
+    expect(find.textContaining('Survey it next.'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -186,7 +186,13 @@ void main() {
       cash: 0,
       rewardCash: 90_000_000,
     );
-    await _pumpStrip(tester, goal, compact: true, width: 350, textScale: 1.3);
+    await _pumpStrip(
+      tester,
+      goal,
+      layout: MiningNextGoalStripLayout.compact,
+      width: 350,
+      textScale: 1.3,
+    );
 
     final reward = find.byKey(const Key('next-goal-reward'));
     expect(reward, findsOneWidget);
@@ -200,6 +206,47 @@ void main() {
       tester.getRect(reward).right,
       lessThanOrEqualTo(tester.getRect(find.byType(MiningNextGoalStrip)).right),
     );
+    // The title yields first: the suffix paints at its natural height, so
+    // only the shared column scale (none here) can shrink it — never a
+    // row-level scale-down.
+    expect(
+      tester.getRect(reward).height,
+      closeTo(tester.renderObject<RenderParagraph>(reward).size.height, 0.5),
+      reason: 'the reward keeps natural size beside the ellipsized title',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('narrow compact row shows both cash and reward in full', (
+    tester,
+  ) async {
+    const goal = MiningNextGoalView(
+      kind: MiningGoalKind.commissionSite,
+      title: 'Reach the Osmium Caldera Motherlode',
+      detail: 'Recall a rig and deploy it on the Motherlode.',
+      target: MiningGoalTarget.mineSite(MiningSiteId.osmiumCaldera),
+      cash: 1_250_000,
+      cashCost: 2_500_000,
+      rewardCash: 90_000_000,
+    );
+    await _pumpStrip(
+      tester,
+      goal,
+      layout: MiningNextGoalStripLayout.compact,
+      width: 306,
+      textScale: 1.3,
+    );
+
+    final strip = tester.getRect(find.byType(MiningNextGoalStrip));
+    for (final key in ['next-goal-reward', 'next-goal-cash']) {
+      final amount = find.byKey(Key(key));
+      final bounds = tester.getRect(amount);
+      expect(bounds.intersect(strip), bounds);
+      expect(
+        tester.renderObject<RenderParagraph>(amount).didExceedMaxLines,
+        isFalse,
+      );
+    }
     expect(tester.takeException(), isNull);
   });
 
@@ -229,12 +276,16 @@ void main() {
   ) async {
     for (final textScale in [1.5, 2.0, 3.0]) {
       for (final goal in [_commissionGoal, _unlockGoal]) {
-        for (final compact in [false, true]) {
-          final reason = '$textScale ${goal.title} compact=$compact';
+        for (final layout in [
+          MiningNextGoalStripLayout.standard,
+          MiningNextGoalStripLayout.compact,
+        ]) {
+          final compact = layout == MiningNextGoalStripLayout.compact;
+          final reason = '$textScale ${goal.title} layout=$layout';
           await _pumpStrip(
             tester,
             goal,
-            compact: compact,
+            layout: layout,
             width: compact ? 850 : 332,
             textScale: textScale,
           );
@@ -272,8 +323,8 @@ void main() {
     const goal = MiningNextGoalView(
       kind: MiningGoalKind.surveySite,
       title: 'Survey Cobalt Chasm',
-      detail: 'Survey it on its site card.',
-      target: MiningGoalTarget.none(),
+      detail: 'Survey it next.',
+      target: MiningGoalTarget.siteStep(MiningSiteId.cobaltChasm),
       cash: 25_000,
       cashCost: 30_000,
     );
@@ -310,15 +361,18 @@ void main() {
       cashCost: 25_000,
       rewardCash: 90_000_000,
     );
-    for (final compact in [false, true]) {
+    for (final layout in [
+      MiningNextGoalStripLayout.standard,
+      MiningNextGoalStripLayout.compact,
+    ]) {
       await _pumpStrip(
         tester,
         longGoal,
-        compact: compact,
-        width: compact ? 850 : 332,
+        layout: layout,
+        width: layout == MiningNextGoalStripLayout.compact ? 850 : 332,
         textScale: 1.3,
       );
-      expect(tester.takeException(), isNull, reason: 'compact=$compact');
+      expect(tester.takeException(), isNull, reason: 'layout=$layout');
     }
   });
 
@@ -372,7 +426,13 @@ void main() {
       );
     }
 
-    await _pumpStrip(tester, goal, compact: true, width: 850, textScale: 1.3);
+    await _pumpStrip(
+      tester,
+      goal,
+      layout: MiningNextGoalStripLayout.compact,
+      width: 850,
+      textScale: 1.3,
+    );
     expect(tester.takeException(), isNull);
     expect(tester.getSize(find.byType(MiningNextGoalStrip)).height, 48);
     expect(
@@ -385,4 +445,367 @@ void main() {
       reason: 'the compact landscape strip stays a single line',
     );
   }, skip: kIsWeb);
+
+  group('slot layout', () {
+    testWidgets('fills the slot with title and detail on own lines', (
+      tester,
+    ) async {
+      await _pumpStrip(
+        tester,
+        _unlockGoal,
+        layout: MiningNextGoalStripLayout.slot,
+        width: 332,
+        height: 104,
+      );
+
+      expect(tester.takeException(), isNull);
+      expect(
+        tester.getSize(find.byType(MiningNextGoalStrip)),
+        const Size(332, 104),
+      );
+      final title = tester.getRect(find.textContaining('Survey Carbon Ridge'));
+      final detail = tester.getRect(find.text('Survey it next.'));
+      final strip = tester.getRect(find.byType(MiningNextGoalStrip));
+      expect(detail.top, greaterThan(title.bottom - 1));
+      expect(detail.bottom, lessThanOrEqualTo(strip.bottom));
+      expect(
+        tester.getCenter(find.byKey(const Key('next-goal-cash'))).dy,
+        lessThan(detail.top),
+        reason: 'the cash suffix rides the title row, not the detail line',
+      );
+    });
+
+    testWidgets('scales down only when the copy cannot fit', (tester) async {
+      const longGoal = MiningNextGoalView(
+        kind: MiningGoalKind.commissionSite,
+        title: 'Reach the Osmium Caldera Motherlode',
+        detail:
+            'Exhaust 2 more lodes: recall a rig and deploy it on an '
+            'unexhausted lode.',
+        target: MiningGoalTarget.mineSite(MiningSiteId.osmiumCaldera),
+        cash: 12_000,
+        cashCost: 25_000,
+        rewardCash: 90_000_000,
+      );
+      for (final (width, textScale) in [(332.0, 1.0), (220.0, 1.3)]) {
+        final reason = '$width at $textScale';
+        await _pumpStrip(
+          tester,
+          longGoal,
+          layout: MiningNextGoalStripLayout.slot,
+          width: width,
+          height: 104,
+          textScale: textScale,
+        );
+
+        expect(tester.takeException(), isNull, reason: reason);
+        final strip = tester.getRect(find.byType(MiningNextGoalStrip));
+        expect(strip.size, Size(width, 104), reason: reason);
+        expect(
+          find.byKey(const Key('next-goal-reward')),
+          findsOneWidget,
+          reason: reason,
+        );
+        expect(
+          find.byKey(const Key('next-goal-cash')),
+          findsOneWidget,
+          reason: reason,
+        );
+      }
+    });
+
+    testWidgets('a long commission detail wraps to two lines at painted '
+        'scale', (tester) async {
+      const goal = MiningNextGoalView(
+        kind: MiningGoalKind.commissionSite,
+        title: 'Reach the Landing Basin Motherlode',
+        detail: 'Exhaust 2 more seams: deploy a rig on one.',
+        target: MiningGoalTarget.mineSite(MiningSiteId.landingBasin),
+        cash: 100,
+      );
+      // 220 and 332 are the slot widths on landscape and 360px portrait
+      // maps; the detail must wrap inside them instead of shrinking.
+      for (final (width, textScale, lines) in [
+        (220.0, 1.0, 32.0),
+        (332.0, 1.0, 32.0),
+        (332.0, 1.3, 40.0),
+      ]) {
+        final reason = '$width at $textScale';
+        await _pumpStrip(
+          tester,
+          goal,
+          layout: MiningNextGoalStripLayout.slot,
+          width: width,
+          height: 104,
+          textScale: textScale,
+        );
+
+        expect(tester.takeException(), isNull, reason: reason);
+        final detail = tester.renderObject<RenderParagraph>(
+          find.text(goal.detail),
+        );
+        expect(detail.didExceedMaxLines, isFalse, reason: reason);
+        expect(
+          detail.size.height,
+          closeTo(lines, 0.5),
+          reason: 'the detail must wrap to two lines, not scale away: $reason',
+        );
+        // The painted rect carries the FittedBox transform, so equality
+        // with the natural height proves no scale-down happened.
+        expect(
+          tester.getRect(find.text(goal.detail)).height,
+          closeTo(detail.size.height, 0.5),
+          reason: 'the detail paints at ambient scale: $reason',
+        );
+      }
+
+      // A slot too short for the wrapped copy still engages the
+      // scale-down fallback rather than overflowing.
+      await _pumpStrip(
+        tester,
+        goal,
+        layout: MiningNextGoalStripLayout.slot,
+        width: 220,
+        height: 56,
+      );
+      expect(tester.takeException(), isNull);
+      final detail = tester.renderObject<RenderParagraph>(
+        find.text(goal.detail),
+      );
+      expect(
+        tester.getRect(find.text(goal.detail)).height,
+        lessThan(detail.size.height),
+        reason: 'genuine vertical overflow still scales the copy down',
+      );
+    }, skip: kIsWeb);
+
+    testWidgets('short copy keeps its full title beside the cash suffix', (
+      tester,
+    ) async {
+      const goal = MiningNextGoalView(
+        kind: MiningGoalKind.surveySite,
+        title: 'Survey Carbon Ridge',
+        detail: 'Survey it next.',
+        target: MiningGoalTarget.siteStep(MiningSiteId.carbonRidge),
+        cash: 412,
+        cashCost: 40,
+      );
+      // 332 is the portrait slot width and 300 the landscape ceiling:
+      // the authored title plus its '412 / 40' suffix must show in full —
+      // the row scales down as one unit rather than ellipsizing the
+      // title, and the suffix stays adjacent to it (a flex share would
+      // leave a ~half-row gap). The painted gap is 6dp times the row's
+      // scale-down factor, so it stays well under the natural 6dp.
+      for (final width in [332.0, 300.0]) {
+        final reason = '$width';
+        await _pumpStrip(
+          tester,
+          goal,
+          layout: MiningNextGoalStripLayout.slot,
+          width: width,
+          height: 104,
+        );
+
+        expect(tester.takeException(), isNull, reason: reason);
+        final titleFinder = find.text(
+          'NEXT GOAL  Survey Carbon Ridge',
+          findRichText: true,
+        );
+        final title = tester.renderObject<RenderParagraph>(titleFinder);
+        expect(title.didExceedMaxLines, isFalse, reason: reason);
+        final titleRect = tester.getRect(titleFinder);
+        expect(
+          titleRect.width,
+          greaterThan(150),
+          reason: 'the title keeps a readable scale, not a sliver: $reason',
+        );
+        final cashRect = tester.getRect(
+          find.byKey(const Key('next-goal-cash')),
+        );
+        final gap = cashRect.left - titleRect.right;
+        expect(gap, greaterThan(0), reason: reason);
+        expect(
+          gap,
+          lessThan(8),
+          reason: 'the suffix stays adjacent to the title: $reason',
+        );
+      }
+    }, skip: kIsWeb);
+
+    testWidgets('real commission guidance paints complete in narrow '
+        'landscape slots', (tester) async {
+      // The authored Orbitron copy wraps to three lines in the 300dp
+      // slot's text column and five in the 220dp one (20.0dp lines).
+      // The slot must paint every glyph: the wide slot shows all lines
+      // at ambient scale, and the narrowest fixed slot scales the
+      // complete copy down instead of ellipsizing it.
+      for (final (width, naturalHeight, expectScaled) in [
+        (300.0, 60.0, false),
+        (220.0, 100.0, true),
+      ]) {
+        final reason = '$width';
+        await _pumpStrip(
+          tester,
+          _commissionGoal,
+          layout: MiningNextGoalStripLayout.slot,
+          width: width,
+          height: 116,
+          textScale: 1.3,
+        );
+
+        expect(tester.takeException(), isNull, reason: reason);
+        final detailFinder = find.text(_commissionGoal.detail);
+        final detail = tester.renderObject<RenderParagraph>(detailFinder);
+        expect(detail.didExceedMaxLines, isFalse, reason: reason);
+        expect(
+          detail.size.height,
+          closeTo(naturalHeight, 0.5),
+          reason: 'natural wrapped height: $reason',
+        );
+        final detailRect = tester.getRect(detailFinder);
+        final stripRect = tester.getRect(find.byType(MiningNextGoalStrip));
+        expect(
+          detailRect.left,
+          greaterThanOrEqualTo(stripRect.left),
+          reason: reason,
+        );
+        expect(
+          detailRect.right,
+          lessThanOrEqualTo(stripRect.right),
+          reason: reason,
+        );
+        expect(
+          detailRect.top,
+          greaterThanOrEqualTo(stripRect.top),
+          reason: reason,
+        );
+        expect(
+          detailRect.bottom,
+          lessThanOrEqualTo(stripRect.bottom),
+          reason: reason,
+        );
+        if (expectScaled) {
+          expect(
+            detailRect.height,
+            lessThan(detail.size.height),
+            reason: 'the narrowest slot engages scale-down: $reason',
+          );
+        } else {
+          expect(
+            detailRect.height,
+            closeTo(detail.size.height, 0.5),
+            reason: 'the wide slot paints at ambient scale: $reason',
+          );
+        }
+        // Probe the tail, not the first glyph: an end-ellipsis drops the
+        // overflowed glyphs from layout, so they have no selection boxes.
+        final text = _commissionGoal.detail;
+        for (var i = text.length - 20; i < text.length; i++) {
+          expect(
+            detail
+                .getBoxesForSelection(
+                  TextSelection(baseOffset: i, extentOffset: i + 1),
+                )
+                .isNotEmpty,
+            isTrue,
+            reason: 'trailing glyph $i must paint: $reason',
+          );
+        }
+      }
+    });
+
+    testWidgets('extreme recall guidance ellipsizes at the legibility '
+        'floor', (tester) async {
+      // The longest authored copy — the storage-full recall sequence —
+      // needs more than six wrapped lines at the 220dp slot at both text
+      // scales, so the cap engages. Ellipsizing is the designed failure
+      // mode here; the painted scale must stay at the legibility floor
+      // rather than the ~41% the uncapped column produced.
+      const goal = MiningNextGoalView(
+        kind: MiningGoalKind.commissionSite,
+        title: 'Reach the Landing Basin Motherlode',
+        detail:
+            'Sell cargo first, keep storage below full until its mine is '
+            'dry, then sell again and recall a rig from another site to '
+            'the Motherlode before refill.',
+        target: MiningGoalTarget.mineSite(MiningSiteId.landingBasin),
+        cash: 100,
+      );
+      // Six wrapped lines at the ambient line height: 20dp at 1.3 scale,
+      // 16dp at 1.0. A five-line cap would measure four lines short. The
+      // slot heights are the production ones — 116 at 1.3, 104 at 1.0.
+      for (final (textScale, sixLines) in [(1.3, 120.0), (1.0, 96.0)]) {
+        final reason = 'scale=$textScale';
+        await _pumpStrip(
+          tester,
+          goal,
+          layout: MiningNextGoalStripLayout.slot,
+          width: 220,
+          height: worldMapSlotHeight(TextScaler.linear(textScale)),
+          textScale: textScale,
+        );
+
+        expect(tester.takeException(), isNull, reason: reason);
+        final detailFinder = find.text(goal.detail);
+        final detail = tester.renderObject<RenderParagraph>(detailFinder);
+        expect(
+          detail.didExceedMaxLines,
+          isTrue,
+          reason: 'the six-line cap must engage on the extreme copy',
+        );
+        expect(
+          detail.size.height,
+          closeTo(sixLines, 0.5),
+          reason: 'exactly six wrapped lines paint: $reason',
+        );
+        final detailRect = tester.getRect(detailFinder);
+        final stripRect = tester.getRect(find.byType(MiningNextGoalStrip));
+        expect(
+          detailRect.height,
+          greaterThanOrEqualTo(detail.size.height * 0.7),
+          reason:
+              'the cap keeps the detail at the legibility floor: '
+              'painted ${detailRect.height} vs natural ${detail.size.height}',
+        );
+        expect(detailRect.left, greaterThanOrEqualTo(stripRect.left));
+        expect(detailRect.right, lessThanOrEqualTo(stripRect.right));
+        expect(detailRect.top, greaterThanOrEqualTo(stripRect.top));
+        expect(detailRect.bottom, lessThanOrEqualTo(stripRect.bottom));
+        // Every painted glyph — hence every painted line — stays inside
+        // the strip; glyphs the ellipsis dropped have no selection boxes.
+        // The boxes are in the paragraph's local space, so map them
+        // through its FittedBox transform before comparing.
+        for (var i = 0; i < goal.detail.length; i++) {
+          for (final box in detail.getBoxesForSelection(
+            TextSelection(baseOffset: i, extentOffset: i + 1),
+          )) {
+            final topLeft = detail.localToGlobal(Offset(box.left, box.top));
+            final bottomRight = detail.localToGlobal(
+              Offset(box.right, box.bottom),
+            );
+            expect(
+              topLeft.dx,
+              greaterThanOrEqualTo(stripRect.left - 0.5),
+              reason: 'glyph $i paints left of the strip',
+            );
+            expect(
+              bottomRight.dx,
+              lessThanOrEqualTo(stripRect.right + 0.5),
+              reason: 'glyph $i paints right of the strip',
+            );
+            expect(
+              topLeft.dy,
+              greaterThanOrEqualTo(stripRect.top - 0.5),
+              reason: 'glyph $i paints above the strip',
+            );
+            expect(
+              bottomRight.dy,
+              lessThanOrEqualTo(stripRect.bottom + 0.5),
+              reason: 'glyph $i paints below the strip',
+            );
+          }
+        }
+      }
+    });
+  });
 }

@@ -68,6 +68,10 @@ enum RigTier { t1, t2, t3, t4, t5 }
 /// (size 4) rig contributes exactly the old tier-only rate and capacity.
 typedef MiningRigContribution = ({RigTier tier, int depositSize});
 
+/// A site's authored position on its body's world map: longitude and latitude
+/// in degrees on the equirectangular art. Named fields keep the two ordered.
+typedef MiningSiteLocation = ({double lon, double lat});
+
 String? rigMergeFailure(RigTier source, RigTier target) {
   if (source != target) return 'Rigs must be the same tier.';
   if (source == RigTier.t5) return 'T5 rigs cannot merge.';
@@ -93,6 +97,7 @@ class MiningSiteDefinition {
     required this.cavernAsset,
     required this.depositAsset,
     required this.cardAsset,
+    this.location,
     this.facilityName,
     this.discoveryText,
   }) : deposits = List.unmodifiable(deposits),
@@ -119,6 +124,10 @@ class MiningSiteDefinition {
   final String cavernAsset;
   final String depositAsset;
   final String cardAsset;
+
+  /// Authored longitude/latitude on the body's world map; required on every
+  /// site of a planet that sets `mapAsset`.
+  final MiningSiteLocation? location;
   final String? facilityName;
   final String? discoveryText;
 }
@@ -328,6 +337,14 @@ class ResourceSilhouette {
   final Color color;
 }
 
+/// The world map's visible crop on the 2:1 equirectangular art: 78°N through
+/// 58°S latitude and the normal ±180° longitude range. A planet with a
+/// [MiningPlanetDefinition.mapAsset] must place every site inside it.
+const worldMapMinLatitude = -58.0;
+const worldMapMaxLatitude = 78.0;
+const worldMapMinLongitude = -180.0;
+const worldMapMaxLongitude = 180.0;
+
 class MiningPlanetDefinition {
   MiningPlanetDefinition({
     required this.id,
@@ -340,10 +357,25 @@ class MiningPlanetDefinition {
     required this.masteryRewardCash,
     required this.rigSpawnCost,
     required this.planetAsset,
+    this.mapAsset,
     required this.mapPosition,
     required this.minePocketHp,
     required this.t1DamagePerSecond,
-  }) : sites = List.unmodifiable(sites);
+  }) : sites = List.unmodifiable(sites) {
+    if (mapAsset != null) {
+      for (final site in this.sites) {
+        final location = site.location;
+        assert(
+          location != null &&
+              location.lon >= worldMapMinLongitude &&
+              location.lon <= worldMapMaxLongitude &&
+              location.lat >= worldMapMinLatitude &&
+              location.lat <= worldMapMaxLatitude,
+          '${site.id.name} needs a world-map location inside the crop.',
+        );
+      }
+    }
+  }
 
   final MiningPlanetId id;
   final String name;
@@ -355,6 +387,10 @@ class MiningPlanetDefinition {
   final int masteryRewardCash;
   final int rigSpawnCost;
   final String planetAsset;
+
+  /// Equirectangular world-map art for this body; when set, every site must
+  /// carry an in-crop [MiningSiteDefinition.location].
+  final String? mapAsset;
 
   /// Normalized map coordinates in the unit square, origin top-left.
   final Offset mapPosition;
@@ -591,6 +627,7 @@ class MiningContentRegistry {
       masteryRewardCash: 0,
       rigSpawnCost: 25,
       planetAsset: 'assets/images/mining/planets/homeworld.png',
+      mapAsset: 'assets/images/mining/maps/earth.png',
       mapPosition: Offset(0, .92),
       minePocketHp: 600,
       t1DamagePerSecond: 10,
@@ -611,6 +648,7 @@ class MiningContentRegistry {
           cavernAsset: 'assets/images/mining/caverns/gold.png',
           depositAsset: 'assets/images/mining/nodes/gold.png',
           cardAsset: 'assets/images/mining/sites/landing_basin.png',
+          location: (lon: 64.6, lat: 41.5),
         ),
         MiningSiteDefinition(
           id: MiningSiteId.carbonRidge,
@@ -628,6 +666,7 @@ class MiningContentRegistry {
           cavernAsset: 'assets/images/mining/caverns/coal.png',
           depositAsset: 'assets/images/mining/nodes/coal.png',
           cardAsset: 'assets/images/mining/sites/carbon_ridge.png',
+          location: (lon: 19.0, lat: 50.2),
         ),
         MiningSiteDefinition(
           id: MiningSiteId.graniteCrater,
@@ -645,6 +684,7 @@ class MiningContentRegistry {
           cavernAsset: 'assets/images/mining/caverns/stone.png',
           depositAsset: 'assets/images/mining/nodes/stone.png',
           cardAsset: 'assets/images/mining/sites/granite_crater.png',
+          location: (lon: 27.5, lat: -27.0),
         ),
       ],
     ),

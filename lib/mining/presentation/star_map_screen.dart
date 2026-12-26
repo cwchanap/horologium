@@ -1674,7 +1674,7 @@ class _BodySheet extends StatelessWidget {
     final action =
         'Unlock ${body.name} for ${groupMiningThousands(cost ?? 0)} cash';
     final label = enabled ? action : _blockedLabel(action);
-    return _SquareAction(
+    return MiningSquareAction(
       buttonKey: Key('mining-star-map-unlock-${body.id.name}'),
       icon: Icons.rocket_launch_rounded,
       enabled: enabled,
@@ -1690,7 +1690,7 @@ class _BodySheet extends StatelessWidget {
         : view.isBusy
         ? 'Finishing previous action…'
         : 'Travel to ${body.name}';
-    return _SquareAction(
+    return MiningSquareAction(
       buttonKey: Key('mining-star-map-travel-${body.id.name}'),
       icon: Icons.play_arrow_rounded,
       enabled: enabled,
@@ -1766,61 +1766,6 @@ class _BodySheet extends StatelessWidget {
           ),
         ),
       ],
-    ),
-  );
-}
-
-class _SquareAction extends StatelessWidget {
-  const _SquareAction({
-    required this.buttonKey,
-    required this.icon,
-    required this.enabled,
-    required this.semanticLabel,
-    required this.onTap,
-  });
-
-  final Key buttonKey;
-  final IconData icon;
-  final bool enabled;
-  final String semanticLabel;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) => Tooltip(
-    message: semanticLabel,
-    child: Semantics(
-      container: true,
-      button: true,
-      enabled: enabled,
-      excludeSemantics: true,
-      label: semanticLabel,
-      onTap: onTap,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          key: buttonKey,
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(12),
-          child: Container(
-            width: 52,
-            height: 44,
-            decoration: BoxDecoration(
-              color: enabled ? MiningTheme.warning : const Color(0xFF13212F),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: enabled ? MiningTheme.warning : const Color(0xFF27405A),
-              ),
-            ),
-            child: Icon(
-              icon,
-              size: 26,
-              color: enabled
-                  ? const Color(0xFF04121A)
-                  : const Color(0xFF6F8098),
-            ),
-          ),
-        ),
-      ),
     ),
   );
 }

@@ -230,6 +230,7 @@ Future<void> _pumpDeck(
   Size size = const Size(360, 640),
   double textScale = 1,
   double paddingTop = 0,
+  int cash = 0,
   AssetBundle? assetBundle,
   VoidCallback? onSellCargo,
   ValueChanged<MiningSiteId>? onEnterSite,
@@ -238,6 +239,7 @@ Future<void> _pumpDeck(
   ValueChanged<MiningNavigationDestination>? onDestinationSelected,
   MiningNextGoalView? nextGoal,
   ValueChanged<MiningGoalTarget>? onGoalSelected,
+  VoidCallback? onShowWorldMap,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
@@ -249,10 +251,12 @@ Future<void> _pumpDeck(
   });
   Widget home = SiteDeckScreen(
     view: view,
+    cash: cash,
     onEnterSite: onEnterSite ?? (_) {},
     onSurveySite: onSurveySite ?? (_) {},
     onBuildSite: onBuildSite ?? (_) {},
     onSellCargo: onSellCargo ?? () {},
+    onShowWorldMap: onShowWorldMap ?? () {},
     onDestinationSelected: onDestinationSelected ?? (_) {},
     nextGoal: nextGoal,
     onGoalSelected: onGoalSelected,
@@ -356,7 +360,7 @@ void main() {
     final gauge = tester.getRect(find.byKey(const Key('mining-cargo-gauge')));
     expect(cash.top, 54);
     expect(cash.left, 0);
-    expect(gauge, const Rect.fromLTWH(310, 50, 80, 80));
+    expect(gauge, const Rect.fromLTWH(332, 50, 58, 58));
     expect(
       tester
           .widget<Opacity>(find.byKey(const Key('site-deck-header-art')))
@@ -974,6 +978,7 @@ void main() {
           onSurveySite: (_) {},
           onBuildSite: (_) {},
           onSellCargo: () {},
+          onShowWorldMap: () {},
           onDestinationSelected: (_) {},
         ),
       ),
@@ -1874,7 +1879,7 @@ void main() {
       if (size.width == 402 && size.height == 874) {
         expect(
           sellRect,
-          const Rect.fromLTWH(218, 108, 80, 48),
+          const Rect.fromLTWH(306, 108, 80, 48),
           reason: 'Authored composition pins the Sell rect',
         );
       }
@@ -1884,6 +1889,210 @@ void main() {
         reason: 'Fleet management is Mine-Site-only.',
       );
     }
+  });
+
+  testWidgets('Lunar Frontier keeps the baseline no-map header geometry', (
+    tester,
+  ) async {
+    // Portrait: no toggle, the 80dp gauge and the authored Sell row with
+    // its unconditional spacer — a body without a map keeps today's
+    // geometry exactly.
+    await _pumpDeck(
+      tester,
+      view: _deckView(_lunarState()),
+      size: const Size(430, 932),
+      textScale: 1.3,
+    );
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const Key('site-deck-map-toggle')), findsNothing);
+    expect(
+      tester.getSize(find.byKey(const Key('mining-cargo-gauge'))),
+      const Size.square(80),
+    );
+    final sellRect = tester.getRect(find.byKey(const Key('site-deck-sell')));
+    expect(sellRect, const Rect.fromLTWH(246, 108, 80, 48));
+    final progress = tester.getRect(
+      find.byKey(const Key('site-deck-planet-progress')),
+    );
+    expect(progress.left, 16);
+    expect(progress.width, 222);
+    expect(
+      sellRect.left - progress.right,
+      8,
+      reason: 'the unconditional spacer sits between progress and Sell',
+    );
+
+    // Landscape: the HUD keeps its 72dp gauge — not the map's 58dp
+    // toggle geometry — and still shows no toggle.
+    await _pumpDeck(
+      tester,
+      view: _deckView(_lunarState()),
+      size: const Size(874, 402),
+      textScale: 1.3,
+    );
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const Key('site-deck-map-toggle')), findsNothing);
+    expect(
+      tester.getSize(find.byKey(const Key('mining-cargo-gauge'))),
+      const Size.square(72),
+    );
+    expect(find.byKey(const Key('site-deck-sell')), findsOneWidget);
+  });
+
+  testWidgets('only a map-capable home uses the compact landscape navigation', (
+    tester,
+  ) async {
+    // Ordinary landscape takes the compact navigation too, matching the
+    // world map's 54dp bar at 874x402.
+    await _pumpDeck(
+      tester,
+      view: _deckView(_stateWith()),
+      size: const Size(874, 402),
+    );
+    expect(tester.takeException(), isNull);
+    expect(
+      tester.getRect(find.byKey(const Key('mining-bottom-navigation'))).height,
+      MiningNavigationBar.compactHeight,
+    );
+
+    // A body without a map keeps today's geometry in landscape as well:
+    // the full 88dp navigation, not the map-capable home's compact bar.
+    await _pumpDeck(
+      tester,
+      view: _deckView(_lunarState()),
+      size: const Size(874, 402),
+    );
+    expect(tester.takeException(), isNull);
+    expect(find.byType(MiningHud), findsOneWidget);
+    expect(find.byKey(const Key('site-deck-map-toggle')), findsNothing);
+    expect(
+      tester.getRect(find.byKey(const Key('mining-bottom-navigation'))).height,
+      MiningNavigationBar.height,
+    );
+  });
+
+  testWidgets('the compact landscape header fits narrow width at large text', (
+    tester,
+  ) async {
+    // Capacity-shaped Homeworld cargo at relaunch count 37 sells for exactly
+    // 999,999 cash: with the widest six-figure cash chip at the supported
+    // text scale, every chrome element must stay present with no overflow.
+    final wideSaleState = _stateWith(
+      sites: {
+        MiningSiteId.landingBasin: _progress(
+          stage: MiningSiteStage.built,
+          storedAmount: 3600,
+        ),
+        MiningSiteId.carbonRidge: _progress(
+          stage: MiningSiteStage.built,
+          storedAmount: 5400,
+        ),
+        MiningSiteId.graniteCrater: _progress(
+          stage: MiningSiteStage.built,
+          storedAmount: 4136.4,
+        ),
+      },
+    ).copyWith(relaunchCount: 37);
+    final wideSaleView = _deckView(wideSaleState);
+    expect(wideSaleView.sale.projectedValue, 999999);
+    await _pumpDeck(
+      tester,
+      view: wideSaleView,
+      size: const Size(360, 320),
+      textScale: 1.3,
+      cash: 999999,
+    );
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const Key('site-deck-map-toggle')), findsOneWidget);
+    expect(find.byKey(const Key('mining-cash-chip')), findsOneWidget);
+    expect(find.byKey(const Key('mining-cargo-gauge')), findsOneWidget);
+    expect(find.byKey(const Key('site-deck-sell')), findsOneWidget);
+    expect(
+      tester.widget<MiningCashChip>(find.byType(MiningCashChip)).compact,
+      isTrue,
+      reason: 'the compact header uses the compact cash chip',
+    );
+    expect(
+      tester
+          .widget<MiningCargoGauge>(find.byKey(const Key('mining-cargo-gauge')))
+          .size,
+      44,
+      reason: 'the compact header shrinks the display-only gauge to 44dp',
+    );
+
+    // 550dp is the header's own compact boundary with the toggle present:
+    // below it the normal row's cash chip, toggle, gauge and Sell control can
+    // overflow at this text scale even though the world map's compact art
+    // threshold stays at 440dp.
+    await _pumpDeck(
+      tester,
+      view: wideSaleView,
+      size: const Size(550, 320),
+      textScale: 1.3,
+      cash: 999999,
+    );
+    expect(tester.takeException(), isNull);
+    expect(
+      tester
+          .widget<MiningCargoGauge>(find.byKey(const Key('mining-cargo-gauge')))
+          .size,
+      44,
+      reason: 'at the header boundary the header stays compact',
+    );
+
+    await _pumpDeck(
+      tester,
+      view: wideSaleView,
+      size: const Size(551, 320),
+      textScale: 1.3,
+      cash: 999999,
+    );
+    expect(tester.takeException(), isNull);
+    expect(
+      tester
+          .widget<MiningCargoGauge>(find.byKey(const Key('mining-cargo-gauge')))
+          .size,
+      58,
+      reason:
+          'above the compact boundary the header keeps the toggle-era '
+          '58dp gauge',
+    );
+  });
+
+  testWidgets('the compact toggle keeps its full 80x44 hit target', (
+    tester,
+  ) async {
+    // At text scale 1.3 the label needs more than the fixed 80dp box, but
+    // only the icon and label may scale down: the interactive rectangle
+    // stays 80x44 so the tap target never drops below the minimum.
+    var mapTaps = 0;
+    await _pumpDeck(
+      tester,
+      view: _deckView(_stateWith()),
+      size: const Size(360, 320),
+      textScale: 1.3,
+      cash: 999999,
+      onShowWorldMap: () => mapTaps++,
+    );
+    expect(tester.takeException(), isNull);
+
+    final toggle = find.byKey(const Key('site-deck-map-toggle'));
+    expect(toggle, findsOneWidget);
+    final rect = tester.getRect(toggle);
+    expect(rect.width, closeTo(80, .01));
+    expect(rect.height, closeTo(44, .01));
+
+    // Taps at the centre and both edges still reach the switch — the
+    // scaled label used to leave the top and bottom strips dead.
+    for (final offset in [
+      rect.center,
+      rect.topCenter + const Offset(0, 2),
+      rect.bottomCenter - const Offset(0, 2),
+    ]) {
+      await tester.tapAt(offset);
+      await tester.pump();
+    }
+    expect(mapTaps, 3);
   });
 
   testWidgets(
@@ -1909,6 +2118,7 @@ void main() {
             onSurveySite: (_) {},
             onBuildSite: (_) {},
             onSellCargo: () {},
+            onShowWorldMap: () {},
             onDestinationSelected: (_) {},
           ),
           builder: (context, child) => MediaQuery(
@@ -2124,6 +2334,7 @@ void main() {
           onSurveySite: (_) {},
           onBuildSite: (_) {},
           onSellCargo: () {},
+          onShowWorldMap: () {},
           onDestinationSelected: (_) {},
         ),
       ),

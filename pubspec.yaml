@@ -70,6 +70,7 @@ flutter:
     - assets/images/mining/icons/
     - assets/images/mining/effects/
     - assets/images/mining/offline/
+    - assets/images/mining/maps/
     - assets/audio/orbital_foundry.mp3
     - assets/audio/tap.wav
     - assets/audio/rig.wav

@@ -14,6 +14,7 @@ class MiningActionPill extends StatelessWidget {
     this.backgroundColor = MiningTheme.warning,
     this.foregroundColor = const Color(0xFF04121A),
     this.disabledForegroundColor = MiningTheme.secondaryText,
+    this.compact = false,
   });
 
   final List<Widget> icons;
@@ -26,12 +27,24 @@ class MiningActionPill extends StatelessWidget {
   final Color foregroundColor;
   final Color disabledForegroundColor;
 
+  /// Tighter padding, text and icon gap for hosts that need the pill
+  /// narrower — the world map sheet opts in; every other caller keeps the
+  /// shipped metrics. Semantics, the 44dp target and [onTap] are identical.
+  final bool compact;
+
   static const double horizontalPadding = 8;
+  static const double compactHorizontalPadding = 3;
   static const double iconTextGap = 4;
+  static const double compactIconTextGap = 2;
   static const double borderWidth = 1;
   static const TextStyle textStyle = TextStyle(
     fontFamily: 'Orbitron',
     fontSize: 13,
+    fontWeight: FontWeight.w900,
+  );
+  static const TextStyle compactTextStyle = TextStyle(
+    fontFamily: 'Orbitron',
+    fontSize: 11,
     fontWeight: FontWeight.w900,
   );
 
@@ -55,9 +68,15 @@ class MiningActionPill extends StatelessWidget {
             onTap: effectiveOnTap,
             borderRadius: BorderRadius.circular(22),
             child: Container(
-              constraints: const BoxConstraints(minHeight: 44),
-              padding: const EdgeInsets.symmetric(
-                horizontal: horizontalPadding,
+              constraints: BoxConstraints(
+                minHeight: 44,
+                // A short compact price must still offer a 44dp-wide target.
+                minWidth: compact ? 44 : 0,
+              ),
+              padding: EdgeInsets.symmetric(
+                horizontal: compact
+                    ? compactHorizontalPadding
+                    : horizontalPadding,
               ),
               decoration: BoxDecoration(
                 color: enabled
@@ -73,13 +92,15 @@ class MiningActionPill extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   ...icons,
-                  const SizedBox(width: iconTextGap),
+                  SizedBox(width: compact ? compactIconTextGap : iconTextGap),
                   Flexible(
                     child: Text(
                       text,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: textStyle.copyWith(color: foreground),
+                      style: (compact ? compactTextStyle : textStyle).copyWith(
+                        color: foreground,
+                      ),
                     ),
                   ),
                 ],
@@ -90,6 +111,64 @@ class MiningActionPill extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Square icon button for sheet actions such as the Star map's Unlock and
+/// Travel.
+class MiningSquareAction extends StatelessWidget {
+  const MiningSquareAction({
+    super.key,
+    required this.buttonKey,
+    required this.icon,
+    required this.enabled,
+    required this.semanticLabel,
+    required this.onTap,
+  });
+
+  final Key buttonKey;
+  final IconData icon;
+  final bool enabled;
+  final String semanticLabel;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: semanticLabel,
+    child: Semantics(
+      container: true,
+      button: true,
+      enabled: enabled,
+      excludeSemantics: true,
+      label: semanticLabel,
+      onTap: onTap,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          key: buttonKey,
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(12),
+          child: Container(
+            width: 52,
+            height: 44,
+            decoration: BoxDecoration(
+              color: enabled ? MiningTheme.warning : const Color(0xFF13212F),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: enabled ? MiningTheme.warning : const Color(0xFF27405A),
+              ),
+            ),
+            child: Icon(
+              icon,
+              size: 26,
+              color: enabled
+                  ? const Color(0xFF04121A)
+                  : const Color(0xFF6F8098),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 /// Non-action chip with a tap-triggered tooltip bubble, shared by the Site

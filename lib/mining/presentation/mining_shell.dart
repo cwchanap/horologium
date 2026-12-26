@@ -33,8 +33,14 @@ import 'package:horologium/mining/presentation/site_deck_screen.dart';
 import 'package:horologium/mining/presentation/star_map_screen.dart';
 import 'package:horologium/mining/presentation/stockpile_sheet.dart';
 import 'package:horologium/mining/presentation/technology_sheet.dart';
+import 'package:horologium/mining/presentation/world_map_screen.dart';
 import 'package:horologium/mining/star_map_view.dart';
 import 'package:horologium/mining/site_deck_view.dart';
+import 'package:horologium/mining/world_map_layout.dart';
+
+/// Which home surface a body with a map opens on and the header toggle
+/// switches between. Transient shell state only — it is never persisted.
+enum MiningHomeView { map, sites }
 
 class MiningShell extends StatefulWidget {
   const MiningShell({
@@ -44,6 +50,7 @@ class MiningShell extends StatefulWidget {
     this.nowUtc,
     this.audioManager,
     this.storageAlerts,
+    this.initialHomeView = MiningHomeView.map,
   });
 
   final MiningContentRegistry? content;
@@ -51,6 +58,11 @@ class MiningShell extends StatefulWidget {
   final DateTime Function()? nowUtc;
   final AudioManager? audioManager;
   final StorageAlerts? storageAlerts;
+
+  /// The home view a body with a map opens on. Tests start on [sites] so the
+  /// Site Deck paths they exercise stay unchanged; production keeps the
+  /// default [map].
+  final MiningHomeView initialHomeView;
 
   /// The result panel's authored message style. The rendered Text is pinned
   /// to it with a [DefaultTextStyle], so panel geometry never inherits the
@@ -254,9 +266,20 @@ class _MiningShellState extends State<MiningShell>
   MiningNavigationDestination _selectedDestination =
       MiningNavigationDestination.siteDeck;
 
+  /// The home view under the site-deck destination for a body with a map:
+  /// the world map by default, swapped only by the header toggle and kept
+  /// for the shell's life. A body without a map always shows the Site Deck.
+  late MiningHomeView _homeView;
+
+  /// The site last entered on the active body; the map reopens centred on
+  /// it and falls back to the body's first site when null. Cleared when the
+  /// active body changes and after a successful Relaunch.
+  MiningSiteId? _lastEnteredSiteId;
+
   @override
   void initState() {
     super.initState();
+    _homeView = widget.initialHomeView;
     _createdAudioManager = widget.audioManager == null;
     _audioManager = widget.audioManager ?? AudioManager();
     _storageAlerts = widget.storageAlerts ?? StorageAlerts();
@@ -752,6 +775,9 @@ class _MiningShellState extends State<MiningShell>
       sound: GameSound.milestone,
     );
     if (!mounted || _controller.state.relaunchCount <= before) return;
+    // The fresh run starts on the body's first site, not the one the
+    // previous run last entered.
+    _lastEnteredSiteId = null;
     _showPrimarySurface(MiningNavigationDestination.siteDeck);
   }
 
@@ -1146,7 +1172,10 @@ class _MiningShellState extends State<MiningShell>
     _surfaceEpoch++;
     unawaited(_audioManager.playSound(GameSound.tap));
     unawaited(_audioManager.maybeStartBgm());
-    setState(() => _openSiteId = id);
+    setState(() {
+      _openSiteId = id;
+      _lastEnteredSiteId = id;
+    });
   }
 
   /// The next-goal strip only navigates, through the same paths as the
@@ -1159,7 +1188,9 @@ class _MiningShellState extends State<MiningShell>
         openTechnology(initialTrack: target.track);
       case MiningGoalTargetKind.starMap:
         _handleNavigation(MiningNavigationDestination.starMap);
-      case MiningGoalTargetKind.none:
+      // A site step belongs to the world map's pin; the Site Deck never
+      // reports one, so reaching it here is a no-op.
+      case MiningGoalTargetKind.siteStep:
         return;
     }
   }
@@ -1359,6 +1390,14 @@ class _MiningShellState extends State<MiningShell>
     });
   }
 
+  /// The header toggle's only job: swap the home view under the site-deck
+  /// destination. It stays transient — navigation never resets it.
+  void _selectHomeView(MiningHomeView view) {
+    if (_homeView == view) return;
+    unawaited(_audioManager.playSound(GameSound.tap));
+    setState(() => _homeView = view);
+  }
+
   Future<void> _runSheetAction(
     Future<MiningActionResult> Function() operation, {
     String? successMessage,
@@ -1398,6 +1437,9 @@ class _MiningShellState extends State<MiningShell>
       if (result.isSuccess &&
           _controller.state.activePlanetId != before.activePlanetId) {
         _selectedBayId = null;
+        // A different body's first site centres its map, not a site the
+        // previous body entered.
+        _lastEnteredSiteId = null;
         // A reward belongs to the surface and planet that showed it.
         _clearMergeReward(notify: false);
       } else {
@@ -1742,7 +1784,16 @@ class _MiningShellState extends State<MiningShell>
   /// otherwise stays put ([_placeClearOf]).
   /// IgnorePointer keeps every tap flowing to the control beneath; the panel
   /// appears with no transition, so reduced motion needs no extra handling.
-  Widget _buildResultPanel(MediaQueryData media) {
+  /// [worldMapHome] marks the world map as the surface underneath: the
+  /// message then bounds itself by the map layout — below the header and
+  /// above the slot in portrait, right of the slot under the header and
+  /// above the compact navigation in landscape. [hasMap] marks either home
+  /// view of a body with a map, whose landscape navigation is compact.
+  Widget _buildResultPanel(
+    MediaQueryData media, {
+    bool worldMapHome = false,
+    bool hasMap = false,
+  }) {
     final pad = media.padding;
     final portrait = media.size.height >= media.size.width;
     // Scaffold's Material sets the ambient DefaultTextStyle to bodyMedium,
@@ -1772,12 +1823,26 @@ class _MiningShellState extends State<MiningShell>
         starMapSheetRect(media.size, media.padding, media.textScaler).left - 8,
       );
     }
+    // The world map's bounds come from its own layout, the same function the
+    // screen uses: the map window's top in portrait, and in landscape —
+    // where the slot docks bottom-left over the map — the region right of it.
+    WorldMapLayout? mapLayout;
+    double? mapPanelTop;
+    if (worldMapHome) {
+      mapLayout = worldMapLayout(media.size, pad, media.textScaler);
+      mapPanelTop = portrait
+          ? mapLayout.map.top
+          : pad.top + worldMapLandscapeHeaderHeight + 8;
+      if (!portrait) {
+        usableLeft = math.max(usableLeft, mapLayout.slot.right + 8);
+      }
+    }
     var stepRightOfSell = false;
     final baseTop = pad.top + (portrait ? 160.0 : 144.0) + idleShift;
     // Mine Site's top row is the map's first band heading, with Back beside it
     // in portrait: the panel starts below that row instead of covering it.
     final panelTop = _openSiteId == null
-        ? baseTop
+        ? (mapPanelTop ?? baseTop)
         : math.max(
             baseTop,
             (portrait
@@ -1888,12 +1953,18 @@ class _MiningShellState extends State<MiningShell>
       // Portrait and the non-Mine-Site landscape surfaces span the full
       // height, so cap the panel above their bottom chrome (Sell column,
       // next-goal strip, or navigation) instead of letting it cover controls.
-      final bottomChromeTop = _bottomChromeTop(media, portrait);
+      final bottomChromeTop = _bottomChromeTop(
+        media,
+        portrait,
+        mapLayout: mapLayout,
+        hasMap: hasMap,
+      );
       if (bottomChromeTop != null) {
         maxPanelHeight = math.max(0.0, bottomChromeTop - 8 - top);
       }
       if (portrait &&
-          _selectedDestination == MiningNavigationDestination.starMap &&
+          (_selectedDestination == MiningNavigationDestination.starMap ||
+              mapLayout != null) &&
           MiningShell.measureMessageHeight(
                     _message!,
                     panelWidth: panelWidth,
@@ -2188,7 +2259,25 @@ class _MiningShellState extends State<MiningShell>
 
   /// Top edge of the active surface's bottom chrome, or null when the
   /// landscape Mine Site placement already bounds the panel itself.
-  double? _bottomChromeTop(MediaQueryData media, bool portrait) {
+  /// [mapLayout] is the world map's layout while it is the home surface:
+  /// portrait bounds above the slot, landscape above the compact navigation.
+  /// [hasMap] marks a map-capable home body under the Site Deck, whose
+  /// landscape navigation is the compact bar; a body without a map keeps
+  /// the full-height one.
+  double? _bottomChromeTop(
+    MediaQueryData media,
+    bool portrait, {
+    WorldMapLayout? mapLayout,
+    bool hasMap = false,
+  }) {
+    if (mapLayout != null) {
+      if (portrait) {
+        return mapLayout.map.bottom;
+      }
+      return media.size.height -
+          media.padding.bottom -
+          MiningNavigationBar.compactHeight;
+    }
     if (_selectedDestination == MiningNavigationDestination.starMap) {
       if (portrait) {
         return starMapSheetRect(
@@ -2207,6 +2296,7 @@ class _MiningShellState extends State<MiningShell>
         media.padding.bottom,
         landscape: !portrait,
         hasGoal: true,
+        hasMap: hasMap,
       );
     }
     if (!portrait) return null;
@@ -2223,6 +2313,10 @@ class _MiningShellState extends State<MiningShell>
     final media = MediaQuery.of(context);
     _reducedMotion = media.disableAnimations;
     final impactEpoch = _impactEpoch;
+    // Whether the home surface under the result panel is the world map; the
+    // panel's bounds come from the map layout only then.
+    var worldMapHome = false;
+    var hasMap = false;
     final Widget surface;
     if (!_initialized) {
       surface = ColoredBox(
@@ -2287,21 +2381,42 @@ class _MiningShellState extends State<MiningShell>
           isBusy: _controller.isBusy,
           projectTimeToFull: _sceneSheetDepth == 0,
         );
-        surface = SiteDeckScreen(
-          view: siteDeck,
-          cash: _displayState.cash,
-          onEnterSite: _enterSite,
-          onSurveySite: _surveySite,
-          onBuildSite: _buildSite,
-          onSellCargo: _sellCargo,
-          onDestinationSelected: _handleNavigation,
-          nextGoal: MiningNextGoalView.from(
-            state: _displayState,
-            content: _content,
-            sellableValue: siteDeck.sale.projectedValue,
-          ),
-          onGoalSelected: _openGoal,
+        final nextGoal = MiningNextGoalView.from(
+          state: _displayState,
+          content: _content,
+          sellableValue: siteDeck.sale.projectedValue,
         );
+        hasMap = siteDeck.hasMap;
+        worldMapHome = hasMap && _homeView == MiningHomeView.map;
+        if (worldMapHome) {
+          surface = WorldMapScreen(
+            view: siteDeck,
+            cash: _displayState.cash,
+            onEnterSite: _enterSite,
+            onSurveySite: _surveySite,
+            onBuildSite: _buildSite,
+            onSellCargo: _sellCargo,
+            onShowSiteDeck: () => _selectHomeView(MiningHomeView.sites),
+            onDestinationSelected: _handleNavigation,
+            nextGoal: nextGoal,
+            onGoalSelected: _openGoal,
+            initialSiteId: _lastEnteredSiteId,
+            reducedMotion: _reducedMotion,
+          );
+        } else {
+          surface = SiteDeckScreen(
+            view: siteDeck,
+            cash: _displayState.cash,
+            onEnterSite: _enterSite,
+            onSurveySite: _surveySite,
+            onBuildSite: _buildSite,
+            onSellCargo: _sellCargo,
+            onShowWorldMap: () => _selectHomeView(MiningHomeView.map),
+            onDestinationSelected: _handleNavigation,
+            nextGoal: nextGoal,
+            onGoalSelected: _openGoal,
+          );
+        }
       } else {
         final drag = _dragSource;
         // A dock source projects its own bay over the tap selection; a placed
@@ -2378,7 +2493,12 @@ class _MiningShellState extends State<MiningShell>
                 child: surface,
               ),
             ),
-            if (_message != null) _buildResultPanel(media),
+            if (_message != null)
+              _buildResultPanel(
+                media,
+                worldMapHome: worldMapHome,
+                hasMap: hasMap,
+              ),
           ],
         ),
       ),
